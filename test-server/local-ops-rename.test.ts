@@ -13,14 +13,14 @@ import { tmpdir } from "node:os";
 
 type FileIdentity = { dev: number; ino: number } | null;
 
-const root = mkdtempSync(join(tmpdir(), "pallet-rename-"));
+const root = mkdtempSync(join(tmpdir(), "crane-rename-"));
 const mounts: string[] = [];
 
 function isCaseSensitive(dir: string): boolean {
-  const probe = join(dir, "pallet-case-probe");
+  const probe = join(dir, "crane-case-probe");
   writeFileSync(probe, "probe");
   try {
-    return !existsSync(join(dir, "PALLET-CASE-PROBE"));
+    return !existsSync(join(dir, "CRANE-CASE-PROBE"));
   } finally {
     rmSync(probe, { force: true });
   }
@@ -32,7 +32,7 @@ function createCaseSensitiveVolume(): string | null {
   const mount = join(root, "case-sensitive");
   mkdirSync(mount);
   try {
-    execFileSync("hdiutil", ["create", "-size", "16m", "-fs", "HFSX", "-volname", "PalletCaseSensitive", image], {
+    execFileSync("hdiutil", ["create", "-size", "16m", "-fs", "HFSX", "-volname", "CraneCaseSensitive", image], {
       stdio: "ignore",
       timeout: 60_000,
     });

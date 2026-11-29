@@ -1,16 +1,42 @@
 # macOS packaging
 
+## App identity and existing profiles
+
+The app is **Crane**, the package is `crane`, and the macOS bundle identifier is
+`com.framwrk.crane`. Release assets use `crane-VERSION.dmg` and updates come from
+`framwrk/crane`. Development explicitly sets the application name to `Crane` too.
+
+Crane uses `~/Library/Application Support/Crane`, with `crane.db`, `keybindings.json`,
+and the `secrets/` directory. Logs use `crane.log` under the app's logs directory.
+The app does not automatically import or delete profiles from earlier app identities.
+
+To retain an existing profile, quit both applications and back up the earlier profile
+before launching Crane. Copy its contents into Crane's profile directory, renaming the
+database to `crane.db` (and any matching `-wal`/`-shm` sidecars to the same base name).
+Do not overwrite a Crane profile containing newer data. Keep the backup until favorites,
+known host keys, preferences, and custom keybindings have been checked in Crane.
+Encrypted secrets are tied to Electron's macOS Keychain identity; copying the files
+alone does not guarantee they can be decrypted. Re-enter and save connection credentials
+in Crane when needed. macOS may also request folder and Local Network permissions again.
+
+Existing releases retain their original filenames. Publish a new version after the rename
+so Crane's updater can find the expected DMG and matching checksums. Older installed clients
+expect their original DMG name and cannot automatically install the renamed asset; direct
+those users to install the first Crane release manually.
+
+## Package contents
+
 `electron-builder.yml` allowlists `out/**` and `package.json`. Electron Builder adds
 production dependencies from `node_modules` separately and automatically unpacks native
 modules. Source files, tests, scripts, documentation, local agent files, and other project
 files must stay outside `app.asar`. Runtime assets imported by Vite belong in `out/`.
 
 `mac.extendInfo` must be a dictionary. Its five `NS*FolderUsageDescription` strings and
-`NSLocalNetworkUsageDescription` become top-level keys in `Pallet.app/Contents/Info.plist`.
+`NSLocalNetworkUsageDescription` become top-level keys in `Crane.app/Contents/Info.plist`.
 Without `NSLocalNetworkUsageDescription`, macOS never asks for Local Network access and
 connections to LAN hosts such as a NAS fail with `EHOSTUNREACH`.
 
-`mac.identity: "-"` ad-hoc signs the whole bundle as `com.framwrk.pallet`. Unsigned builds
+`mac.identity: "-"` ad-hoc signs the whole bundle as `com.framwrk.crane`. Unsigned builds
 keep Electron's stock signature, which no longer matches the modified bundle; macOS then
 denies Local Network access without prompting. Ad-hoc signing with the hardened runtime
 needs `com.apple.security.cs.disable-library-validation` in `build/entitlements.mac.plist`. An array instead produces numeric keys
@@ -32,16 +58,16 @@ CSC_IDENTITY_AUTO_DISCOVERY=false bun run build:mac
 Inspect the actual packaged files, not just the YAML:
 
 ```bash
-plutil -lint dist/mac-arm64/Pallet.app/Contents/Info.plist
-plutil -p dist/mac-arm64/Pallet.app/Contents/Info.plist
-node_modules/.bin/asar list dist/mac-arm64/Pallet.app/Contents/Resources/app.asar
+plutil -lint dist/mac-arm64/Crane.app/Contents/Info.plist
+plutil -p dist/mac-arm64/Crane.app/Contents/Info.plist
+node_modules/.bin/asar list dist/mac-arm64/Crane.app/Contents/Resources/app.asar
 ```
 
 Verify that:
 
 - Documents, Downloads, Movies, Music, and Pictures descriptions and
   `NSLocalNetworkUsageDescription` are top-level strings, with no numeric keys or `length` key.
-- `codesign -dv` reports `Identifier=com.framwrk.pallet`, and
+- `codesign -dv` reports `Identifier=com.framwrk.crane`, and
   `codesign --verify --deep --strict` passes on the app.
 - The archive has only `out`, `package.json`, and `node_modules` at its root. Main and
   preload entry points, renderer HTML, JavaScript, CSS, fonts, and other built assets exist.

@@ -25,7 +25,7 @@ export function canonicalUpdateVersion(input: unknown): string {
 }
 
 export function updateAssetName(version: string): string {
-  return `pallet-${version}.dmg`;
+  return `crane-${version}.dmg`;
 }
 
 /**

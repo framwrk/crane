@@ -29,13 +29,13 @@ export function rememberLeftLocalPane(): void {
 export function initSftpEvents(): void {
   if (eventsBound) return;
   eventsBound = true;
-  window.pallet.sftp.onStatus((event) => {
+  window.crane.sftp.onStatus((event) => {
     updateSessionStatus(event.sessionId, event.status, event.detail);
   });
-  window.pallet.hostKeys.onVerify((prompt) => {
+  window.crane.hostKeys.onVerify((prompt) => {
     pushHostKeyPrompt(prompt);
   });
-  window.pallet.edit.onEvent((event) => {
+  window.crane.edit.onEvent((event) => {
     const name = event.remotePath.slice(event.remotePath.lastIndexOf("/") + 1);
     if (event.kind === "uploaded") {
       pushToast(`Uploaded ${name}`, "info");
@@ -61,12 +61,12 @@ export async function connectRemote(profile: ConnectProfile, localPath?: string,
     if (paneId === "left" && previousBackend.kind === "local") {
       rememberLeftLocalPane();
     }
-    const result = await window.pallet.sftp.connect(profile, attemptId);
+    const result = await window.crane.sftp.connect(profile, attemptId);
     await dropIfCancelled(attemptId, result.sessionId);
 
     if (previousBackend.kind === "sftp" && previousBackend.sessionId !== result.sessionId) {
       try {
-        await window.pallet.sftp.disconnect(previousBackend.sessionId);
+        await window.crane.sftp.disconnect(previousBackend.sessionId);
       } catch {
         // The new session is healthy; a stale old session must not block it.
       }
@@ -97,7 +97,7 @@ export async function connectRemote(profile: ConnectProfile, localPath?: string,
     await closeIfCancelled(attemptId, paneId);
     closeQuickConnect();
     if (paneId === "right" && localPath && getState().panes.left.backend.kind === "local") {
-      await navigate("left", expandHome(localPath, await window.pallet.fs.homeDir()));
+      await navigate("left", expandHome(localPath, await window.crane.fs.homeDir()));
     }
   } catch (err) {
     // Error codes do not survive the context bridge, so judge by the attempt itself.
@@ -121,13 +121,13 @@ export function cancelConnection(): void {
   const attempt = getState().connecting;
   if (!attempt) return;
   endConnection(attempt.id);
-  void window.pallet.sftp.cancelConnect(attempt.id).catch(() => {});
+  void window.crane.sftp.cancelConnect(attempt.id).catch(() => {});
 }
 
 /** Main finished before the cancel reached it: close the session nobody wants. */
 export async function dropIfCancelled(attemptId: string, sessionId: string): Promise<void> {
   if (isCurrentConnection(attemptId)) return;
-  await window.pallet.sftp.disconnect(sessionId).catch(() => {});
+  await window.crane.sftp.disconnect(sessionId).catch(() => {});
   throw cancelledError();
 }
 
@@ -143,7 +143,7 @@ export async function disconnectPane(paneId: PaneId): Promise<void> {
   const backend = getState().panes[paneId].backend;
   if (backend.kind !== "sftp") return;
   try {
-    await window.pallet.sftp.disconnect(backend.sessionId);
+    await window.crane.sftp.disconnect(backend.sessionId);
   } catch {
     // Session may already be gone; the pane closes either way.
   }
@@ -152,7 +152,7 @@ export async function disconnectPane(paneId: PaneId): Promise<void> {
     setBackend("left", { kind: "local" });
     if (getState().panes.right.backend.kind === "local") setBackend("right", { kind: "none" });
     setActive("left");
-    const home = await window.pallet.fs.homeDir();
+    const home = await window.crane.fs.homeDir();
     if (!(await navigate("left", restore ?? home, "replace")) && restore && restore !== home) {
       await navigate("left", home, "replace");
     }
@@ -166,5 +166,5 @@ export async function disconnectPane(paneId: PaneId): Promise<void> {
 export function reconnectPane(paneId: PaneId): void {
   const backend = getState().panes[paneId].backend;
   if (backend.kind !== "sftp") return;
-  window.pallet.sftp.reconnect(backend.sessionId).catch((err) => pushToast(err.message));
+  window.crane.sftp.reconnect(backend.sessionId).catch((err) => pushToast(err.message));
 }

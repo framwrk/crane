@@ -15,7 +15,7 @@ export function HostKeyDialog(): React.JSX.Element | null {
   const mismatch = prompt.status === "mismatch";
 
   function respond(trust: boolean): void {
-    void window.pallet.hostKeys.respond(prompt.requestId, trust);
+    void window.crane.hostKeys.respond(prompt.requestId, trust);
     shiftHostKeyPrompt();
   }
 

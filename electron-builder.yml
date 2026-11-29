@@ -1,5 +1,5 @@
-appId: com.framwrk.pallet
-productName: Pallet
+appId: com.framwrk.crane
+productName: Crane
 directories:
   buildResources: build
 files:
@@ -20,12 +20,12 @@ mac:
       arch: arm64
   minimumSystemVersion: "13.0"
   extendInfo:
-    NSDocumentsFolderUsageDescription: Pallet browses and transfers files in your Documents folder.
-    NSDownloadsFolderUsageDescription: Pallet browses and transfers files in your Downloads folder.
-    NSMoviesFolderUsageDescription: Pallet browses and transfers files in your Movies folder.
-    NSMusicFolderUsageDescription: Pallet browses and transfers files in your Music folder.
-    NSPicturesFolderUsageDescription: Pallet browses and transfers files in your Pictures folder.
-    NSLocalNetworkUsageDescription: Pallet connects to file servers on your local network.
+    NSDocumentsFolderUsageDescription: Crane browses and transfers files in your Documents folder.
+    NSDownloadsFolderUsageDescription: Crane browses and transfers files in your Downloads folder.
+    NSMoviesFolderUsageDescription: Crane browses and transfers files in your Movies folder.
+    NSMusicFolderUsageDescription: Crane browses and transfers files in your Music folder.
+    NSPicturesFolderUsageDescription: Crane browses and transfers files in your Pictures folder.
+    NSLocalNetworkUsageDescription: Crane connects to file servers on your local network.
   notarize: false
 dmg:
   artifactName: ${name}-${version}.${ext}
@@ -33,4 +33,4 @@ npmRebuild: false
 publish:
   provider: github
   owner: framwrk
-  repo: pallet
+  repo: crane

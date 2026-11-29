@@ -13,9 +13,9 @@ import { tmpdir } from "node:os";
 const profile: ConnectProfile = {
   protocol: "scp",
   host: "127.0.0.1",
-  port: Number(process.env.PALLET_SCP_TEST_PORT ?? 2223),
-  username: "pallet",
-  auth: { method: "password", password: process.env.PALLET_TEST_PASSWORD ?? "pallet" },
+  port: Number(process.env.CRANE_SCP_TEST_PORT ?? 2223),
+  username: "crane",
+  auth: { method: "password", password: process.env.CRANE_TEST_PASSWORD ?? "crane" },
   concurrency: 4,
 };
 
@@ -73,15 +73,15 @@ try {
 step("SFTP against the SCP-only server points at SCP");
 
 const { sessionId, initialPath } = await sessions.connect(profile);
-assert.equal(initialPath, "/home/pallet");
+assert.equal(initialPath, "/home/crane");
 const ref = { kind: "sftp" as const, sessionId };
-const remote = `${initialPath}/pallet-scp-check-${Date.now()}`;
-const local = await fs.mkdtemp(`${tmpdir()}/pallet-scp-check-`);
+const remote = `${initialPath}/crane-scp-check-${Date.now()}`;
+const local = await fs.mkdtemp(`${tmpdir()}/crane-scp-check-`);
 try {
   await service.mkdir(sessionId, remote);
   const expected = new Map<string, Buffer>([
     ["empty.txt", Buffer.alloc(0)],
-    ["small.txt", Buffer.from("hello from pallet")],
+    ["small.txt", Buffer.from("hello from crane")],
     ["café ünïcode.txt", Buffer.from("unicode names")],
     ["new\nline $(touch pwned) it's.txt", Buffer.from("hostile name")],
     ["large.bin", Buffer.alloc(12 * 1024 * 1024 + 4099, 7)],
@@ -104,7 +104,7 @@ try {
   assert.equal(byName.get("empty-folder")?.kind, "dir");
   assert(!byName.has("pwned") && !(await service.list(sessionId, initialPath)).entries.some((e) => e.name === "pwned"));
   assert.deepEqual(
-    listing.entries.filter((entry) => entry.name.startsWith(".pallet-")),
+    listing.entries.filter((entry) => entry.name.startsWith(".crane-")),
     [],
     "no staged files are left behind",
   );

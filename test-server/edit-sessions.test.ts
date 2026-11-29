@@ -13,7 +13,7 @@ import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { tmpdir } from "node:os";
 
 const REMOTE = "/remote/notes.txt";
-const tempRoot = mkdtempSync(join(tmpdir(), "pallet-edits-"));
+const tempRoot = mkdtempSync(join(tmpdir(), "crane-edits-"));
 
 class FakeEndpoint implements TransferEndpoint {
   kind = "sftp" as const;
@@ -262,7 +262,7 @@ test("a stalled upload times out, cleans up its part, and allows the next save",
 
   expect(events.find((event) => event.kind === "error")?.message).toContain("timed out");
   expect(endpoint.removed).toHaveLength(1);
-  expect(endpoint.removed[0]).toMatch(/^\/remote\/\.pallet-.+\.pallet-part$/);
+  expect(endpoint.removed[0]).toMatch(/^\/remote\/\.crane-.+\.crane-part$/);
   expect(endpoint.uploads).toEqual([]);
 
   writeFileSync(localPath, "recovered content");
@@ -282,14 +282,14 @@ test("closeAll removes every session's temp directory", async () => {
 });
 
 test("a missing remote file leaves no local temp directory or endpoint", async () => {
-  const before = readdirSync(join(tempRoot, "pallet-edits"));
+  const before = readdirSync(join(tempRoot, "crane-edits"));
   await expect(editSessions.open("s1", "/remote/missing.txt")).rejects.toThrow("Remote file not found");
-  expect(readdirSync(join(tempRoot, "pallet-edits"))).toEqual(before);
+  expect(readdirSync(join(tempRoot, "crane-edits"))).toEqual(before);
   expect(endpoint.disposed).toBe(true);
 });
 
 test("a failed download leaves no local temp directory or endpoint", async () => {
-  const before = readdirSync(join(tempRoot, "pallet-edits"));
+  const before = readdirSync(join(tempRoot, "crane-edits"));
   endpoint.createReadStream = async () =>
     Readable.from(
       (async function* () {
@@ -298,11 +298,11 @@ test("a failed download leaves no local temp directory or endpoint", async () =>
       })(),
     );
   await expect(editSessions.open("s1", REMOTE)).rejects.toThrow("Download interrupted");
-  expect(readdirSync(join(tempRoot, "pallet-edits"))).toEqual(before);
+  expect(readdirSync(join(tempRoot, "crane-edits"))).toEqual(before);
   expect(endpoint.disposed).toBe(true);
 });
 
-test("saving an edit preserves an unrelated .pallet-part file", async () => {
+test("saving an edit preserves an unrelated .crane-part file", async () => {
   const foreignPart = `${REMOTE}${PART_SUFFIX}`;
   endpoint.parts.set(foreignPart, Buffer.from("unrelated content"));
   const localPath = await editSessions.open("s1", REMOTE);

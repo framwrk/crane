@@ -39,7 +39,7 @@ import { randomUUID } from "crypto";
  *
  * A channel can be dead while the session still reports "connected" — ssh2
  * never calls back on one, so `client.sftp()` and the pipeline both wait
- * forever and the job sits in "running" with a `.pallet-part` on the server.
+ * forever and the job sits in "running" with a `.crane-part` on the server.
  * Nothing else catches that: keepalive (45s) only notices a dead *transport*.
  * Sitting above it keeps ordinary drops on the auto-pause path.
  */
@@ -789,7 +789,7 @@ export class TransferQueue {
       job.destNames.set(dir, names);
     }
     const finalPath = joinPath(dir, name);
-    file.target = { finalPath, partPath: joinPath(dir, `.pallet-${randomUUID()}${PART_SUFFIX}`) };
+    file.target = { finalPath, partPath: joinPath(dir, `.crane-${randomUUID()}${PART_SUFFIX}`) };
     return file.target;
   }
 
@@ -1252,7 +1252,7 @@ export class TransferQueue {
 
   /**
    * Cancel every unfinished job, abort its streams, and wait for the run
-   * cleanup that removes `.pallet-part` files. Bounded: a dead destination can
+   * cleanup that removes `.crane-part` files. Bounded: a dead destination can
    * stall a remove, so callers log the timeout and continue quitting rather
    * than block the process forever.
    */

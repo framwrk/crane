@@ -85,7 +85,7 @@ export function TerminalView({
     term.loadAddon(fit);
     term.loadAddon(
       new WebLinksAddon((_event, uri) => {
-        void window.pallet.app.openExternal(uri);
+        void window.crane.app.openExternal(uri);
       }),
     );
     term.open(container);
@@ -103,7 +103,7 @@ export function TerminalView({
       return !event.metaKey;
     });
 
-    const input = term.onData((data) => window.pallet.terminal.write(terminalId, data));
+    const input = term.onData((data) => window.crane.terminal.write(terminalId, data));
     const sink = (data: Uint8Array): void => term.write(data);
     registerTerminalSink(terminalId, sink);
 
@@ -119,7 +119,7 @@ export function TerminalView({
       fit.fit();
       if (term.cols === sent.cols && term.rows === sent.rows) return;
       sent = { cols: term.cols, rows: term.rows };
-      window.pallet.terminal.resize(terminalId, term.cols, term.rows);
+      window.crane.terminal.resize(terminalId, term.cols, term.rows);
     };
     const resizeObserver = new ResizeObserver(measure);
     resizeObserver.observe(container);
@@ -148,7 +148,7 @@ export function TerminalView({
       liveShells.delete(terminalId);
       window.setTimeout(() => {
         if (liveShells.has(terminalId)) return;
-        void window.pallet.terminal.close(terminalId).catch(() => {});
+        void window.crane.terminal.close(terminalId).catch(() => {});
       }, 0);
     };
   }, [paneId, terminalId]);

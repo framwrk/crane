@@ -8,9 +8,9 @@ import { connect } from "node:net";
 import { test } from "bun:test";
 
 const host = "127.0.0.1";
-const password = process.env.PALLET_TEST_PASSWORD ?? "pallet";
-const sftpPort = Number(process.env.PALLET_TEST_SERVER_PORT ?? 2222);
-const ftpPort = Number(process.env.PALLET_TEST_FTP_PORT ?? 2121);
+const password = process.env.CRANE_TEST_PASSWORD ?? "crane";
+const sftpPort = Number(process.env.CRANE_TEST_SERVER_PORT ?? 2222);
+const ftpPort = Number(process.env.CRANE_TEST_FTP_PORT ?? 2121);
 
 async function reachable(port: number): Promise<boolean> {
   return new Promise((resolve) => {
@@ -37,7 +37,7 @@ function profile(protocol: "sftp" | "ftp", port: number): ConnectProfile {
     protocol,
     host,
     port,
-    username: "pallet",
+    username: "crane",
     auth: { method: "password", password },
     concurrency: 2,
   };
@@ -75,8 +75,8 @@ dockerTest("terminal runs a login shell and echoes commands", async () => {
     const { sessionId } = await sessions.connect(profile("sftp", sftpPort));
     await terminal.sessions.open("t1", sessionId, 80, 24);
     await until(() => terminal.output.join("").includes("$"), "shell prompt");
-    terminal.sessions.write("t1", "echo pallet-$((6*7))\n");
-    await until(() => terminal.output.join("").includes("pallet-42"), "echo output");
+    terminal.sessions.write("t1", "echo crane-$((6*7))\n");
+    await until(() => terminal.output.join("").includes("crane-42"), "echo output");
   } finally {
     terminal.sessions.closeAll();
     sessions.disconnectAll();

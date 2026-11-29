@@ -1,8 +1,8 @@
-import type { PalletApi } from "@shared/ipc/ipc-api.types";
+import type { CraneApi } from "@shared/ipc/ipc-api.types";
 
 declare global {
   interface Window {
-    pallet: PalletApi;
+    crane: CraneApi;
   }
 }
 

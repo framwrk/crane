@@ -215,7 +215,7 @@ export const SPECIAL_KEYS = new Set([
 /** Selection movement stays fixed; the UI shows these rows with a lock. */
 export const LOCKED_KEYS = new Set(["up", "down", "shift+up", "shift+down"]);
 
-/** Combinations macOS or a retained menu item owns, so Pallet must not bind them. */
+/** Combinations macOS or a retained menu item owns, so Crane must not bind them. */
 export const RESERVED_KEYS = new Set([
   "cmd+q",
   "cmd+h",

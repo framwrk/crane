@@ -26,6 +26,8 @@ import { toAccelerator } from "@shared/keybindings/keybinding.utils";
 import { transferQueue } from "./ipc/transfer";
 import { watchDevShortcuts } from "./services/dev-shortcuts";
 
+app.setName("Crane");
+
 function guardWindowNavigation(win: BrowserWindow, entryFile: string): void {
   const devOrigin = is.dev ? process.env["ELECTRON_RENDERER_URL"] : undefined;
   const policy = { devOrigin, entryFileUrl: pathToFileURL(entryFile).href };
@@ -177,7 +179,7 @@ function buildMenu(): void {
         },
         {
           label: "Report an Issue…",
-          click: () => void shell.openExternal("https://github.com/framwrk/pallet/issues"),
+          click: () => void shell.openExternal("https://github.com/framwrk/crane/issues"),
         },
       ],
     },
@@ -190,7 +192,7 @@ app.whenReady().then(() => {
   log("app start", app.getVersion());
 
   app.setAboutPanelOptions({
-    applicationName: "Pallet",
+    applicationName: "Crane",
     applicationVersion: app.getVersion(),
     copyright: "Copyright © 2026 Framwrk",
   });
@@ -222,7 +224,7 @@ app.whenReady().then(() => {
   });
 });
 
-// Pallet stays in the dock after its last window closes, and `activate` reopens
+// Crane stays in the dock after its last window closes, and `activate` reopens
 // one. Subscribing at all is what makes that happen: with no listener, Electron
 // quits the app by default.
 app.on("window-all-closed", () => {});

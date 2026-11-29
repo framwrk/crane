@@ -19,13 +19,13 @@ function pendingListing(): {
     resolve = res;
     reject = rej;
   });
-  globalThis.window = { pallet: { sftp: { list: () => pending } } } as unknown as Window & typeof globalThis;
+  globalThis.window = { crane: { sftp: { list: () => pending } } } as unknown as Window & typeof globalThis;
   setBackend("right", {
     kind: "sftp",
     protocol: "sftp",
     sessionId: "old-session",
     host: "localhost",
-    username: "pallet",
+    username: "crane",
     status: "connected",
   });
   return { resolve, reject };

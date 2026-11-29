@@ -247,7 +247,7 @@ export async function navigate(id: PaneId, path: string, mode: NavigateMode = "p
   try {
     const backend = pane.backend;
     const listing =
-      backend.kind === "sftp" ? await window.pallet.sftp.list(backend.sessionId, path) : await window.pallet.fs.list(path);
+      backend.kind === "sftp" ? await window.crane.sftp.list(backend.sessionId, path) : await window.crane.fs.list(path);
     if (gen !== generation[id]) return false;
     const prev = state.panes[id];
     let history = prev.history;
@@ -290,7 +290,7 @@ export function isUsable(pane: PaneState): boolean {
 export function refresh(id: PaneId): void {
   const pane = state.panes[id];
   if (!pane.cwd) return;
-  void window.pallet.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
+  void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
   void navigate(id, pane.cwd, "none");
 }
 
@@ -359,7 +359,7 @@ export function setSort(id: PaneId, key: SortKey): void {
 
 export function setShowHidden(show: boolean): void {
   setApp({ showHidden: show });
-  void window.pallet.prefs.set({ showHidden: show });
+  void window.crane.prefs.set({ showHidden: show });
 }
 
 export function setGoToOpen(open: boolean): void {
@@ -611,10 +611,10 @@ export function moveFocus(id: PaneId, delta: number, extend: boolean, visible: r
 
 export async function initApp(): Promise<void> {
   const [home, folders, vols, prefs] = await Promise.all([
-    window.pallet.fs.homeDir(),
-    window.pallet.fs.knownFolders(),
-    window.pallet.fs.volumes(),
-    window.pallet.prefs.get(),
+    window.crane.fs.homeDir(),
+    window.crane.fs.knownFolders(),
+    window.crane.fs.volumes(),
+    window.crane.prefs.get(),
   ]);
   function adoptPreferences(next: typeof prefs): void {
     const sortChanged = next.defaultSortKey !== state.defaultSortKey || next.defaultSortDir !== state.defaultSortDir;
@@ -640,18 +640,18 @@ export async function initApp(): Promise<void> {
 
   setApp({ knownFolders: folders, volumes: vols });
   adoptPreferences(prefs);
-  window.pallet.prefs.onChange(adoptPreferences);
+  window.crane.prefs.onChange(adoptPreferences);
   await navigate("left", home, "replace");
 }
 
 export function loadVolumes(): void {
-  void window.pallet.fs.volumes().then((vols) => setApp({ volumes: vols }));
+  void window.crane.fs.volumes().then((vols) => setApp({ volumes: vols }));
 }
 
 /** Eject a volume, refresh the sidebar, and move any pane inside it back Home. */
 export async function ejectVolume(volume: VolumeInfo): Promise<void> {
   try {
-    await window.pallet.fs.eject(volume.path);
+    await window.crane.fs.eject(volume.path);
   } catch (err) {
     pushToast((err as Error).message);
     loadVolumes();

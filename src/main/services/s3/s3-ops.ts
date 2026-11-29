@@ -177,7 +177,7 @@ export async function listDirectory(client: S3Like, target: S3Target, dirPath: s
       if (relative === "" || relative.includes("/")) {
         throw s3Error(
           "EINVAL",
-          `S3 key "${key}" cannot be represented as a folder name; rename it outside Pallet to browse this location`,
+          `S3 key "${key}" cannot be represented as a folder name; rename it outside Crane to browse this location`,
         );
       }
       assertEntryName(relative);
@@ -194,7 +194,7 @@ export async function listDirectory(client: S3Like, target: S3Target, dirPath: s
       if (relative === "" || relative.includes("/")) {
         throw s3Error(
           "EINVAL",
-          `S3 key "${key}" cannot be represented as one file name; rename it outside Pallet to browse this location`,
+          `S3 key "${key}" cannot be represented as one file name; rename it outside Crane to browse this location`,
         );
       }
       assertEntryName(relative);
@@ -213,7 +213,7 @@ export async function listDirectory(client: S3Like, target: S3Target, dirPath: s
     if (files.some((file) => file.name === dir.name)) {
       throw s3Error(
         "EAMBIGUOUS",
-        `S3 contains both an object and a folder named "${dir.name}"; rename one outside Pallet to browse this folder`,
+        `S3 contains both an object and a folder named "${dir.name}"; rename one outside Crane to browse this folder`,
       );
     }
   }

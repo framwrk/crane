@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { isAllowedExternalUrl, isAllowedNavigation } from "../src/main/utils/navigation-policy";
 
 const DEV_ORIGIN = "http://localhost:5173";
-const ENTRY_FILE = "file:///Applications/Pallet.app/Contents/Resources/app.asar/out/renderer/index.html";
+const ENTRY_FILE = "file:///Applications/Crane.app/Contents/Resources/app.asar/out/renderer/index.html";
 
 describe("isAllowedNavigation", () => {
   test("allows the development renderer origin", () => {
@@ -44,7 +44,7 @@ describe("isAllowedExternalUrl", () => {
     expect(isAllowedExternalUrl("javascript:alert(1)")).toBe(false);
     expect(isAllowedExternalUrl("data:text/html,hi")).toBe(false);
     expect(isAllowedExternalUrl("mailto:hello@example.com")).toBe(false);
-    expect(isAllowedExternalUrl("pallet://open")).toBe(false);
+    expect(isAllowedExternalUrl("crane://open")).toBe(false);
     expect(isAllowedExternalUrl("not a url")).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 # S3 connections
 
-Pallet's Quick Connect supports S3-compatible object storage alongside SFTP, FTP, and explicit FTPS.
+Crane's Quick Connect supports S3-compatible object storage alongside SFTP, FTP, and explicit FTPS.
 One connection is scoped to a single general-purpose bucket plus an optional starting key prefix; it
 is not a bucket browser. MinIO is exercised against a disposable local server; AWS S3 uses the same
 client and configuration but is only verified when an operator runs the opt-in real-AWS check. Other
@@ -15,7 +15,7 @@ Google Cloud Storage have [provider presets](#provider-presets) on the same conn
 | **Provider**              | **AWS or custom endpoint**, or a provider preset such as **Backblaze B2** or **Google Cloud Storage**. A preset hides **Endpoint** and **Session Token**, derives the endpoint from **Region** (Cloud Storage fixes both), and relabels the keys. |
 | **Endpoint**              | Optional `http://` or `https://` origin for MinIO, Cloudflare R2, Wasabi, and similar. The scheme may be omitted, in which case `https://` is assumed. Blank uses the AWS regional endpoint.                                                      |
 | **Region**                | Required for AWS. Optional with a custom endpoint, where blank defaults to `us-east-1`; it is always sent as the request-signing region.                                                                                                          |
-| **Bucket**                | One existing general-purpose bucket. Pallet does not list your buckets, create them, or delete them.                                                                                                                                              |
+| **Bucket**                | One existing general-purpose bucket. Crane does not list your buckets, create them, or delete them.                                                                                                                                              |
 | **Starting Prefix**       | Optional key prefix, stored in the favorite's **Remote Path** and shown as **Prefix**. The pane's `/` is this prefix; blank means the bucket root.                                                                                                |
 | **Access Key ID**         | Stored in the favorite's nonsecret username field.                                                                                                                                                                                                |
 | **Secret Access Key**     | Stored in the encrypted secret blob.                                                                                                                                                                                                              |
@@ -46,24 +46,24 @@ styles. Changing a saved favorite's provider requires re-entering the secret. Li
 not verified by the automated checks.
 
 - **Checksums.** Newer AWS SDKs add CRC32 checksum headers to uploads by default, which B2 rejects
-  with `Unsupported header`. Pallet sets the SDK's request checksum calculation and response
+  with `Unsupported header`. Crane sets the SDK's request checksum calculation and response
   validation to `WHEN_REQUIRED` for every custom endpoint, B2 included, so uploads and copies carry
   no optional checksum headers. `DeleteObjects` still needs a checksum under that setting, and the
-  SDK sends CRC32 rather than `Content-MD5`. Pallet uses `DeleteObjects` for every delete, including
+  SDK sends CRC32 rather than `Content-MD5`. Crane uses `DeleteObjects` for every delete, including
   the source cleanup after a rename, so this is unverified against live B2: if delete or rename fails
   with an unsupported-header error, this is the likely cause, and a failed rename leaves both the
   source and the copy.
 - **Part sizes.** B2's minimum part size is 5 MB, except for the last part, and its maximum is 5 GB.
-  Pallet uploads in 8 MiB parts and copies objects over 5,000,000,000 bytes with `UploadPartCopy`
+  Crane uploads in 8 MiB parts and copies objects over 5,000,000,000 bytes with `UploadPartCopy`
   parts of at least 5 MiB, so both are inside B2's limits. The single-copy cutoff uses decimal
   gigabytes for every provider because B2 documents its copy limit as 5 GB.
 - **Copy and rename.** File and folder rename use plain `CopyObject` (or `UploadPartCopy` over 5 GB)
   followed by `DeleteObjects`, without conditional or metadata-replacing headers; B2 supports both.
   B2 buckets keep file versions, so an S3 delete only hides the old version. Renamed sources, deleted
-  files, and Pallet's `.pallet-<id>.pallet-part` staging keys stay billed as hidden versions until a
+  files, and Crane's `.crane-<id>.crane-part` staging keys stay billed as hidden versions until a
   lifecycle rule removes them. Set the bucket's lifecycle to **Keep only the last version** (or a
   rule with `daysFromHidingToDeleting`) if that matters.
-- **Bucket-scoped keys.** Pallet never lists buckets, so a key restricted to one bucket works. A key
+- **Bucket-scoped keys.** Crane never lists buckets, so a key restricted to one bucket works. A key
   restricted to a file-name prefix only lists inside that prefix: set **Starting Prefix** to the key's
   prefix or a folder under it, or the connection test fails with access denied. The key needs the
   `listFiles`, `readFiles`, `writeFiles`, and `deleteFiles` capabilities.
@@ -83,7 +83,7 @@ preset, and it reopens with the same settings.
 2. Under **Service account HMAC**, choose **Create a key for a service account** and pick (or
    create) a service account. Google recommends service account keys over user account keys.
 3. Copy the access ID (it starts with `GOOG1`) and the secret. The secret is shown only once.
-4. In Pallet, enter the bucket name, the access ID, and the secret.
+4. In Crane, enter the bucket name, the access ID, and the secret.
 
 With `gcloud`: `gcloud storage hmac create SERVICE_ACCOUNT_EMAIL`.
 
@@ -92,7 +92,7 @@ against HMAC keys.
 
 #### IAM roles
 
-Grant the service account a role on the bucket (not the project) that covers the operations Pallet
+Grant the service account a role on the bucket (not the project) that covers the operations Crane
 uses:
 
 | Use                                  | Role                                                       |
@@ -100,7 +100,7 @@ uses:
 | Browse, preview, and download only   | `roles/storage.objectViewer`                               |
 | Browse, upload, rename, delete, edit | `roles/storage.objectUser`, or `roles/storage.objectAdmin` |
 
-`roles/storage.objectCreator` alone is not enough: Pallet lists, reads, and deletes its staging
+`roles/storage.objectCreator` alone is not enough: Crane lists, reads, and deletes its staging
 objects. The permissions involved are `storage.objects.list`, `storage.objects.get`,
 `storage.objects.create`, `storage.objects.delete`, and `storage.multipartUploads.*` for uploads
 larger than one 8 MiB part. To limit a connection to a prefix, add an IAM condition on
@@ -118,10 +118,10 @@ still needs `storage.objects.list` on the bucket.
   [Backblaze B2](#backblaze-b2)); Google documents multi-object delete, but acceptance of that header
   is unverified, and a failed delete during rename leaves both the source and the copy.
 - **Copies:** Cloud Storage has no `UploadPartCopy`, but one `CopyObject` covers objects up to its
-  5 TiB maximum, so Pallet never uses multipart server-side copy with this preset.
+  5 TiB maximum, so Crane never uses multipart server-side copy with this preset.
 - **Uploads:** large uploads use the XML API's S3-compatible multipart upload with 8 MiB parts.
 - **Reads:** downloads and previews send `Accept-Encoding: gzip`. Cloud Storage ignores `Range` when
-  it decompresses an object stored with `Content-Encoding: gzip`, so Pallet asks for the stored bytes
+  it decompresses an object stored with `Content-Encoding: gzip`, so Crane asks for the stored bytes
   instead. Such objects download in their stored, compressed form.
 - **Credentials:** HMAC keys have no session token. Changing an existing favorite's provider requires
   entering a new key pair, so a saved credential never moves to another provider.
@@ -130,17 +130,17 @@ still needs `storage.objects.list` on the bucket.
 
 - Only HMAC keys are supported: no OAuth, service account JSON keys, workload identity, or
   `gcloud` credentials.
-- Bucket features Pallet does not use elsewhere (Object Versioning, retention, holds, Autoclass,
+- Bucket features Crane does not use elsewhere (Object Versioning, retention, holds, Autoclass,
   storage classes) are not exposed. A replace fails if the destination object is under a hold or an
   unexpired retention period.
 - Incomplete multipart uploads never expire on their own in Cloud Storage. Add a lifecycle rule
-  that deletes `.pallet-` staging objects and aborts incomplete multipart uploads if crashes are a
+  that deletes `.crane-` staging objects and aborts incomplete multipart uploads if crashes are a
   concern.
-- The preset has not been verified against a live Cloud Storage bucket by Pallet's automated checks.
+- The preset has not been verified against a live Cloud Storage bucket by Crane's automated checks.
 
 ## Required IAM permissions
 
-Pallet only needs access to the configured bucket and prefix. Bucket-level `s3:ListBucket` with a
+Crane only needs access to the configured bucket and prefix. Bucket-level `s3:ListBucket` with a
 prefix condition is enough; `s3:ListAllMyBuckets` is never called. The implementation lists and
 reads objects, uploads, copies, deletes, and aborts its own multipart uploads:
 
@@ -193,11 +193,11 @@ not used.
 
 Pane paths are absolute and POSIX-like. `/` is the configured prefix, or the bucket root when no
 prefix is set. Paths cannot contain `.` or `..` segments, empty segments, control characters, or a
-trailing slash, and Pallet never operates outside the configured prefix.
+trailing slash, and Crane never operates outside the configured prefix.
 
 S3 has no real directories. A folder is a key prefix, and creating one writes an empty marker object
 ending in `/`. If a bucket contains both an object and a folder with the same visible name in one
-place, Pallet reports the ambiguity and asks you to rename one outside Pallet instead of silently
+place, Crane reports the ambiguity and asks you to rename one outside Crane instead of silently
 merging them. The connection root cannot be renamed or deleted.
 
 ## Secrets and favorites
@@ -218,19 +218,19 @@ When editing a favorite:
 
 ## Transfers, staging, and cost
 
-Uploads are written to a unique staging key named `.pallet-<id>.pallet-part` in the destination
+Uploads are written to a unique staging key named `.crane-<id>.crane-part` in the destination
 folder, then copied server-side to the final key. An existing final object is replaced only after the
 staged upload and the server-side copy succeed, so a failed replacement leaves it intact. Deleting the
 staging key or aborting an upload is best effort.
 
-Interrupted files that involve S3 restart from byte zero; Pallet does not persist multipart upload
+Interrupted files that involve S3 restart from byte zero; Crane does not persist multipart upload
 IDs or resume partial objects. With AWS and custom endpoints, objects larger than 5,000,000,000 bytes
 are copied server-side with multipart `UploadPartCopy`; the Google Cloud Storage preset always uses a
 single `CopyObject`.
 
 A crash or unreachable endpoint can leave staging objects and incomplete multipart uploads behind,
-which may incur storage cost. Pallet never changes a bucket's lifecycle configuration. If that risk
-matters for a bucket, add your own lifecycle rule that expires the `.pallet-` staging prefix and
+which may incur storage cost. Crane never changes a bucket's lifecycle configuration. If that risk
+matters for a bucket, add your own lifecycle rule that expires the `.crane-` staging prefix and
 aborts incomplete multipart uploads.
 
 Optional **Verify copied files with SHA-256** rereads the entire source and the staged destination
@@ -246,13 +246,13 @@ already copied remain at the destination until you review and remove them.
 
 Delete is recursive for folders, batched through `DeleteObjects` in groups of 1000, and inspects the
 per-key results. A delete that partially fails reports the affected keys instead of treating the
-request as successful. Pallet has no S3 Trash: a delete removes the live object. Bucket versioning,
-or soft delete in Google Cloud Storage, may still keep a recoverable copy outside Pallet.
+request as successful. Crane has no S3 Trash: a delete removes the live object. Bucket versioning,
+or soft delete in Google Cloud Storage, may still keep a recoverable copy outside Crane.
 
 ## Sizing, previews, and editing
 
 Folder sizes use a non-delimited, paginated listing of the prefix and sum object sizes; folder
-markers add no bytes. Previews use bounded `Range` reads, so Pallet downloads only the requested
+markers add no bytes. Previews use bounded `Range` reads, so Crane downloads only the requested
 prefix of a large object. External editing downloads the object, watches for saved changes, and
 re-uploads through the same staging and replacement path.
 
@@ -267,7 +267,7 @@ Only connectivity failures (DNS, refused/reset connections, timeouts, 5xx respon
 trigger the normal reconnect and auto-resume flow. Access denied, signature mismatch, expired or
 invalid session token, missing bucket, invalid region, and invalid endpoint fail directly with an
 actionable error instead of retrying. An expired session token requires editing the favorite and
-re-entering credentials; Pallet does not refresh tokens or use a credential provider chain.
+re-entering credentials; Crane does not refresh tokens or use a credential provider chain.
 
 ## Not supported in this release
 

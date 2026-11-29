@@ -97,7 +97,7 @@ class ChannelReader {
       if (`${line}\n` === READY_MARKER) return;
       skipped += line.length + 1;
       if (skipped > MAX_PREAMBLE)
-        throw scpError("EPROTO", "The server printed unexpected output before running Pallet's command");
+        throw scpError("EPROTO", "The server printed unexpected output before running Crane's command");
     }
   }
 }
@@ -241,7 +241,7 @@ export class ScpConnection {
       }, timeoutMs);
     });
     try {
-      exec.channel.end(`printf 'PALLET-READY\\n'\n${script}`);
+      exec.channel.end(`printf 'CRANE-READY\\n'\n${script}`);
       const stdout = await Promise.race([exec.reader.marker().then(() => exec.reader.rest()), timedOut]);
       const code = await Promise.race([exec.done, timedOut]);
       if (code !== 0) throw exitError(code, exec.stderr(), what);
@@ -365,7 +365,7 @@ export class ScpConnection {
         await readAck(reader);
       }
       // The target is a file path, so the sink ignores this name.
-      channel.write(`C${octalMode(options.mode)} ${options.size} pallet-upload\n`);
+      channel.write(`C${octalMode(options.mode)} ${options.size} crane-upload\n`);
       await readAck(reader);
     } catch (err) {
       channel.close();

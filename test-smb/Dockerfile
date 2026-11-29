@@ -1,9 +1,9 @@
 FROM alpine:3.22
 
 RUN apk add --no-cache samba \
-  && adduser -D -H -s /sbin/nologin pallet \
-  && mkdir -p /srv/pallet \
-  && chown pallet:pallet /srv/pallet
+  && adduser -D -H -s /sbin/nologin crane \
+  && mkdir -p /srv/crane \
+  && chown crane:crane /srv/crane
 
 COPY smb.conf /etc/samba/smb.conf
 COPY entrypoint.sh /usr/local/bin/test-smb-entrypoint

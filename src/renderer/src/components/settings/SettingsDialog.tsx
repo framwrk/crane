@@ -65,7 +65,7 @@ import { LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { LucideIcon } from "lucide-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Switch } from "@renderer/components/ui/switch";
-import appIcon from "@renderer/assets/pallet-icon.png";
+import appIcon from "@renderer/assets/crane-icon.png";
 import { cn } from "@renderer/lib/utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
@@ -96,7 +96,7 @@ function navRow(active: boolean): string {
   );
 }
 
-const REPO_URL = "https://github.com/framwrk/pallet";
+const REPO_URL = "https://github.com/framwrk/crane";
 const RELEASES_URL = `${REPO_URL}/releases`;
 const ISSUES_URL = `${REPO_URL}/issues`;
 const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
@@ -230,7 +230,7 @@ function LinkRow({
         "hover:bg-foreground/4 focus-visible:outline-ring flex w-full items-center justify-between gap-8 px-3 py-3 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-4",
         separated && "border-t",
       )}
-      onClick={() => void window.pallet.app.openExternal(href)}
+      onClick={() => void window.crane.app.openExternal(href)}
     >
       <span className="min-w-0 flex-1 space-y-1">
         <span className="text-foreground block text-sm font-medium">{label}</span>
@@ -793,7 +793,7 @@ function FavoritesPanel(): React.JSX.Element {
             />
             <p className="text-foreground mt-1 text-sm font-medium">No saved connections</p>
             <p className="text-muted-foreground max-w-sm text-xs leading-normal text-balance">
-              Add a server here and Pallet tests the connection before saving it.
+              Add a server here and Crane tests the connection before saving it.
             </p>
             <Button
               size="xs"
@@ -1069,7 +1069,7 @@ function UpdatesPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
         <Group>
           <Row
             label="Check for updates automatically"
-            description="Pallet checks GitHub Releases on launch and once a day."
+            description="Crane checks GitHub Releases on launch and once a day."
             htmlFor="pref-auto-update"
           >
             <Switch
@@ -1119,7 +1119,7 @@ function AdvancedPanel({
         <Group>
           <Row
             label="Upload delay"
-            description="Applies to files opened with an external editor; lets the writer settle before Pallet uploads."
+            description="Applies to files opened with an external editor; lets the writer settle before Crane uploads."
             htmlFor="pref-editor-debounce"
           >
             <div className="flex items-center gap-1.5">
@@ -1138,7 +1138,7 @@ function AdvancedPanel({
           </Row>
           <Row
             label="Change polling"
-            description="How often Pallet checks external-editor files for changes."
+            description="How often Crane checks external-editor files for changes."
             separated
             htmlFor="pref-editor-poll"
           >
@@ -1182,7 +1182,7 @@ function AdvancedPanel({
         <Group>
           <Row
             label="Database path"
-            description="Favorites, known host keys, and a diagnostic transfer history log live in this SQLite file — any SQLite client can open it. Quit Pallet before writing to it."
+            description="Favorites, known host keys, and a diagnostic transfer history log live in this SQLite file — any SQLite client can open it. Quit Crane before writing to it."
           >
             <div className="flex min-w-0 gap-2">
               {/* CSS truncation keeps the full text in the accessibility tree;
@@ -1206,7 +1206,7 @@ function AdvancedPanel({
                 variant="outline"
                 disabled={dbPath === null}
                 onClick={() => {
-                  if (dbPath !== null) void window.pallet.fs.reveal(dbPath);
+                  if (dbPath !== null) void window.crane.fs.reveal(dbPath);
                 }}
               >
                 Reveal
@@ -1249,7 +1249,7 @@ function AboutPanel({
           className="size-16 rounded-[18px] shadow-sm"
         />
         <div className="mt-1 flex items-baseline gap-2">
-          <span className="text-[17px] font-semibold">Pallet</span>
+          <span className="text-[17px] font-semibold">Crane</span>
           {appInfo && <span className="text-muted-foreground text-[11px] tabular-nums">{appInfo.version}</span>}
         </div>
         <p className="text-muted-foreground max-w-xs text-[11px] leading-snug">
@@ -1295,7 +1295,7 @@ function AboutPanel({
                 if (updateCheck.status !== "available") {
                   void checkNow();
                 } else if (updateCheck.info.dmgUrl === null) {
-                  void window.pallet.app.openExternal(updateCheck.info.url);
+                  void window.crane.app.openExternal(updateCheck.info.url);
                 } else {
                   startUpdate(updateCheck.info);
                 }
@@ -1311,7 +1311,7 @@ function AboutPanel({
         <Group>
           <Row
             label="Data collection"
-            description="Pallet has no accounts and collects no telemetry. The only outbound request is the GitHub Releases update check."
+            description="Crane has no accounts and collects no telemetry. The only outbound request is the GitHub Releases update check."
           >
             <span className="text-muted-foreground text-[12px]">None</span>
           </Row>
@@ -1329,14 +1329,14 @@ function AboutPanel({
               size="xs"
               variant="outline"
               aria-describedby="note-log-file-desc"
-              onClick={() => void window.pallet.app.revealLog()}
+              onClick={() => void window.crane.app.revealLog()}
             >
               Reveal in Finder
             </Button>
           </Row>
           <Row
             label="Version info"
-            description="Copies Pallet, Electron, macOS, and architecture for a bug report."
+            description="Copies Crane, Electron, macOS, and architecture for a bug report."
             separated
             descriptionId="note-version-info-desc"
           >
@@ -1357,12 +1357,12 @@ function AboutPanel({
         <Group>
           <Row
             label="License"
-            description="Pallet is free and open source under the Apache License 2.0."
+            description="Crane is free and open source under the Apache License 2.0."
           >
             <Button
               size="xs"
               variant="outline"
-              onClick={() => void window.pallet.app.openExternal(LICENSE_URL)}
+              onClick={() => void window.crane.app.openExternal(LICENSE_URL)}
             >
               Apache 2.0
             </Button>
@@ -1379,7 +1379,7 @@ function AboutPanel({
           />
           <LinkRow
             label="Framwrk on GitHub"
-            description="The developer behind Pallet."
+            description="The developer behind Crane."
             href={AUTHOR_URL}
             separated
           />
@@ -1485,7 +1485,7 @@ function KeybindingsPanel(): React.JSX.Element {
         cancelRecorder();
         return;
       }
-      void window.pallet.keybindings
+      void window.crane.keybindings
         .set(commandId, key)
         .then(() => cancelRecorder())
         .catch((err: unknown) => setError((err as Error).message));
@@ -1542,20 +1542,20 @@ function KeybindingsPanel(): React.JSX.Element {
   const customized = Object.keys(bindings.overrides).length > 0;
 
   function resetAll(): void {
-    void window.pallet.keybindings
+    void window.crane.keybindings
       .resetAll()
       .then(() => setConfirmResetAll(false))
       .catch((err: unknown) => pushToast((err as Error).message));
   }
 
   function openFile(): void {
-    void window.pallet.keybindings.open().catch((err: unknown) => {
+    void window.crane.keybindings.open().catch((err: unknown) => {
       pushToast(`Couldn’t open keybindings.json: ${(err as Error).message}`);
     });
   }
 
   function removeShortcut(commandId: CommandId): void {
-    void window.pallet.keybindings.set(commandId, null).catch((err: unknown) => pushToast((err as Error).message));
+    void window.crane.keybindings.set(commandId, null).catch((err: unknown) => pushToast((err as Error).message));
   }
 
   function errorFor(commandId: CommandId): string | null {
@@ -1727,7 +1727,7 @@ function KeybindingsPanel(): React.JSX.Element {
                         aria-label="Reset to default"
                         title="Reset to default"
                         onClick={() => {
-                          void window.pallet.keybindings
+                          void window.crane.keybindings
                             .reset(command.id)
                             .catch((err: unknown) => pushToast((err as Error).message));
                         }}
@@ -2046,17 +2046,17 @@ export function SettingsDialog(): React.JSX.Element {
       setPrefs(next);
       setConcurrencyText(String(next.defaultConcurrency));
     }
-    void window.pallet.prefs.get().then(adopt);
-    void window.pallet.app
+    void window.crane.prefs.get().then(adopt);
+    void window.crane.app
       .databasePath()
       .then(setDbPath)
       .catch(() => setDbPathFailed(true));
-    void window.pallet.app
+    void window.crane.app
       .info()
       .then(setAppInfo)
       .catch(() => setAppInfo(null));
-    const offPrefs = window.pallet.prefs.onChange(adopt);
-    const offDownload = window.pallet.app.onUpdateDownloadState(setUpdateDownload);
+    const offPrefs = window.crane.prefs.onChange(adopt);
+    const offDownload = window.crane.app.onUpdateDownloadState(setUpdateDownload);
     return () => {
       offPrefs();
       offDownload();
@@ -2072,7 +2072,7 @@ export function SettingsDialog(): React.JSX.Element {
   }
 
   function save(patch: Partial<Preferences>): void {
-    void window.pallet.prefs.set(patch).then(setPrefs);
+    void window.crane.prefs.set(patch).then(setPrefs);
   }
 
   function onConcurrencyChange(value: string): void {
@@ -2093,7 +2093,7 @@ export function SettingsDialog(): React.JSX.Element {
     setUpdateCheck({ status: "checking" });
     setUpdateDownload(null);
     try {
-      const info = await window.pallet.app.checkForUpdate();
+      const info = await window.crane.app.checkForUpdate();
       setUpdateCheck(info ? { status: "available", info } : { status: "current" });
     } catch {
       setUpdateCheck({ status: "failed" });
@@ -2102,7 +2102,7 @@ export function SettingsDialog(): React.JSX.Element {
 
   function startUpdate(info: UpdateInfo): void {
     setUpdateDownload({ status: "downloading", version: info.version, receivedBytes: 0, totalBytes: 0 });
-    void window.pallet.app.downloadUpdate(info).catch((err: unknown) => {
+    void window.crane.app.downloadUpdate(info).catch((err: unknown) => {
       setUpdateDownload({
         status: "error",
         version: info.version,
@@ -2115,7 +2115,7 @@ export function SettingsDialog(): React.JSX.Element {
 
   function copyVersionInfo(): void {
     if (appInfo === null) return;
-    const text = `Pallet ${appInfo.version} · Electron ${appInfo.electron} · macOS ${appInfo.systemVersion} · ${appInfo.arch}`;
+    const text = `Crane ${appInfo.version} · Electron ${appInfo.electron} · macOS ${appInfo.systemVersion} · ${appInfo.arch}`;
     void navigator.clipboard.writeText(text).then(() => {
       setCopiedInfo(true);
       setTimeout(() => setCopiedInfo(false), 1500);
@@ -2147,10 +2147,10 @@ export function SettingsDialog(): React.JSX.Element {
               ? `Downloading ${formatBytes(downloadState.receivedBytes)} of ${formatBytes(downloadState.totalBytes)}…`
               : `Downloading ${formatBytes(downloadState.receivedBytes)}…`
             : updateDownloaded
-              ? "Saved to Downloads and opened — Pallet is closing, drag it into Applications."
+              ? "Saved to Downloads and opened — Crane is closing, drag it into Applications."
               : updateDownloadFailed
                 ? "Couldn’t download the update. Try again."
-                : `Pallet ${updateCheck.info.version} is available.`
+                : `Crane ${updateCheck.info.version} is available.`
           : updateCheck.status === "failed"
             ? "Couldn’t reach GitHub Releases. Try again."
             : "Checks GitHub Releases now instead of waiting for the scheduled check.";

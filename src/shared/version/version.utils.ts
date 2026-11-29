@@ -1,7 +1,7 @@
 /**
  * Version comparison for update checks.
  *
- * Pallet versions are strictly `MAJOR.MINOR.PATCH` — three non-negative
+ * Crane versions are strictly `MAJOR.MINOR.PATCH` — three non-negative
  * integers, nothing else. No prerelease tags, no build metadata. A leading
  * `v` is tolerated only because GitHub release tags conventionally carry one
  * (`v0.2.0`), and it is stripped before parsing.

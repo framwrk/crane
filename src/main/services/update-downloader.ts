@@ -1,8 +1,8 @@
 /**
  * In-app update download: streams the release DMG into ~/Downloads and mounts
- * it, so "update" is one click instead of a browser round-trip. Pallet cannot
+ * it, so "update" is one click instead of a browser round-trip. Crane cannot
  * install over itself — that needs code signing — so the finish line is the
- * drag-to-Applications window LaunchServices opens, not a relaunch. Pallet
+ * drag-to-Applications window LaunchServices opens, not a relaunch. Crane
  * quits once that window is open, so it never holds the old copy in place.
  *
  * The renderer is not trusted: it supplies a version only, and main derives the
@@ -55,10 +55,10 @@ export function downloadUpdate(info: UpdateInfo): Promise<string> {
 }
 
 /**
- * Mount the disk image in Finder and quit Pallet, but only once the open
+ * Mount the disk image in Finder and quit Crane, but only once the open
  * request succeeds. `shell.openPath` resolves with an error string instead of
  * rejecting, so an empty string is the only success. A request that fails,
- * rejects, or never settles leaves Pallet running: quitting there would strand
+ * rejects, or never settles leaves Crane running: quitting there would strand
  * the user without a window to retry from, so the failure is surfaced instead.
  */
 async function openDiskImage(dest: string): Promise<void> {
@@ -79,7 +79,7 @@ async function openDiskImage(dest: string): Promise<void> {
   }
 
   if (result === "timeout") {
-    throw new Error("The disk image took too long to open — Pallet is still running.");
+    throw new Error("The disk image took too long to open — Crane is still running.");
   }
   if ("error" in result) throw new Error(`Could not open the disk image: ${result.error}`);
   if (result.failure) throw new Error(`Could not open the disk image: ${result.failure}`);
@@ -120,7 +120,7 @@ async function downloadVerified(
   try {
     armTimeout();
     const res = await fetch(release.dmgUrl, {
-      headers: { "User-Agent": "pallet-update-download" },
+      headers: { "User-Agent": "crane-update-download" },
       signal: controller.signal,
     });
     if (!res.ok || !res.body) throw new Error(`Download failed: HTTP ${res.status}`);

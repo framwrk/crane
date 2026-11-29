@@ -40,7 +40,7 @@ async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"):
   await ui.click(`[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim()==='${p.toUpperCase()}')`);
   await ui.fill("document.querySelector('[role=dialog] input[aria-label=Server]')", "127.0.0.1");
   await ui.fill("document.querySelector('[role=dialog] input[aria-label=Port]')", String(s.ports.get(p)));
-  await ui.fill(field("Username"), "pallet");
+  await ui.fill(field("Username"), "crane");
   if (auth === "password") await ui.fill(field("Password"), s.password);
   else if (auth === "key") {
     await ui.button("Private Key");
@@ -103,7 +103,7 @@ async function retry(ui: ElectronUI): Promise<void> {
 async function noStages(dir: string): Promise<void> {
   async function hasStage(path: string): Promise<boolean> {
     for (const entry of await readdir(path, { withFileTypes: true })) {
-      if (entry.name.endsWith(".pallet-part")) return true;
+      if (entry.name.endsWith(".crane-part")) return true;
       if (entry.isDirectory() && (await hasStage(join(path, entry.name)))) return true;
     }
     return false;
@@ -124,7 +124,7 @@ async function inFlight(ui: ElectronUI, dir: string): Promise<void> {
   await ui.wait(`!!(${job})?.querySelector('[aria-label="Pause transfer"]')`, "running transfer");
   await until(
     async () => {
-      const names = (await readdir(dir)).filter((n) => n.endsWith(".pallet-part"));
+      const names = (await readdir(dir)).filter((n) => n.endsWith(".crane-part"));
       return (await Promise.all(names.map((n) => stat(join(dir, n))))).some((s) => s.size > 0);
     },
     "real bytes in destination staging",
@@ -221,7 +221,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await ui.wait(`document.body.innerText.includes('Unknown Host') || ${connected()}`, "trust or connection", 20000);
         if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
         await finishConnect(ui);
-        const initial = "pallet@127.0.0.1";
+        const initial = "crane@127.0.0.1";
         await ui.wait(`!!(${favorite(initial)})`);
         await nativeFavorite(ui, initial, "Edit…");
         await ui.fill(field("Name"), "Owned UI favorite");
@@ -231,7 +231,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         const secrets = await readdir(join(ui.profile, "secrets"));
         assert.equal(secrets.length, 1);
         assert.equal((await stat(join(ui.profile, "secrets", secrets[0]))).mode & 0o777, 0o600);
-        for (const name of (await readdir(ui.profile)).filter((n) => n.startsWith("pallet.db")))
+        for (const name of (await readdir(ui.profile)).filter((n) => n.startsWith("crane.db")))
           assert.equal((await readFile(join(ui.profile, name))).includes(Buffer.from(s.password)), false);
         assert.equal((await readFile(join(ui.profile, "secrets", secrets[0]))).includes(Buffer.from(s.password)), false);
         await ui.close();
@@ -259,7 +259,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
           await ui.fill(field("Name"), name);
           await ui.fill(field("Server"), "127.0.0.1");
           await ui.fill(field("Port"), String(s.ports.get("sftp")));
-          await ui.fill(field("Username"), "pallet");
+          await ui.fill(field("Username"), "crane");
           await ui.fill(field("Password"), password);
           await ui.button("Save", dialog);
         }

@@ -12,7 +12,7 @@ export function UpdateToast(): React.JSX.Element | null {
   const [download, setDownload] = useState<UpdateDownloadState | null>(null);
 
   useEffect(() => {
-    const offState = window.pallet.app.onUpdateDownloadState((state) => {
+    const offState = window.crane.app.onUpdateDownloadState((state) => {
       setDownload(state);
       if (state.status === "error") pushToast(`Update failed: ${state.error}`, "error");
     });
@@ -22,7 +22,7 @@ export function UpdateToast(): React.JSX.Element | null {
   }, []);
 
   useEffect(() => {
-    return window.pallet.app.onUpdateAvailable((update) => {
+    return window.crane.app.onUpdateAvailable((update) => {
       setInfo(update);
       setDismissed(false);
     });
@@ -37,7 +37,7 @@ export function UpdateToast(): React.JSX.Element | null {
       <ArrowDownToLine className="text-primary mt-0.5 size-4 shrink-0" />
       <div className="min-w-0 flex-1">
         <p className="font-medium">
-          Pallet {info.version} is available
+          Crane {info.version} is available
           {info.prerelease ? " (beta)" : ""}
         </p>
         {download?.status === "downloading" ? (
@@ -56,7 +56,7 @@ export function UpdateToast(): React.JSX.Element | null {
           </div>
         ) : download?.status === "done" ? (
           <p className="text-muted-foreground mt-2 text-xs">
-            Saved to Downloads and opened — Pallet is closing, drag it into Applications.
+            Saved to Downloads and opened — Crane is closing, drag it into Applications.
           </p>
         ) : (
           <div className="mt-2 flex items-center gap-2">
@@ -65,7 +65,7 @@ export function UpdateToast(): React.JSX.Element | null {
                 size="xs"
                 onClick={() => {
                   setDownload({ status: "downloading", version: info.version, receivedBytes: 0, totalBytes: 0 });
-                  void window.pallet.app.downloadUpdate(info);
+                  void window.crane.app.downloadUpdate(info);
                 }}
               >
                 Download update
@@ -73,7 +73,7 @@ export function UpdateToast(): React.JSX.Element | null {
             ) : (
               <Button
                 size="xs"
-                onClick={() => void window.pallet.app.openExternal(info.url)}
+                onClick={() => void window.crane.app.openExternal(info.url)}
               >
                 View release
               </Button>

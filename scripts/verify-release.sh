@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Verify the built Pallet DMG before a release is created.
+# Verify the built Crane DMG before a release is created.
 #
 # Usage: bash scripts/verify-release.sh vX.Y.Z
 
@@ -35,7 +35,7 @@ pkg="$root/package.json"
 current=$(plutil -extract version raw "$pkg")
 [ "$current" = "$version" ] || die "package.json version is $current, expected $version"
 
-dmg="$root/dist/pallet-${version}.dmg"
+dmg="$root/dist/crane-${version}.dmg"
 [ -f "$dmg" ] || die "missing $dmg"
 
 printf '==> hdiutil verify %s\n' "$dmg"
@@ -43,10 +43,10 @@ if ! hdiutil verify "$dmg"; then
   die "hdiutil could not verify $dmg"
 fi
 
-plist="$root/dist/mac-arm64/Pallet.app/Contents/Info.plist"
+plist="$root/dist/mac-arm64/Crane.app/Contents/Info.plist"
 [ -f "$plist" ] || die "missing $plist"
 app_version=$(plutil -extract CFBundleShortVersionString raw "$plist")
-[ "$app_version" = "$version" ] || die "Pallet.app CFBundleShortVersionString is $app_version, expected $version"
+[ "$app_version" = "$version" ] || die "Crane.app CFBundleShortVersionString is $app_version, expected $version"
 
 if command -v shasum >/dev/null 2>&1; then
   checksum=$(shasum -a 256 "$dmg" | awk '{print $1}')

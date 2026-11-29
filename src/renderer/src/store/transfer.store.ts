@@ -37,7 +37,7 @@ let bound = false;
 export function initTransferEvents(): void {
   if (bound) return;
   bound = true;
-  window.pallet.transfer.onUpdate((snapshot) => {
+  window.crane.transfer.onUpdate((snapshot) => {
     if (removedIds.has(snapshot.id)) return;
     const existing = state.jobs.find((j) => j.id === snapshot.id);
     const wasTerminal = existing && TERMINAL_TRANSFER_STATES.includes(existing.state);
@@ -60,11 +60,11 @@ export function initTransferEvents(): void {
       }
     }
   });
-  window.pallet.transfer.onConflict((prompt) => {
+  window.crane.transfer.onConflict((prompt) => {
     set({ prompts: [...state.prompts, prompt] });
     setConflictPromptCount(state.prompts.length);
   });
-  void window.pallet.transfer.snapshots().then((snapshots) => {
+  void window.crane.transfer.snapshots().then((snapshots) => {
     const known = new Set(state.jobs.map((j) => j.id));
     const missing = snapshots.filter((s) => !known.has(s.id) && !removedIds.has(s.id));
     if (missing.length > 0) set({ jobs: [...missing, ...state.jobs] });
@@ -83,28 +83,28 @@ export function setPanelExpanded(expanded: boolean): void {
 export function answerConflict(action: ConflictAction, applyToAll: boolean): void {
   const prompt = state.prompts[0];
   if (!prompt) return;
-  void window.pallet.transfer.resolveConflict(prompt.jobId, action, applyToAll);
+  void window.crane.transfer.resolveConflict(prompt.jobId, action, applyToAll);
   setPrompts(applyToAll ? state.prompts.filter((p) => p.jobId !== prompt.jobId) : state.prompts.slice(1));
 }
 
 export function jobAction(id: string, action: "pause" | "resume" | "cancel" | "retry"): void {
-  void window.pallet.transfer[action](id).catch((err) => pushToast((err as Error).message));
+  void window.crane.transfer[action](id).catch((err) => pushToast((err as Error).message));
 }
 
 export function itemAction(id: string, name: string, action: "pause" | "resume" | "cancel"): void {
-  void window.pallet.transfer[`${action}Item`](id, name).catch((err) => pushToast((err as Error).message));
+  void window.crane.transfer[`${action}Item`](id, name).catch((err) => pushToast((err as Error).message));
 }
 
 export function removeJob(id: string): void {
   removedIds.add(id);
-  void window.pallet.transfer.remove(id);
+  void window.crane.transfer.remove(id);
   set({ jobs: state.jobs.filter((j) => j.id !== id), announcement: "" });
 }
 
 export function clearFinishedJobs(): void {
   for (const job of state.jobs.filter((j) => TERMINAL_TRANSFER_STATES.includes(j.state))) {
     removedIds.add(job.id);
-    void window.pallet.transfer.remove(job.id);
+    void window.crane.transfer.remove(job.id);
   }
   set({ jobs: state.jobs.filter((j) => !TERMINAL_TRANSFER_STATES.includes(j.state)), announcement: "" });
 }
@@ -129,7 +129,7 @@ export async function enqueuePaneCopy(
     return;
   }
   try {
-    await window.pallet.transfer.enqueue({
+    await window.crane.transfer.enqueue({
       from: endpointFor(fromPane),
       to: endpointFor(toPane),
       sourceBase: panes[fromPane].cwd,

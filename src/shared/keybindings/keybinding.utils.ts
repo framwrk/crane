@@ -74,7 +74,7 @@ export function validateKey(key: string, options: { allowEscape: boolean }): Key
     return { code: "escapeReserved", message: "Escape cancels recording; set it in keybindings.json" };
   }
   if (LOCKED_KEYS.has(canonical)) {
-    return { code: "locked", message: "This key is fixed by Pallet" };
+    return { code: "locked", message: "This key is fixed by Crane" };
   }
   if (RESERVED_KEYS.has(canonical)) {
     return { code: "reserved", message: `${formatKey(canonical)} is reserved` };

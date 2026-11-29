@@ -97,7 +97,7 @@ export default defineConfig(
         {
           selector:
             "Property[key.name='role'][value.value=/^(close|fileMenu|windowMenu|viewMenu|reload|zoomIn|zoomOut|resetZoom)$/]",
-          message: "Stock menu roles bind ⌘W to window close or ⌘R/zoom keys that Pallet owns. Spell the items out instead.",
+          message: "Stock menu roles bind ⌘W to window close or ⌘R/zoom keys that Crane owns. Spell the items out instead.",
         },
         {
           selector:

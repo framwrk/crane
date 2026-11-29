@@ -1,18 +1,18 @@
 {
-  "name": "pallet",
+  "name": "crane",
   "version": "0.9.0",
   "description": "A free and open-source macOS SFTP (with SSH terminal), FTP, FTPS, SMB, WebDAV, and S3 file manager",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/framwrk/pallet.git"
+    "url": "git+https://github.com/framwrk/crane.git"
   },
   "bugs": {
-    "url": "https://github.com/framwrk/pallet/issues"
+    "url": "https://github.com/framwrk/crane/issues"
   },
   "main": "./out/main/index.js",
   "author": "framwrk",
-  "homepage": "https://github.com/framwrk/pallet",
+  "homepage": "https://github.com/framwrk/crane",
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint .",

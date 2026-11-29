@@ -14,7 +14,7 @@ import {
   validateAssetUrl,
 } from "./update-download.utils";
 
-const REPO = "framwrk/pallet";
+const REPO = "framwrk/crane";
 const CHECKSUMS_ASSET = "checksums.txt";
 const API_TIMEOUT_MS = 30_000;
 
@@ -39,7 +39,7 @@ export interface UpdateRelease {
 async function fetchText(url: string, accept?: string): Promise<string> {
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "pallet-update-download",
+      "User-Agent": "crane-update-download",
       ...(accept ? { Accept: accept } : {}),
     },
     signal: AbortSignal.timeout(API_TIMEOUT_MS),

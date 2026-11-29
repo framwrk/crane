@@ -17,7 +17,7 @@ export interface SmbDirent extends SmbStats {
   name: string;
 }
 
-/** The smb3-client surface Pallet uses; paths are "share/rest/of/path". */
+/** The smb3-client surface Crane uses; paths are "share/rest/of/path". */
 export interface SmbLike {
   readdir(path: string, options: { withFileTypes: true }): Promise<SmbDirent[]>;
   stat(path: string): Promise<{ size: number; mtime: Date; isDirectory: boolean }>;

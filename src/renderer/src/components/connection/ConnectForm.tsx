@@ -106,7 +106,7 @@ function ProtocolSelect({
         aria-label="Connection protocol"
         className={cn(
           endpoint
-            ? "pallet-endpoint-protocol dark:hover:bg-muted/40 h-7 min-w-0 gap-0.5 border-transparent bg-transparent px-1 py-0 font-mono text-[11px] shadow-none data-[size=sm]:h-7 dark:bg-transparent [&>svg]:size-3"
+            ? "crane-endpoint-protocol dark:hover:bg-muted/40 h-7 min-w-0 gap-0.5 border-transparent bg-transparent px-1 py-0 font-mono text-[11px] shadow-none data-[size=sm]:h-7 dark:bg-transparent [&>svg]:size-3"
             : "h-8 w-36 text-[13px] data-[size=sm]:h-8",
         )}
       >
@@ -464,7 +464,7 @@ export function ConnectForm({
     try {
       if (testing) {
         try {
-          await window.pallet.favorites.test(buildProfile());
+          await window.crane.favorites.test(buildProfile());
         } catch (err) {
           if (!mounted.current) return;
           setBusy(false);
@@ -496,7 +496,7 @@ export function ConnectForm({
   const fieldInputCls = inputCls;
   const authPicker = (
     <div
-      className="pallet-auth-picker flex h-8 rounded-full bg-black/[0.04] p-0.5 ring-1 ring-black/[0.04] ring-inset dark:bg-black/20 dark:ring-white/[0.05]"
+      className="crane-auth-picker flex h-8 rounded-full bg-black/[0.04] p-0.5 ring-1 ring-black/[0.04] ring-inset dark:bg-black/20 dark:ring-white/[0.05]"
       role="group"
       aria-label="Authentication method"
     >
@@ -532,7 +532,7 @@ export function ConnectForm({
           >
             <KeyRound data-icon="inline-start" />
             <span>
-              <span className="pallet-private-key-prefix">Private </span>Key
+              <span className="crane-private-key-prefix">Private </span>Key
             </span>
           </Button>
           <Button
@@ -780,7 +780,7 @@ export function ConnectForm({
 
   return (
     <form
-      className="pallet-connect-form flex flex-col gap-3"
+      className="crane-connect-form flex flex-col gap-3"
       onSubmit={(e) => {
         e.preventDefault();
         if (editing || creating) void doSaveFavorite();
@@ -804,7 +804,7 @@ export function ConnectForm({
         ) : (
           <>
             <div
-              className="pallet-endpoint-control group border-input focus-within:border-primary focus-within:ring-primary/25 dark:bg-input/30 flex h-8 items-center rounded-lg border bg-white px-2.5 transition-[border-color,box-shadow] focus-within:ring-2"
+              className="crane-endpoint-control group border-input focus-within:border-primary focus-within:ring-primary/25 dark:bg-input/30 flex h-8 items-center rounded-lg border bg-white px-2.5 transition-[border-color,box-shadow] focus-within:ring-2"
               role="group"
               aria-label="Server endpoint"
             >
@@ -840,7 +840,7 @@ export function ConnectForm({
 
             {isSsh(protocol) && authPicker}
 
-            <div className="pallet-credentials-grid grid grid-cols-2 gap-2.5">
+            <div className="crane-credentials-grid grid grid-cols-2 gap-2.5">
               <Row
                 label="Username"
                 layout="stacked"
@@ -934,7 +934,7 @@ export function ConnectForm({
                     size="sm"
                     variant="outline"
                     onClick={() => {
-                      void window.pallet.ui.pickFile("Choose Private Key").then((p) => {
+                      void window.crane.ui.pickFile("Choose Private Key").then((p) => {
                         if (p) setKeyPath(p);
                       });
                     }}
@@ -1036,7 +1036,7 @@ export function ConnectForm({
                         size="xs"
                         variant="outline"
                         onClick={() => {
-                          void window.pallet.ui.pickFile("Choose Private Key").then((p) => {
+                          void window.crane.ui.pickFile("Choose Private Key").then((p) => {
                             if (p) setKeyPath(p);
                           });
                         }}
@@ -1061,7 +1061,7 @@ export function ConnectForm({
         </>
       )}
 
-      <div className={cn("grid gap-2", isPane && "pallet-disclosure-grid grid-cols-2")}>
+      <div className={cn("grid gap-2", isPane && "crane-disclosure-grid grid-cols-2")}>
         <button
           type="button"
           className="border-border/80 text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 flex h-8 items-center justify-between rounded-[8px] border bg-black/[0.03] px-2.5 text-left text-xs transition-colors duration-[140ms] outline-none hover:bg-black/[0.06] focus-visible:ring-2 dark:bg-white/[0.035] dark:hover:bg-white/[0.06]"
@@ -1103,7 +1103,7 @@ export function ConnectForm({
         <div
           className={cn(
             "border-border/70 border-t pt-3",
-            isPane ? "pallet-options-grid grid grid-cols-2 gap-3" : "flex flex-col gap-2.5",
+            isPane ? "crane-options-grid grid grid-cols-2 gap-3" : "flex flex-col gap-2.5",
           )}
         >
           <Row
@@ -1114,7 +1114,7 @@ export function ConnectForm({
                 : undefined
             }
             layout={fieldLayout}
-            className={cn(isPane && "pallet-options-span col-span-2")}
+            className={cn(isPane && "crane-options-span col-span-2")}
           >
             <Input
               className={fieldInputCls}
@@ -1137,7 +1137,7 @@ export function ConnectForm({
               label="Addressing"
               hint="Path-style puts the bucket in the URL path instead of the hostname. Most custom endpoints need this; AWS S3 works either way."
               layout={fieldLayout}
-              className={cn(isPane && "pallet-options-span col-span-2")}
+              className={cn(isPane && "crane-options-span col-span-2")}
             >
               <div className="flex items-center gap-2 text-xs">
                 <Checkbox
@@ -1156,7 +1156,7 @@ export function ConnectForm({
             <Row
               label="Local Path"
               layout={fieldLayout}
-              className={cn(isPane && "pallet-options-span col-span-2")}
+              className={cn(isPane && "crane-options-span col-span-2")}
             >
               <Input
                 className={fieldInputCls}
@@ -1182,7 +1182,7 @@ export function ConnectForm({
           <Row
             label="Concurrency"
             layout={fieldLayout}
-            className={cn(isPane && !isSsh(protocol) && "pallet-options-span col-span-2")}
+            className={cn(isPane && !isSsh(protocol) && "crane-options-span col-span-2")}
           >
             <div className="flex items-center gap-2">
               <Input
@@ -1197,7 +1197,7 @@ export function ConnectForm({
             <Row
               label="Compression"
               layout={fieldLayout}
-              className={cn(isPane && "pallet-options-span col-span-2")}
+              className={cn(isPane && "crane-options-span col-span-2")}
             >
               <div className="flex items-center gap-2 text-xs">
                 <Checkbox
@@ -1213,7 +1213,7 @@ export function ConnectForm({
             <Row
               label="TLS Security"
               layout={fieldLayout}
-              className={cn(isPane && "pallet-options-span col-span-2")}
+              className={cn(isPane && "crane-options-span col-span-2")}
             >
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-center gap-2 text-xs">
@@ -1242,7 +1242,7 @@ export function ConnectForm({
         <div
           className={cn(
             "border-border/70 border-t pt-3",
-            isPane ? "pallet-favorite-grid grid grid-cols-[1fr_auto] items-end gap-3" : "flex flex-col gap-2.5",
+            isPane ? "crane-favorite-grid grid grid-cols-[1fr_auto] items-end gap-3" : "flex flex-col gap-2.5",
           )}
         >
           <Row

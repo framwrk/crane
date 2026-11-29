@@ -24,16 +24,16 @@ import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/term
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
 import { contextBridge, ipcRenderer } from "electron";
 import type { AppInfo } from "@shared/app/app.types";
+import type { CraneApi } from "@shared/ipc/ipc-api.types";
 import type { EditEventPayload } from "@shared/edit/edit.types";
-import type { PalletApi } from "@shared/ipc/ipc-api.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
 
 /** Error surfaced to the renderer with a stable machine-readable code. */
-export class PalletError extends Error {
+export class CraneError extends Error {
   code: string;
   constructor(code: string, message: string) {
     super(message);
-    this.name = "PalletError";
+    this.name = "CraneError";
     this.code = code;
   }
 }
@@ -47,12 +47,12 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   const result = (await ipcRenderer.invoke(channel, ...args)) as IpcResult<T>;
   if (!result.ok) {
-    throw new PalletError(result.error.code, result.error.message);
+    throw new CraneError(result.error.code, result.error.message);
   }
   return result.value;
 }
 
-const pallet: PalletApi = {
+const crane: CraneApi = {
   fs: {
     list: (dirPath: string): Promise<DirListing> => invoke(FsChannels.list, dirPath),
     stat: (p: string): Promise<Entry> => invoke(FsChannels.stat, p),
@@ -179,11 +179,11 @@ const pallet: PalletApi = {
 
 if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld("pallet", pallet);
+    contextBridge.exposeInMainWorld("crane", crane);
   } catch (error) {
     console.error(error);
   }
 } else {
   // @ts-expect-error tsc skips index.d.ts beside index.ts here; only tsconfig.web.json loads it.
-  window.pallet = pallet;
+  window.crane = crane;
 }

@@ -17,7 +17,7 @@ export class Servers {
     return join(this.root, p);
   }
   remote(p: Protocol): string {
-    return p === "sftp" ? "/home/pallet" : "/";
+    return p === "sftp" ? "/home/crane" : "/";
   }
   get key(): string {
     return join(this.root, "client-key");
@@ -36,10 +36,10 @@ export class Servers {
     return this.docker(["exec", this.containers.get(p)!, ...args]);
   }
   async start(): Promise<void> {
-    const image = process.env.PALLET_UI_SERVER_IMAGE;
+    const image = process.env.CRANE_UI_SERVER_IMAGE;
     if (!image)
       throw new Error(
-        "Set PALLET_UI_SERVER_IMAGE to an existing image built from test-server/Dockerfile; suite never builds or pulls images",
+        "Set CRANE_UI_SERVER_IMAGE to an existing image built from test-server/Dockerfile; suite never builds or pulls images",
       );
     this.docker(["info", "--format", "{{.ServerVersion}}"]);
     this.docker(["image", "inspect", image]);
@@ -53,10 +53,10 @@ export class Servers {
       await mkdir(join(this.path(p), "sized", "empty"), { recursive: true });
       await writeFile(join(this.path(p), "sized", "a"), "123456");
       await writeFile(join(this.path(p), "sized", "empty", "b"), "12345678");
-      const name = `pallet-ui-${randomUUID()}`;
+      const name = `crane-ui-${randomUUID()}`;
       this.containers.set(p, name);
       const base = basePort + protocols.indexOf(p) * 64;
-      const common = 'printf "pallet:%s\\n" "$PALLET_TEST_PASSWORD" | chpasswd\nchown -R pallet:pallet /home/pallet\n';
+      const common = 'printf "crane:%s\\n" "$CRANE_TEST_PASSWORD" | chpasswd\nchown -R crane:crane /home/crane\n';
       let script: string;
       const passive = p === "sftp" ? [] : ["-p", `127.0.0.1:${base}-${base + 31}:${base}-${base + 31}`];
       if (p === "sftp") {
@@ -65,7 +65,7 @@ export class Servers {
         await writeFile(join(this.path(p), "authorized_keys"), await readFile(`${this.key}.pub`));
         script =
           common +
-          'exec /usr/sbin/sshd -D -e -f /dev/null -h /fixture/host-key -o ListenAddress=0.0.0.0 -o PasswordAuthentication=yes -o PubkeyAuthentication=yes -o AuthorizedKeysFile=/home/pallet/authorized_keys -o StrictModes=no -o "Subsystem=sftp internal-sftp"';
+          'exec /usr/sbin/sshd -D -e -f /dev/null -h /fixture/host-key -o ListenAddress=0.0.0.0 -o PasswordAuthentication=yes -o PubkeyAuthentication=yes -o AuthorizedKeysFile=/home/crane/authorized_keys -o StrictModes=no -o "Subsystem=sftp internal-sftp"';
       } else {
         script =
           common +
@@ -81,7 +81,7 @@ export class Servers {
         "--name",
         name,
         "--label",
-        "pallet.ui-test=true",
+        "crane.ui-test=true",
         "--cap-add=NET_ADMIN",
         "-p",
         `127.0.0.1:${base + 32}:${p === "sftp" ? 22 : 21}`,
@@ -89,9 +89,9 @@ export class Servers {
         "-v",
         `${this.root}:/fixture`,
         "-v",
-        `${this.path(p)}:/home/pallet`,
+        `${this.path(p)}:/home/crane`,
         "-e",
-        `PALLET_TEST_PASSWORD=${this.password}`,
+        `CRANE_TEST_PASSWORD=${this.password}`,
         "--entrypoint",
         "/bin/sh",
         image,

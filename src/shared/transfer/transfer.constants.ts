@@ -4,7 +4,7 @@ import type { TransferState } from "./transfer.types";
 export const TERMINAL_TRANSFER_STATES: readonly TransferState[] = ["completed", "failed", "canceled"];
 
 /** Staging suffix for a partial write, renamed into place on success (§3.4). */
-export const PART_SUFFIX = ".pallet-part";
+export const PART_SUFFIX = ".crane-part";
 
 /** Trailing window for the transfer panel's recent average and median speed. */
 export const SPEED_STATS_WINDOW_MS = 30_000;

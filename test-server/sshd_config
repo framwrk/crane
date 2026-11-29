@@ -10,7 +10,7 @@ PermitEmptyPasswords no
 PermitRootLogin no
 PubkeyAuthentication no
 
-AllowUsers pallet
+AllowUsers crane
 AllowTcpForwarding no
 PermitTunnel no
 X11Forwarding no

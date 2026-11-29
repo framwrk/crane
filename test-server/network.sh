@@ -5,9 +5,9 @@ set -eu
 # through a veth pair so uploads are queued before entering the IP stack.
 # This also works on Docker Desktop kernels without the optional IFB module.
 device=eth0
-incoming=pallet-up
-receiver=pallet-rx
-profile="${PALLET_TEST_NETWORK:-realistic}"
+incoming=crane-up
+receiver=crane-rx
+profile="${CRANE_TEST_NETWORK:-realistic}"
 
 fail() {
   echo "Test network: $*" >&2
@@ -35,11 +35,11 @@ esac
 
 if [ "$profile" != off ]; then
   if [ "$profile" != offline ]; then
-    download="${PALLET_TEST_DOWNLOAD_KBIT:-$download}"
-    upload="${PALLET_TEST_UPLOAD_KBIT:-$upload}"
-    delay="${PALLET_TEST_DELAY_MS:-$delay}"
-    jitter="${PALLET_TEST_JITTER_MS:-$jitter}"
-    loss="${PALLET_TEST_LOSS_PERCENT:-$loss}"
+    download="${CRANE_TEST_DOWNLOAD_KBIT:-$download}"
+    upload="${CRANE_TEST_UPLOAD_KBIT:-$upload}"
+    delay="${CRANE_TEST_DELAY_MS:-$delay}"
+    jitter="${CRANE_TEST_JITTER_MS:-$jitter}"
+    loss="${CRANE_TEST_LOSS_PERCENT:-$loss}"
   fi
 
   for value in "$download" "$upload" "$delay" "$jitter"; do
@@ -87,5 +87,5 @@ apply_network() {
     delay "${delay}ms" "${jitter}ms" loss random "${loss}%" rate "${download}kbit"
 }
 
-apply_network || fail "Cannot apply shaping. Docker needs NET_ADMIN and kernel support for netem/veth. Refusing to start an unrestricted server. Use PALLET_TEST_NETWORK=off only for an intentional unrestricted test."
+apply_network || fail "Cannot apply shaping. Docker needs NET_ADMIN and kernel support for netem/veth. Refusing to start an unrestricted server. Use CRANE_TEST_NETWORK=off only for an intentional unrestricted test."
 echo "Test network: $profile; download ${download}kbit/s; upload ${upload}kbit/s; one-way delay ${delay}ms ± ${jitter}ms; loss ${loss}% per direction"

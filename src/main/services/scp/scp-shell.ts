@@ -7,7 +7,7 @@ export type StatDialect = "gnu" | "bsd";
 /** Exit codes the scripts below use to report errno-like failures. */
 const EXIT_CODES: Record<number, string> = { 44: "ENOENT", 45: "ENOTDIR", 46: "EEXIST", 47: "EISDIR" };
 
-export const READY_MARKER = "PALLET-READY\n";
+export const READY_MARKER = "CRANE-READY\n";
 
 export function scpError(code: string, message: string): NodeJS.ErrnoException {
   return Object.assign(new Error(message), { code });
@@ -230,8 +230,8 @@ export function touchScript(path: string, mtimeMs: number): string {
 }
 
 /** The marker is printed on the same line as `exec`, so the shell has read the whole script before it appears. */
-export const sinkScript = (path: string): string => `printf 'PALLET-READY\\n'; exec scp -p -t -- ${quotePath(path)}\n`;
-export const sourceScript = (path: string): string => `printf 'PALLET-READY\\n'; exec scp -p -f -- ${quotePath(path)}\n`;
+export const sinkScript = (path: string): string => `printf 'CRANE-READY\\n'; exec scp -p -t -- ${quotePath(path)}\n`;
+export const sourceScript = (path: string): string => `printf 'CRANE-READY\\n'; exec scp -p -f -- ${quotePath(path)}\n`;
 
 export function exitError(code: number | null, stderr: string, fallback: string): NodeJS.ErrnoException {
   const errno = code === null ? undefined : EXIT_CODES[code];

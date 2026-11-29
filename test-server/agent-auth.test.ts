@@ -21,7 +21,7 @@ function agentProfile(port = 1): ConnectProfile {
     protocol: "sftp",
     host: "127.0.0.1",
     port,
-    username: "pallet",
+    username: "crane",
     auth: { method: "agent" },
   };
 }
@@ -70,7 +70,7 @@ async function startSshServer(hostKeyPath: string, publicKeyPath: string): Promi
     client
       .on("authentication", (ctx) => {
         if (
-          ctx.username !== "pallet" ||
+          ctx.username !== "crane" ||
           ctx.method !== "publickey" ||
           ctx.key.algo !== allowedKey.type ||
           !ctx.key.data.equals(allowedKey.getPublicSSH()) ||
@@ -89,8 +89,8 @@ async function startSshServer(hostKeyPath: string, publicKeyPath: string): Promi
             sftp.on("REALPATH", (reqid) => {
               sftp.name(reqid, [
                 {
-                  filename: "/home/pallet",
-                  longname: "drwxr-xr-x 1 pallet pallet 0 Jan 1 00:00 .",
+                  filename: "/home/crane",
+                  longname: "drwxr-xr-x 1 crane crane 0 Jan 1 00:00 .",
                   attrs: {},
                 },
               ]);
@@ -128,7 +128,7 @@ test("agent auth rejects a missing or empty SSH_AUTH_SOCK", async () => {
 });
 
 test("agent auth reports a dead socket", { timeout: 20000 }, async () => {
-  const directory = await fs.mkdtemp(join(tmpdir(), "pallet-agent-dead-"));
+  const directory = await fs.mkdtemp(join(tmpdir(), "crane-agent-dead-"));
   const agent = await startAgent(directory);
   const previous = process.env.SSH_AUTH_SOCK;
   agent.process.kill("SIGKILL");
@@ -144,7 +144,7 @@ test("agent auth reports a dead socket", { timeout: 20000 }, async () => {
 });
 
 test("agent auth reports an agent with no usable keys", { timeout: 20000 }, async () => {
-  const directory = await fs.mkdtemp(join(tmpdir(), "pallet-agent-empty-"));
+  const directory = await fs.mkdtemp(join(tmpdir(), "crane-agent-empty-"));
   const agent = await startAgent(directory);
   const previous = process.env.SSH_AUTH_SOCK;
   process.env.SSH_AUTH_SOCK = agent.socketPath;
@@ -158,7 +158,7 @@ test("agent auth reports an agent with no usable keys", { timeout: 20000 }, asyn
 });
 
 test("agent auth connects using a key from a local ssh-agent", { timeout: 30000 }, async () => {
-  const directory = await fs.mkdtemp(join(tmpdir(), "pallet-agent-auth-"));
+  const directory = await fs.mkdtemp(join(tmpdir(), "crane-agent-auth-"));
   const agent = await startAgent(directory);
   const userKeyPath = join(directory, "id_ed25519");
   const hostKeyPath = join(directory, "host_ed25519");
@@ -179,7 +179,7 @@ test("agent auth connects using a key from a local ssh-agent", { timeout: 30000 
     sessions = manager();
     const result = await sessions.connect(agentProfile(sshServer.port));
     sessionId = result.sessionId;
-    assert.equal(result.initialPath, "/home/pallet");
+    assert.equal(result.initialPath, "/home/crane");
     sessions.disconnect(sessionId);
     sessionId = undefined;
   } finally {

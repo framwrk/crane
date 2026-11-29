@@ -1,7 +1,7 @@
 /**
  * Quit coordination for the main process. Streams abort when the process
  * exits, so an active transfer's `finally` staging cleanup never runs and its
- * `.pallet-part` files are left on the destination. Every quit path cancels
+ * `.crane-part` files are left on the destination. Every quit path cancels
  * transfers and waits (bounded) for that cleanup before Electron quits.
  */
 import { app } from "electron";

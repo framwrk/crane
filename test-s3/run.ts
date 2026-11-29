@@ -2,7 +2,7 @@
  * Opt-in live S3 check against a disposable MinIO (or compatible) endpoint.
  *
  * This is not part of `bun test test-server`; it requires the four
- * PALLET_S3_TEST_* variables documented in test-s3/README.md. Every object it
+ * CRANE_S3_TEST_* variables documented in test-s3/README.md. Every object it
  * creates lives under one unique prefix, and cleanup removes only that prefix.
  */
 import { CreateBucketCommand, HeadBucketCommand, PutObjectCommand } from "@aws-sdk/client-s3";
@@ -29,8 +29,8 @@ function required(name: string): string {
       `Missing ${name}.\n` +
         "Run this check only against a disposable MinIO started with:\n" +
         "  docker compose --profile s3 up -d minio\n" +
-        "then export PALLET_S3_TEST_ENDPOINT, PALLET_S3_TEST_ACCESS_KEY,\n" +
-        "PALLET_S3_TEST_SECRET_KEY, and PALLET_S3_TEST_BUCKET.\n" +
+        "then export CRANE_S3_TEST_ENDPOINT, CRANE_S3_TEST_ACCESS_KEY,\n" +
+        "CRANE_S3_TEST_SECRET_KEY, and CRANE_S3_TEST_BUCKET.\n" +
         "See test-s3/README.md.",
     );
     process.exit(1);
@@ -38,11 +38,11 @@ function required(name: string): string {
   return value;
 }
 
-const endpointUrl = required("PALLET_S3_TEST_ENDPOINT");
-const accessKeyId = required("PALLET_S3_TEST_ACCESS_KEY");
-const secretAccessKey = required("PALLET_S3_TEST_SECRET_KEY");
-const bucket = required("PALLET_S3_TEST_BUCKET");
-const region = process.env.PALLET_S3_TEST_REGION?.trim() || "us-east-1";
+const endpointUrl = required("CRANE_S3_TEST_ENDPOINT");
+const accessKeyId = required("CRANE_S3_TEST_ACCESS_KEY");
+const secretAccessKey = required("CRANE_S3_TEST_SECRET_KEY");
+const bucket = required("CRANE_S3_TEST_BUCKET");
+const region = process.env.CRANE_S3_TEST_REGION?.trim() || "us-east-1";
 
 const config = resolveS3Config({ endpoint: endpointUrl, region, bucket });
 const client = createS3Client(config, { accessKeyId, secretAccessKey });
@@ -54,7 +54,7 @@ const sessions = {
 } as unknown as SessionManager;
 const endpoint = new S3Endpoint(sessions, "s3-check");
 
-const prefix = `pallet-s3-check-${Date.now()}-${randomBytes(4).toString("hex")}`;
+const prefix = `crane-s3-check-${Date.now()}-${randomBytes(4).toString("hex")}`;
 const root = `/${prefix}`;
 
 function step(message: string): void {

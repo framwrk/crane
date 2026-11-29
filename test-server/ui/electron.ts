@@ -75,7 +75,7 @@ export class ElectronUI {
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.ELECTRON_RENDERER_URL;
     this.log = "";
-    const binary = process.env.PALLET_ELECTRON_BINARY;
+    const binary = process.env.CRANE_ELECTRON_BINARY;
     this.child = spawn(
       binary ?? "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
       [
@@ -133,7 +133,7 @@ export class ElectronUI {
       for (const p of this.pending.values()) p.reject(new Error("Electron debugger closed"));
       this.pending.clear();
     });
-    await this.wait(`!!${grid()} && !!${button("New Folder")}`, "Pallet ready");
+    await this.wait(`!!${grid()} && !!${button("New Folder")}`, "Crane ready");
   }
   call(method: string, params: object = {}): Promise<Reply> {
     checkInterrupted();

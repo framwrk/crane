@@ -6,19 +6,19 @@
 
 web
 
-Pallet is an Electron desktop application for macOS. Its interface should feel at home on macOS even though its renderer uses web technologies.
+Crane is an Electron desktop application for macOS. Its interface should feel at home on macOS even though its renderer uses web technologies.
 
 ## Users
 
-Pallet is primarily for developers and technical operators who need to browse and move files between a Mac and remote servers over SFTP, SCP, FTP, FTPS, SMB, WebDAV, or S3-compatible object storage.
+Crane is primarily for developers and technical operators who need to browse and move files between a Mac and remote servers over SFTP, SCP, FTP, FTPS, SMB, WebDAV, or S3-compatible object storage.
 
 ## Product Purpose
 
-Pallet makes routine remote file management approachable through a macOS-native-feeling, dual-pane desktop workflow. Success means users can connect, browse, transfer, and manage local and remote files with confidence.
+Crane makes routine remote file management approachable through a macOS-native-feeling, dual-pane desktop workflow. Success means users can connect, browse, transfer, and manage local and remote files with confidence.
 
 ## Positioning
 
-Pallet is a free and open-source, native-feeling macOS file-transfer client for SFTP, SCP, FTP, FTPS, SMB, WebDAV, and S3-compatible object storage.
+Crane is a free and open-source, native-feeling macOS file-transfer client for SFTP, SCP, FTP, FTPS, SMB, WebDAV, and S3-compatible object storage.
 
 ## Operating Context
 
@@ -35,13 +35,13 @@ The workspace starts with local Mac files on the left and a remote server on the
 - FTPS validates server certificates by default; users may explicitly relax verification for a trusted private or test server. S3 HTTPS verification is always on.
 - It provides dual-pane browsing, local and remote file operations, saved connections, transfers with conflict handling, previews, permissions inspection, and external editing of remote files.
 - Transfers are enumerated, staged, checked for size and source changes, then renamed into place. Replacement is atomic locally and on SFTP servers supporting POSIX rename; other servers determine rename behavior. S3 replacements upload to a staging key and copy server-side to the final key, so an existing object survives a failed replacement, but S3 folder renames are not atomic. Optional SHA-256 verification rereads the full source and staged destination before replacement; it is off by default and adds disk/network traffic.
-- Pallet ships for Apple silicon on macOS 13 or later, using Electron, React, and TypeScript.
+- Crane ships for Apple silicon on macOS 13 or later, using Electron, React, and TypeScript.
 - Current beta omissions and release-specific limitations are documented in [FEATURES.md](FEATURES.md); they are not permanent product commitments.
 
 ## Brand Commitments
 
-- The product name is Pallet.
-- Pallet is free and open source under the Apache License 2.0.
+- The product name is Crane.
+- Crane is free and open source under the Apache License 2.0.
 - The product should feel native to macOS in its interaction patterns and presentation.
 - The future visual system should combine Apple liquid-glass material behavior, Raycast-level macOS refinement, and VS Code-like workspace discipline without copying any one product.
 - Product language should be direct, calm, and precise about consequential actions.
@@ -50,7 +50,7 @@ The workspace starts with local Mac files on the left and a remote server on the
 
 - `README.md` contains the public product description, installation status, stack, and licensing information.
 - `FEATURES.md` documents the implemented workflows, keyboard conventions, privacy behavior, transfer guarantees, settings, and known beta omissions.
-- `build/icon.icns`, `build/icon.ico`, `build/icon.png`, and `src/renderer/src/assets/pallet-icon.png` contain the current product icon assets.
+- `build/icon.icns`, `build/icon.ico`, `build/icon.png`, and `src/renderer/src/assets/crane-icon.png` contain the current product icon assets.
 - `test-server/bench-transfers.ts` provides a local benchmark harness. There are no published benchmark results, testimonials, or third-party endorsements in the repository; do not fabricate them.
 
 ## Product Principles

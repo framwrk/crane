@@ -3,10 +3,10 @@ set -eu
 
 /usr/local/bin/test-server-network
 
-password="${PALLET_TEST_PASSWORD:-pallet}"
-echo "pallet:${password}" | chpasswd
+password="${CRANE_TEST_PASSWORD:-crane}"
+echo "crane:${password}" | chpasswd
 
-case "${PALLET_TEST_PROTOCOL:-sftp}" in
+case "${CRANE_TEST_PROTOCOL:-sftp}" in
   sftp | scp)
     if [ ! -f /etc/ssh/host-keys/ssh_host_ed25519_key ]; then
       ssh-keygen -q -t ed25519 -N "" -f /etc/ssh/host-keys/ssh_host_ed25519_key
@@ -17,7 +17,7 @@ case "${PALLET_TEST_PROTOCOL:-sftp}" in
     fi
 
     config=/etc/ssh/sshd_config
-    if [ "${PALLET_TEST_PROTOCOL:-sftp}" = scp ]; then
+    if [ "${CRANE_TEST_PROTOCOL:-sftp}" = scp ]; then
       # SCP-only server: same sshd, no SFTP subsystem.
       sed '/^Subsystem/d' /etc/ssh/sshd_config > /etc/ssh/sshd_config_scp
       config=/etc/ssh/sshd_config_scp
@@ -38,7 +38,7 @@ case "${PALLET_TEST_PROTOCOL:-sftp}" in
   ftps)
     if [ ! -f /etc/pure-ftpd/certs/pure-ftpd.pem ]; then
       openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
-        -subj "/CN=localhost/O=Pallet Local Test Server" \
+        -subj "/CN=localhost/O=Crane Local Test Server" \
         -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
         -keyout /etc/pure-ftpd/certs/localhost-key.pem \
         -out /etc/pure-ftpd/certs/localhost-cert.pem
@@ -58,7 +58,7 @@ case "${PALLET_TEST_PROTOCOL:-sftp}" in
       -2 /etc/pure-ftpd/certs/pure-ftpd.pem
     ;;
   *)
-    echo "Unsupported PALLET_TEST_PROTOCOL: ${PALLET_TEST_PROTOCOL}" >&2
+    echo "Unsupported CRANE_TEST_PROTOCOL: ${CRANE_TEST_PROTOCOL}" >&2
     exit 64
     ;;
 esac

@@ -12,10 +12,10 @@ import { tmpdir } from "node:os";
 const profile: ConnectProfile = {
   protocol: "smb",
   host: "127.0.0.1",
-  port: Number(process.env.PALLET_SMB_TEST_PORT ?? 1445),
-  username: "pallet",
-  auth: { method: "password", password: process.env.PALLET_TEST_PASSWORD ?? "pallet" },
-  smb: { share: "pallet" },
+  port: Number(process.env.CRANE_SMB_TEST_PORT ?? 1445),
+  username: "crane",
+  auth: { method: "password", password: process.env.CRANE_TEST_PASSWORD ?? "crane" },
+  smb: { share: "crane" },
   concurrency: 4,
 };
 
@@ -81,13 +81,13 @@ step("wrong password and missing share fail with actionable errors");
 const { sessionId, initialPath } = await sessions.connect(profile);
 assert.equal(initialPath, "/");
 const ref = { kind: "sftp" as const, sessionId };
-const remote = `/pallet-smb-check-${Date.now()}`;
-const local = await fs.mkdtemp(`${tmpdir()}/pallet-smb-check-`);
+const remote = `/crane-smb-check-${Date.now()}`;
+const local = await fs.mkdtemp(`${tmpdir()}/crane-smb-check-`);
 try {
   await service.mkdir(sessionId, remote);
   const expected = new Map<string, Buffer>([
     ["empty.txt", Buffer.alloc(0)],
-    ["small.txt", Buffer.from("hello from pallet")],
+    ["small.txt", Buffer.from("hello from crane")],
     ["café ünïcode.txt", Buffer.from("utf-16 names")],
     ["large.bin", Buffer.alloc(12 * 1024 * 1024 + 4099, 7)],
   ]);

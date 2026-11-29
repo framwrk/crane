@@ -74,7 +74,7 @@ export class EditSessions {
     }
 
     const name = remotePath.slice(remotePath.lastIndexOf("/") + 1);
-    const tempDir = join(app.getPath("temp"), "pallet-edits", randomUUID());
+    const tempDir = join(app.getPath("temp"), "crane-edits", randomUUID());
     const localPath = join(tempDir, name);
 
     const endpoint = makeEndpoint(this.sessions, { kind: "sftp", sessionId });
@@ -170,7 +170,7 @@ export class EditSessions {
     }
     edit.uploading = true;
     const remoteDir = edit.remotePath.slice(0, edit.remotePath.lastIndexOf("/") + 1);
-    const partPath = `${remoteDir}.pallet-${randomUUID()}${PART_SUFFIX}`;
+    const partPath = `${remoteDir}.crane-${randomUUID()}${PART_SUFFIX}`;
     const abort = new AbortController();
     edit.abort = abort;
     let stallTimer: NodeJS.Timeout | undefined;

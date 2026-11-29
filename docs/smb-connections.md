@@ -1,6 +1,6 @@
 # SMB connections
 
-Pallet's Quick Connect supports SMB file shares alongside SFTP, FTP, explicit FTPS, and S3. One
+Crane's Quick Connect supports SMB file shares alongside SFTP, FTP, explicit FTPS, and S3. One
 connection is scoped to a single share on one server; the pane's `/` is the share root. Samba 4.21
 is exercised against a disposable local server in both its default configuration and with signing
 and encryption required. Windows and NAS servers use the same protocol but are not separately
@@ -24,7 +24,7 @@ the main process.
 
 ## Protocol
 
-Pallet uses [`smb3-client`](https://github.com/euricojardim/smb3-client), a pure TypeScript SMB
+Crane uses [`smb3-client`](https://github.com/euricojardim/smb3-client), a pure TypeScript SMB
 client, bundled into the main process:
 
 - Dialects SMB 2.1, 3.0, 3.0.2, and 3.1.1, with SHA-512 pre-authentication integrity on 3.1.1.
@@ -55,11 +55,11 @@ process instead of leaving it for `require()`.
   follow the leading-dot rule used for other remote panes.
 - **Rename** refuses to overwrite an existing name. **Delete** walks folders and removes their
   contents first.
-- **Transfers** stage uploads as `.pallet-<id>.pallet-part`, check the staged size, then rename over
+- **Transfers** stage uploads as `.crane-<id>.crane-part`, check the staged size, then rename over
   the destination. Interrupted SMB files restart from byte zero. Copied files keep the upload time,
   not the source modification time.
 - **Permissions** are read-only in the inspector; `chmod` is not available over SMB.
-- **Connection drops** pause transfers and reconnect with the usual backoff. Pallet adds its own
+- **Connection drops** pause transfers and reconnect with the usual backoff. Crane adds its own
   20-second request timeout, because the library has none. Sign-in, share, and permission errors fail
   directly with a message instead of reconnecting.
 

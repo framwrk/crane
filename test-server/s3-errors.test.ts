@@ -154,7 +154,7 @@ describe("normalizeS3Error", () => {
     expect(normalizeS3Error("not an error").code).toBe("EUNKNOWN");
   });
 
-  test("passes Pallet's own coded errors through unchanged", () => {
+  test("passes Crane's own coded errors through unchanged", () => {
     const original = s3Error("EINVAL", "S3 bucket is required");
     expect(normalizeS3Error(original)).toBe(original);
   });

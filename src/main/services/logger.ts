@@ -12,7 +12,7 @@ export function logFilePath(): string {
     logDir = join(app.getPath("logs"));
     mkdirSync(logDir, { recursive: true });
   }
-  return join(logDir, "pallet.log");
+  return join(logDir, "crane.log");
 }
 
 function rotateIfNeeded(file: string): void {

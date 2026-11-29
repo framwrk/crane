@@ -147,7 +147,7 @@ export function localCases(root: string): Case[] {
     [
       "inspector empty, text, image and filenames in narrow panes",
       async (ui) => {
-        await cp("src/renderer/src/assets/pallet-icon.png", join(files, "preview.png"));
+        await cp("src/renderer/src/assets/crane-icon.png", join(files, "preview.png"));
         await ui.go(files);
         await ui.key("Escape");
         await ui.key("i", 4);

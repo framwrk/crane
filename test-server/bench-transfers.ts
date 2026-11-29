@@ -1,17 +1,17 @@
 /**
- * Transfer throughput benchmark: Pallet's queue + ssh2 endpoints vs the
+ * Transfer throughput benchmark: Crane's queue + ssh2 endpoints vs the
  * OpenSSH `sftp` CLI, against the local Docker test server.
  *
  * Run `bun run server` first, then `bun run test-server/bench-transfers.ts`.
- * The container's PALLET_TEST_NETWORK profile applies; switch it mid-flight
- * with `docker compose exec -e PALLET_TEST_NETWORK=optimal sftp test-server-network`.
+ * The container's CRANE_TEST_NETWORK profile applies; switch it mid-flight
+ * with `docker compose exec -e CRANE_TEST_NETWORK=optimal sftp test-server-network`.
  *
  * Env knobs:
  *   BENCH_SIZE_MB    big-file size (default 256)
  *   BENCH_MANY_COUNT small files (default 1000)
  *   BENCH_MANY_KB    small-file size in KiB (default 64)
  *   BENCH_CONCURRENCY transfer streams (default 4)
- *   BENCH_ONLY       "cli" | "pallet" | "raw" (default: all)
+ *   BENCH_ONLY       "cli" | "crane" | "raw" (default: all)
  *   BENCH_SFTP_ARGS  extra args for the sftp CLI, e.g. "-R 64 -B 262144"
  */
 import type { TransferJobSnapshot, TransferRequest } from "../src/shared/transfer/transfer.types";
@@ -24,8 +24,8 @@ import { pipeline } from "node:stream/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 
-const PORT = Number(process.env.PALLET_TEST_SERVER_PORT ?? 2222);
-const PASSWORD = process.env.PALLET_TEST_PASSWORD ?? "pallet";
+const PORT = Number(process.env.CRANE_TEST_SERVER_PORT ?? 2222);
+const PASSWORD = process.env.CRANE_TEST_PASSWORD ?? "crane";
 const SIZE_MB = Number(process.env.BENCH_SIZE_MB ?? 256);
 const MANY_COUNT = Number(process.env.BENCH_MANY_COUNT ?? 1000);
 const MANY_KB = Number(process.env.BENCH_MANY_KB ?? 64);
@@ -69,9 +69,9 @@ function run(request: TransferRequest): Promise<TransferJobSnapshot> {
 function sftpCli(commands: string[], label: string): void {
   const lines = [
     "set timeout 900",
-    `spawn /usr/bin/sftp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ${SFTP_ARGS} -P ${PORT} pallet@127.0.0.1`,
+    `spawn /usr/bin/sftp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ${SFTP_ARGS} -P ${PORT} crane@127.0.0.1`,
     "expect {",
-    '  -re "password:" { send "pallet\\r" }',
+    '  -re "password:" { send "crane\\r" }',
     `  timeout { puts "AUTH-${label}"; exit 1 }`,
     "}",
     "expect {",
@@ -87,19 +87,19 @@ function sftpCli(commands: string[], label: string): void {
   if (result.status !== 0) throw new Error(`expect failed (${label}): ${result.stdout}\n${result.stderr}`);
 }
 
-const root = await fs.mkdtemp(`${tmpdir()}/pallet-bench-`);
+const root = await fs.mkdtemp(`${tmpdir()}/crane-bench-`);
 try {
   const profile: ConnectProfile = {
     protocol: "sftp",
     host: "127.0.0.1",
     port: PORT,
-    username: "pallet",
+    username: "crane",
     auth: { method: "password", password: PASSWORD },
     concurrency: CONCURRENCY,
   };
   const { sessionId, initialPath } = await sessions.connect(profile);
   const ref = { kind: "sftp" as const, sessionId };
-  const base = `${initialPath === "/" ? "" : initialPath}/.pallet-bench-${Date.now()}`;
+  const base = `${initialPath === "/" ? "" : initialPath}/.crane-bench-${Date.now()}`;
   console.log(
     `payload: ${fmtSize(bigSize)} big + ${MANY_COUNT} x ${MANY_KB} KiB (${fmtSize(manyBytes)}); concurrency=${CONCURRENCY}` +
       (SFTP_ARGS ? `; sftp args: ${SFTP_ARGS}` : ""),
@@ -146,34 +146,34 @@ try {
     console.log(`raw    big download  ${((Date.now() - start) / 1000).toFixed(2)}s  ${fmtRate(bigSize, Date.now() - start)}`);
   }
 
-  if (ONLY === "" || ONLY === "pallet") {
+  if (ONLY === "" || ONLY === "crane") {
     let start = Date.now();
     const up = await run({ from: { kind: "local" }, to: ref, sourceBase: root, destDir: base, names: ["big.bin"] });
-    console.log(`pallet big upload    ${((Date.now() - start) / 1000).toFixed(2)}s  ${fmtRate(bigSize, Date.now() - start)}`);
+    console.log(`crane big upload    ${((Date.now() - start) / 1000).toFixed(2)}s  ${fmtRate(bigSize, Date.now() - start)}`);
     start = Date.now();
     const down = await run({ from: ref, to: { kind: "local" }, sourceBase: base, destDir: `${root}/dl`, names: ["big.bin"] });
-    console.log(`pallet big download  ${((Date.now() - start) / 1000).toFixed(2)}s  ${fmtRate(bigSize, Date.now() - start)}`);
+    console.log(`crane big download  ${((Date.now() - start) / 1000).toFixed(2)}s  ${fmtRate(bigSize, Date.now() - start)}`);
     if (up.doneBytes !== bigSize || down.doneBytes !== bigSize) throw new Error("size mismatch");
     start = Date.now();
     const upMany = await run({
       from: { kind: "local" },
       to: ref,
       sourceBase: root,
-      destDir: `${base}/pallet-many`,
+      destDir: `${base}/crane-many`,
       names: ["many"],
     });
     console.log(
-      `pallet many upload   ${((Date.now() - start) / 1000).toFixed(2)}s  ${fmtRate(manyBytes, Date.now() - start)} (${upMany.doneFiles}/${MANY_COUNT})`,
+      `crane many upload   ${((Date.now() - start) / 1000).toFixed(2)}s  ${fmtRate(manyBytes, Date.now() - start)} (${upMany.doneFiles}/${MANY_COUNT})`,
     );
     start = Date.now();
     await run({
       from: ref,
       to: { kind: "local" },
-      sourceBase: `${base}/pallet-many`,
+      sourceBase: `${base}/crane-many`,
       destDir: `${root}/many-dl`,
       names: ["many"],
     });
-    console.log(`pallet many download ${((Date.now() - start) / 1000).toFixed(2)}s  ${fmtRate(manyBytes, Date.now() - start)}`);
+    console.log(`crane many download ${((Date.now() - start) / 1000).toFixed(2)}s  ${fmtRate(manyBytes, Date.now() - start)}`);
     const bytes = await fs.readFile(`${root}/many-dl/many/f-0000.bin`);
     if (bytes.length !== MANY_KB * 1024) throw new Error("small-file download size mismatch");
     localEndpoint.dispose();

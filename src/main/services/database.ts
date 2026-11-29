@@ -7,7 +7,7 @@ let db: Database.Database | null = null;
 
 /** Where the file lives, for anyone who wants to open it with their own client. */
 export function databasePath(): string {
-  return join(app.getPath("userData"), "pallet.db");
+  return join(app.getPath("userData"), "crane.db");
 }
 
 export function getDb(): Database.Database {

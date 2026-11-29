@@ -64,7 +64,7 @@ async function fixture(): Promise<{
   local: TransferEndpoint;
   cleanup: () => Promise<void>;
 }> {
-  const root = await fs.mkdtemp(`${tmpdir()}/pallet-transfer-`);
+  const root = await fs.mkdtemp(`${tmpdir()}/crane-transfer-`);
   const source = `${root}/source`;
   const dest = `${root}/dest`;
   await fs.mkdir(source);
@@ -183,7 +183,7 @@ test("2,100 mixed files, empty folders, duplicate selection and symlinks", { tim
     assert(updates < 200, "per-file completion must not flood renderer IPC");
     assert((await fs.stat(`${f.dest}/tree/empty`)).isDirectory());
     for (const [name, bytes] of files) assert.deepEqual(await fs.readFile(`${f.dest}/tree/${name}`), bytes);
-    assert(!(await fs.readdir(`${f.dest}/tree`)).some((name) => name.endsWith(".pallet-part")));
+    assert(!(await fs.readdir(`${f.dest}/tree`)).some((name) => name.endsWith(".crane-part")));
   } finally {
     await f.cleanup();
   }
@@ -221,7 +221,7 @@ test("verification failure preserves existing destination and unrelated staging 
   try {
     await fs.writeFile(`${f.source}/a`, "new content");
     await fs.writeFile(`${f.dest}/a`, "original");
-    await fs.writeFile(`${f.dest}/a.pallet-part`, "belongs to somebody else");
+    await fs.writeFile(`${f.dest}/a.crane-part`, "belongs to somebody else");
     const dest = wrap(f.local, {
       createWriteStream: async () =>
         new Writable({
@@ -233,7 +233,7 @@ test("verification failure preserves existing destination and unrelated staging 
     const result = await harness(f.local, dest).run(f.source, f.dest, ["a"]);
     assert.equal(result.state, "failed");
     assert.equal(await fs.readFile(`${f.dest}/a`, "utf8"), "original");
-    assert.equal(await fs.readFile(`${f.dest}/a.pallet-part`, "utf8"), "belongs to somebody else");
+    assert.equal(await fs.readFile(`${f.dest}/a.crane-part`, "utf8"), "belongs to somebody else");
     assert.equal(result.doneBytes, 0);
   } finally {
     await f.cleanup();
@@ -298,7 +298,7 @@ test("a channel error during commit retries the whole small file", async () => {
     assert.equal(calls, 2);
     assert.deepEqual(await fs.readFile(`${f.dest}/a`), payload);
     assert.deepEqual(
-      (await fs.readdir(f.dest)).filter((name) => name.endsWith(".pallet-part")),
+      (await fs.readdir(f.dest)).filter((name) => name.endsWith(".crane-part")),
       [],
     );
   } finally {
@@ -740,7 +740,7 @@ test("remote-to-remote transfers report live progress and complete", { timeout: 
     assert(typeof result.finishedAt === "number", "expected a stable finish time for completed jobs");
     assert(result.finishedAt >= result.startedAt, "expected the finish time to follow the start time");
     assert.deepEqual(await fs.readFile(`${f.dest}/a`), payload);
-    assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".pallet-part")));
+    assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
   } finally {
     await f.cleanup();
   }
@@ -778,7 +778,7 @@ test("remote-to-remote cancel mid-file cleans destination staging and keeps the 
     assert.equal(result.doneBytes, 0);
     assert.deepEqual(await fs.readdir(f.dest), ["a"]);
     assert.equal(await fs.readFile(`${f.dest}/a`, "utf8"), "original");
-    assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".pallet-part")));
+    assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
   } finally {
     await f.cleanup();
   }
@@ -960,7 +960,7 @@ test(
       assert.equal(retried.doneBytes, first.length + CHUNK * 2);
       assert.equal(firstReads, 1, "the retry must not read a file it already completed");
       assert.deepEqual(await fs.readdir(f.dest), ["a", "b"], "retry must not duplicate completed files");
-      assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".pallet-part")));
+      assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
     } finally {
       await f.cleanup();
     }
@@ -1047,7 +1047,7 @@ test("remote-to-remote partial failure keeps completed files and removes staging
     assert.equal(result.doneFiles, 1);
     assert.equal(result.doneBytes, 8192, "the failed file's rolled-back bytes must not count");
     assert.deepEqual((await fs.readdir(f.dest)).sort(), ["good"]);
-    assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".pallet-part")));
+    assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
   } finally {
     await f.cleanup();
   }

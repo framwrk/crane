@@ -185,7 +185,7 @@ export function statusError(status: number, headers: IncomingHttpHeaders, what: 
   if (status === 401) {
     const challenge = String(headers["www-authenticate"] ?? "");
     if (challenge && !/basic/i.test(challenge)) {
-      return webdavError("EAUTH", "The WebDAV server requires a sign-in method Pallet does not support yet", status);
+      return webdavError("EAUTH", "The WebDAV server requires a sign-in method Crane does not support yet", status);
     }
     return webdavError("EAUTH", "WebDAV sign-in failed. Check the username and password.", status);
   }

@@ -88,9 +88,9 @@ export async function commitRename(id: PaneId, oldName: string, newName: string)
   const to = localPath.join(cwd, trimmed);
   try {
     if (pane.backend.kind === "sftp") {
-      await window.pallet.sftp.rename(pane.backend.sessionId, from, to);
+      await window.crane.sftp.rename(pane.backend.sessionId, from, to);
     } else {
-      await window.pallet.fs.rename(from, to);
+      await window.crane.fs.rename(from, to);
       pushUndo({ type: "rename", from: to, to: from, pane: id });
     }
     await navigate(id, cwd, "none");
@@ -112,8 +112,8 @@ export async function newFolder(id: PaneId): Promise<void> {
   try {
     const name =
       pane.backend.kind === "sftp"
-        ? await window.pallet.sftp.mkdirUnique(pane.backend.sessionId, cwd)
-        : localPath.basename(await window.pallet.fs.mkdirUnique(cwd));
+        ? await window.crane.sftp.mkdirUnique(pane.backend.sessionId, cwd)
+        : localPath.basename(await window.crane.fs.mkdirUnique(cwd));
     await navigate(id, cwd, "none");
     selectNames(id, [name]);
     setRenaming(id, name);
@@ -132,7 +132,7 @@ export async function trashSelection(id: PaneId): Promise<void> {
     return;
   }
   try {
-    await window.pallet.fs.trash(entries.map((e) => e.path));
+    await window.crane.fs.trash(entries.map((e) => e.path));
     refreshBoth();
   } catch (err) {
     fail(err);
@@ -146,7 +146,7 @@ export async function confirmedRemoteDelete(id: PaneId, names: string[]): Promis
   if (pane.backend.kind !== "sftp") return;
   const paths = names.map((n) => localPath.join(pane.cwd, n));
   try {
-    await window.pallet.sftp.remove(pane.backend.sessionId, paths);
+    await window.crane.sftp.remove(pane.backend.sessionId, paths);
   } catch (err) {
     fail(err);
   }
@@ -173,7 +173,7 @@ export async function paste(id: PaneId): Promise<void> {
   const to: EndpointRef =
     pane.backend.kind === "sftp" ? { kind: "sftp", sessionId: pane.backend.sessionId } : { kind: "local" };
   try {
-    await window.pallet.transfer.enqueue({
+    await window.crane.transfer.enqueue({
       from: clipboard.endpoint,
       to,
       sourceBase: clipboard.base,
@@ -210,7 +210,7 @@ export async function moveToOther(id: PaneId): Promise<void> {
   const destDir = getState().panes[otherPane(id)].cwd;
   if (srcDir === destDir) return;
   try {
-    const moved = await window.pallet.fs.move(
+    const moved = await window.crane.fs.move(
       entries.map((e) => e.path),
       destDir,
     );
@@ -231,14 +231,14 @@ export async function undo(): Promise<void> {
   if (!entry) return;
   try {
     if (entry.type === "rename") {
-      await window.pallet.fs.rename(entry.from, entry.to);
+      await window.crane.fs.rename(entry.from, entry.to);
       refreshBoth();
       const pane = getState().panes[entry.pane];
       if (pane.cwd === localPath.dirname(entry.to)) {
         selectNames(entry.pane, [localPath.basename(entry.to)]);
       }
     } else {
-      await window.pallet.fs.move(entry.paths, entry.backTo);
+      await window.crane.fs.move(entry.paths, entry.backTo);
       refreshBoth();
     }
   } catch (err) {
@@ -251,7 +251,7 @@ export function openEntry(id: PaneId, entry: Entry): void {
   if (isDirLike(entry)) {
     void navigate(id, entry.path);
   } else if (getState().panes[id].backend.kind === "local") {
-    window.pallet.fs.open(entry.path).catch(fail);
+    window.crane.fs.open(entry.path).catch(fail);
   } else {
     pushToast("Opening remote files arrives with edit-in-editor (M6)", "info");
   }
@@ -268,7 +268,7 @@ export function revealSelection(id: PaneId): void {
   if (!requireLocal(id)) return;
   if (!requireUsable(id)) return;
   for (const entry of selectedEntries(id)) {
-    window.pallet.fs.reveal(entry.path).catch(fail);
+    window.crane.fs.reveal(entry.path).catch(fail);
   }
 }
 
@@ -301,13 +301,13 @@ export async function showRowContextMenu(id: PaneId, entry: Entry): Promise<void
       { type: "separator" },
       { id: "refresh", label: "Refresh" },
     ];
-    const remoteChoice = await window.pallet.ui.contextMenu(items);
+    const remoteChoice = await window.crane.ui.contextMenu(items);
     switch (remoteChoice) {
       case "open":
         openSelection(id);
         break;
       case "edit":
-        window.pallet.edit.open(sessionId, entry.path).catch(fail);
+        window.crane.edit.open(sessionId, entry.path).catch(fail);
         break;
       case "copy":
         copySelection(id);
@@ -344,7 +344,7 @@ export async function showRowContextMenu(id: PaneId, entry: Entry): Promise<void
     { type: "separator" },
     { id: "trash", label: "Move to Trash", enabled: usable },
   ];
-  const choice = await window.pallet.ui.contextMenu(items);
+  const choice = await window.crane.ui.contextMenu(items);
   switch (choice) {
     case "open":
       openSelection(id);
@@ -370,7 +370,7 @@ export async function showRowContextMenu(id: PaneId, entry: Entry): Promise<void
 export async function showBackgroundContextMenu(id: PaneId): Promise<void> {
   if (getState().panes[id].backend.kind === "sftp") {
     const usable = isUsable(getState().panes[id]);
-    const remoteChoice = await window.pallet.ui.contextMenu([
+    const remoteChoice = await window.crane.ui.contextMenu([
       { id: "newFolder", label: "New Folder", enabled: usable },
       { id: "paste", label: "Paste", enabled: usable && hasClipboard() },
       { type: "separator" },
@@ -382,7 +382,7 @@ export async function showBackgroundContextMenu(id: PaneId): Promise<void> {
     return;
   }
   const usable = isUsable(getState().panes[id]);
-  const choice = await window.pallet.ui.contextMenu([
+  const choice = await window.crane.ui.contextMenu([
     { id: "newFolder", label: "New Folder", enabled: usable },
     { id: "paste", label: "Paste", enabled: usable && hasClipboard() },
     { type: "separator" },

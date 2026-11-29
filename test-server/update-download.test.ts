@@ -14,23 +14,23 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const home = mkdtempSync(join(tmpdir(), "pallet-update-"));
+const home = mkdtempSync(join(tmpdir(), "crane-update-"));
 const downloads = join(home, "Downloads");
 const version = "9.9.9";
-const filename = `pallet-${version}.dmg`;
+const filename = `crane-${version}.dmg`;
 const dest = join(downloads, filename);
 const part = `${dest}.part`;
 const image = Buffer.from("test disk image");
 const checksum = createHash("sha256").update(image).digest("hex");
 const otherChecksum = createHash("sha256").update("something else").digest("hex");
 
-const apiUrl = `https://api.github.com/repos/framwrk/pallet/releases/tags/v${version}`;
-const dmgUrl = `https://github.com/framwrk/pallet/releases/download/v${version}/${filename}`;
-const checksumsUrl = `https://github.com/framwrk/pallet/releases/download/v${version}/checksums.txt`;
+const apiUrl = `https://api.github.com/repos/framwrk/crane/releases/tags/v${version}`;
+const dmgUrl = `https://github.com/framwrk/crane/releases/download/v${version}/${filename}`;
+const checksumsUrl = `https://github.com/framwrk/crane/releases/download/v${version}/checksums.txt`;
 
 const info: UpdateInfo = {
   version,
-  url: "https://github.com/framwrk/pallet/releases/tag/v9.9.9",
+  url: "https://github.com/framwrk/crane/releases/tag/v9.9.9",
   prerelease: false,
   dmgUrl,
 };
@@ -139,7 +139,7 @@ test("a successful open still auto-quits", async () => {
   expect(quitCalls).toBe(1);
 });
 
-test("an open failure keeps Pallet running and reports the error", async () => {
+test("an open failure keeps Crane running and reports the error", async () => {
   openPath = async () => "simulated failure";
   await expect(downloadUpdate(info)).rejects.toThrow("Could not open the disk image: simulated failure");
   jest.advanceTimersByTime(1_000);
@@ -148,7 +148,7 @@ test("an open failure keeps Pallet running and reports the error", async () => {
   expect(states.at(-1)?.error).toContain("simulated failure");
 });
 
-test("a rejected open keeps Pallet running and reports the error", async () => {
+test("a rejected open keeps Crane running and reports the error", async () => {
   openPath = async () => {
     throw new Error("launch services unavailable");
   };
@@ -251,7 +251,7 @@ test("checksum helpers accept only SHA-256 digests", () => {
 
 test("asset URLs must be GitHub HTTPS URLs", () => {
   expect(validateAssetUrl(dmgUrl)).toBe(dmgUrl);
-  for (const bad of ["http://github.com/pallet.dmg", "https://evil.test/pallet.dmg", "file:///tmp/pallet.dmg", null]) {
+  for (const bad of ["http://github.com/crane.dmg", "https://evil.test/crane.dmg", "file:///tmp/crane.dmg", null]) {
     expect(() => validateAssetUrl(bad)).toThrow("download URL");
   }
 });
@@ -392,7 +392,7 @@ test("refuses to download when the release publishes no checksum", async () => {
 test("refuses an asset URL outside GitHub", async () => {
   rmSync(dest, { force: true });
   handler = (url) => {
-    if (url === apiUrl) return releaseResponse({ assetUrl: "https://evil.test/pallet-9.9.9.dmg" });
+    if (url === apiUrl) return releaseResponse({ assetUrl: "https://evil.test/crane-9.9.9.dmg" });
     throw new Error(`unexpected fetch ${url}`);
   };
 
@@ -404,7 +404,7 @@ test("refuses an asset URL outside GitHub", async () => {
 test("refuses a release without the expected asset name", async () => {
   rmSync(dest, { force: true });
   handler = (url) => {
-    if (url === apiUrl) return releaseResponse({ assetName: "pallet-other.dmg" });
+    if (url === apiUrl) return releaseResponse({ assetName: "crane-other.dmg" });
     throw new Error(`unexpected fetch ${url}`);
   };
 

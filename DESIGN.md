@@ -1,5 +1,5 @@
 ---
-name: Pallet
+name: Crane
 description: A modern macOS glass workbench for dependable remote file operations.
 colors:
   accent-dark: "#0A84FF"
@@ -99,17 +99,17 @@ components:
     padding: "12px"
 ---
 
-# Design System: Pallet
+# Design System: Crane
 
 ## Overview
 
 **Creative North Star: "The Glass Workbench"**
 
-Pallet should feel like a first-class modern macOS utility: the spatial confidence of a professional workbench, the material refinement of Apple liquid glass, the calm finish of Raycast, and the disciplined panel logic of VS Code. The system is native-feeling rather than decorative. It uses translucent material to clarify the window's layers, not to make every object look frosted.
+Crane should feel like a first-class modern macOS utility: the spatial confidence of a professional workbench, the material refinement of Apple liquid glass, the calm finish of Raycast, and the disciplined panel logic of VS Code. The system is native-feeling rather than decorative. It uses translucent material to clarify the window's layers, not to make every object look frosted.
 
-This is the target specification for the app-wide redesign, not a description of every shipped detail. Current tokens live in `src/renderer/src/assets/main.css`; implemented workflows are documented in [FEATURES.md](FEATURES.md). Preserve Pallet's dual-pane model, compact information density, workflows, keyboard behavior, terminology, and safety cues while evolving the visual shell.
+This is the target specification for the app-wide redesign, not a description of every shipped detail. Current tokens live in `src/renderer/src/assets/main.css`; implemented workflows are documented in [FEATURES.md](FEATURES.md). Preserve Crane's dual-pane model, compact information density, workflows, keyboard behavior, terminology, and safety cues while evolving the visual shell.
 
-Apple, Raycast, and VS Code are craft references, not templates. Pallet must remain recognizable through its symmetric local/remote workspace, connection identity, transfer-state language, and blue focus signal. Text or product features shown inside reference screenshots are never part of this specification.
+Apple, Raycast, and VS Code are craft references, not templates. Crane must remain recognizable through its symmetric local/remote workspace, connection identity, transfer-state language, and blue focus signal. Text or product features shown inside reference screenshots are never part of this specification.
 
 **Key Characteristics:**
 
@@ -156,7 +156,7 @@ The palette follows the user's macOS appearance. Dark and light are equally auth
 
 ## Typography
 
-**Display Font:** None. Pallet is an operating surface, not a marketing page.
+**Display Font:** None. Crane is an operating surface, not a marketing page.
 
 **Body Font:** macOS system UI stack (`-apple-system`, `BlinkMacSystemFont`, `SF Pro Text`, with Inter as the packaged fallback).
 
@@ -178,7 +178,7 @@ The palette follows the user's macOS appearance. Dark and light are equally auth
 
 ## Layout
 
-Pallet keeps its dual-pane workspace: the left pane starts local, and the right pane is the server. The left pane can be replaced with a second server for remote-to-remote work and restored to the local disk. The outer frame is edge-to-edge and window-native, inspired by VS Code's disciplined tool geometry rather than card-based web dashboards. Regions join through hairlines and material changes; they do not float as unrelated rounded cards.
+Crane keeps its dual-pane workspace: the left pane starts local, and the right pane is the server. The left pane can be replaced with a second server for remote-to-remote work and restored to the local disk. The outer frame is edge-to-edge and window-native, inspired by VS Code's disciplined tool geometry rather than card-based web dashboards. Regions join through hairlines and material changes; they do not float as unrelated rounded cards.
 
 - **Unified titlebar/toolbar:** `46–52px` high, draggable where empty, with traffic-light clearance, history controls leading, active-location title centered or optically centered, and task controls trailing.
 - **Primary sidebar:** `232–264px` wide, full height beneath the titlebar material, translucent, optionally resizable, and never narrower than an icon plus a readable favorite name. Devices, Folders, and Favorites preserve their order.
@@ -271,7 +271,7 @@ One-pixel hairlines define joined regions. Avoid double borders where two panels
 
 - Dialogs use an `18px` continuous corner, glass or vibrancy shell, strong text contrast, and restrained dialog lift.
 - Popovers and menus use `14px` corners, glass material, `6–8px` internal padding, and native-feeling row density.
-- Host-key changes, deletes, overwrite conflicts, and other consequential choices must preserve Pallet's explicit safety copy and semantic colors.
+- Host-key changes, deletes, overwrite conflicts, and other consequential choices must preserve Crane's explicit safety copy and semantic colors.
 - Backdrops dim and gently desaturate the workspace; they do not blur it beyond recognition.
 
 ### Inspector and Transfer Queue
@@ -315,7 +315,7 @@ Motion explains state or spatial continuity: panel reveal, selection movement, t
 - **Do** preserve the dual-pane task model, dense file rows, keyboard conventions, and explicit safety states.
 - **Do** use liquid glass to distinguish chrome from work, with opaque fallbacks for Reduce Transparency.
 - **Do** make dark and light appearances equally intentional and follow the system by default.
-- **Do** borrow Raycast's polish, Apple's material logic, and VS Code's workspace discipline while keeping Pallet's own structure and terminology.
+- **Do** borrow Raycast's polish, Apple's material logic, and VS Code's workspace discipline while keeping Crane's own structure and terminology.
 - **Do** test text, icons, focus rings, and semantic states over every material they can actually appear on.
 - **Do** keep resize behavior, minimum region widths, truncation, long paths, large file counts, disconnected states, and transfer failures in the design contract.
 

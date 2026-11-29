@@ -38,7 +38,7 @@ const { copyMany, moveMany } = await import("../src/main/services/local-ops");
 const mode = process.argv[2];
 assert.ok(mode === "copy" || mode === "exdev", `unknown mode: ${mode}`);
 
-const root = await mkdtemp(join(tmpdir(), "pallet-local-ops-"));
+const root = await mkdtemp(join(tmpdir(), "crane-local-ops-"));
 try {
   const src = join(root, "src", "file.txt");
   await mkdir(join(root, "src"), { recursive: true });

@@ -225,7 +225,7 @@ function App(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    return window.pallet.window.onCloseRequest(() => {
+    return window.crane.window.onCloseRequest(() => {
       const state = getState();
       if (state.panes[state.active].backend.kind === "sftp") {
         void disconnectPane(state.active);
@@ -234,7 +234,7 @@ function App(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    return window.pallet.window.onSettingsOpen(() => setSettingsOpen(true));
+    return window.crane.window.onSettingsOpen(() => setSettingsOpen(true));
   }, []);
 
   return (

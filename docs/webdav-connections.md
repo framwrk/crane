@@ -1,6 +1,6 @@
 # WebDAV connections
 
-Pallet's Quick Connect supports WebDAV (HTTP) and WebDAVS (HTTPS) alongside SFTP, FTP, FTPS, S3,
+Crane's Quick Connect supports WebDAV (HTTP) and WebDAVS (HTTPS) alongside SFTP, FTP, FTPS, S3,
 and SMB. One connection is scoped to an optional server path; the pane's `/` is that path. The
 client is tested against an in-process WebDAV server that answers like Apache `mod_dav`. Nextcloud,
 ownCloud, Synology, nginx, and IIS speak the same protocol but are not separately verified.
@@ -24,7 +24,7 @@ process. Plain WebDAV sends it unencrypted, so use WebDAVS whenever the server o
 
 ## Protocol
 
-Pallet speaks WebDAV directly over Node's `http` and `https` modules, in
+Crane speaks WebDAV directly over Node's `http` and `https` modules, in
 `src/main/services/webdav/`. It parses `PROPFIND` replies with
 [`fast-xml-parser`](https://github.com/NaturalIntelligence/fast-xml-parser), ignoring namespace
 prefixes, so `D:`, `d:`, and default-namespace replies all work.
@@ -39,7 +39,7 @@ prefixes, so `D:`, `d:`, and default-namespace replies all work.
 | Delete           | `DELETE`; the server removes folder contents itself                                         |
 
 Request paths are percent-encoded per segment, and folders get a trailing slash. If a server
-redirects a `PROPFIND` for a folder without the slash, Pallet retries once with it. Listing entries
+redirects a `PROPFIND` for a folder without the slash, Crane retries once with it. Listing entries
 outside the server path are ignored.
 
 ## Behavior
@@ -47,9 +47,9 @@ outside the server path are ignored.
 - **Browsing** lists each folder with one `PROPFIND`, including sizes and dates. Hidden files follow
   the leading-dot rule used for other remote panes.
 - **Rename** refuses to overwrite an existing name. **Delete** sends one `DELETE`, even for folders.
-- **Transfers** stage uploads as `.pallet-<id>.pallet-part`. The upload stream finishes only after
+- **Transfers** stage uploads as `.crane-<id>.crane-part`. The upload stream finishes only after
   the server answers the `PUT` with a 2xx status, so a quota or permission failure fails the file
-  instead of looking like success. Pallet then checks the staged size and `MOVE`s it over the
+  instead of looking like success. Crane then checks the staged size and `MOVE`s it over the
   destination. Interrupted WebDAV files restart from byte zero. Copied files keep the upload time,
   not the source modification time.
 - **Permissions** are read-only in the inspector; `chmod` is not available over WebDAV.

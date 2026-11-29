@@ -7,17 +7,26 @@ import { statSync } from "node:fs";
 const root = join(import.meta.dir, "..");
 const config = Bun.YAML.parse(await Bun.file(join(root, "electron-builder.yml")).text()) as Configuration;
 
+test("package and macOS bundle use the Crane release identity", async () => {
+  const pkg = await Bun.file(join(root, "package.json")).json();
+  expect(pkg.name).toBe("crane");
+  expect(config.productName).toBe("Crane");
+  expect(config.appId).toBe("com.framwrk.crane");
+  expect(config.publish).toMatchObject({ provider: "github", owner: "framwrk", repo: "crane" });
+  expect(pkg.repository.url).toBe("git+https://github.com/framwrk/crane.git");
+});
+
 test("macOS folder usage descriptions are top-level plist strings", () => {
   const info = config.mac?.extendInfo;
   expect(info).toBeDefined();
   expect(Array.isArray(info)).toBe(false);
   for (const folder of ["Documents", "Downloads", "Movies", "Music", "Pictures"]) {
-    expect(info?.[`NS${folder}FolderUsageDescription`]).toBe(`Pallet browses and transfers files in your ${folder} folder.`);
+    expect(info?.[`NS${folder}FolderUsageDescription`]).toBe(`Crane browses and transfers files in your ${folder} folder.`);
   }
 });
 
 test("macOS local network usage description is a top-level plist string", () => {
-  expect(config.mac?.extendInfo?.NSLocalNetworkUsageDescription).toBe("Pallet connects to file servers on your local network.");
+  expect(config.mac?.extendInfo?.NSLocalNetworkUsageDescription).toBe("Crane connects to file servers on your local network.");
 });
 
 test("macOS app is ad-hoc signed with library validation disabled", async () => {
@@ -51,7 +60,7 @@ test("packaging includes runtime output and excludes project-only files", () => 
     "test-server/fixtures/README.txt",
     "docs/ui-regression.md",
     "scripts/verify-release.sh",
-    "assets/pallet-preview-1.png",
+    "assets/crane-preview-1.png",
     "docker-compose.yml",
     "bun.lock",
     "electron.vite.config.ts",

@@ -20,7 +20,7 @@ import { enqueuePaneCopy } from "@/store/transfer.store";
 import { isDirLike } from "@/lib/entry.utils";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
-const DND_MIME = "application/x-pallet-items";
+const DND_MIME = "application/x-crane-items";
 
 interface DragPayload {
   pane: PaneId;
@@ -211,7 +211,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
       // Grid pattern with the container holding DOM focus: the active row is
       // exposed through aria-activedescendant instead of roving tabindex, so
       // virtualization can mount and unmount rows freely around the cursor.
-      aria-activedescendant={focusedIndex >= 0 ? `pallet-${paneId}-row-${focusedIndex}` : undefined}
+      aria-activedescendant={focusedIndex >= 0 ? `crane-${paneId}-row-${focusedIndex}` : undefined}
       // The pane holds DOM focus while rows are navigated: dialog dismissal
       // then restores here (Base UI returnFocus), and Tab from it swaps panes.
       onMouseDown={(e) => {
@@ -263,7 +263,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
           return (
             <div
               key={entry.name}
-              id={`pallet-${paneId}-row-${row.index}`}
+              id={`crane-${paneId}-row-${row.index}`}
               role="row"
               aria-rowindex={row.index + 1}
               aria-selected={selected}

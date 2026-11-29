@@ -42,7 +42,7 @@ export function useFolderSizes(paths: readonly string[], backend: PaneBackend): 
     const target = sizeTarget(backend);
     let stale = false;
     for (const path of wanted) {
-      window.pallet.folderSize.get(target, path).then(
+      window.crane.folderSize.get(target, path).then(
         (total) => {
           if (stale || total === null) return;
           setSizes((prev) => {
@@ -58,7 +58,7 @@ export function useFolderSizes(paths: readonly string[], backend: PaneBackend): 
     }
     return () => {
       stale = true;
-      for (const path of wanted) void window.pallet.folderSize.cancel(target, path);
+      for (const path of wanted) void window.crane.folderSize.cancel(target, path);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- backendKey stands in for backend
   }, [key, backendKey]);

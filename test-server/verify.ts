@@ -5,12 +5,12 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 
 const host = "127.0.0.1";
-const username = "pallet";
-const password = process.env.PALLET_TEST_PASSWORD ?? "pallet";
-const sftpPort = Number(process.env.PALLET_TEST_SERVER_PORT ?? 2222);
-const ftpPort = Number(process.env.PALLET_TEST_FTP_PORT ?? 2121);
-const ftpsPort = Number(process.env.PALLET_TEST_FTPS_PORT ?? 2122);
-const expectedFixture = "This is Pallet's local transfer testing server.";
+const username = "crane";
+const password = process.env.CRANE_TEST_PASSWORD ?? "crane";
+const sftpPort = Number(process.env.CRANE_TEST_SERVER_PORT ?? 2222);
+const ftpPort = Number(process.env.CRANE_TEST_FTP_PORT ?? 2121);
+const ftpsPort = Number(process.env.CRANE_TEST_FTPS_PORT ?? 2122);
+const expectedFixture = "This is Crane's local transfer testing server.";
 
 function runCurl(args: string[]): string {
   const result = spawnSync(
@@ -40,10 +40,10 @@ function runCurl(args: string[]): string {
 function verifyFtp(label: string, port: number, useTls: boolean): void {
   const baseUrl = `ftp://${host}:${port}`;
   const tlsArgs = useTls ? ["--ssl-reqd", "--insecure"] : [];
-  const remoteName = `.pallet-${label.toLowerCase()}-verify.txt`;
-  const tempDirectory = mkdtempSync(join(tmpdir(), `pallet-${label.toLowerCase()}-`));
+  const remoteName = `.crane-${label.toLowerCase()}-verify.txt`;
+  const tempDirectory = mkdtempSync(join(tmpdir(), `crane-${label.toLowerCase()}-`));
   const uploadPath = join(tempDirectory, remoteName);
-  const payload = `Pallet ${label} upload verification\n`;
+  const payload = `Crane ${label} upload verification\n`;
 
   try {
     const listing = runCurl([...tlsArgs, "--list-only", `${baseUrl}/`]);
@@ -112,15 +112,15 @@ async function verifySftp(): Promise<void> {
       });
   });
 
-  const remoteName = `/home/pallet/.pallet-sftp-verify.txt`;
-  const payload = Buffer.from("Pallet SFTP upload verification\n");
+  const remoteName = `/home/crane/.crane-sftp-verify.txt`;
+  const payload = Buffer.from("Crane SFTP upload verification\n");
 
   try {
     const sftp = await getSftp(client);
-    const listing = await listSftpDirectory(sftp, "/home/pallet");
+    const listing = await listSftpDirectory(sftp, "/home/crane");
     if (!listing.includes("README.txt")) throw new Error("SFTP listing omitted README.txt");
 
-    const fixture = await readSftpFile(sftp, "/home/pallet/README.txt");
+    const fixture = await readSftpFile(sftp, "/home/crane/README.txt");
     if (!fixture.toString().includes(expectedFixture)) throw new Error("SFTP returned an unexpected fixture");
 
     await writeSftpFile(sftp, remoteName, payload);

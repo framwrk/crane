@@ -12,10 +12,10 @@ import type { Preferences } from "../prefs/prefs.types";
 import type { SizeTarget } from "../fs/fs.types";
 
 /**
- * The contextBridge surface exposed as window.pallet.
+ * The contextBridge surface exposed as window.crane.
  * Pure types only — implemented in src/preload, consumed by the renderer.
  */
-export interface PalletApi {
+export interface CraneApi {
   fs: {
     list(dirPath: string): Promise<DirListing>;
     stat(p: string): Promise<Entry>;
@@ -117,7 +117,7 @@ export interface PalletApi {
     downloadUpdate(info: UpdateInfo): Promise<string>;
     openExternal(url: string): Promise<void>;
     revealLog(): Promise<void>;
-    /** Absolute path of the SQLite file, so it can be opened outside Pallet. */
+    /** Absolute path of the SQLite file, so it can be opened outside Crane. */
     databasePath(): Promise<string>;
     onUpdateAvailable(cb: (info: UpdateInfo) => void): () => void;
     /** Subscribe to in-app DMG download progress; returns unsubscribe. */

@@ -95,7 +95,7 @@ function reload(initial: boolean): void {
     publish({ ...previous, syntaxError: (err as Error).message });
     return;
   }
-  // The watcher sees Pallet's own atomic write too. Content the current state
+  // The watcher sees Crane's own atomic write too. Content the current state
   // already reflects is a no-op; suppress it, but never suppress the same text
   // after an intermediate edit or while a syntax error still needs clearing.
   if (raw === lastApplied && previous.syntaxError === null) return;

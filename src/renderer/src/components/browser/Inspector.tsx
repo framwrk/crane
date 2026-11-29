@@ -143,8 +143,8 @@ function Preview({
     let stale = false;
     const load =
       backend.kind === "sftp"
-        ? window.pallet.sftp.readPreview(backend.sessionId, entry.path, maxBytes)
-        : window.pallet.fs.readPreview(entry.path, maxBytes);
+        ? window.crane.sftp.readPreview(backend.sessionId, entry.path, maxBytes)
+        : window.crane.fs.readPreview(entry.path, maxBytes);
     load.then(
       (d) => {
         if (!stale) setData(d);
@@ -218,7 +218,7 @@ export function Inspector(): React.JSX.Element | null {
   async function applyMode(): Promise<void> {
     if (!entry || pane.backend.kind !== "sftp" || draftMode == null) return;
     try {
-      await window.pallet.sftp.chmod(pane.backend.sessionId, entry.path, draftMode);
+      await window.crane.sftp.chmod(pane.backend.sessionId, entry.path, draftMode);
       refresh(app.active);
       pushToast(`Permissions updated for ${entry.name}`, "success");
     } catch (err) {
@@ -235,7 +235,7 @@ export function Inspector(): React.JSX.Element | null {
     >
       <div
         className={cn(
-          "pallet-settle flex h-full w-64 flex-col gap-3 overflow-y-auto p-3",
+          "crane-settle flex h-full w-64 flex-col gap-3 overflow-y-auto p-3",
           "transition-[visibility] duration-[190ms]",
           open ? "visible" : "pointer-events-none invisible",
         )}

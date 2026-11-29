@@ -39,7 +39,7 @@ function input(overrides: Partial<FavoriteInput> = {}): FavoriteInput {
     protocol: "smb",
     host: "nas.local",
     port: 445,
-    username: "pallet",
+    username: "crane",
     authMethod: "password",
     smbShare: "Public",
     smbDomain: "WORKGROUP",

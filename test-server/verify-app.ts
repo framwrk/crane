@@ -7,18 +7,18 @@ import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { pipeline } from "node:stream/promises";
 
 const host = "127.0.0.1";
-const username = "pallet";
-const password = process.env.PALLET_TEST_PASSWORD ?? "pallet";
+const username = "crane";
+const password = process.env.CRANE_TEST_PASSWORD ?? "crane";
 const profiles: { protocol: ConnectionProtocol; port: number; remotePath: string; tlsRejectUnauthorized?: boolean }[] = [
   {
     protocol: "sftp",
-    port: Number(process.env.PALLET_TEST_SERVER_PORT ?? 2222),
-    remotePath: "/home/pallet",
+    port: Number(process.env.CRANE_TEST_SERVER_PORT ?? 2222),
+    remotePath: "/home/crane",
   },
-  { protocol: "ftp", port: Number(process.env.PALLET_TEST_FTP_PORT ?? 2121), remotePath: "/" },
+  { protocol: "ftp", port: Number(process.env.CRANE_TEST_FTP_PORT ?? 2121), remotePath: "/" },
   {
     protocol: "ftps",
-    port: Number(process.env.PALLET_TEST_FTPS_PORT ?? 2122),
+    port: Number(process.env.CRANE_TEST_FTPS_PORT ?? 2122),
     remotePath: "/",
     tlsRejectUnauthorized: false,
   },
@@ -39,9 +39,9 @@ for (const item of profiles) {
   const { sessionId, initialPath } = await sessions.connect(profile);
   const endpoint = makeEndpoint(sessions, { kind: "sftp", sessionId });
   const base = initialPath === "/" ? "" : initialPath;
-  const source = `${base}/.pallet-${item.protocol}-app-verify.txt`;
-  const renamed = `${base}/.pallet-${item.protocol}-app-verify-renamed.txt`;
-  const folder = `${base}/.pallet-${item.protocol}-app-verify-folder`;
+  const source = `${base}/.crane-${item.protocol}-app-verify.txt`;
+  const renamed = `${base}/.crane-${item.protocol}-app-verify-renamed.txt`;
+  const folder = `${base}/.crane-${item.protocol}-app-verify-folder`;
   const payload = Buffer.from(`${item.protocol} application transfer verification\n`);
 
   try {

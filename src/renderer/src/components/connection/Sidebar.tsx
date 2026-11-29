@@ -80,7 +80,7 @@ function endpointHost(endpoint: string): string {
 }
 
 async function volumeContextMenu(volume: VolumeInfo): Promise<void> {
-  const choice = await window.pallet.ui.contextMenu([{ id: "eject", label: "Eject" }]);
+  const choice = await window.crane.ui.contextMenu([{ id: "eject", label: "Eject" }]);
   if (choice === "eject") await ejectVolume(volume);
 }
 
@@ -135,7 +135,7 @@ function FavoriteItem({
         "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground",
         "focus-visible:ring-primary/55 focus-visible:ring-2 focus-visible:ring-inset",
         "transition-[background-color,color,box-shadow] duration-[140ms]",
-        dragTarget && "pallet-sidebar-drop-target",
+        dragTarget && "crane-sidebar-drop-target",
         connecting && "bg-sidebar-accent/60",
         disabled && !connecting && "cursor-not-allowed",
         disabled && !connecting && "opacity-55",
@@ -220,10 +220,10 @@ export function Sidebar(): React.JSX.Element {
   return (
     <aside
       aria-label="Locations and connections"
-      className="pallet-sidebar m-2 flex w-64 shrink-0 flex-col overflow-hidden rounded-[14px] pt-9"
+      className="crane-sidebar m-2 flex w-64 shrink-0 flex-col overflow-hidden rounded-[14px] pt-9"
     >
       <nav
-        className="pallet-sidebar-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-2"
+        className="crane-sidebar-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-2"
         onKeyDown={(e) => {
           if (e.key !== "Tab" || e.target === e.currentTarget) return;
           e.preventDefault();

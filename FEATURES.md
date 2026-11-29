@@ -1,6 +1,6 @@
-# Pallet features
+# Crane features
 
-What Pallet can do, and how to do it.
+What Crane can do, and how to do it.
 
 To copy a file, launch the app, press **⌘K** to connect to a server, click a file, and press **F5**
 to send it to the other pane. The rest of this document covers the details.
@@ -32,7 +32,7 @@ to send it to the other pane. The rest of this document covers the details.
 
 ## The window
 
-Pallet is a dual-pane file manager with a fixed layout: the left pane starts on your Mac, and the
+Crane is a dual-pane file manager with a fixed layout: the left pane starts on your Mac, and the
 right pane is the server. Until you connect a server, the right pane shows
 [Quick Connect](#connecting-to-a-server) instead of a file list. The toolbar can replace the local
 left pane with a second server for [remote-to-remote transfers](#transferring-files).
@@ -70,18 +70,18 @@ Return. Escape cancels.
 **Sorting.** Click the **Name**, **Size**, or **Date Modified** column header. Click again to
 reverse the order. Folders sort before files by default, and names use natural order, so
 `file2` comes before `file10`. Each pane sorts independently. With **Folders first** enabled, folders sort
-by name among themselves in the Size column, even while Pallet calculates folder sizes.
+by name among themselves in the Size column, even while Crane calculates folder sizes.
 
 In narrow panes, Date Modified and then Size are hidden so filenames remain readable alongside the
 inspector. Widen the pane or close the inspector to show those columns again.
 
-**Hidden files** are off by default. Toggle with **⌘⇧.** (Command-Shift-period). Pallet remembers
+**Hidden files** are off by default. Toggle with **⌘⇧.** (Command-Shift-period). Crane remembers
 the setting across launches, and it is the same setting as the one in [Settings](#settings).
 
 **Status line.** Each pane's footer shows item count and free space (`19 items, 42.39 GB
 available`). With a selection, it switches to `3 of 19 selected`.
 
-**Large directories** are virtualized: Pallet renders only the visible rows, so a 10,000-file
+**Large directories** are virtualized: Crane renders only the visible rows, so a 10,000-file
 directory opens and scrolls without stalling.
 
 **Symlinks** appear with an arrow badge. The inspector shows the target kind when known.
@@ -90,16 +90,16 @@ Transfers skip symlinks; recursive deletes do not follow them.
 ### Folder sizes
 
 Folders show `--` in the Size column. Turn on **Calculate folder sizes** in
-[Settings](#settings), and Pallet walks each folder and shows the total instead, in both the file
+[Settings](#settings), and Crane walks each folder and shows the total instead, in both the file
 list and the inspector.
 
 The setting is off by default, and off for remote panes even when it is on, because the cost
 differs by location:
 
-- **Locally:** Pallet sizes only the rows on screen, and only after scrolling pauses, so scrolling
+- **Locally:** Crane sizes only the rows on screen, and only after scrolling pauses, so scrolling
   through a large directory does not start calculations for rows you scroll past. At most four
   walks run at a time.
-- **Remotely:** sizing a tree is the most expensive operation Pallet runs on a server, so it needs
+- **Remotely:** sizing a tree is the most expensive operation Crane runs on a server, so it needs
   a second switch: **Include remote folders**. SFTP sizing walks the tree with one round trip per
   directory. S3 sizing lists the prefix and sums object sizes without a delimiter. SMB sizing walks
   the share one directory listing at a time, WebDAV sizing does the same with one `PROPFIND`
@@ -107,12 +107,12 @@ differs by location:
   sizing job runs per session at a time to limit competition with transfers. Results are cached.
 
 Totals are _apparent size_ (the sum of the file sizes inside, excluding directory metadata), not
-disk usage. Symlinks count at their own size, and Pallet does not follow them, so a link to `/`
+disk usage. Symlinks count at their own size, and Crane does not follow them, so a link to `/`
 cannot turn one folder into a walk of the whole filesystem. Unreadable subfolders contribute
 nothing instead of failing the total.
 
 Totals are cached. Press **⌘R** on a directory to drop the cached totals for it and everything
-below it: that is the moment you tell Pallet the contents changed. Disconnecting from a server
+below it: that is the moment you tell Crane the contents changed. Disconnecting from a server
 discards its totals.
 
 ---
@@ -142,7 +142,7 @@ ForkLift opens with Return instead. Use **⌘↓** to open. Return commits the r
 cancels it.
 
 **Move to Trash (⌘⌫).** Moves the item to the macOS Trash, so you can recover it in Finder. Remote
-deletes are permanent, and Pallet asks for confirmation first.
+deletes are permanent, and Crane asks for confirmation first.
 
 **Copy and paste (⌘C, ⌘V).** Copy in one pane and paste in the other. It works in every direction,
 including local to remote and remote to local: pasting routes through the transfer queue.
@@ -190,14 +190,14 @@ the selected pane when the right pane is already connected, and otherwise opens 
 | **Note**                            | Free text, shown when editing the favorite.                                                                                         |
 | **Color Label**                     | A dot for spotting the connection in a long favorites list.                                                                         |
 
-Pallet keeps a custom port when you switch protocols. In **Local Path**, `~` expands to your home folder (for example `~/Downloads`).
+Crane keeps a custom port when you switch protocols. In **Local Path**, `~` expands to your home folder (for example `~/Downloads`).
 
 **Options** reveals connection-specific controls:
 
 - **Keepalive (s)**: SFTP and SCP only; how often to ping an idle connection. The default is 15.
 - **Concurrency**: parallel transfer channels, 1-7. Seeded from **Default concurrency** in
   [Settings](#settings), which starts at 4. Raise it for many small files; lower it if your server
-  limits sessions. Pallet clamps values outside the range rather than rejecting them.
+  limits sessions. Crane clamps values outside the range rather than rejecting them.
 - **Compression**: SFTP and SCP only; negotiates zlib. Useful on slow links, at the cost of CPU.
 - **Verify TLS certificate**: explicit and implicit FTPS only, and enabled by default. Disable it only for a trusted
   private or test server that uses a self-signed certificate.
@@ -206,11 +206,11 @@ Click **Connect** to connect. Turn on **Add to Favorites** at the bottom of the 
 settings once the connection succeeds.
 
 **SSH agent authentication** (SFTP and SCP only) signs with a key held by your SSH agent over `SSH_AUTH_SOCK`,
-including 1Password's SSH agent. Pallet never reads or stores the key. The agent must be running with
+including 1Password's SSH agent. Crane never reads or stores the key. The agent must be running with
 at least one usable key loaded; if `SSH_AUTH_SOCK` is unset, the socket is unreachable, or the agent
 has no usable keys, the connection form says what to fix.
 
-**If the connection drops** (Wi-Fi dies, the laptop sleeps, the server restarts), Pallet grays out
+**If the connection drops** (Wi-Fi dies, the laptop sleeps, the server restarts), Crane grays out
 the pane and, by default, retries after 1, 2, 4, 8, and 15 seconds. Transfers pause during recovery
 and resume when the connection returns. If all five attempts fail, use **Reconnect** in the pane.
 
@@ -224,11 +224,11 @@ remote pane. The window stays open; the right pane shows Quick Connect, or the l
 
 ## SSH terminal
 
-Pallet's SFTP and SCP panes include an interactive terminal on the same server. Click the terminal button in
+Crane's SFTP and SCP panes include an interactive terminal on the same server. Click the terminal button in
 the pane's server chip, or press **⌃&#96;** (Control-backtick), to swap that pane's file browser for a
 login shell. Click the button again (**Show Files**) or press **⌃&#96;** to return to the files.
 
-- The shell starts in your login home, exactly like `ssh user@host`. Pallet injects no commands or
+- The shell starts in your login home, exactly like `ssh user@host`. Crane injects no commands or
   environment.
 - It keeps running while the file browser is visible. Switching back and forth preserves the
   scrollback and any running program.
@@ -240,13 +240,13 @@ login shell. Click the button again (**Show Files**) or press **⌃&#96;** to re
   including **Tab**, goes to the shell. **⌘W** still disconnects the active remote pane, ending its
   shell.
 - If the shell exits or its SSH connection drops, the pane returns to the files and a toast reports
-  it. Pallet never reconnects the shell automatically; open a new one with the button or **⌃&#96;**.
+  it. Crane never reconnects the shell automatically; open a new one with the button or **⌃&#96;**.
 - While a pane shows its terminal it is not a copy source or destination. **F5**, **F6**,
   pasting into it, drag and drop, New Folder, Move to Trash, Refresh, and Back/Forward do nothing.
   Transfers that were already queued or running continue.
 - A file-session reconnect does not interrupt the shell, because the terminal has its own
   connection. Disconnecting the file session (the **×**, **⌘W**, or exhausted reconnect attempts)
-  closes the shell too. Quitting Pallet closes every shell.
+  closes the shell too. Quitting Crane closes every shell.
 - FTP, explicit FTPS, implicit FTPS, S3, SMB, and WebDAV panes show no terminal button.
 
 ---
@@ -254,7 +254,7 @@ login shell. Click the button again (**Show Files**) or press **⌃&#96;** to re
 ## S3 connections
 
 Choose **S3** in Quick Connect to browse one bucket with an optional starting key prefix. Each
-connection is scoped to that bucket and prefix; Pallet does not list your buckets or create them.
+connection is scoped to that bucket and prefix; Crane does not list your buckets or create them.
 AWS S3 and MinIO are verified. Other S3-compatible services use the same settings but are not separately
 verified. See [S3 connections](docs/s3-connections.md) for required IAM permissions and complete
 behavior.
@@ -270,7 +270,7 @@ behavior.
 | **Path-style addressing**   | On by default for custom endpoints, off for AWS. Can be overridden per connection.                     |
 
 Pane paths are POSIX-like, and `/` is the configured prefix. A folder is a key prefix. If an object
-and a folder share a visible name, Pallet reports the ambiguity instead of merging them. The
+and a folder share a visible name, Crane reports the ambiguity instead of merging them. The
 connection root cannot be renamed or deleted. HTTPS certificates are always verified; there is no
 insecure switch.
 
@@ -288,11 +288,11 @@ how many objects were copied, and leaves any copies already made at the destinat
 reports the affected keys. Folder deletes are recursive, batched in groups of 1000, and remove the
 live objects; bucket versioning or Cloud Storage soft delete may keep a recoverable copy.
 
-**Transfers and cost.** Uploads stage as `.pallet-<id>.pallet-part`, then copy server-side to the
+**Transfers and cost.** Uploads stage as `.crane-<id>.crane-part`, then copy server-side to the
 final key, so an existing object survives a failed replacement. Interrupted files involving S3 restart
-from byte zero; Pallet does not resume multipart uploads. Objects over 5 GB use multipart server-side
+from byte zero; Crane does not resume multipart uploads. Objects over 5 GB use multipart server-side
 copy, except with the Google Cloud Storage preset, which always uses a single copy. Crashing or losing the endpoint can leave staging objects and incomplete multipart uploads
-behind, which may cost storage; Pallet never changes bucket lifecycle rules, so expire the `.pallet-`
+behind, which may cost storage; Crane never changes bucket lifecycle rules, so expire the `.crane-`
 prefix yourself if needed.
 
 **Limits.** S3 has no POSIX permissions, source modification time, symlinks, or free-space value.
@@ -320,34 +320,34 @@ server. Each connection is scoped to that share; the pane's `/` is the share roo
 | **Username** | An account on the server. Guest access is not supported.                            |
 | **Password** | Stored in the favorite's encrypted secret blob, like other passwords.               |
 
-Pallet speaks SMB 2.1 and 3.x directly and signs in with NTLMv2. It signs and encrypts messages
+Crane speaks SMB 2.1 and 3.x directly and signs in with NTLMv2. It signs and encrypts messages
 whenever the server offers or requires it. SMB 1, Kerberos, and NTLMv1 are not supported.
 
-**Transfers.** Uploads stage as `.pallet-<id>.pallet-part` and replace the destination with an
+**Transfers.** Uploads stage as `.crane-<id>.crane-part` and replace the destination with an
 SMB rename, so an existing file survives a failed replacement. Interrupted SMB files restart from
 byte zero. Optional SHA-256 verification works as for other protocols.
 
-**Limits.** SMB shares expose no POSIX permissions to Pallet, so permissions are read-only and
+**Limits.** SMB shares expose no POSIX permissions to Crane, so permissions are read-only and
 entries show synthetic modes. Copied files keep the upload time instead of the source modification
-time. Pallet does not identify server-side symlinks. Free space is not shown.
+time. Crane does not identify server-side symlinks. Free space is not shown.
 
 ---
 
 ## SCP connections
 
 Choose **SCP** in Quick Connect for an SSH server that has no SFTP subsystem, such as a router,
-NAS, or embedded device. An SFTP attempt against such a server fails with a hint to use SCP; Pallet
+NAS, or embedded device. An SFTP attempt against such a server fails with a hint to use SCP; Crane
 never switches on its own. SCP uses the same SSH sign-in (password, private key, or SSH agent),
 host key checks, keepalive, compression, and terminal as SFTP. See
 [SCP connections](docs/scp-connections.md) for the details.
 
 **Requirements.** The account must be able to run `sh`, and the server needs `scp`, `stat` (GNU,
 BusyBox, or BSD), and `xargs -0`, which standard Linux, BusyBox, BSD, and macOS systems include.
-Pallet browses by running short scripts over SSH exec channels; paths are always single-quoted and
+Crane browses by running short scripts over SSH exec channels; paths are always single-quoted and
 sent on stdin, never through your login shell. Accounts restricted to `scp` alone (forced
 commands, `scponly`, `rssh`) are not supported.
 
-**Transfers.** Uploads stage as `.pallet-<id>.pallet-part` through `scp -t` with the exact size,
+**Transfers.** Uploads stage as `.crane-<id>.crane-part` through `scp -t` with the exact size,
 mode, and modification time, then replace the destination with `mv`. An upload counts only after
 the remote `scp` confirms it. Interrupted SCP files restart from byte zero. Optional SHA-256
 verification works as for other protocols.
@@ -373,7 +373,7 @@ ownCloud, Synology, Apache, nginx, or other WebDAV server. See
 WebDAVS verifies the server certificate by default; **TLS Security** in the connection options can
 turn the check off for a self-signed server you trust.
 
-**Transfers.** Uploads stage as `.pallet-<id>.pallet-part`, finish only after the server confirms
+**Transfers.** Uploads stage as `.crane-<id>.crane-part`, finish only after the server confirms
 the upload, and replace the destination with a `MOVE`, so an existing file survives a failed
 upload. Interrupted WebDAV files restart from byte zero. Optional SHA-256 verification works as for
 other protocols.
@@ -386,14 +386,14 @@ NTLM, and OAuth sign-in are not supported, and free space is not shown.
 
 ## Host key verification
 
-Pallet uses _trust-on-first-use_, the same model as ForkLift and Transmit.
+Crane uses _trust-on-first-use_, the same model as ForkLift and Transmit.
 
-**The first time you connect to a host,** Pallet shows a dialog with its key type and SHA-256
+**The first time you connect to a host,** Crane shows a dialog with its key type and SHA-256
 fingerprint. Compare it with a fingerprint from your provider's console or server administrator,
-then click **Trust**. Pallet stores the key, and you won't see the
+then click **Trust**. Crane stores the key, and you won't see the
 dialog again.
 
-**If a host's fingerprint changes,** Pallet shows a more prominent warning with the old and new
+**If a host's fingerprint changes,** Crane shows a more prominent warning with the old and new
 fingerprints. The server was either rebuilt deliberately, or someone is intercepting your
 connection, and the fingerprint alone cannot tell you which. Choose **Cancel** to reject it, or
 **Trust New Key** only after verifying the change.
@@ -415,7 +415,7 @@ Saved connections live in the Favorites section of the sidebar, each with its co
 **Settings → Favorites** lists every saved connection in one place to connect, edit, reorder, or
 delete it. See [Settings](#settings).
 
-Favorites are stored in SQLite on your machine, alongside your settings. Pallet encrypts passwords,
+Favorites are stored in SQLite on your machine, alongside your settings. Crane encrypts passwords,
 key passphrases, and S3 credentials through macOS Keychain with Electron's `safeStorage`; the
 database stores only nonsecret settings such as the authentication method, endpoint, region, bucket,
 and whether a secret exists. SSH agent favorites store neither a key nor a secret and reconnect
@@ -457,31 +457,31 @@ Local moves run directly and support undo.
 
 ### How a transfer runs
 
-1. **Enumerated first.** Pallet walks the entire source tree before transferring any bytes, so the
+1. **Enumerated first.** Crane walks the entire source tree before transferring any bytes, so the
    job's file count and total size are known from the start. The progress bar shows measured
    totals.
-2. **Staged before replacement.** Pallet writes each file to its own unique
-   `.pallet-<id>.pallet-part` file. Separate jobs cannot share partial files, and an existing
-   destination stays intact while Pallet transfers its replacement.
-3. **Verified before replacement.** Pallet checks the staged size and confirms that the source size
+2. **Staged before replacement.** Crane writes each file to its own unique
+   `.crane-<id>.crane-part` file. Separate jobs cannot share partial files, and an existing
+   destination stays intact while Crane transfers its replacement.
+3. **Verified before replacement.** Crane checks the staged size and confirms that the source size
    and modification time have not changed. Optional SHA-256 verification rereads the full source
-   and staged copy before Pallet stamps metadata and renames the file into place.
+   and staged copy before Crane stamps metadata and renames the file into place.
    Local copies and SFTP servers that support POSIX rename replace atomically. Other SFTP servers
    and FTP and FTPS use the server's rename behavior; if the server refuses the replacement, the
    job reports an error instead of deleting the original. S3 copies the staged object server-side to
    the final key, so the existing object survives a failed replacement. SMB replaces with a server
-   rename, WebDAV with a `MOVE`, and SCP with `mv`. Pallet reports a lost rename
+   rename, WebDAV with a `MOVE`, and SCP with `mv`. Crane reports a lost rename
    reply for inspection instead of retrying it silently.
 
 Folder scans reuse directory-entry metadata instead of requesting it again for every child.
 Transfers use the server's concurrency setting. Jobs sharing a server take turns, while jobs using
-different servers can run together. Pallet throttles progress updates to keep large batches
+different servers can run together. Crane throttles progress updates to keep large batches
 responsive.
 
 ### Optional SHA-256 verification
 
 Enable **Verify copied files with SHA-256** in **Settings → Transfers**. The default is off;
-Pallet captures the choice when a job is enqueued and retains it through pause, recovery, and retry.
+Crane captures the choice when a job is enqueued and retains it through pause, recovery, and retry.
 For each file, it rereads the entire source and staged destination sequentially, checks source
 size/modification time around those reads, and compares SHA-256 digests before replacement. This
 also verifies the full file after checkpoint resume. It supports local, SFTP, SCP, FTP, FTPS, S3,
@@ -547,13 +547,13 @@ through pauses and automatic recovery. The **Retry** button re-scans and copies 
 canceled or failed attempt already completed stay in place when the source is unchanged, and only
 the remaining files are copied. Conflicts are checked again for the rest.
 
-**If a transfer stalls** (no bytes for 60 seconds), Pallet abandons that channel and retries with a
-fresh one. Pallet retries transient stream and metadata failures up to five times with backoff;
+**If a transfer stalls** (no bytes for 60 seconds), Crane abandons that channel and retries with a
+fresh one. Crane retries transient stream and metadata failures up to five times with backoff;
 permission and disk errors fail without repeated attempts. Network loss pauses the job during
 scanning, directory creation, and copying until the session reconnects.
 
 Cancellation cleans up the job's temporary files when the destination is reachable. A crash or an
-unreachable server can leave identifiable partial files behind. Pallet keeps checkpoints in memory,
+unreachable server can leave identifiable partial files behind. Crane keeps checkpoints in memory,
 so resuming across app restarts is not supported. Default verification uses sizes and source
 modification times; enable SHA-256 for full-file read-back before replacement.
 
@@ -570,10 +570,10 @@ When a destination file already exists, the transfer pauses and asks:
 | **Keep Both** | Write alongside it as `file (2).txt` and more |
 
 Select **"Apply to all N remaining conflicts"** to answer once for the rest of the batch. Because
-Pallet collects conflicts against the plan built during enumeration, 400 conflicting files produce
+Crane collects conflicts against the plan built during enumeration, 400 conflicting files produce
 one question, not 400.
 
-Pallet overwrites a file only when you choose to.
+Crane overwrites a file only when you choose to.
 
 ---
 
@@ -596,8 +596,8 @@ so their permissions are read-only. Local permissions are read-only.
 
 Right-click a remote file → **Edit in External Editor**.
 
-Pallet downloads the file to a temporary location, opens it in your default app for that file type,
-and polls for changes. Settled saves re-upload through `.pallet-part` staging; a toast confirms
+Crane downloads the file to a temporary location, opens it in your default app for that file type,
+and polls for changes. Settled saves re-upload through `.crane-part` staging; a toast confirms
 each upload. Wait for confirmation before disconnecting or quitting: either ends monitoring and
 removes the temporary copy. Closing the editor alone does not end monitoring.
 
@@ -605,7 +605,7 @@ removes the temporary copy. Closing the editor alone does not end monitoring.
 
 ## Settings
 
-Press **⌘,** or choose **Pallet → Settings**. An in-app modal opens with eight sidebar sections.
+Press **⌘,** or choose **Crane → Settings**. An in-app modal opens with eight sidebar sections.
 Use **⌘F** or **/** to focus its section search when not editing a field.
 
 ### General
@@ -622,7 +622,7 @@ Use **⌘F** or **/** to focus its section search when not editing a field.
 ### Appearance
 
 **Appearance**: System, Light, or Dark. System follows the macOS setting, including changes you
-make while Pallet is running.
+make while Crane is running.
 
 **Row density**: Compact or Comfortable. Compact matches Finder's default row height.
 
@@ -633,7 +633,7 @@ protocol, endpoint, and when it was last used.
 
 | Action   | How                                                                                    |
 | -------- | -------------------------------------------------------------------------------------- |
-| Add      | **Add Favorite…** opens the connection form. **Save** shows a spinner while Pallet connects once and disconnects to test the details. If the test fails, the message stays in the form and **Save Anyway** persists the favorite; editing the connection details makes the next save test again. |
+| Add      | **Add Favorite…** opens the connection form. **Save** shows a spinner while Crane connects once and disconnects to test the details. If the test fails, the message stays in the form and **Save Anyway** persists the favorite; editing the connection details makes the next save test again. |
 | Connect  | **Connect** closes Settings and connects the pane the sidebar would use.                |
 | Edit     | The pencil button opens the same Edit Favorite form as the sidebar's context menu; saving or dismissing returns to this tab. |
 | Reorder  | The up and down arrows move the favorite; the sidebar follows the new order.            |
@@ -666,7 +666,7 @@ elsewhere or move focus away for the same result.
 A shortcut is valid when it has **⌘**, **⌃**, or **⌥**, or when it is a function key or a special
 key (Return, Escape, Space, Tab, Delete, Backspace, or an arrow). ⇧ may be added. Bare letters,
 digits, and symbols are rejected, as are modifier-only presses and combinations macOS owns (for
-example **⌘Q**, **⌘Space**, **⇧⌘3**, **⌘X**, and **⌃⌘F**). Pallet blocks a shortcut another
+example **⌘Q**, **⌘Space**, **⇧⌘3**, **⌘X**, and **⌃⌘F**). Crane blocks a shortcut another
 command already uses, names the owner, and keeps the recorder open.
 
 Shortcuts marked **Built in; can't be changed** are selection movement (**↑**/**↓** and
@@ -677,8 +677,8 @@ A customized row shows a small dot and a reset button that restores that command
 Defaults…** sits at the bottom of the tab and restores every shortcut after an inline confirmation.
 Edits save immediately.
 
-**Open keybindings.json** opens the overrides file in `~/Library/Application Support/Pallet/`,
-next to `pallet.db`. The file is optional and stores overrides only, keyed by command id:
+**Open keybindings.json** opens the overrides file in `~/Library/Application Support/Crane/`,
+next to `crane.db`. The file is optional and stores overrides only, keyed by command id:
 
 ```json
 {
@@ -687,9 +687,9 @@ next to `pallet.db`. The file is optional and stores overrides only, keyed by co
 }
 ```
 
-A command absent from the file uses its default, and `null` means unbound. Pallet writes the file in
+A command absent from the file uses its default, and `null` means unbound. Crane writes the file in
 registry order with 2-space JSON and a trailing newline, and drops an entry that matches its
-default. Edits in your editor apply live. If the file is not valid JSON, Pallet keeps the last good
+default. Edits in your editor apply live. If the file is not valid JSON, Crane keeps the last good
 bindings (defaults on launch), shows a warning banner in the tab, and raises a toast. Entries that
 are individually invalid are skipped and listed in the banner while the rest still apply. Within the
 file, earlier commands win a conflict, so both sides of a swap can be written at once.
@@ -709,7 +709,7 @@ period key and **⌥** combinations match their position on non-US keyboards.
 | Setting            | Default  | What it does                                                         |
 | ------------------ | -------- | -------------------------------------------------------------------- |
 | **Upload delay**   | 800 ms   | Wait for an external editor to settle before uploading a saved file. |
-| **Change polling** | 1000 ms  | How often Pallet checks the editor's local copy for changes.         |
+| **Change polling** | 1000 ms  | How often Crane checks the editor's local copy for changes.         |
 | **Upload timeout** | 60000 ms | Maximum duration of an external-editor upload.                       |
 
 **Database path** lets you copy or reveal the SQLite file containing favorites, preferences, host
@@ -717,17 +717,17 @@ keys, and diagnostic transfer history. The history is not a resumable queue.
 
 ### About
 
-The About tab shows the Pallet version and description, then links to the GitHub repository,
+The About tab shows the Crane version and description, then links to the GitHub repository,
 release notes, and issue tracker. It also provides:
 
 - **Check for updates**: runs the same GitHub Releases check as the scheduled one, immediately.
-- **Data collection**: states that Pallet has no accounts and no telemetry.
+- **Data collection**: states that Crane has no accounts and no telemetry.
 - **Log file**: reveals the scrubbed log in Finder for a bug report.
-- **Version info**: copies Pallet, Electron, macOS, and architecture details to the clipboard.
-- **License and credits**: the Apache License 2.0, copyright, the main libraries Pallet is built
+- **Version info**: copies Crane, Electron, macOS, and architecture details to the clipboard.
+- **License and credits**: the Apache License 2.0, copyright, the main libraries Crane is built
   with, and a link to Framwrk on GitHub.
 
-The native **Pallet → About Pallet** panel stays deliberately minimal, showing just the app name,
+The native **Crane → About Crane** panel stays deliberately minimal, showing just the app name,
 version, and copyright. Use the settings tab for links and diagnostics.
 
 Changes save without an OK button; numeric fields may commit when focus leaves the field.
@@ -737,32 +737,32 @@ Preferences live in the same local SQLite database as your favorites.
 
 ## Updates
 
-Pallet checks GitHub Releases on launch and once a day unless automatic checks are off in
-[Settings](#settings). When a newer version is available, Pallet shows a dismissible toast rather
+Crane checks GitHub Releases on launch and once a day unless automatic checks are off in
+[Settings](#settings). When a newer version is available, Crane shows a dismissible toast rather
 than a modal.
 
 GitHub prereleases are included by default; turn them off in [Settings](#settings). Version numbers
-are plain `MAJOR.MINOR.PATCH`; Pallet does not ship versions like `0.1.0-beta.1`.
+are plain `MAJOR.MINOR.PATCH`; Crane does not ship versions like `0.1.0-beta.1`.
 
 Updates are not installed automatically; that requires code signing, which is not in place.
 Instead, **Download update** saves the disk image to `~/Downloads`, verifies its published SHA-256,
-and opens it. Missing checksums or mismatches stop the update. Drag Pallet into Applications to
-install. Opening the image cancels active transfers, waits briefly for cleanup, then quits Pallet;
-finish transfers first. If the image cannot be opened, Pallet stays running and shows an error.
+and opens it. Missing checksums or mismatches stop the update. Drag Crane into Applications to
+install. Opening the image cancels active transfers, waits briefly for cleanup, then quits Crane;
+finish transfers first. If the image cannot be opened, Crane stays running and shows an error.
 If a release has no disk image, the toast links to the release page.
 
 ---
 
 ## Logs and privacy
 
-**Pallet collects no telemetry.** Network traffic is for your server connections, GitHub Releases
+**Crane collects no telemetry.** Network traffic is for your server connections, GitHub Releases
 update checks, and requested update downloads and checksums. Favorites, preferences, and transfer
 history stay on your machine; files go to the destinations you choose.
 
-Logs go to `~/Library/Logs/Pallet/pallet.log`, rotating at 5 MB. Open them with **Help → Reveal Log
+Logs go to `~/Library/Logs/Crane/crane.log`, rotating at 5 MB. Open them with **Help → Reveal Log
 in Finder**.
 
-Pallet does not log credentials, and it scrubs every line on the way to disk: it replaces inline
+Crane does not log credentials, and it scrubs every line on the way to disk: it replaces inline
 URL passwords, `password:` and `token:` assignments, and private-key bodies with `***`. The log is
 intended for bug reports; review it for hostnames, file paths, or other sensitive details before sharing.
 

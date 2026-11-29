@@ -1,6 +1,6 @@
 # Keybindings
 
-Pallet's shortcuts are data, not hard-coded key checks. The same registry drives the Settings →
+Crane's shortcuts are data, not hard-coded key checks. The same registry drives the Settings →
 Keybindings tab, the renderer dispatcher, and the menu accelerators, so a rebound key behaves the
 same everywhere.
 
@@ -53,7 +53,7 @@ Modifier-only events and unsupported codes never match. Lookup is an exact `Map<
 
 ## The file and the watcher
 
-`keybindings.json` lives in `app.getPath("userData")`, next to `pallet.db`, and stores overrides
+`keybindings.json` lives in `app.getPath("userData")`, next to `crane.db`, and stores overrides
 only. Main reads it on startup, creates it on demand for **Open keybindings.json**, and rewrites it
 atomically (temporary file plus rename) from the UI. Writes use registry order, 2-space JSON, and a
 trailing newline; an entry equal to its default is omitted, and **Reset All to Defaults…** writes `{}`.
@@ -81,7 +81,7 @@ renderer clears it on recorder exit or unmount.
 shortcuts. Together they meant the page never saw ⌘R, so Refresh was dead in packaged builds and
 belonged to the View menu in development.
 
-Pallet now installs a small dev-only filter (`src/main/services/dev-shortcuts.ts`) that keeps F12
+Crane now installs a small dev-only filter (`src/main/services/dev-shortcuts.ts`) that keeps F12
 for undocked DevTools and blocks nothing in production, and a custom View menu. Production contains
 only Toggle Full Screen (⌃⌘F). Development adds Force Reload (⇧⌘R) and Toggle Developer Tools
 (⌥⌘I) above it. There is no Reload or zoom item in either build. The reserved-key list still keeps

@@ -33,7 +33,7 @@ async function startServer(home: string): Promise<{ port: number; maxOpen: () =>
   let maxOpen = 0;
   const server = new SshServer({ hostKeys: [HOST_KEY] }, (client) => {
     client.on("authentication", (ctx) => {
-      if (ctx.method === "password" && ctx.username === "pallet" && ctx.password === "secret") ctx.accept();
+      if (ctx.method === "password" && ctx.username === "crane" && ctx.password === "secret") ctx.accept();
       else ctx.reject(["password"]);
     });
     client.on("error", () => {});
@@ -73,7 +73,7 @@ async function withScp(
   fn: (ctx: { manager: SessionManager; sessionId: string; root: string; maxOpen: () => number }) => Promise<void>,
   concurrency = 3,
 ): Promise<void> {
-  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "pallet-scp-")));
+  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "crane-scp-")));
   const server = await startServer(root);
   const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
   try {
@@ -81,7 +81,7 @@ async function withScp(
       protocol: "scp",
       host: "127.0.0.1",
       port: server.port,
-      username: "pallet",
+      username: "crane",
       auth: { method: "password", password: "secret" },
       concurrency,
     };
@@ -160,7 +160,7 @@ test("probe picks the stat dialect from real output", () => {
 });
 
 test("SFTP against a server without the subsystem points at SCP", async () => {
-  const root = await fs.mkdtemp(join(tmpdir(), "pallet-scp-"));
+  const root = await fs.mkdtemp(join(tmpdir(), "crane-scp-"));
   const server = await startServer(root);
   const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
   try {
@@ -168,7 +168,7 @@ test("SFTP against a server without the subsystem points at SCP", async () => {
       manager.connect({
         host: "127.0.0.1",
         port: server.port,
-        username: "pallet",
+        username: "crane",
         auth: { method: "password", password: "secret" },
       }),
       (err: NodeJS.ErrnoException) => err.code === "ENOSFTP" && /Connect with SCP/.test(err.message),
@@ -222,7 +222,7 @@ test("browse operations: stat, mkdir, rename refuses overwrite, chmod, delete, p
     assert.equal((await fs.stat(join(root, "other"))).mode & 0o777, 0o640);
     assert.equal((await service.readBytes(sessionId, join(root, "new dir/moved $x"), 5)).toString(), "hello");
 
-    const outside = await fs.mkdtemp(join(tmpdir(), "pallet-scp-outside-"));
+    const outside = await fs.mkdtemp(join(tmpdir(), "crane-scp-outside-"));
     await fs.writeFile(join(outside, "keep"), "keep");
     await fs.symlink(outside, join(root, "new dir/link-out"));
     assert.equal(await service.folderSize(sessionId, join(root, "new dir")), 11 + 0);
@@ -235,7 +235,7 @@ test("browse operations: stat, mkdir, rename refuses overwrite, chmod, delete, p
 
 test("queue uploads stage, then mv into place with mode and mtime", async () => {
   await withScp(async ({ manager, sessionId, root }) => {
-    const local = await fs.mkdtemp(join(tmpdir(), "pallet-scp-local-"));
+    const local = await fs.mkdtemp(join(tmpdir(), "crane-scp-local-"));
     try {
       const body = randomBytes(3 * 1024 * 1024 + 17);
       await fs.writeFile(join(local, "big file"), body);
@@ -266,7 +266,7 @@ test("queue uploads stage, then mv into place with mode and mtime", async () => 
         assert.equal(stat.mode & 0o777, 0o751);
         assert.equal(stat.mtimeMs, mtime.getTime());
         assert.deepEqual(
-          (await fs.readdir(dest)).filter((n) => n.includes(".pallet-")),
+          (await fs.readdir(dest)).filter((n) => n.includes(".crane-")),
           [],
         );
       }
@@ -278,7 +278,7 @@ test("queue uploads stage, then mv into place with mode and mtime", async () => 
 
 test("queue downloads a file with an awkward name", async () => {
   await withScp(async ({ manager, sessionId, root }) => {
-    const local = await fs.mkdtemp(join(tmpdir(), "pallet-scp-local-"));
+    const local = await fs.mkdtemp(join(tmpdir(), "crane-scp-local-"));
     try {
       const body = randomBytes(1024 * 1024 + 3);
       await fs.writeFile(join(root, "new\nline $(x)"), body);
@@ -305,7 +305,7 @@ test("endpoint: cancelled or short uploads never reach the final path; folders b
   await withScp(async ({ manager, sessionId, root }) => {
     const endpoint = new ScpEndpoint(manager, sessionId);
     await fs.writeFile(join(root, "final"), "original");
-    const part = join(root, ".pallet-x.part");
+    const part = join(root, ".crane-x.part");
 
     const controller = new AbortController();
     const cancelled = await endpoint.createWriteStream(part, 0o644, { size: 1000, signal: controller.signal });

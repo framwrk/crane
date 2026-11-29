@@ -136,7 +136,7 @@ function profile(overrides: Partial<ConnectProfile> = {}): ConnectProfile {
     protocol: "smb",
     host: "nas.local",
     port: 445,
-    username: "pallet",
+    username: "crane",
     auth: { method: "password", password: "secret" },
     smb: { share: "Public" },
     ...overrides,

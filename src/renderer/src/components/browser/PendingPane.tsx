@@ -105,11 +105,11 @@ export function PendingPane({
           >
             <span className="flex min-w-0 items-center gap-2">
               <span
-                className="pallet-skeleton-bar size-4 shrink-0"
+                className="crane-skeleton-bar size-4 shrink-0"
                 style={{ animationDelay: `${-index * 90}ms` }}
               />
               <span
-                className="pallet-skeleton-bar h-3 max-w-full"
+                className="crane-skeleton-bar h-3 max-w-full"
                 style={{
                   width: `${NAME_WIDTHS[index % NAME_WIDTHS.length]}%`,
                   animationDelay: `${-index * 90}ms`,
@@ -117,11 +117,11 @@ export function PendingPane({
               />
             </span>
             <span
-              className="pallet-skeleton-bar ml-auto h-2.5 w-10"
+              className="crane-skeleton-bar ml-auto h-2.5 w-10"
               style={{ animationDelay: `${-index * 90}ms` }}
             />
             <span
-              className="pallet-skeleton-bar ml-auto h-2.5 w-24"
+              className="crane-skeleton-bar ml-auto h-2.5 w-24"
               style={{ animationDelay: `${-index * 90}ms` }}
             />
           </div>

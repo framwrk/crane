@@ -193,7 +193,7 @@
   }
 }
 
-@keyframes pallet-switch-thumb-on {
+@keyframes crane-switch-thumb-on {
   0% {
     transform: translateX(0) scaleX(1);
   }
@@ -205,7 +205,7 @@
   }
 }
 
-@keyframes pallet-switch-thumb-off {
+@keyframes crane-switch-thumb-off {
   0% {
     transform: translateX(12px) scaleX(1);
   }
@@ -217,7 +217,7 @@
   }
 }
 
-@keyframes pallet-confirm-pulse {
+@keyframes crane-confirm-pulse {
   0% {
     transform: scale(1);
   }
@@ -232,7 +232,7 @@
   }
 }
 
-@keyframes pallet-detail-settle {
+@keyframes crane-detail-settle {
   from {
     opacity: 0;
     transform: translateY(-5px);
@@ -243,31 +243,31 @@
   }
 }
 
-.pallet-settle[data-settle] > * {
-  animation: pallet-detail-settle 200ms var(--ease-entrance) both;
+.crane-settle[data-settle] > * {
+  animation: crane-detail-settle 200ms var(--ease-entrance) both;
 }
 
-.pallet-settle[data-settle] > *:nth-child(2) {
+.crane-settle[data-settle] > *:nth-child(2) {
   animation-delay: 30ms;
 }
 
-.pallet-settle[data-settle] > *:nth-child(3) {
+.crane-settle[data-settle] > *:nth-child(3) {
   animation-delay: 60ms;
 }
 
-.pallet-settle[data-settle] > *:nth-child(4) {
+.crane-settle[data-settle] > *:nth-child(4) {
   animation-delay: 90ms;
 }
 
-.pallet-settle[data-settle] > *:nth-child(5) {
+.crane-settle[data-settle] > *:nth-child(5) {
   animation-delay: 120ms;
 }
 
-.pallet-settle[data-settle] > *:nth-child(6) {
+.crane-settle[data-settle] > *:nth-child(6) {
   animation-delay: 150ms;
 }
 
-@keyframes pallet-skeleton-wave {
+@keyframes crane-skeleton-wave {
   0%,
   100% {
     opacity: 0.45;
@@ -279,7 +279,7 @@
 }
 
 @layer components {
-  .pallet-dialog {
+  .crane-dialog {
     background: color-mix(in srgb, var(--popover) 92%, transparent);
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.72),
@@ -289,14 +289,14 @@
     backdrop-filter: blur(24px) saturate(160%);
   }
 
-  .dark .pallet-dialog {
+  .dark .crane-dialog {
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.07),
       0 24px 64px rgb(0 0 0 / 0.32),
       0 4px 16px rgb(0 0 0 / 0.18);
   }
 
-  .pallet-popover {
+  .crane-popover {
     background: color-mix(in srgb, var(--popover) 90%, var(--foreground) 10%);
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.65),
@@ -306,20 +306,20 @@
     backdrop-filter: blur(24px) saturate(160%);
   }
 
-  .dark .pallet-popover {
+  .dark .crane-popover {
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.08),
       0 12px 36px rgb(0 0 0 / 0.4),
       0 2px 8px rgb(0 0 0 / 0.28);
   }
 
-  .pallet-skeleton-bar {
+  .crane-skeleton-bar {
     border-radius: 2px;
     background: color-mix(in oklch, var(--muted-foreground) 32%, transparent);
-    animation: pallet-skeleton-wave 1600ms var(--ease-onscreen) infinite;
+    animation: crane-skeleton-wave 1600ms var(--ease-onscreen) infinite;
   }
 
-  .pallet-sidebar {
+  .crane-sidebar {
     isolation: isolate;
     background: color-mix(in oklch, var(--sidebar) 74%, transparent);
     box-shadow:
@@ -329,23 +329,23 @@
     -webkit-backdrop-filter: blur(28px) saturate(165%);
   }
 
-  .pallet-sidebar-scroll {
+  .crane-sidebar-scroll {
     scrollbar-color: color-mix(in oklch, var(--muted-foreground) 38%, transparent) transparent;
     scrollbar-width: thin;
   }
 
-  .pallet-sidebar-scroll::-webkit-scrollbar {
+  .crane-sidebar-scroll::-webkit-scrollbar {
     width: 8px;
   }
 
-  .pallet-sidebar-scroll::-webkit-scrollbar-thumb {
+  .crane-sidebar-scroll::-webkit-scrollbar-thumb {
     background: color-mix(in oklch, var(--muted-foreground) 38%, transparent);
     background-clip: padding-box;
     border: 2px solid transparent;
     border-radius: 999px;
   }
 
-  .pallet-sidebar-drop-target::before {
+  .crane-sidebar-drop-target::before {
     position: absolute;
     top: -2px;
     right: 8px;
@@ -356,39 +356,39 @@
     content: "";
   }
 
-  .pallet-connect-form {
+  .crane-connect-form {
     container-type: inline-size;
   }
 
   @container (max-width: 260px) {
-    .pallet-credentials-grid,
-    .pallet-disclosure-grid,
-    .pallet-options-grid,
-    .pallet-favorite-grid {
+    .crane-credentials-grid,
+    .crane-disclosure-grid,
+    .crane-options-grid,
+    .crane-favorite-grid {
       grid-template-columns: minmax(0, 1fr);
     }
 
-    .pallet-options-span {
+    .crane-options-span {
       grid-column: auto;
     }
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .pallet-sidebar {
+  .crane-sidebar {
     background: var(--sidebar);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 
-  .pallet-dialog,
-  .pallet-popover {
+  .crane-dialog,
+  .crane-popover {
     background: var(--popover);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 
-  .pallet-dialog {
+  .crane-dialog {
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.06),
       0 24px 64px rgb(0 0 0 / 0.3);
@@ -396,9 +396,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pallet-sidebar *,
-  .pallet-sidebar *::before,
-  .pallet-sidebar *::after {
+  .crane-sidebar *,
+  .crane-sidebar *::before,
+  .crane-sidebar *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
   }
@@ -413,7 +413,7 @@
     transition-duration: 0.01ms !important;
   }
 
-  .pallet-skeleton-bar {
+  .crane-skeleton-bar {
     animation: none !important;
     opacity: 0.65;
   }

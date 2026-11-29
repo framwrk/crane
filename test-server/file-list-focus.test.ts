@@ -3,10 +3,10 @@ import { localCases } from "./ui/local";
 import { mkdtemp } from "node:fs/promises";
 import { test } from "bun:test";
 
-test.skipIf(process.platform !== "darwin" || process.env.PALLET_TEST_UI !== "1")(
+test.skipIf(process.platform !== "darwin" || process.env.CRANE_TEST_UI !== "1")(
   "real Electron local UI regressions (including rename focus and narrow filenames)",
   async () => {
-    const root = await mkdtemp("/tmp/pallet-ui-offline-");
+    const root = await mkdtemp("/tmp/crane-ui-offline-");
     const ui = new ElectronUI(root);
     try {
       await ui.start();

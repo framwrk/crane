@@ -6,12 +6,12 @@ x-network-settings: &network-settings
     net.ipv4.conf.default.rp_filter: 0
 
 x-network-environment: &network-environment
-  PALLET_TEST_NETWORK: "${PALLET_TEST_NETWORK:-realistic}"
-  PALLET_TEST_DOWNLOAD_KBIT: "${PALLET_TEST_DOWNLOAD_KBIT:-}"
-  PALLET_TEST_UPLOAD_KBIT: "${PALLET_TEST_UPLOAD_KBIT:-}"
-  PALLET_TEST_DELAY_MS: "${PALLET_TEST_DELAY_MS:-}"
-  PALLET_TEST_JITTER_MS: "${PALLET_TEST_JITTER_MS:-}"
-  PALLET_TEST_LOSS_PERCENT: "${PALLET_TEST_LOSS_PERCENT:-}"
+  CRANE_TEST_NETWORK: "${CRANE_TEST_NETWORK:-realistic}"
+  CRANE_TEST_DOWNLOAD_KBIT: "${CRANE_TEST_DOWNLOAD_KBIT:-}"
+  CRANE_TEST_UPLOAD_KBIT: "${CRANE_TEST_UPLOAD_KBIT:-}"
+  CRANE_TEST_DELAY_MS: "${CRANE_TEST_DELAY_MS:-}"
+  CRANE_TEST_JITTER_MS: "${CRANE_TEST_JITTER_MS:-}"
+  CRANE_TEST_LOSS_PERCENT: "${CRANE_TEST_LOSS_PERCENT:-}"
 
 services:
   sftp:
@@ -20,9 +20,9 @@ services:
       context: ./test-server
     environment:
       <<: *network-environment
-      PALLET_TEST_PASSWORD: "${PALLET_TEST_PASSWORD:-pallet}"
+      CRANE_TEST_PASSWORD: "${CRANE_TEST_PASSWORD:-crane}"
     ports:
-      - "127.0.0.1:${PALLET_TEST_SERVER_PORT:-2222}:22"
+      - "127.0.0.1:${CRANE_TEST_SERVER_PORT:-2222}:22"
     volumes:
       - test-server-host-keys:/etc/ssh/host-keys
     healthcheck:
@@ -39,10 +39,10 @@ services:
       context: ./test-server
     environment:
       <<: *network-environment
-      PALLET_TEST_PASSWORD: "${PALLET_TEST_PASSWORD:-pallet}"
-      PALLET_TEST_PROTOCOL: scp
+      CRANE_TEST_PASSWORD: "${CRANE_TEST_PASSWORD:-crane}"
+      CRANE_TEST_PROTOCOL: scp
     ports:
-      - "127.0.0.1:${PALLET_SCP_TEST_PORT:-2223}:22"
+      - "127.0.0.1:${CRANE_SCP_TEST_PORT:-2223}:22"
     volumes:
       - test-server-scp-host-keys:/etc/ssh/host-keys
     healthcheck:
@@ -58,10 +58,10 @@ services:
       context: ./test-server
     environment:
       <<: *network-environment
-      PALLET_TEST_PASSWORD: "${PALLET_TEST_PASSWORD:-pallet}"
-      PALLET_TEST_PROTOCOL: ftp
+      CRANE_TEST_PASSWORD: "${CRANE_TEST_PASSWORD:-crane}"
+      CRANE_TEST_PROTOCOL: ftp
     ports:
-      - "127.0.0.1:${PALLET_TEST_FTP_PORT:-2121}:21"
+      - "127.0.0.1:${CRANE_TEST_FTP_PORT:-2121}:21"
       - "127.0.0.1:30000-30009:30000-30009"
     healthcheck:
       test: ["CMD", "pidof", "pure-ftpd"]
@@ -76,10 +76,10 @@ services:
       context: ./test-server
     environment:
       <<: *network-environment
-      PALLET_TEST_PASSWORD: "${PALLET_TEST_PASSWORD:-pallet}"
-      PALLET_TEST_PROTOCOL: ftps
+      CRANE_TEST_PASSWORD: "${CRANE_TEST_PASSWORD:-crane}"
+      CRANE_TEST_PROTOCOL: ftps
     ports:
-      - "127.0.0.1:${PALLET_TEST_FTPS_PORT:-2122}:21"
+      - "127.0.0.1:${CRANE_TEST_FTPS_PORT:-2122}:21"
       - "127.0.0.1:30100-30109:30100-30109"
     volumes:
       - test-server-ftps-certificate:/etc/pure-ftpd/certs
@@ -95,10 +95,10 @@ services:
     image: cgr.dev/chainguard/minio@sha256:16b824a0016ffad3dfa8b059755f83800aa42ca68fe86f1782cabd0c5a16d322
     command: server /data
     environment:
-      MINIO_ROOT_USER: "${PALLET_S3_TEST_ACCESS_KEY:-pallet}"
-      MINIO_ROOT_PASSWORD: "${PALLET_S3_TEST_SECRET_KEY:-pallet-secret}"
+      MINIO_ROOT_USER: "${CRANE_S3_TEST_ACCESS_KEY:-crane}"
+      MINIO_ROOT_PASSWORD: "${CRANE_S3_TEST_SECRET_KEY:-crane-secret}"
     ports:
-      - "127.0.0.1:${PALLET_S3_TEST_PORT:-19000}:9000"
+      - "127.0.0.1:${CRANE_S3_TEST_PORT:-19000}:9000"
     tmpfs:
       - /data
 
@@ -107,9 +107,9 @@ services:
     build:
       context: ./test-smb
     environment:
-      PALLET_TEST_PASSWORD: "${PALLET_TEST_PASSWORD:-pallet}"
+      CRANE_TEST_PASSWORD: "${CRANE_TEST_PASSWORD:-crane}"
     ports:
-      - "127.0.0.1:${PALLET_SMB_TEST_PORT:-1445}:445"
+      - "127.0.0.1:${CRANE_SMB_TEST_PORT:-1445}:445"
     healthcheck:
       test: ["CMD", "pidof", "smbd"]
       interval: 2s

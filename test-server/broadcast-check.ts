@@ -73,7 +73,7 @@ if (mode === "destroyed" || mode === "send") {
 } else if (mode === "transfer") {
   const { TransferQueue } = await import("../src/main/services/transfer/transfer-queue");
   const { makeEndpoint } = await import("../src/main/services/transfer/transfer-endpoint");
-  const root = await fs.mkdtemp(join(tmpdir(), "pallet-broadcast-"));
+  const root = await fs.mkdtemp(join(tmpdir(), "crane-broadcast-"));
   const sessions = { status: () => "connected", transferConcurrency: () => 1 } as unknown as SessionManager;
   const local = makeEndpoint(sessions, { kind: "local" });
   const source = join(root, "source");

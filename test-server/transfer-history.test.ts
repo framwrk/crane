@@ -10,8 +10,8 @@ import { join } from "node:path";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { tmpdir } from "node:os";
 
-const dir = mkdtempSync(join(tmpdir(), "pallet-transfer-history-"));
-const databaseFile = join(dir, "pallet.db");
+const dir = mkdtempSync(join(tmpdir(), "crane-transfer-history-"));
+const databaseFile = join(dir, "crane.db");
 
 const sessions = { status: () => "connected", transferConcurrency: () => 1 } as unknown as SessionManager;
 
@@ -94,7 +94,7 @@ function runUpload(
 }
 
 test("records real timestamps, direction, and structured endpoints for an upload", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pallet-history-run-"));
+  const root = mkdtempSync(join(tmpdir(), "crane-history-run-"));
   const sourceDir = join(root, "source");
   const destDir = join(root, "dest");
   mkdirSync(sourceDir);

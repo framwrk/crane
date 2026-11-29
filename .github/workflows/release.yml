@@ -96,10 +96,10 @@ jobs:
 
           args=(
             release create "$RELEASE_TAG"
-            "dist/pallet-${RELEASE_VERSION}.dmg"
+            "dist/crane-${RELEASE_VERSION}.dmg"
             "dist/checksums.txt"
             --verify-tag
-            --title "Pallet - $RELEASE_TAG"
+            --title "Crane - $RELEASE_TAG"
             --generate-notes
           )
           if [ "${RELEASE_VERSION%%.*}" = "0" ]; then

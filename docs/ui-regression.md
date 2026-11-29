@@ -3,7 +3,7 @@
 These checks launch **the built Electron application**, with a new profile and disposable files.
 They use the same CDP input transport as the original `file-list-focus.test.ts`, with real mouse,
 wheel, and keyboard events. DOM queries observe controls and results; tests never call
-`window.pallet`, IPC handlers, renderer stores, or React internals. SHA-256 digests and filesystem
+`window.crane`, IPC handlers, renderer stores, or React internals. SHA-256 digests and filesystem
 listings independently verify transfers. This is behavioral coverage, not screenshot baselining.
 
 ## Commands and prerequisites
@@ -19,7 +19,7 @@ bun run test:ui:local
 
 The local suite needs neither Docker nor Accessibility. It takes roughly 10 seconds on a warm
 machine, including the 10,000-file fixture. Ordinary `bun test test-server` runs skip display
-coverage. `PALLET_TEST_UI=1 bun test test-server/file-list-focus.test.ts` remains supported and now
+coverage. `CRANE_TEST_UI=1 bun test test-server/file-list-focus.test.ts` remains supported and now
 runs these same five local scenarios.
 
 Native Settings checks use System Events to deliver Command-comma to the owned Electron process:
@@ -31,18 +31,18 @@ bun run test:ui:native
 Enable Accessibility and Automation access for the terminal/host running the command in macOS
 System Settings → Privacy & Security. This suite fails if required desktop access is unavailable;
 it never silently counts an unavailable interaction as passing. It changes only the temporary
-Pallet profile. It may bring its Electron window to the front; avoid typing into that window.
+Crane profile. It may bring its Electron window to the front; avoid typing into that window.
 
 Server coverage requires Docker running, `ssh-keygen`, `ssh-agent`, `ssh-add`, `osascript`, and Swift
 (the last two exercise native favorite context menus and Settings). It requires an **already
 available** image built from this repository's `test-server/Dockerfile`, containing OpenSSH,
 pure-ftpd, OpenSSL, and `tc`. The suite never installs tools, builds an image, pulls an image, or
 uses the long-lived Compose services. Reuse a local Compose image (`docker compose images` shows its tag), or provision the declared
-Dockerfile separately under your normal setup policy (`docker build -t pallet-ui-test:local test-server`).
+Dockerfile separately under your normal setup policy (`docker build -t crane-ui-test:local test-server`).
 Then select that local tag:
 
 ```sh
-PALLET_UI_SERVER_IMAGE=your-existing-test-server-image:tag bun run test:ui:integration
+CRANE_UI_SERVER_IMAGE=your-existing-test-server-image:tag bun run test:ui:integration
 ```
 
 Do not point this at production servers. There are no external-host or credential options. The

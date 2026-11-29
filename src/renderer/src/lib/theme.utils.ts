@@ -15,11 +15,11 @@ function apply(): void {
 export function initTheme(): void {
   apply();
   darkQuery.addEventListener("change", apply);
-  window.pallet.prefs.onChange((prefs) => {
+  window.crane.prefs.onChange((prefs) => {
     appearance = prefs.appearance;
     apply();
   });
-  void window.pallet.prefs.get().then((prefs) => {
+  void window.crane.prefs.get().then((prefs) => {
     appearance = prefs.appearance;
     apply();
   });

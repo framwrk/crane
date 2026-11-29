@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { mock } from "bun:test";
 import { tmpdir } from "node:os";
 
-const root = mkdtempSync(join(tmpdir(), "pallet-secrets-"));
+const root = mkdtempSync(join(tmpdir(), "crane-secrets-"));
 const userData = join(root, "userData");
 mkdirSync(userData);
 

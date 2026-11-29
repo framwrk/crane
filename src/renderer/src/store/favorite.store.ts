@@ -20,7 +20,7 @@ import { expandHome } from "@shared/path/path.utils";
 
 export async function loadFavorites(): Promise<void> {
   try {
-    setFavorites(await window.pallet.favorites.list());
+    setFavorites(await window.crane.favorites.list());
   } catch (err) {
     pushToast((err as Error).message);
   }
@@ -28,7 +28,7 @@ export async function loadFavorites(): Promise<void> {
 
 export async function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | null): Promise<Favorite | null> {
   try {
-    const saved = await window.pallet.favorites.save(input, secret);
+    const saved = await window.crane.favorites.save(input, secret);
     await loadFavorites();
     return saved;
   } catch (err) {
@@ -39,7 +39,7 @@ export async function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret
 
 export async function removeFavorite(id: string): Promise<void> {
   try {
-    await window.pallet.favorites.remove(id);
+    await window.crane.favorites.remove(id);
   } catch (err) {
     pushToast((err as Error).message);
   }
@@ -48,7 +48,7 @@ export async function removeFavorite(id: string): Promise<void> {
 
 export async function reorderFavorites(ids: string[]): Promise<void> {
   try {
-    await window.pallet.favorites.reorder(ids);
+    await window.crane.favorites.reorder(ids);
   } catch (err) {
     pushToast((err as Error).message);
   }
@@ -69,11 +69,11 @@ export async function connectFavorite(favoriteId: string, paneId: PaneId = "righ
   if (paneId === "left" && previousBackend.kind === "local") rememberLeftLocalPane();
   let needsSecret = false;
   try {
-    const result = await window.pallet.favorites.connect(favoriteId, attemptId);
+    const result = await window.crane.favorites.connect(favoriteId, attemptId);
     await dropIfCancelled(attemptId, result.sessionId);
     if (previousBackend.kind === "sftp" && previousBackend.sessionId !== result.sessionId) {
       try {
-        await window.pallet.sftp.disconnect(previousBackend.sessionId);
+        await window.crane.sftp.disconnect(previousBackend.sessionId);
       } catch {
         // The favorite connected successfully, so stale cleanup must not block it.
       }
@@ -103,7 +103,7 @@ export async function connectFavorite(favoriteId: string, paneId: PaneId = "righ
     await closeIfCancelled(attemptId, paneId);
     closeQuickConnect();
     if (paneId === "right" && result.favorite.localPath && getState().panes.left.backend.kind === "local") {
-      await navigate("left", expandHome(result.favorite.localPath, await window.pallet.fs.homeDir()));
+      await navigate("left", expandHome(result.favorite.localPath, await window.crane.fs.homeDir()));
     }
     await loadFavorites();
   } catch (err) {
@@ -134,7 +134,7 @@ export async function requestFavoriteConnection(favoriteId: string): Promise<voi
 }
 
 export async function favoriteContextMenu(favorite: Favorite): Promise<"edit" | null> {
-  const choice = await window.pallet.ui.contextMenu([
+  const choice = await window.crane.ui.contextMenu([
     { id: "connect", label: "Connect" },
     { type: "separator" },
     { id: "edit", label: "Edit…" },

@@ -66,15 +66,15 @@ export function initKeybindings(): void {
   if (bound) return;
   bound = true;
   rebuildLookup(state.effective);
-  void window.pallet.keybindings.get().then(adopt);
-  window.pallet.keybindings.onChange(adopt);
+  void window.crane.keybindings.get().then(adopt);
+  window.crane.keybindings.onChange(adopt);
 }
 
 /** Tell main to suspend the customizable menu accelerators while recording. */
 export function setKeybindingRecording(active: boolean): void {
   if (recording === active) return;
   recording = active;
-  void window.pallet.keybindings.setRecording(active).catch(() => {
+  void window.crane.keybindings.setRecording(active).catch(() => {
     // The menu suspension is best-effort; the recorder still captures the key.
   });
 }

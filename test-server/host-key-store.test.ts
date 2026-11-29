@@ -4,8 +4,8 @@ import Database from "better-sqlite3";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-const dir = mkdtempSync(join(tmpdir(), "pallet-host-keys-"));
-const databaseFile = join(dir, "pallet.db");
+const dir = mkdtempSync(join(tmpdir(), "crane-host-keys-"));
+const databaseFile = join(dir, "crane.db");
 
 let db: Database.Database;
 let initializeDatabase: typeof import("../src/main/services/database-schema").initializeDatabase;

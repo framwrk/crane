@@ -55,7 +55,7 @@ export async function openTerminal(paneId: PaneId, terminalId: string, cols: num
   const backend = getState().panes[paneId].backend;
   if (backend.kind !== "sftp") return;
   try {
-    await window.pallet.terminal.open(terminalId, backend.sessionId, cols, rows);
+    await window.crane.terminal.open(terminalId, backend.sessionId, cols, rows);
   } catch (err) {
     if (getState().panes[paneId].terminalId === terminalId) {
       setPaneTerminal(paneId, { view: "files", terminalId: null });
@@ -76,11 +76,11 @@ export function initTerminalEvents(): void {
   if (bound) return;
   bound = true;
 
-  window.pallet.terminal.onData((event) => {
+  window.crane.terminal.onData((event) => {
     sinks.get(event.terminalId)?.(event.data);
   });
 
-  window.pallet.terminal.onExit((event) => {
+  window.crane.terminal.onExit((event) => {
     const paneId = paneWithTerminal(event.terminalId);
     if (!paneId) return;
     const host = hostLabel(paneId);
@@ -89,7 +89,7 @@ export function initTerminalEvents(): void {
     else pushToast(`Terminal on ${host} disconnected: ${event.message}`);
   });
 
-  window.pallet.terminal.onToggleRequest(() => {
+  window.crane.terminal.onToggleRequest(() => {
     if (!isModalOpen()) toggleTerminal(getState().active);
   });
 }

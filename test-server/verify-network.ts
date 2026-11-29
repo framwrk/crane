@@ -23,17 +23,17 @@ const container = docker(
   "--publish",
   "127.0.0.1::22",
   "-e",
-  "PALLET_TEST_NETWORK=realistic",
+  "CRANE_TEST_NETWORK=realistic",
   "-e",
-  "PALLET_TEST_DOWNLOAD_KBIT=2000",
+  "CRANE_TEST_DOWNLOAD_KBIT=2000",
   "-e",
-  "PALLET_TEST_UPLOAD_KBIT=1000",
+  "CRANE_TEST_UPLOAD_KBIT=1000",
   "-e",
-  "PALLET_TEST_DELAY_MS=40",
+  "CRANE_TEST_DELAY_MS=40",
   "-e",
-  "PALLET_TEST_JITTER_MS=0",
+  "CRANE_TEST_JITTER_MS=0",
   "-e",
-  "PALLET_TEST_LOSS_PERCENT=0",
+  "CRANE_TEST_LOSS_PERCENT=0",
   "sftp",
 );
 const clients = new Set<Client>();
@@ -49,8 +49,8 @@ async function connect(port: number, timeout = 10_000): Promise<Client> {
         .connect({
           host: "127.0.0.1",
           port,
-          username: "pallet",
-          password: process.env.PALLET_TEST_PASSWORD ?? "pallet",
+          username: "crane",
+          password: process.env.CRANE_TEST_PASSWORD ?? "crane",
           hostVerifier: () => true,
           readyTimeout: timeout,
         });
@@ -102,7 +102,7 @@ try {
   const client = await connect(port);
   const channel = await sftp(client);
   const payload = randomBytes(512 * 1024);
-  const remote = "/home/pallet/upload/network-check.bin";
+  const remote = "/home/crane/upload/network-check.bin";
   const uploadStart = performance.now();
   await pipeline(Readable.from(payload), channel.createWriteStream(remote));
   const uploadMs = performance.now() - uploadStart;
@@ -128,35 +128,35 @@ try {
   assert.equal((rules.match(/qdisc netem/g) ?? []).length, 2, "Both directions must have shaping");
   assert(rules.includes("mirred"), "Upload traffic must be redirected through the upload shaper");
   assert.equal(shaping("eth0").options.rate.rate, 250_000); // tc reports bytes/second.
-  assert.equal(shaping("pallet-up").options.rate.rate, 125_000);
+  assert.equal(shaping("crane-up").options.rate.rate, 125_000);
   assert(shaping("eth0").bytes >= payload.length, "Download did not traverse the shaper");
-  assert(shaping("pallet-up").bytes >= payload.length, "Upload did not traverse the shaper");
+  assert(shaping("crane-up").bytes >= payload.length, "Upload did not traverse the shaper");
   for (const setting of [
-    "PALLET_TEST_NETWORK=typo",
-    "PALLET_TEST_UPLOAD_KBIT=0",
-    "PALLET_TEST_LOSS_PERCENT=101",
-    "PALLET_TEST_JITTER_MS=41",
+    "CRANE_TEST_NETWORK=typo",
+    "CRANE_TEST_UPLOAD_KBIT=0",
+    "CRANE_TEST_LOSS_PERCENT=101",
+    "CRANE_TEST_JITTER_MS=41",
   ]) {
     assert.throws(() => docker("exec", "-e", setting, container, "test-server-network"), /Test network:/);
   }
-  assert.equal(shaping("pallet-up").options.rate.rate, 125_000, "Invalid settings changed the active shaper");
+  assert.equal(shaping("crane-up").options.rate.rate, 125_000, "Invalid settings changed the active shaper");
   console.log("✓ Both queues carry transfer data; invalid settings are rejected before changing the network");
 
   const delayedStart = performance.now();
-  for (let i = 0; i < 3; i++) await read(channel, "/home/pallet/README.txt");
+  for (let i = 0; i < 3; i++) await read(channel, "/home/crane/README.txt");
   const delayedMs = performance.now() - delayedStart;
-  docker("exec", "-e", "PALLET_TEST_NETWORK=off", container, "test-server-network");
+  docker("exec", "-e", "CRANE_TEST_NETWORK=off", container, "test-server-network");
   const fastStart = performance.now();
-  for (let i = 0; i < 3; i++) await read(channel, "/home/pallet/README.txt");
+  for (let i = 0; i < 3; i++) await read(channel, "/home/crane/README.txt");
   const fastMs = performance.now() - fastStart;
   assert(delayedMs > fastMs + 150, `Delay not observable: shaped ${delayedMs}ms, off ${fastMs}ms`);
   assert(!docker("exec", container, "test-server-network", "status").includes("netem"));
   console.log(`✓ Added latency is observable; off removes shaping (${delayedMs.toFixed(0)}ms vs ${fastMs.toFixed(0)}ms)`);
 
-  docker("exec", "-e", "PALLET_TEST_NETWORK=offline", container, "test-server-network");
+  docker("exec", "-e", "CRANE_TEST_NETWORK=offline", container, "test-server-network");
   await assert.rejects(connect(port, 1500), "Offline profile must prevent an SSH handshake");
   let completed = false;
-  const pending = read(channel, "/home/pallet/README.txt").then((data) => {
+  const pending = read(channel, "/home/crane/README.txt").then((data) => {
     completed = true;
     return data;
   });
@@ -164,33 +164,33 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 500));
   assert(!completed, "Existing session bypassed the outage");
   docker("exec", container, "test-server-network");
-  assert((await pending).includes("Pallet"), "Existing session did not recover after the outage");
+  assert((await pending).includes("Crane"), "Existing session did not recover after the outage");
   const recovered = await connect(port);
   recovered.end();
   console.log("✓ Outage blocks new and existing traffic; existing session and new connections recover");
 
   const clearOverrides = ["DOWNLOAD_KBIT", "UPLOAD_KBIT", "DELAY_MS", "JITTER_MS", "LOSS_PERCENT"].flatMap((name) => [
     "-e",
-    `PALLET_TEST_${name}=`,
+    `CRANE_TEST_${name}=`,
   ]);
-  docker("exec", "-e", "PALLET_TEST_NETWORK=weak", ...clearOverrides, container, "test-server-network");
+  docker("exec", "-e", "CRANE_TEST_NETWORK=weak", ...clearOverrides, container, "test-server-network");
   assert.equal(shaping("eth0").options.rate.rate, 187_500);
-  assert.equal(shaping("pallet-up").options.rate.rate, 62_500);
+  assert.equal(shaping("crane-up").options.rate.rate, 62_500);
   assert.equal(shaping("eth0").options.delay.delay, 0.15);
-  assert(Math.abs(shaping("pallet-up").options["loss-random"].loss - 0.02) < 0.0001);
+  assert(Math.abs(shaping("crane-up").options["loss-random"].loss - 0.02) < 0.0001);
   console.log("✓ weak profile applies slower rates, higher delay, and packet loss");
 
   // tc reports bytes/second; netem rounds delay to the kernel's psched tick, so assert a
   // ceiling instead of exact equality like the slower profiles above.
-  docker("exec", "-e", "PALLET_TEST_NETWORK=optimal", ...clearOverrides, container, "test-server-network");
+  docker("exec", "-e", "CRANE_TEST_NETWORK=optimal", ...clearOverrides, container, "test-server-network");
   assert.equal(shaping("eth0").options.rate.rate, 12_500_000);
-  assert.equal(shaping("pallet-up").options.rate.rate, 6_250_000);
+  assert.equal(shaping("crane-up").options.rate.rate, 6_250_000);
   assert(shaping("eth0").options.delay.delay <= 0.01, "Optimal profile must not exceed its 10 ms delay");
   console.log("✓ Optimal profile applies fiber-class rates and latency");
 
-  docker("exec", "-e", "PALLET_TEST_NETWORK=performant", ...clearOverrides, container, "test-server-network");
+  docker("exec", "-e", "CRANE_TEST_NETWORK=performant", ...clearOverrides, container, "test-server-network");
   assert.equal(shaping("eth0").options.rate.rate, 125_000_000);
-  assert.equal(shaping("pallet-up").options.rate.rate, 125_000_000);
+  assert.equal(shaping("crane-up").options.rate.rate, 125_000_000);
   assert(shaping("eth0").options.delay.delay <= 0.001, "Performant profile must not exceed its 1 ms delay");
   console.log("✓ Performant profile applies gigabit-class shaping in both directions");
 } finally {

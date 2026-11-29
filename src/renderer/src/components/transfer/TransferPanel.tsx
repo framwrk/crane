@@ -115,7 +115,7 @@ function StateIcon({ state, compact = false }: { state: RowState; compact?: bool
                 compact ? "size-3.5" : "size-4",
                 "ease-entrance transition-[opacity,filter,transform] duration-[140ms]",
                 active ? "blur-0 scale-100 opacity-100" : "scale-95 opacity-0 blur-[2px]",
-                def.key === "completed" && active && "[animation:pallet-confirm-pulse_320ms_var(--ease-onscreen)]",
+                def.key === "completed" && active && "[animation:crane-confirm-pulse_320ms_var(--ease-onscreen)]",
               )}
             />
           </span>
@@ -461,7 +461,7 @@ function AdvancedStats({
   return (
     <div
       id={id}
-      className="bg-background/60 pallet-settle mt-2.5 rounded-lg border px-3 py-2.5 text-[11px]"
+      className="bg-background/60 crane-settle mt-2.5 rounded-lg border px-3 py-2.5 text-[11px]"
       data-settle=""
     >
       <SpeedGraph points={speedHistory} />
@@ -899,7 +899,7 @@ export function TransferPanel(): React.JSX.Element | null {
       ref={panelRef}
       aria-label="Transfer queue"
       className={cn(
-        "pallet-popover animate-in fade-in slide-in-from-bottom-2 ease-entrance absolute bottom-3 z-40 flex max-h-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-[14px] border duration-[240ms]",
+        "crane-popover animate-in fade-in slide-in-from-bottom-2 ease-entrance absolute bottom-3 z-40 flex max-h-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-[14px] border duration-[240ms]",
         "ease-onscreen transition-[width] motion-reduce:animate-none motion-reduce:transition-none",
         transferPanelSide === "left" ? "left-3" : "right-3",
         panelExpanded

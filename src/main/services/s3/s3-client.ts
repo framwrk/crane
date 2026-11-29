@@ -145,7 +145,7 @@ function messageOf(err: unknown): string {
 }
 
 /**
- * Machine-readable failures the rest of Pallet already understands. Access,
+ * Machine-readable failures the rest of Crane already understands. Access,
  * signature, token, and configuration errors stay actionable and never turn
  * into a reconnect loop.
  */

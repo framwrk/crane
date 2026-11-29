@@ -4,7 +4,7 @@ import type { UpdateInfo } from "@shared/update/update.types";
 import { app } from "electron";
 import { log } from "./logger";
 
-const REPO = "framwrk/pallet";
+const REPO = "framwrk/crane";
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export interface GithubRelease {
@@ -21,7 +21,7 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     ? `https://api.github.com/repos/${REPO}/releases?per_page=10`
     : `https://api.github.com/repos/${REPO}/releases/latest`;
   const res = await fetch(url, {
-    headers: { Accept: "application/vnd.github+json", "User-Agent": "pallet-update-check" },
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "crane-update-check" },
   });
   if (!res.ok) throw new Error(`GitHub API ${res.status}`);
   const body = (await res.json()) as GithubRelease | GithubRelease[];

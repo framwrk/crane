@@ -1,13 +1,13 @@
 <div align="center">
 
-# Pallet
+# Crane
 
 **A free and open-source dual-pane file manager for macOS.**
 
 Connect to servers over SFTP, SCP, FTP, explicit or implicit FTPS, SMB, or WebDAV, or to
 S3-compatible object storage, and move files between your Mac and remote locations.
 
-[![Release](https://img.shields.io/github/v/release/framwrk/pallet?sort=semver&label=release)](https://github.com/framwrk/pallet/releases)
+[![Release](https://img.shields.io/github/v/release/framwrk/crane?sort=semver&label=release)](https://github.com/framwrk/crane/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20arm64-black.svg)](FEATURES.md#known-limitations)
 [![Built with Bun](https://img.shields.io/badge/built%20with-Bun-f472b6.svg)](https://bun.sh)
@@ -16,11 +16,11 @@ S3-compatible object storage, and move files between your Mac and remote locatio
 
 </div>
 
-![Pallet Preview 1](assets/pallet-preview-1.png)
+![Crane Preview 1](assets/crane-preview-1.png)
 
 ## Features
 
-Pallet pairs a Finder-familiar local pane with a remote pane. The left pane starts on your Mac and
+Crane pairs a Finder-familiar local pane with a remote pane. The left pane starts on your Mac and
 the right pane is the server. Press **⌘K** to connect, select a file, and press **F5** to send it to
 the other pane. Replace the local pane with a second server from the toolbar to transfer between
 remote hosts.
@@ -43,26 +43,26 @@ remote hosts.
   fills in the Cloud Storage endpoint and region. See
   [Google Cloud Storage](docs/s3-connections.md#google-cloud-storage) for key setup and IAM roles.
 - **SMB file shares:** connect to one share on a Windows PC, Mac, NAS, or Samba server with a
-  username and password. Pallet speaks SMB 2.1 and 3.x with NTLMv2 sign-in, and signs and encrypts
+  username and password. Crane speaks SMB 2.1 and 3.x with NTLMv2 sign-in, and signs and encrypts
   traffic when the server offers it. See [SMB connections](docs/smb-connections.md).
 - **WebDAV and WebDAVS:** connect to Nextcloud, ownCloud, Synology, or any WebDAV server over HTTP
   or HTTPS with a username and password, optionally scoped to a server path. See
   [WebDAV connections](docs/webdav-connections.md).
 - **Remote to remote:** replace the local pane with a second server from the toolbar, then copy
   between the two remote panes with F5 or drag and drop.
-- **Real transfer totals:** Pallet enumerates every job before the first byte moves, so progress
+- **Real transfer totals:** Crane enumerates every job before the first byte moves, so progress
   bars show actual totals. Files are written to staged temporary files, verified, and renamed into
   place, so a failed transfer leaves the existing destination intact. Enable **Verify copied files
   with SHA-256** in Settings → Transfers for full source/staged-copy read-back before replacement.
   It is off by default, adds disk/network traffic, and requires read permission on both files.
 - **Automatic recovery:** a dropped Wi-Fi connection or a sleeping laptop pauses the queue, and
-  Pallet resumes it with backoff after the connection returns. Large SFTP transfers keep a deep
+  Crane resumes it with backoff after the connection returns. Large SFTP transfers keep a deep
   request pipeline in flight — so throughput is not one round trip per chunk — and resume from the
-  last destination-confirmed byte. Pallet abandons stalled channels and retries them on fresh ones.
+  last destination-confirmed byte. Crane abandons stalled channels and retries them on fresh ones.
 - **Keyboard-first:** F5 to copy across panes, F6 to move between local panes, ⌘K to connect, Return to rename, ⌘⌫
   to move files to the Trash, and ⌘⇧. for hidden files. Every shortcut is customizable in Settings →
   Keybindings. The full list, including the known limitations, is in [FEATURES.md](FEATURES.md).
-- **Favorites with encrypted secrets:** connections are saved in SQLite on your machine. Pallet
+- **Favorites with encrypted secrets:** connections are saved in SQLite on your machine. Crane
   encrypts passwords, key passphrases, and S3 credentials through macOS Keychain and stores no secrets
   in the database. SSH agent favorites store neither a key nor a secret.
 - **Built for large directories:** virtualized file lists render 10,000-entry folders without
@@ -72,7 +72,7 @@ remote hosts.
 - **No telemetry:** no analytics or crash reporting. Network traffic is for your server connections,
   GitHub Releases update checks, and update downloads you request.
 
-See [FEATURES.md](FEATURES.md) for everything Pallet can do, including the complete keyboard
+See [FEATURES.md](FEATURES.md) for everything Crane can do, including the complete keyboard
 shortcuts and a candid list of what it doesn't do yet.
 
 ## Installing
@@ -81,26 +81,26 @@ shortcuts and a candid list of what it doesn't do yet.
 
 Requires macOS 13 or later on Apple silicon (arm64).
 
-Download the `.dmg` from the [Releases page](https://github.com/framwrk/pallet/releases), open it,
-and drag **Pallet** to your Applications folder.
+Download the `.dmg` from the [Releases page](https://github.com/framwrk/crane/releases), open it,
+and drag **Crane** to your Applications folder.
 
 ### First launch and Gatekeeper
 
-**Pallet is not code-signed or notarized.** macOS refuses to open the app on the first launch.
+**Crane is not code-signed or notarized.** macOS refuses to open the app on the first launch.
 
 To open it anyway:
 
-1. Double-click **Pallet** in Applications, then click **Done**.
+1. Double-click **Crane** in Applications, then click **Done**.
 2. Open **System Settings → Privacy & Security**, and scroll to the **Security** section.
-3. The Security section shows _"Pallet was blocked to protect your Mac."_ Click **Open Anyway**,
+3. The Security section shows _"Crane was blocked to protect your Mac."_ Click **Open Anyway**,
    then confirm.
 
-Pallet opens normally from then on.
+Crane opens normally from then on.
 
 If that option does not appear, clear the quarantine attribute manually:
 
 ```bash
-xattr -cr /Applications/Pallet.app
+xattr -cr /Applications/Crane.app
 ```
 
 Then launch the app again.
@@ -111,8 +111,8 @@ Requires Node.js, [Bun](https://bun.sh), and the Xcode command line tools on mac
 and Bun 1.4.3. `npm`, `pnpm`, and `yarn` are untested.
 
 ```bash
-git clone https://github.com/framwrk/pallet.git
-cd pallet
+git clone https://github.com/framwrk/crane.git
+cd crane
 bun install --frozen-lockfile
 bun run rebuild     # rebuild native modules against Electron's ABI
 bun run dev         # run in development
@@ -165,12 +165,12 @@ bun run test:ui:local
 ```
 
 `bun run test:ui:native` checks native Settings persistence and folder sizes (macOS desktop and
-Accessibility access required). `PALLET_UI_SERVER_IMAGE=<existing-local-image> bun run test:ui:integration`
+Accessibility access required). `CRANE_UI_SERVER_IMAGE=<existing-local-image> bun run test:ui:integration`
 checks connections, favorites, and UI transfers against three owned disposable Docker servers;
 it never pulls images or uses your Compose servers. See [UI regression coverage and prerequisites](docs/ui-regression.md)
 for setup, exact automated/manual coverage, cleanup, and failure diagnostics.
 
-The previous `PALLET_TEST_UI=1 bun test test-server/file-list-focus.test.ts` entry point remains
+The previous `CRANE_TEST_UI=1 bun test test-server/file-list-focus.test.ts` entry point remains
 supported and runs the same local checks. Ordinary offline runs skip this display-dependent test.
 
 ### Local test servers
@@ -184,7 +184,7 @@ bun run server
 The servers simulate a constrained connection by default for uploads, downloads, and FTP and FTPS
 passive data connections. Choose a profile when starting or recreating them:
 
-| `PALLET_TEST_NETWORK` | Download     | Upload       | Added delay, each direction | Packet loss, each direction |
+| `CRANE_TEST_NETWORK` | Download     | Upload       | Added delay, each direction | Packet loss, each direction |
 | --------------------- | ------------ | ------------ | --------------------------- | --------------------------- |
 | `performant`          | 1000 Mbit/s  | 1000 Mbit/s  | 1 ms                        | 0%                          |
 | `optimal`             | 100 Mbit/s   | 50 Mbit/s    | 10 ms ± 2 ms                | 0%                          |
@@ -202,19 +202,19 @@ every transfer. Packet loss is random, so repeated runs can behave differently. 
 some loss, so runs on these profiles can still succeed.
 
 ```bash
-PALLET_TEST_NETWORK=weak bun run server
-PALLET_TEST_NETWORK=off bun run server
+CRANE_TEST_NETWORK=weak bun run server
+CRANE_TEST_NETWORK=off bun run server
 ```
 
-Override individual settings with `PALLET_TEST_DOWNLOAD_KBIT`, `PALLET_TEST_UPLOAD_KBIT`,
-`PALLET_TEST_DELAY_MS`, `PALLET_TEST_JITTER_MS`, and `PALLET_TEST_LOSS_PERCENT`. Rates are positive
+Override individual settings with `CRANE_TEST_DOWNLOAD_KBIT`, `CRANE_TEST_UPLOAD_KBIT`,
+`CRANE_TEST_DELAY_MS`, `CRANE_TEST_JITTER_MS`, and `CRANE_TEST_LOSS_PERCENT`. Rates are positive
 whole numbers in kilobits per second; delay and jitter are nonnegative whole milliseconds, with
 jitter no greater than delay. Loss accepts 0-100, including decimals. `off` and `offline` ignore
 these overrides. For example, use a slower but deterministic link for a timing test:
 
 ```bash
-PALLET_TEST_DOWNLOAD_KBIT=2000 PALLET_TEST_UPLOAD_KBIT=500 \
-  PALLET_TEST_JITTER_MS=0 PALLET_TEST_LOSS_PERCENT=0 bun run server
+CRANE_TEST_DOWNLOAD_KBIT=2000 CRANE_TEST_UPLOAD_KBIT=500 \
+  CRANE_TEST_JITTER_MS=0 CRANE_TEST_LOSS_PERCENT=0 bun run server
 ```
 
 The containers use Linux `tc` (netem) and a virtual Ethernet pair to shape both directions. They
@@ -227,7 +227,7 @@ To simulate a connection dropping during a transfer without restarting the serve
 then restore the startup settings in a separate command when you are ready:
 
 ```bash
-docker compose exec -e PALLET_TEST_NETWORK=offline sftp test-server-network
+docker compose exec -e CRANE_TEST_NETWORK=offline sftp test-server-network
 # Resume the connection using this container's original environment:
 docker compose exec sftp test-server-network
 ```
@@ -240,34 +240,34 @@ container restarts. Inspect active rules and packet and drop counters with:
 docker compose exec sftp test-server-network status
 ```
 
-Connect from Pallet with these test-only credentials:
+Connect from Crane with these test-only credentials:
 
 | Protocol      | Server      | Port   | Username | Password | Remote path    |
 | ------------- | ----------- | ------ | -------- | -------- | -------------- |
-| SFTP          | `localhost` | `2222` | `pallet` | `pallet` | `/home/pallet` |
-| FTP           | `localhost` | `2121` | `pallet` | `pallet` | `/`            |
-| Explicit FTPS | `localhost` | `2122` | `pallet` | `pallet` | `/`            |
-| SCP only      | `localhost` | `2223` | `pallet` | `pallet` | `/home/pallet` |
+| SFTP          | `localhost` | `2222` | `crane` | `crane` | `/home/crane` |
+| FTP           | `localhost` | `2121` | `crane` | `crane` | `/`            |
+| Explicit FTPS | `localhost` | `2122` | `crane` | `crane` | `/`            |
+| SCP only      | `localhost` | `2223` | `crane` | `crane` | `/home/crane` |
 
 The SCP-only server (sshd without an SFTP subsystem) is opt-in: start it with
 `docker compose --profile scp up -d --build --wait scp`, then run `bun run test:scp`.
 
-The SSH host keys persist across container rebuilds, so Pallet's trusted-host entry remains valid.
+The SSH host keys persist across container rebuilds, so Crane's trusted-host entry remains valid.
 FTPS generates a self-signed certificate for `localhost` on first start and persists it in a Docker
 volume, so its fingerprint remains stable across rebuilds. It is for local testing only. The FTP
 server uses passive ports `30000-30009`, and the FTPS server uses `30100-30109`. Disable certificate
 verification in the connection dialog's Options section when connecting to this local FTPS server,
 and keep verification enabled for production servers.
 
-Use `PALLET_TEST_SERVER_PORT`, `PALLET_TEST_FTP_PORT`, or `PALLET_TEST_FTPS_PORT` to override a
-control port, and `PALLET_TEST_PASSWORD` to override the shared password. After the servers start,
+Use `CRANE_TEST_SERVER_PORT`, `CRANE_TEST_FTP_PORT`, or `CRANE_TEST_FTPS_PORT` to override a
+control port, and `CRANE_TEST_PASSWORD` to override the shared password. After the servers start,
 verify login, listing, download, upload, and deletion over all three protocols:
 
 ```bash
 bun run server:verify
 ```
 
-To exercise Pallet's own session, browsing, transfer, preview, folder-size, and mutation adapters
+To exercise Crane's own session, browsing, transfer, preview, folder-size, and mutation adapters
 against all three servers, run `bun run server:verify:app`.
 
 Run `bun run server:verify:network` to check actual upload and download throttling, latency, an
@@ -283,24 +283,24 @@ Stop and remove the servers with `bun run server:stop`.
 With the local test servers running, `bun run server:verify:transfers` exercises the actual queue
 over SFTP, FTP, and FTPS with application SHA-256 verification enabled before replacement, and
 independently compares SHA-256 hashes after downloading. It also checks overwrites
-and same-session remote copies with concurrency set to one. Set `PALLET_TEST_DISCONNECT=1` to also
+and same-session remote copies with concurrency set to one. Set `CRANE_TEST_DISCONNECT=1` to also
 force a real SSH disconnect in the SFTP test and check automatic recovery.
 
 FTP/FTPS data streams that close prematurely during a server interruption use the same bounded
 retry policy as other lost connections; staged writes preserve the existing destination until
 the retry succeeds.
 
-Use `PALLET_TEST_PROTOCOL=sftp` (or `ftp` or `ftps`) to select a protocol,
-`PALLET_TEST_FILE_COUNT=2100` for a larger batch, and `PALLET_TEST_TRANSFER_TIMEOUT_MS=900000` when
+Use `CRANE_TEST_PROTOCOL=sftp` (or `ftp` or `ftps`) to select a protocol,
+`CRANE_TEST_FILE_COUNT=2100` for a larger batch, and `CRANE_TEST_TRANSFER_TIMEOUT_MS=900000` when
 deliberately using a slow network profile. The SFTP test includes a file larger than 16 MiB and an
 injected interruption partway through it, then checks that the queue resumes at a confirmed offset.
-Use `PALLET_TEST_LARGE_FILE=0` for a small smoke test on a deliberately slow link. Test artifacts
+Use `CRANE_TEST_LARGE_FILE=0` for a small smoke test on a deliberately slow link. Test artifacts
 use unique temporary directories; the tests remove them when they exit normally.
 
 `bun run bench:transfers` measures upload/download throughput for one large file and a batch of
 small files, comparing the queue with the OpenSSH `sftp` client against the same server (it uses
 `expect` to supply the password). Size it with `BENCH_SIZE_MB`, `BENCH_MANY_COUNT`, and
-`BENCH_MANY_KB`; combine it with the container's `PALLET_TEST_NETWORK` profiles to see how each
+`BENCH_MANY_KB`; combine it with the container's `CRANE_TEST_NETWORK` profiles to see how each
 side behaves under latency.
 
 ## Contributing

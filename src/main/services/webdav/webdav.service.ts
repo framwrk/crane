@@ -59,7 +59,7 @@ export async function moveWebDav(
 
 export async function removeWebDav(connection: WebDavConnection, p: string): Promise<void> {
   const entry = await statWebDav(connection, p);
-  if (entry.path === "/") throw webdavError("EINVAL", "Cannot delete the server folder Pallet is connected to");
+  if (entry.path === "/") throw webdavError("EINVAL", "Cannot delete the server folder Crane is connected to");
   await connection.expectOk("DELETE", entry.path, { dir: entry.kind === "dir" });
 }
 

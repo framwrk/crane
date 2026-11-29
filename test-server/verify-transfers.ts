@@ -12,9 +12,9 @@ import { tmpdir } from "node:os";
 
 const CHUNK = 8 * 1024 * 1024;
 const profiles: { protocol: ConnectionProtocol; port: number; remotePath: string; tlsRejectUnauthorized?: boolean }[] = [
-  { protocol: "sftp", port: Number(process.env.PALLET_TEST_SERVER_PORT ?? 2222), remotePath: "/home/pallet" },
-  { protocol: "ftp", port: Number(process.env.PALLET_TEST_FTP_PORT ?? 2121), remotePath: "/" },
-  { protocol: "ftps", port: Number(process.env.PALLET_TEST_FTPS_PORT ?? 2122), remotePath: "/", tlsRejectUnauthorized: false },
+  { protocol: "sftp", port: Number(process.env.CRANE_TEST_SERVER_PORT ?? 2222), remotePath: "/home/crane" },
+  { protocol: "ftp", port: Number(process.env.CRANE_TEST_FTP_PORT ?? 2121), remotePath: "/" },
+  { protocol: "ftps", port: Number(process.env.CRANE_TEST_FTPS_PORT ?? 2122), remotePath: "/", tlsRejectUnauthorized: false },
 ];
 const records = new Map<string, (job: TransferJobSnapshot) => void>();
 const sessions = new SessionManager({ verifyHostKey: async () => true, onStatus: (event) => queue.handleSessionStatus(event) });
@@ -47,7 +47,7 @@ const queue = new TransferQueue(
             if (emitted > CHUNK) break;
           }
           await new Promise((resolve) => setTimeout(resolve, 2000));
-          if (process.env.PALLET_TEST_DISCONNECT === "1") {
+          if (process.env.CRANE_TEST_DISCONNECT === "1") {
             const internal = sessions as unknown as { sessions: Map<string, { client: { destroy(): void } }> };
             internal.sessions.get(activeSessionId)!.client.destroy();
             await new Promise((resolve) => setTimeout(resolve, 50));
@@ -67,7 +67,7 @@ function run(request: TransferRequest): Promise<TransferJobSnapshot> {
         queue.cancel(id);
         reject(new Error(`Transfer deadline exceeded: ${id}`));
       },
-      Number(process.env.PALLET_TEST_TRANSFER_TIMEOUT_MS ?? 180_000),
+      Number(process.env.CRANE_TEST_TRANSFER_TIMEOUT_MS ?? 180_000),
     );
     records.set(id, (job) => {
       clearTimeout(timer);
@@ -83,28 +83,28 @@ function run(request: TransferRequest): Promise<TransferJobSnapshot> {
 function digest(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
-const root = await fs.mkdtemp(`${tmpdir()}/pallet-real-transfers-`);
+const root = await fs.mkdtemp(`${tmpdir()}/crane-real-transfers-`);
 try {
   for (const profile of profiles) {
-    if (process.env.PALLET_TEST_PROTOCOL && profile.protocol !== process.env.PALLET_TEST_PROTOCOL) continue;
+    if (process.env.CRANE_TEST_PROTOCOL && profile.protocol !== process.env.CRANE_TEST_PROTOCOL) continue;
     const config: ConnectProfile = {
       ...profile,
       host: "127.0.0.1",
-      username: "pallet",
-      auth: { method: "password", password: process.env.PALLET_TEST_PASSWORD ?? "pallet" },
+      username: "crane",
+      auth: { method: "password", password: process.env.CRANE_TEST_PASSWORD ?? "crane" },
       concurrency: 1,
     };
     const { sessionId, initialPath } = await sessions.connect(config);
     activeSessionId = sessionId;
     const ref = { kind: "sftp" as const, sessionId };
-    const remote = `${initialPath === "/" ? "" : initialPath}/.pallet-transfers-${Date.now()}`;
+    const remote = `${initialPath === "/" ? "" : initialPath}/.crane-transfers-${Date.now()}`;
     const source = `${root}/${profile.protocol}`;
     const download = `${root}/${profile.protocol}-download`;
     await fs.mkdir(`${source}/tree/empty`, { recursive: true });
-    const count = Number(process.env.PALLET_TEST_FILE_COUNT ?? 12);
+    const count = Number(process.env.CRANE_TEST_FILE_COUNT ?? 12);
     const expected = new Map<string, Buffer>([["readonly.txt", Buffer.from("read-only source")]]);
     for (let i = 0; i < count; i++) expected.set(`file-${i}`, Buffer.alloc(i * 37, i % 256));
-    if (profile.protocol === "sftp" && process.env.PALLET_TEST_LARGE_FILE !== "0")
+    if (profile.protocol === "sftp" && process.env.CRANE_TEST_LARGE_FILE !== "0")
       expected.set("large.bin", Buffer.alloc(CHUNK * 2 + 39001, 37));
     for (const [name, data] of expected) await fs.writeFile(`${source}/tree/${name}`, data);
     await fs.chmod(`${source}/tree/readonly.txt`, 0o400);

@@ -1,7 +1,7 @@
 # Live S3 check
 
 `test:s3` exercises the real `@aws-sdk/client-s3` path against a disposable
-MinIO. It is opt-in, creates a unique `pallet-s3-check-*` prefix, and removes
+MinIO. It is opt-in, creates a unique `crane-s3-check-*` prefix, and removes
 only that prefix when it finishes.
 
 It is intentionally outside `bun test test-server`, so Docker is never needed
@@ -14,9 +14,9 @@ docker compose --profile s3 up -d minio
 ```
 
 MinIO listens on `http://127.0.0.1:19000`. The compose defaults are
-`pallet` / `pallet-secret`; override them with
-`PALLET_S3_TEST_ACCESS_KEY` and `PALLET_S3_TEST_SECRET_KEY` (and
-`PALLET_S3_TEST_PORT`) in your shell or a local `.env`.
+`crane` / `crane-secret`; override them with
+`CRANE_S3_TEST_ACCESS_KEY` and `CRANE_S3_TEST_SECRET_KEY` (and
+`CRANE_S3_TEST_PORT`) in your shell or a local `.env`.
 
 The service uses the Chainguard MinIO image pinned by digest, runs as a
 non-root user, and keeps `/data` on a tmpfs, so its data disappears with the
@@ -35,23 +35,23 @@ bun -e '
     region: "us-east-1",
     endpoint: "http://127.0.0.1:19000",
     forcePathStyle: true,
-    credentials: { accessKeyId: "pallet", secretAccessKey: "pallet-secret" },
+    credentials: { accessKeyId: "crane", secretAccessKey: "crane-secret" },
   });
-  await client.send(new CreateBucketCommand({ Bucket: "pallet-s3-test" }));
+  await client.send(new CreateBucketCommand({ Bucket: "crane-s3-test" }));
 '
 ```
 
 ## 3. Run the check
 
 ```sh
-PALLET_S3_TEST_ENDPOINT=http://127.0.0.1:19000 \
-PALLET_S3_TEST_ACCESS_KEY=pallet \
-PALLET_S3_TEST_SECRET_KEY=pallet-secret \
-PALLET_S3_TEST_BUCKET=pallet-s3-test \
+CRANE_S3_TEST_ENDPOINT=http://127.0.0.1:19000 \
+CRANE_S3_TEST_ACCESS_KEY=crane \
+CRANE_S3_TEST_SECRET_KEY=crane-secret \
+CRANE_S3_TEST_BUCKET=crane-s3-test \
 bun run test:s3
 ```
 
-Set `PALLET_S3_TEST_REGION` if the endpoint needs a region other than
+Set `CRANE_S3_TEST_REGION` if the endpoint needs a region other than
 `us-east-1`.
 
 The script uploads and downloads through `S3Endpoint`, tests ranged reads,

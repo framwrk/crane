@@ -34,7 +34,7 @@ function wrap(endpoint: TransferEndpoint, overrides: Partial<TransferEndpoint>):
 }
 
 async function fixture(): Promise<Fixture> {
-  const root = await fs.mkdtemp(`${tmpdir()}/pallet-shutdown-`);
+  const root = await fs.mkdtemp(`${tmpdir()}/crane-shutdown-`);
   const source = `${root}/source`;
   const dest = `${root}/dest`;
   await fs.mkdir(source);

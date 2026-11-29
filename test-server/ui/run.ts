@@ -8,7 +8,7 @@ import { mkdtemp } from "node:fs/promises";
 const mode = process.argv[2];
 if (!["local", "integration", "native"].includes(mode))
   throw new Error("Usage: bun run test-server/ui/run.ts local|integration|native");
-const root = await mkdtemp("/tmp/pallet-ui-");
+const root = await mkdtemp("/tmp/crane-ui-");
 console.log(`UI fixtures: ${root} (${mode})`);
 const servers = mode === "integration" ? new Servers(root) : undefined;
 const ui = new ElectronUI(root, { ...process.env, SSH_AUTH_SOCK: servers?.socket ?? join(root, "no-user-agent") });
