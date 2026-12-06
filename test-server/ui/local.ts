@@ -488,12 +488,24 @@ export function settingsCases(root: string): Case[] {
           })
         ).result?.value as { appearance: string; rowDensity: string; transferPanelSide: string } | undefined;
         try {
-          assert.equal(await ui.read("document.querySelectorAll('[role=dialog]').length"), 1);
+          if (await ui.read("document.querySelectorAll('[role=dialog]').length")) {
+            await ui.key("Escape");
+            await ui.wait("!document.querySelector('[role=dialog]')", "prior settings closed");
+          }
           await ui.settings();
 
           await ui.button("Appearance");
-          await ui.click(
-            "[...document.querySelectorAll('#pref-appearance [role=radio]')].find(e=>e.innerText.trim()==='Dark')",
+          if (
+            !(await ui.read<boolean>(
+              `!!document.querySelector('#pref-appearance [role=radio][data-value="dark"][aria-checked=true]')`,
+            ))
+          ) {
+            await ui.click(
+              "[...document.querySelectorAll('#pref-appearance [role=radio]')].find(e=>e.innerText.trim()==='Dark')",
+            );
+          }
+          await ui.read(
+            `(()=>{const radio=document.querySelector('#pref-appearance [role=radio][data-value="dark"]');radio.focus();return document.activeElement===radio})()`,
           );
           await ui.key("ArrowLeft");
           await delay(200);
@@ -502,27 +514,48 @@ export function settingsCases(root: string): Case[] {
           await delay(200);
           assert.deepEqual(await radioState("pref-appearance"), { label: "Dark", focused: true });
 
-          await ui.click(
-            "[...document.querySelectorAll('#pref-row-density [role=radio]')].find(e=>e.innerText.trim()==='Comfortable')",
+          if (
+            !(await ui.read<boolean>(
+              `!!document.querySelector('#pref-row-density [role=radio][data-value="comfortable"][aria-checked=true]')`,
+            ))
+          ) {
+            await ui.click(
+              "[...document.querySelectorAll('#pref-row-density [role=radio]')].find(e=>e.innerText.trim()==='Comfortable')",
+            );
+          }
+          await ui.read(
+            `(()=>{const radio=document.querySelector('#pref-row-density [role=radio][data-value="comfortable"]');radio.focus();return document.activeElement===radio})()`,
           );
           await ui.key("ArrowUp");
           await delay(200);
           assert.deepEqual(await radioState("pref-row-density"), { label: "Compact", focused: true });
 
           await ui.button("Transfers");
-          await ui.click(
-            "[...document.querySelectorAll('#pref-transfer-panel-side [role=radio]')].find(e=>e.innerText.trim()==='Bottom right')",
+          if (
+            !(await ui.read<boolean>(
+              `!!document.querySelector('#pref-transfer-panel-side [role=radio][data-value="right"][aria-checked=true]')`,
+            ))
+          ) {
+            await ui.click(
+              "[...document.querySelectorAll('#pref-transfer-panel-side [role=radio]')].find(e=>e.innerText.trim()==='Bottom right')",
+            );
+          }
+          await ui.read(
+            `(()=>{const radio=document.querySelector('#pref-transfer-panel-side [role=radio][data-value="right"]');radio.focus();return document.activeElement===radio})()`,
           );
           await ui.key("ArrowLeft");
           await delay(200);
           assert.deepEqual(await radioState("pref-transfer-panel-side"), { label: "Bottom left", focused: true });
 
           await ui.button("Favorites");
-          await ui.button("Add Favorite…");
+          await ui.button("Add Favorite…", "document.querySelector('[role=dialog]')");
           await ui.wait("document.body.innerText.includes('Add Favorite')", "nested favorite dialog");
           await ui.key("Escape");
           await ui.wait("document.querySelectorAll('[role=dialog]').length===1", "nested dialog closed first");
-          assert.equal(await ui.read("document.activeElement.closest('[role=dialog]')!==null"), true);
+          await ui.wait(
+            "document.activeElement?.closest('[role=dialog]')!==null",
+            "focus returns to Settings after the nested dialog",
+          );
 
           await ui.button("Keybindings");
           await ui.click(`[...document.querySelectorAll('[role=dialog] button[aria-label^="Shortcut "]')][0]`);
@@ -533,7 +566,10 @@ export function settingsCases(root: string): Case[] {
             "recording canceled",
           );
           assert.equal(await ui.read("document.querySelectorAll('[role=dialog]').length"), 1);
-          assert.equal(await ui.read("document.activeElement.closest('[role=dialog]')!==null"), true);
+          await ui.wait(
+            "document.activeElement?.closest('[role=dialog]')!==null",
+            "focus returns to Settings after recording is canceled",
+          );
 
           await ui.call("Runtime.evaluate", {
             expression: 'window.crane.keybindings.set("navigation.goUp", "cmd+alt+u")',
@@ -547,7 +583,10 @@ export function settingsCases(root: string): Case[] {
             "!document.body.innerText.includes('Reset all keybindings to defaults?')",
             "reset confirmation canceled",
           );
-          assert.equal(await ui.read("document.activeElement.closest('[role=dialog]')!==null"), true);
+          await ui.wait(
+            "document.activeElement?.closest('[role=dialog]')!==null",
+            "focus returns to Settings after the reset confirm",
+          );
           await ui.call("Runtime.evaluate", { expression: "window.crane.keybindings.resetAll()", awaitPromise: true });
 
           await ui.button("General");

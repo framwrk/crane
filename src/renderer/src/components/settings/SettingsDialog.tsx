@@ -562,7 +562,9 @@ function Segmented<T extends string>({
             data-value={option.value}
             aria-checked={checked}
             tabIndex={checked ? 0 : -1}
-            onClick={() => onChange(option.value)}
+            onClick={() => {
+              if (!checked) onChange(option.value);
+            }}
             className={cn(
               "focus-visible:ring-ring/55 flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
               checked
@@ -761,7 +763,9 @@ function AppearanceTiles({ value, onChange }: { value: Appearance; onChange: (va
             data-value={tileValue}
             aria-checked={checked}
             tabIndex={checked ? 0 : -1}
-            onClick={() => onChange(tileValue)}
+            onClick={() => {
+              if (!checked) onChange(tileValue);
+            }}
             className="focus-visible:ring-ring/55 flex shrink-0 flex-col items-center gap-1.5 rounded-[12px] outline-none focus-visible:ring-2"
           >
             <span
