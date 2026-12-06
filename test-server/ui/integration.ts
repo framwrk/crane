@@ -61,9 +61,9 @@ async function disconnect(ui: ElectronUI, id = "right"): Promise<void> {
 async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"): Promise<void> {
   await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')");
   await ui.button("Connection protocol");
-  await ui.click(
-    `[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim()==='${p.toUpperCase()}'&&e.getBoundingClientRect().width>0)`,
-  );
+  await ui.click(`[...document.querySelectorAll('[role=option]')]
+    .filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility==='visible'&&e.innerText.trim()==='${p.toUpperCase()}'})
+    .at(-1)`);
   await ui.fill("document.querySelector('[role=dialog] input[aria-label=Server]')", "127.0.0.1");
   await ui.fill("document.querySelector('[role=dialog] input[aria-label=Port]')", String(s.ports.get(p)));
   await ui.fill(field("Username"), "crane");
@@ -73,8 +73,8 @@ async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"):
     await ui.fill(field("Private key"), s.key);
   } else await ui.button("SSH Agent");
   await ui.button("Connection options");
-  await ui.fill(field("Remote Path"), s.remote(p));
-  await ui.fill(field("Concurrency"), "2");
+  await ui.fill(field("Remote path"), s.remote(p));
+  await ui.fill(field("Concurrent transfers"), "2");
 }
 async function finishConnect(ui: ElectronUI, id = "right"): Promise<void> {
   await ui.wait(`${connected(id)} && !document.querySelector('[role=dialog]')`, "connection complete", 25000);
@@ -234,6 +234,91 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await ui.click("document.querySelector('[role=checkbox][aria-label=\"Verify TLS certificate\"]')");
         await ui.button("Connect");
         await finishConnect(ui);
+      },
+    ],
+    [
+      "Connect refocuses an identical validation error on every submit",
+      async (ui) => {
+        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
+        await disconnect(ui);
+        await ui.key("k", 4);
+        await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "connect dialog");
+        await ui.button("Connect", dialog);
+        await ui.wait("document.activeElement?.getAttribute('role')==='alert'", "first validation error focused");
+        const first = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
+        assert.match(first, /Server and username are required/);
+        await ui.button("Connect", dialog);
+        await ui.wait("document.activeElement?.getAttribute('role')==='alert'", "repeated validation error focused");
+        const second = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
+        assert.equal(second, first);
+        await ui.button("Cancel", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
+      },
+    ],
+    [
+      "SFTP one-character password gets method-specific copy and clears aria-invalid",
+      async (ui) => {
+        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
+        await disconnect(ui);
+        await ui.key("k", 4);
+        await form(ui, s, "sftp");
+        await ui.fill(field("Password"), "x");
+        await ui.button("Connect");
+        await ui.wait(
+          `document.body.innerText.includes('Unknown Host') || !!document.querySelector('[role=dialog] [role=alert]')`,
+          "trust or authentication failure",
+          20000,
+        );
+        if (await ui.read("document.body.innerText.includes('Unknown Host')")) {
+          await ui.button("Trust");
+          await ui.wait("!!document.querySelector('[role=dialog] [role=alert]')", "authentication failure", 20000);
+        }
+        const alert = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
+        assert.match(alert, /rejected the password/);
+        assert.match(alert, /Check the password, or choose another authentication method\./);
+        assert.equal(
+          await ui.read<string>(
+            `document.querySelector('[role=dialog] input[aria-label=Password]').getAttribute('aria-invalid')`,
+          ),
+          "true",
+        );
+        await ui.wait("document.activeElement?.getAttribute('role')==='alert'", "authentication error focused");
+        await ui.fill(field("Password"), "y");
+        await ui.wait(
+          `!document.querySelector('[role=dialog] input[aria-label=Password]').hasAttribute('aria-invalid')`,
+          "invalid password state cleared",
+        );
+        await ui.button("Cancel", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
+      },
+    ],
+    [
+      "SFTP rejected key auth leaves the optional passphrase unmarked",
+      async (ui) => {
+        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
+        await disconnect(ui);
+        await ui.key("k", 4);
+        await form(ui, s, "sftp", "key");
+        await ui.fill(field("Username"), "wrong-user");
+        await ui.button("Connect");
+        await ui.wait(
+          `document.body.innerText.includes('Unknown Host') || !!document.querySelector('[role=dialog] [role=alert]')`,
+          "trust or key rejection",
+          20000,
+        );
+        if (await ui.read("document.body.innerText.includes('Unknown Host')")) {
+          await ui.button("Trust");
+          await ui.wait("!!document.querySelector('[role=dialog] [role=alert]')", "key rejection", 20000);
+        }
+        const alert = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
+        assert.match(alert, /rejected the private key/);
+        assert.equal(
+          await ui.read<number>(`document.querySelectorAll('[role=dialog] input[aria-invalid=true]').length`),
+          0,
+          "a rejected key did not mark the optional passphrase invalid",
+        );
+        await ui.button("Cancel", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
       },
     ],
     [

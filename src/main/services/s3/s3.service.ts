@@ -11,7 +11,7 @@ import {
   sumPrefixBytes,
 } from "./s3-ops";
 import { S3_DIR_MODE, S3_FILE_MODE, normalizePath, prefixForPath } from "./s3-path";
-import { normalizeS3Error, s3Error } from "./s3-client";
+import { normalizeS3Error, publicS3Error, s3Error } from "./s3-client";
 import { ListObjectsV2Command } from "@aws-sdk/client-s3";
 import type { SessionManager } from "../sftp/session-manager";
 
@@ -35,10 +35,14 @@ export class S3Service {
   }
 
   async list(sessionId: string, dirPath: string): Promise<DirListing> {
-    return this.run(sessionId, async (client, target) => {
-      const listing = await listDirectory(client, target, dirPath);
-      return { path: listing.path, entries: [...listing.dirs, ...listing.files], availBytes: null };
-    });
+    try {
+      return await this.run(sessionId, async (client, target) => {
+        const listing = await listDirectory(client, target, dirPath);
+        return { path: listing.path, entries: [...listing.dirs, ...listing.files], availBytes: null };
+      });
+    } catch (err) {
+      throw publicS3Error(err);
+    }
   }
 
   async stat(sessionId: string, p: string): Promise<Entry> {
