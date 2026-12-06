@@ -5,15 +5,22 @@ import {
   ArrowUpDown,
   ArrowUpRight,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   ChevronsUpDown,
   Cog,
   Contrast,
+  CornerDownRight,
   Database,
+  FileArchive,
   FileBraces,
+  FileText,
+  Folder,
   FolderTree,
   Globe2,
   GripVertical,
+  HardDrive,
   Info,
   Keyboard,
   Lock,
@@ -22,6 +29,8 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Rows3,
+  Rows4,
   Search,
   Server,
   Settings2,
@@ -66,7 +75,7 @@ import { Input } from "@renderer/components/ui/input";
 import { LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { LucideIcon } from "lucide-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import { Switch } from "@renderer/components/ui/switch";
+import { Switch as SettingsSwitchPrimitive } from "@base-ui/react/switch";
 import appIcon from "@renderer/assets/crane-icon.png";
 import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
@@ -146,13 +155,40 @@ const SPEED_WINDOW_OPTIONS: Record<string, string> = Object.fromEntries(
   SPEED_STATS_WINDOW_OPTIONS.map((seconds) => [String(seconds), `Last ${seconds} seconds`]),
 );
 
-function Section({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
+function Section({
+  title,
+  action,
+  footnote,
+  footnoteId,
+  children,
+}: {
+  title: string;
+  action?: React.ReactNode;
+  footnote?: React.ReactNode;
+  footnoteId?: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
   return (
-    <section className="flex flex-col gap-2.5">
-      <h2 className="text-foreground min-h-7 px-3 text-base font-semibold sm:px-4">{title}</h2>
-      <div className="border-border/60 bg-card/40 text-foreground [&>*+*]:border-border/50 overflow-hidden rounded-xl border shadow-xs/5 [&>*+*]:border-t">
+    <section className="mt-6 first:mt-1">
+      <div className="mb-2 flex min-h-5 items-center justify-between pl-3">
+        <h2 className="text-foreground text-[13px] leading-4 font-semibold">{title}</h2>
+        {action}
+      </div>
+      <div className="bg-[var(--settings-card)] overflow-hidden rounded-[10px] shadow-[var(--settings-card-edge)]">
         {children}
       </div>
+      {footnote && (
+        <p
+          id={footnoteId}
+          className="text-text-secondary flex items-start gap-2 px-3 py-2 text-[12px] leading-4 text-pretty"
+        >
+          <Info
+            className="mt-0.5 size-3 shrink-0"
+            strokeWidth={1.75}
+          />
+          <span>{footnote}</span>
+        </p>
+      )}
     </section>
   );
 }
@@ -161,15 +197,6 @@ function Group({ children }: { children: React.ReactNode }): React.JSX.Element {
   return <div>{children}</div>;
 }
 
-/**
- * T3's `SettingsRow`: the title leads with its one-line description below,
- * the control trails, and at the modal's fixed column width both sit on one
- * line with the text column capped to a comfortable measure. `indent` marks
- * a row as subordinate to the one above it, which also gets the hairline
- * that separates them. `htmlFor` turns the label into a real control label;
- * the switches and select are buttons underneath, so a wrapping <label>
- * would not associate.
- */
 function Row({
   label,
   description,
@@ -179,8 +206,8 @@ function Row({
   htmlFor,
   children,
 }: {
-  label: string;
-  description?: string;
+  label: React.ReactNode;
+  description?: React.ReactNode;
   descriptionId?: string;
   indent?: boolean;
   separated?: boolean;
@@ -188,29 +215,49 @@ function Row({
   children?: React.ReactNode;
 }): React.JSX.Element {
   const id = descriptionId ?? (htmlFor ? `${htmlFor}-desc` : undefined);
+  const two = description !== undefined;
   return (
-    <div className={cn("flex items-center gap-8 px-3 py-3 sm:px-4", (indent || separated) && "border-t", indent && "pl-7")}>
-      <div className="min-w-0 flex-1 space-y-1">
+    <div
+      className={cn(
+        "relative flex items-center gap-4 px-3",
+        two ? "min-h-[52px] py-[9px]" : "min-h-10 py-2",
+        indent && "pl-8",
+      )}
+    >
+      {separated && (
+        <span
+          aria-hidden="true"
+          className="bg-[var(--hairline)] absolute inset-x-3 top-0 h-[0.5px]"
+        />
+      )}
+      <div className="min-w-0 flex-1">
+        {indent && (
+          <CornerDownRight
+            aria-hidden="true"
+            className="text-text-tertiary absolute top-[15px] left-3 size-3"
+            strokeWidth={1.75}
+          />
+        )}
         {htmlFor ? (
           <label
             htmlFor={htmlFor}
-            className="text-foreground block text-sm font-medium"
+            className="text-foreground block text-[13px] leading-[18px]"
           >
             {label}
           </label>
         ) : (
-          <span className="text-foreground block text-sm font-medium">{label}</span>
+          <span className="text-foreground block text-[13px] leading-[18px]">{label}</span>
         )}
-        {description && (
+        {description !== undefined && (
           <p
             id={id}
-            className="text-muted-foreground max-w-2xl text-xs leading-normal text-balance"
+            className="text-text-secondary mt-0.5 max-w-[400px] text-[12px] leading-4 text-pretty"
           >
             {description}
           </p>
         )}
       </div>
-      {children != null && <div className="flex min-w-0 shrink-0 items-center justify-end gap-2">{children}</div>}
+      {children != null && <div className="flex shrink-0 items-center justify-end gap-1.5">{children}</div>}
     </div>
   );
 }
@@ -230,18 +277,18 @@ function LinkRow({
     <button
       type="button"
       className={cn(
-        "hover:bg-foreground/4 focus-visible:outline-ring flex w-full items-center justify-between gap-8 px-3 py-3 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-4",
-        separated && "border-t",
+        "hover:bg-[var(--fill-hover)] focus-visible:ring-ring/55 relative flex min-h-10 w-full items-center gap-4 px-3 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset",
+        separated && "before:bg-[var(--hairline)] before:absolute before:inset-x-3 before:top-0 before:h-[0.5px]",
       )}
       onClick={() => void window.crane.app.openExternal(href)}
     >
-      <span className="min-w-0 flex-1 space-y-1">
-        <span className="text-foreground block text-sm font-medium">{label}</span>
-        {description && <span className="text-muted-foreground block text-xs leading-normal">{description}</span>}
+      <span className="min-w-0 flex-1">
+        <span className="text-foreground block text-[13px] leading-[18px]">{label}</span>
+        {description && <span className="text-text-secondary mt-0.5 block text-[12px] leading-4">{description}</span>}
       </span>
       <ArrowUpRight
-        className="text-muted-foreground size-3.5 shrink-0 self-center"
-        strokeWidth={2}
+        className="text-text-tertiary size-3 shrink-0"
+        strokeWidth={1.75}
       />
     </button>
   );
@@ -259,9 +306,9 @@ function Stepper({
   subject: string;
 }): React.JSX.Element {
   const half =
-    "flex flex-1 w-4 items-center justify-center text-muted-foreground hover:text-foreground active:bg-foreground/10 disabled:pointer-events-none disabled:opacity-40";
+    "text-text-secondary hover:text-foreground flex flex-1 items-center justify-center disabled:pointer-events-none disabled:opacity-40";
   return (
-    <div className="flex h-6 flex-col overflow-hidden rounded-sm border">
+    <div className="bg-[var(--fill)] flex h-6 w-3.5 flex-col overflow-hidden rounded-[5px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]">
       <button
         type="button"
         className={half}
@@ -270,11 +317,11 @@ function Stepper({
         aria-label={`Increase ${subject}`}
       >
         <ChevronUp
-          className="size-2.5"
+          className="size-2"
           strokeWidth={2.5}
         />
       </button>
-      <div className="bg-border h-px" />
+      <span className="bg-[var(--hairline-strong)] h-[0.5px]" />
       <button
         type="button"
         className={half}
@@ -283,7 +330,7 @@ function Stepper({
         aria-label={`Decrease ${subject}`}
       >
         <ChevronDown
-          className="size-2.5"
+          className="size-2"
           strokeWidth={2.5}
         />
       </button>
@@ -299,6 +346,7 @@ function NumberField({
   step = 1,
   subject,
   describedBy,
+  unit,
   onChange,
 }: {
   id: string;
@@ -308,6 +356,7 @@ function NumberField({
   step?: number;
   subject: string;
   describedBy?: string;
+  unit?: string;
   onChange: (value: number) => void;
 }): React.JSX.Element {
   const [text, setText] = useState(String(value));
@@ -322,8 +371,8 @@ function NumberField({
   }
 
   return (
-    <div className="flex items-center gap-1.5">
-      <Input
+    <div className="flex items-center gap-1">
+      <input
         id={id}
         inputMode="numeric"
         role="spinbutton"
@@ -331,7 +380,7 @@ function NumberField({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
-        className="h-6 w-16 rounded-sm px-2 text-center text-[13px] tabular-nums"
+        className="bg-[var(--fill)] text-foreground h-6 w-16 rounded-[6px] px-2 text-center text-[13px] tabular-nums shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] outline-none focus-visible:ring-2 focus-visible:ring-ring/55"
         value={text}
         onChange={(e) => {
           setText(e.target.value);
@@ -346,9 +395,149 @@ function NumberField({
         canDecrement={value > min}
         canIncrement={value < max}
       />
+      {unit && <span className="text-text-secondary min-w-11 text-[12px]">{unit}</span>}
     </div>
   );
 }
+
+function SettingsSwitch(props: SettingsSwitchPrimitive.Root.Props): React.JSX.Element {
+  return (
+    <SettingsSwitchPrimitive.Root
+      data-slot="switch"
+      className={cn(
+        "bg-[var(--switch-off,rgba(120,120,128,0.32))] data-checked:bg-primary inline-flex h-5 w-8 shrink-0 items-center rounded-full p-[2px] transition-colors duration-[160ms] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/55 focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none",
+        props.className,
+      )}
+      {...props}
+    >
+      <SettingsSwitchPrimitive.Thumb
+        data-slot="switch-thumb"
+        className="size-4 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.25)] transition-transform duration-[160ms] data-checked:translate-x-3 motion-reduce:transition-none"
+      />
+    </SettingsSwitchPrimitive.Root>
+  );
+}
+
+function SettingsSelect({
+  id,
+  items,
+  value,
+  onValueChange,
+  describedBy,
+  className,
+}: {
+  id: string;
+  items: Record<string, string>;
+  value: string;
+  onValueChange: (value: string) => void;
+  describedBy?: string;
+  className?: string;
+}): React.JSX.Element {
+  return (
+    <Select
+      items={items}
+      value={value}
+      onValueChange={(next) => {
+        if (next) onValueChange(next);
+      }}
+    >
+      <SelectTrigger
+        id={id}
+        aria-describedby={describedBy}
+        className={cn(
+          "hover:bg-[var(--fill-hover)] h-7 gap-1.5 rounded-[6px] border-0 bg-transparent py-0 pr-1 pl-1.5 text-[13px] shadow-none [&>svg]:hidden",
+          className,
+        )}
+      >
+        <SelectValue />
+        <span className="bg-[var(--fill)] text-text-secondary grid size-[18px] shrink-0 place-items-center rounded-full">
+          <ChevronsUpDown
+            className="size-2.5"
+            strokeWidth={2}
+          />
+        </span>
+      </SelectTrigger>
+      <SelectContent
+        align="start"
+        alignItemWithTrigger={false}
+        className="min-w-0 rounded-[8px] p-1"
+      >
+        {Object.entries(items).map(([itemValue, label]) => (
+          <SelectItem
+            key={itemValue}
+            value={itemValue}
+            className="h-6 rounded-[5px] py-0 text-[13px]"
+          >
+            {label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function Segmented<T extends string>({
+  id,
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: T;
+  options: { value: T; label: string; icon?: LucideIcon }[];
+  onChange: (value: T) => void;
+}): React.JSX.Element {
+  function move(delta: number): void {
+    const index = options.findIndex((option) => option.value === value);
+    const next = options[(index + delta + options.length) % options.length];
+    if (next) onChange(next.value);
+  }
+  return (
+    <div
+      role="radiogroup"
+      id={id}
+      aria-label={label}
+      className="bg-[var(--fill)] flex h-7 items-center rounded-full p-0.5"
+      onKeyDown={(event) => {
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault();
+          move(event.key === "ArrowLeft" ? -1 : 1);
+        }
+      }}
+    >
+      {options.map((option) => {
+        const checked = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked ? 0 : -1}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              "focus-visible:ring-ring/55 flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
+              checked
+                ? "bg-[var(--thumb)] text-foreground shadow-[0_0.5px_1px_rgba(0,0,0,0.2)]"
+                : "text-text-secondary hover:text-foreground",
+            )}
+          >
+            {option.icon && (
+              <option.icon
+                className="size-3.5"
+                strokeWidth={1.75}
+              />
+            )}
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 
 function sortValue(prefs: Preferences): string {
   return `${prefs.defaultSortKey}:${prefs.defaultSortDir}`;
@@ -356,18 +545,31 @@ function sortValue(prefs: Preferences): string {
 
 function GeneralPanel({ prefs, save }: { prefs: Preferences; save: (patch: Partial<Preferences>) => void }): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col">
       <Section title="File list">
         <Row
           label="Show hidden files"
           description="Also toggled with ⇧⌘. in the file browser."
           htmlFor="pref-show-hidden"
         >
-          <Switch
+          <SettingsSwitch
             id="pref-show-hidden"
             aria-describedby="pref-show-hidden-desc"
             checked={prefs.showHidden}
             onCheckedChange={(checked) => save({ showHidden: checked })}
+          />
+        </Row>
+        <Row
+          label="Folders first"
+          description="Keep folders above files regardless of the sort."
+          separated
+          htmlFor="pref-folders-first"
+        >
+          <SettingsSwitch
+            id="pref-folders-first"
+            aria-describedby="pref-folders-first-desc"
+            checked={prefs.foldersFirst}
+            onCheckedChange={(checked) => save({ foldersFirst: checked })}
           />
         </Row>
       </Section>
@@ -377,68 +579,31 @@ function GeneralPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
           description="A changed sort applies to both panes now."
           htmlFor="pref-sort"
         >
-          <Select
+          <SettingsSelect
+            id="pref-sort"
+            describedBy="pref-sort-desc"
             items={SORT_OPTIONS}
             value={sortValue(prefs)}
             onValueChange={(value) => {
-              if (!value) return;
               const [key, dir] = value.split(":");
               save({ defaultSortKey: key as SortKey, defaultSortDir: dir as SortDir });
             }}
-          >
-            <SelectTrigger
-              id="pref-sort"
-              aria-describedby="pref-sort-desc"
-              className="w-48 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-            >
-              <SelectValue />
-              <span className="text-muted-foreground flex">
-                <ChevronsUpDown
-                  className="size-3.5"
-                  strokeWidth={2}
-                />
-              </span>
-            </SelectTrigger>
-            <SelectContent
-              align="start"
-              alignItemWithTrigger={false}
-              className="min-w-0 p-1"
-            >
-              {Object.entries(SORT_OPTIONS).map(([value, label]) => (
-                <SelectItem
-                  key={value}
-                  value={value}
-                  className="py-0.5 text-[13px]"
-                >
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Row>
-        <Row
-          label="Folders first"
-          description="Keep folders above files regardless of the sort."
-          separated
-          htmlFor="pref-folders-first"
-        >
-          <Switch
-            id="pref-folders-first"
-            aria-describedby="pref-folders-first-desc"
-            checked={prefs.foldersFirst}
-            onCheckedChange={(checked) => save({ foldersFirst: checked })}
+            className="w-48"
           />
         </Row>
       </Section>
-      <Section title="Folder sizes">
+      <Section
+        title="Folder sizes"
+        footnote="Total each folder’s contents instead of showing “--”. Local folders only unless you include remote ones."
+        footnoteId="note-folder-sizes"
+      >
         <Row
           label="Calculate folder sizes"
-          description="Total each folder’s contents instead of showing “--”. Local folders only unless you include remote ones."
           htmlFor="pref-folder-sizes"
         >
-          <Switch
+          <SettingsSwitch
             id="pref-folder-sizes"
-            aria-describedby="pref-folder-sizes-desc"
+            aria-describedby="note-folder-sizes"
             checked={prefs.calculateFolderSizes}
             onCheckedChange={(checked) => save({ calculateFolderSizes: checked })}
           />
@@ -448,9 +613,10 @@ function GeneralPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
             label="Include remote folders"
             description="Sizing a remote tree over SSH is far slower than reading it off disk."
             indent
+            separated
             htmlFor="pref-remote-folder-sizes"
           >
-            <Switch
+            <SettingsSwitch
               id="pref-remote-folder-sizes"
               aria-describedby="pref-remote-folder-sizes-desc"
               checked={prefs.calculateRemoteFolderSizes}
@@ -459,50 +625,209 @@ function GeneralPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
           </Row>
         )}
       </Section>
-      <Section title="Previews">
+      <Section
+        title="Previews"
+        footnote="Larger files still show their metadata in the inspector; only the inline text or image body is skipped."
+        footnoteId="note-preview-max"
+      >
         <Row
           label="Preview files up to"
-          description="Larger files still show their metadata in the inspector; only the inline text or image body is skipped."
           htmlFor="pref-preview-max"
         >
-          <Select
+          <SettingsSelect
+            id="pref-preview-max"
+            describedBy="note-preview-max"
             items={PREVIEW_OPTIONS}
             value={String(prefs.previewMaxBytes)}
-            onValueChange={(value) => {
-              if (value) save({ previewMaxBytes: Number(value) });
-            }}
-          >
-            <SelectTrigger
-              id="pref-preview-max"
-              aria-describedby="pref-preview-max-desc"
-              className="w-28 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-            >
-              <SelectValue />
-              <span className="text-muted-foreground flex">
-                <ChevronsUpDown
-                  className="size-3.5"
-                  strokeWidth={2}
-                />
-              </span>
-            </SelectTrigger>
-            <SelectContent
-              align="start"
-              alignItemWithTrigger={false}
-              className="min-w-0 p-1"
-            >
-              {Object.entries(PREVIEW_OPTIONS).map(([value, label]) => (
-                <SelectItem
-                  key={value}
-                  value={value}
-                  className="py-0.5 text-[13px]"
-                >
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onValueChange={(value) => save({ previewMaxBytes: Number(value) })}
+            className="w-24"
+          />
         </Row>
       </Section>
+    </div>
+  );
+}
+
+type MiniColors = { w: string; p: string; b: string; s: string };
+
+function MiniWindow({ colors, clipPath }: { colors: MiniColors; clipPath?: string }): React.JSX.Element {
+  return (
+    <div
+      className="absolute inset-0"
+      style={{ background: colors.w, clipPath }}
+    >
+      <div
+        className="absolute top-1 bottom-1 left-1 w-[22px] rounded-[4px]"
+        style={{ background: colors.s, boxShadow: `inset 0 0 0 0.5px ${colors.b}` }}
+      />
+      <div className="absolute top-1.5 left-1.5 flex gap-0.5">
+        <span className="size-[3px] rounded-full bg-[#FF5F57]" />
+        <span className="size-[3px] rounded-full bg-[#FEBC2E]" />
+        <span className="size-[3px] rounded-full bg-[#28C840]" />
+      </div>
+      <div
+        className="absolute top-3 bottom-1 left-[30px] w-[34px] rounded-[3px]"
+        style={{ background: colors.p }}
+      >
+        {[5, 12, 19].map((top) => (
+          <span
+            key={top}
+            className="absolute right-1 left-1 h-[3px] rounded-full"
+            style={{ top, background: colors.b }}
+          />
+        ))}
+      </div>
+      <div
+        className="absolute top-3 right-1 bottom-1 left-[66px] rounded-[3px]"
+        style={{ background: colors.p }}
+      >
+        <span
+          className="absolute top-[5px] right-1 left-1 h-[3px] rounded-full"
+          style={{ background: colors.b }}
+        />
+        <span className="absolute top-[12px] right-1 left-1 h-[5px] rounded-full bg-[#0A84FF]" />
+        <span
+          className="absolute top-[21px] right-1 left-1 h-[3px] rounded-full"
+          style={{ background: colors.b }}
+        />
+      </div>
+    </div>
+  );
+}
+
+const MINI_LIGHT: MiniColors = { w: "#ECECEF", p: "#FFFFFF", b: "rgba(0,0,0,.12)", s: "rgba(255,255,255,.7)" };
+const MINI_DARK: MiniColors = { w: "#0B0C0E", p: "#121316", b: "rgba(255,255,255,.14)", s: "rgba(255,255,255,.07)" };
+
+function AppearanceTiles({ value, onChange }: { value: Appearance; onChange: (value: Appearance) => void }): React.JSX.Element {
+  const tiles: { value: Appearance; label: string }[] = [
+    { value: "system", label: APPEARANCES.system },
+    { value: "light", label: APPEARANCES.light },
+    { value: "dark", label: APPEARANCES.dark },
+  ];
+  return (
+    <div className="flex items-center gap-3 px-3 pt-3.5 pb-1.5">
+      {tiles.map(({ label: tileLabel, value: tileValue }) => {
+        const checked = value === tileValue;
+        return (
+          <button
+            key={tileValue}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked ? 0 : -1}
+            onClick={() => onChange(tileValue)}
+            className="focus-visible:ring-ring/55 flex shrink-0 flex-col items-center gap-1.5 rounded-[12px] outline-none focus-visible:ring-2"
+          >
+            <span
+              className={cn(
+                "relative block h-[68px] w-[104px] overflow-hidden rounded-[10px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]",
+                checked
+                  ? "shadow-[0_0_0_2px_var(--settings-page),0_0_0_4px_var(--accent)] [html[data-window-inactive]_&]:shadow-[0_0_0_2px_var(--settings-page),0_0_0_4px_var(--text-tertiary)]"
+                  : "hover:shadow-[inset_0_0_0_0.5px_var(--hairline-strong),0_0_0_1px_var(--hairline-strong)]",
+              )}
+            >
+              <MiniWindow colors={MINI_LIGHT} />
+              {(tileValue === "dark" || tileValue === "system") && (
+                <MiniWindow
+                  colors={MINI_DARK}
+                  clipPath={tileValue === "system" ? "polygon(100% 0, 100% 100%, 0 100%)" : undefined}
+                />
+              )}
+            </span>
+            <span
+              className={cn(
+                "text-[12px] leading-4",
+                checked ? "text-foreground font-semibold" : "text-text-secondary",
+              )}
+            >
+              {tileLabel}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const PREVIEW_ROWS = [
+  { name: "Projects", meta: "--", date: "Today at 9:41 AM", kind: "folder" as const },
+  { name: "notes.md", meta: "12 KB", date: "Today at 9:38 AM", kind: "text" as const },
+  { name: "backup.tar.gz", meta: "9.0 MB", date: "Yesterday at 6:02 PM", kind: "archive" as const },
+];
+
+function DensityPreview({ density }: { density: RowDensity }): React.JSX.Element {
+  const comfortable = density === "comfortable";
+  return (
+    <div
+      aria-hidden="true"
+      className="bg-[var(--workspace)] mx-3 mb-3.5 overflow-hidden rounded-[8px] shadow-[inset_0_0_0_0.5px_var(--hairline)]"
+    >
+      {PREVIEW_ROWS.map((row, index) => {
+        const Icon = row.kind === "folder" ? Folder : row.kind === "archive" ? FileArchive : FileText;
+        const selected = index === 1;
+        return (
+          <div
+            key={row.name}
+            className={cn(
+              "grid grid-cols-[minmax(0,1fr)_64px_128px] items-center gap-3 px-3 text-[12px] transition-[height] duration-[160ms] motion-reduce:transition-none",
+              comfortable ? "h-8" : "h-[26px]",
+              selected ? "bg-[var(--accent-selection)] text-white" : "text-foreground",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Icon
+                className={cn("size-4 shrink-0", row.kind === "folder" ? "text-primary fill-primary/90" : "text-text-secondary")}
+                strokeWidth={1.75}
+              />
+              <span className="truncate">{row.name}</span>
+            </span>
+            <span className={cn("text-right tabular-nums", !selected && "text-text-secondary")}>{row.meta}</span>
+            <span className={cn("text-right", !selected && "text-text-secondary")}>{row.date}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
+  const segments = ["Macintosh HD", "Users", "johnny", "Projects"];
+  return (
+    <div
+      aria-hidden="true"
+      className="bg-[var(--workspace)] mx-3 mb-3.5 flex min-h-8 flex-wrap items-center rounded-[8px] px-2 py-1 shadow-[inset_0_0_0_0.5px_var(--hairline)]"
+    >
+      {segments.map((segment, index) => (
+        <span
+          key={segment}
+          className="flex items-center gap-1"
+        >
+          {index > 0 &&
+            (icons ? (
+              <ChevronRight
+                className="text-text-tertiary size-2.5"
+                strokeWidth={1.75}
+              />
+            ) : (
+              <span className="text-text-tertiary px-0.5 text-[12px]">/</span>
+            ))}
+          <span className={cn("flex items-center gap-1 text-[12px]", index === segments.length - 1 ? "text-foreground" : "text-text-secondary")}>
+            {icons &&
+              (index === 0 ? (
+                <HardDrive
+                  className="text-text-secondary size-3"
+                  strokeWidth={1.75}
+                />
+              ) : (
+                <Folder
+                  className="text-primary fill-primary/90 size-3"
+                  strokeWidth={1.75}
+                />
+              ))}
+            {segment}
+          </span>
+        </span>
+      ))}
     </div>
   );
 }
@@ -515,91 +840,60 @@ function AppearancePanel({
   save: (patch: Partial<Preferences>) => void;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
-      <Section title="Interface">
-        <Group>
-          <Row
-            label="Appearance"
-            description="System follows the macOS appearance setting."
-            htmlFor="pref-appearance"
-          >
-            <Select
-              items={APPEARANCES}
-              value={prefs.appearance}
-              onValueChange={(value) => save({ appearance: value as Appearance })}
-            >
-              <SelectTrigger
-                id="pref-appearance"
-                aria-describedby="pref-appearance-desc"
-                className="w-32 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-              >
-                <SelectValue />
-                <span className="text-muted-foreground flex">
-                  <ChevronsUpDown
-                    className="size-3.5"
-                    strokeWidth={2}
-                  />
-                </span>
-              </SelectTrigger>
-              <SelectContent
-                align="start"
-                alignItemWithTrigger={false}
-                className="min-w-0 p-1"
-              >
-                {Object.entries(APPEARANCES).map(([value, label]) => (
-                  <SelectItem
-                    key={value}
-                    value={value}
-                    className="py-0.5 text-[13px]"
-                  >
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
-          <Row
+    <div className="flex flex-col">
+      <Section title="Appearance">
+        <div
+          role="radiogroup"
+          id="pref-appearance"
+          aria-label="Appearance"
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const order: Appearance[] = ["system", "light", "dark"];
+            const index = order.indexOf(prefs.appearance);
+            const next = order[(index + (event.key === "ArrowLeft" ? -1 : 1) + order.length) % order.length];
+            save({ appearance: next });
+          }}
+        >
+          <AppearanceTiles
+            value={prefs.appearance}
+            onChange={(appearance) => save({ appearance })}
+          />
+        </div>
+        <p className="text-text-secondary px-3 pb-3 text-[12px] leading-4">System follows the macOS appearance setting.</p>
+        <Row
+          label="Row density"
+          description="Compact matches Finder’s default density; comfortable adds breathing room to every row."
+          separated
+          htmlFor="pref-row-density"
+        >
+          <Segmented
+            id="pref-row-density"
             label="Row density"
-            description="Compact matches Finder’s default density; comfortable adds breathing room to every row."
-            separated
-            htmlFor="pref-row-density"
-          >
-            <Select
-              items={ROW_DENSITIES}
-              value={prefs.rowDensity}
-              onValueChange={(value) => save({ rowDensity: value as RowDensity })}
-            >
-              <SelectTrigger
-                id="pref-row-density"
-                aria-describedby="pref-row-density-desc"
-                className="w-32 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-              >
-                <SelectValue />
-                <span className="text-muted-foreground flex">
-                  <ChevronsUpDown
-                    className="size-3.5"
-                    strokeWidth={2}
-                  />
-                </span>
-              </SelectTrigger>
-              <SelectContent
-                align="start"
-                alignItemWithTrigger={false}
-                className="min-w-0 p-1"
-              >
-                {Object.entries(ROW_DENSITIES).map(([value, label]) => (
-                  <SelectItem
-                    key={value}
-                    value={value}
-                    className="py-0.5 text-[13px]"
-                  >
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
-        </Group>
+            value={prefs.rowDensity}
+            options={[
+              { value: "compact", label: "Compact", icon: Rows4 },
+              { value: "comfortable", label: "Comfortable", icon: Rows3 },
+            ]}
+            onChange={(rowDensity) => save({ rowDensity })}
+          />
+        </Row>
+        <DensityPreview density={prefs.rowDensity} />
+      </Section>
+      <Section title="Path bar">
+        <Row
+          label="Show folder icons in path"
+          description="Adds a folder glyph before each folder and separates folders with ›."
+          htmlFor="pref-path-folder-icons"
+        >
+          <SettingsSwitch
+            id="pref-path-folder-icons"
+            aria-describedby="pref-path-folder-icons-desc"
+            checked={prefs.showFolderIconsInPath}
+            onCheckedChange={(checked) => save({ showFolderIconsInPath: checked })}
+          />
+        </Row>
+        <PathPreview icons={prefs.showFolderIconsInPath} />
       </Section>
     </div>
   );
@@ -951,17 +1245,17 @@ function FavoritesPanel(): React.JSX.Element {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-text-secondary px-1 text-[12px] leading-4">
+    <div className="flex flex-col">
+      <p className="text-text-secondary px-3 pt-1 pb-3 text-[12px] leading-4">
         Saved connections appear in the sidebar. Drag to reorder.
       </p>
 
       {favorites.length > 0 && (
-        <div className="flex items-center gap-2">
+        <div className="mb-1 flex items-center gap-2 px-3">
           <div className="relative w-[220px]">
             <Search className="text-text-tertiary pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2" />
             <Input
-              className="h-7 rounded-full pl-8 text-[12px]"
+              className="bg-[var(--fill)] h-7 rounded-full pl-8 text-[13px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]"
               aria-label="Filter favorites"
               placeholder="Filter favorites"
               value={filter}
@@ -971,7 +1265,7 @@ function FavoritesPanel(): React.JSX.Element {
           <Button
             size="sm"
             variant="outline"
-            className="ml-auto h-7"
+            className="ml-auto h-7 rounded-[8px] px-3"
             onClick={addFavorite}
           >
             <Plus />
@@ -980,10 +1274,9 @@ function FavoritesPanel(): React.JSX.Element {
         </div>
       )}
 
-      <div className="flex flex-col gap-2.5">
-        <h3 className="text-foreground min-h-5 px-1 text-[13px] leading-4 font-semibold">Saved connections</h3>
+      <Section title="Saved connections">
         {favorites.length === 0 ? (
-          <div className="bg-settings-card flex flex-col items-center rounded-[10px] px-8 py-8 text-center shadow-[var(--settings-card-edge)]">
+          <div className="flex flex-col items-center px-8 py-8 text-center">
             <Star
               className="text-text-tertiary size-7"
               strokeWidth={1.25}
@@ -995,7 +1288,7 @@ function FavoritesPanel(): React.JSX.Element {
             <Button
               size="sm"
               variant="outline"
-              className="mt-4 h-7"
+              className="mt-4 h-7 rounded-[8px] px-3"
               onClick={addFavorite}
             >
               Add Favorite…
@@ -1004,7 +1297,7 @@ function FavoritesPanel(): React.JSX.Element {
         ) : (
           <div
             role="list"
-            className="bg-settings-card overflow-hidden rounded-[10px] shadow-[var(--settings-card-edge)]"
+            className="overflow-hidden"
           >
             {visible.length === 0 ? (
               <p className="text-text-secondary px-3 py-6 text-center text-[12px]">No favorites match “{filter.trim()}”.</p>
@@ -1040,7 +1333,7 @@ function FavoritesPanel(): React.JSX.Element {
             )}
           </div>
         )}
-      </div>
+      </Section>
     </div>
   );
 }
@@ -1114,7 +1407,7 @@ function TransfersPanel({
             separated
             htmlFor="pref-auto-reconnect"
           >
-            <Switch
+            <SettingsSwitch
               id="pref-auto-reconnect"
               aria-describedby="pref-auto-reconnect-desc"
               checked={prefs.autoReconnect}
@@ -1130,7 +1423,7 @@ function TransfersPanel({
             description="Rereads both source and staged copy before replacement. Adds disk and network traffic and requires read permission. Applies to new transfers."
             htmlFor="pref-verify-copied-files"
           >
-            <Switch
+            <SettingsSwitch
               id="pref-verify-copied-files"
               aria-describedby="pref-verify-copied-files-desc"
               checked={prefs.verifyCopiedFiles}
@@ -1279,7 +1572,7 @@ function UpdatesPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
             description="Crane checks GitHub Releases on launch and once a day."
             htmlFor="pref-auto-update"
           >
-            <Switch
+            <SettingsSwitch
               id="pref-auto-update"
               aria-describedby="pref-auto-update-desc"
               checked={prefs.automaticallyCheckForUpdates}
@@ -1292,7 +1585,7 @@ function UpdatesPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
             separated
             htmlFor="pref-prerelease"
           >
-            <Switch
+            <SettingsSwitch
               id="pref-prerelease"
               aria-describedby="pref-prerelease-desc"
               checked={prefs.receivePrereleaseUpdates}
