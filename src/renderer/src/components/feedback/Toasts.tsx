@@ -28,7 +28,7 @@ export function Toasts(): React.JSX.Element | null {
           {t.kind === "error" ? (
             <AlertCircle className="text-destructive mt-0.5 size-4 shrink-0" />
           ) : t.kind === "success" ? (
-            <CheckCircle2 className="mt-0.5 size-4 shrink-0 [animation:crane-confirm-pulse_320ms_var(--ease-onscreen)] text-green-600 dark:text-green-400" />
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-green-600 dark:text-green-400" />
           ) : (
             <Info className="text-muted-foreground mt-0.5 size-4 shrink-0" />
           )}
