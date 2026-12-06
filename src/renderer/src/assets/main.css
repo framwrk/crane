@@ -30,7 +30,9 @@
 @theme inline {
   --font-heading: var(--font-ui);
   --font-sans: var(--font-ui);
-  --font-file: var(--font-mono);
+  /* Legacy token used by file rows, breadcrumbs and pending rows. The spec
+     treats those as UI text, not machine output. */
+  --font-file: var(--font-ui);
   --text-xs: 11px;
   --text-xs--line-height: 14px;
   --text-sm: 13px;
@@ -281,6 +283,9 @@
   }
   svg.lucide {
     stroke-width: 1.5;
+  }
+  [role="gridcell"] {
+    font-variant-numeric: tabular-nums;
   }
   ::selection {
     background: color-mix(in srgb, var(--accent) 35%, transparent);
