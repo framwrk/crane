@@ -266,7 +266,7 @@ function PathRow({
 
   if (editing) {
     return (
-      <div className="relative flex h-7 items-center px-2 pb-0.5">
+      <div className="relative flex h-[22px] items-center px-2">
         <form
           className="flex min-w-0 flex-1"
           onSubmit={(e) => {
@@ -300,7 +300,7 @@ function PathRow({
               e.stopPropagation();
             }}
             className={cn(
-              "border-input focus:ring-ring font-file h-6 w-full rounded-[5px] border bg-[var(--fill)] px-1.5 text-[12px] outline-none focus:ring-1",
+              "border-input focus:ring-ring font-file h-[22px] w-full rounded-[5px] border bg-[var(--fill)] px-1.5 text-[12px] outline-none focus:ring-1",
               error && "border-destructive focus:ring-destructive",
             )}
             spellCheck={false}
@@ -313,7 +313,7 @@ function PathRow({
 
   return (
     <div
-      className="flex h-7 min-w-0 items-center px-2 pb-0.5"
+      className="flex h-[22px] min-w-0 items-center px-2"
       onDoubleClick={startEditing}
       title="Double-click to edit path"
     >
@@ -321,7 +321,7 @@ function PathRow({
         ref={ref}
         aria-label="Path"
         className={cn(
-          "flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap",
+          "-m-0.5 flex min-w-0 flex-1 items-center overflow-hidden p-0.5 whitespace-nowrap",
           showIcons ? "gap-0 text-[12px]" : "gap-0 text-[13px]",
         )}
       >
@@ -453,13 +453,13 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
     >
       <div
         className={cn(
-          "border-border shrink-0 border-b",
+          "border-border flex shrink-0 flex-col gap-[3px] border-b py-[3px]",
           isActive &&
             "[html[data-window-inactive]_&]:border-b-border border-b-[color:color-mix(in_srgb,var(--primary)_45%,transparent)]",
         )}
       >
         {local ? (
-          <div className="flex h-9 items-center gap-2 pr-2 pl-3">
+          <div className="flex h-[22px] items-center gap-2 pr-2 pl-3">
             <div className="flex min-w-0 items-center gap-1.5">
               <HardDrive className="text-muted-foreground size-4 shrink-0" />
               <span className={cn("truncate text-[13px] leading-[18px] font-semibold", !isActive && "text-muted-foreground")}>
@@ -477,7 +477,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
             )}
           </div>
         ) : (
-          <div className="flex h-9 items-center gap-1 pr-2 pl-3">
+          <div className="flex h-[22px] items-center gap-1 pr-2 pl-3">
             <div
               className="flex h-[22px] min-w-0 items-center gap-1.5 rounded-[5px] px-1"
               title={remoteTitle}
