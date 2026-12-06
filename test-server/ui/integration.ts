@@ -40,7 +40,9 @@ async function disconnect(ui: ElectronUI, id = "right"): Promise<void> {
 async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"): Promise<void> {
   await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')");
   await ui.button("Connection protocol");
-  await ui.click(`[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim()==='${p.toUpperCase()}')`);
+  await ui.click(
+    `[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim()==='${p.toUpperCase()}'&&e.getBoundingClientRect().width>0)`,
+  );
   await ui.fill("document.querySelector('[role=dialog] input[aria-label=Server]')", "127.0.0.1");
   await ui.fill("document.querySelector('[role=dialog] input[aria-label=Port]')", String(s.ports.get(p)));
   await ui.fill(field("Username"), "crane");
