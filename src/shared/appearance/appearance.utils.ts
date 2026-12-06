@@ -74,6 +74,49 @@ export function accentIconFor(input: string, background: string, minimumContrast
   return icon;
 }
 
+/**
+ * Settings surfaces used to keep accent-colored text and progress readable.
+ * These mirror the composited settings tokens in main.css; the transfer track
+ * is the hardest surface in each theme.
+ */
+export const SETTINGS_ACCENT_SURFACES = {
+  light: {
+    page: "#F5F5F7",
+    card: "#FFFFFF",
+    sidebar: "#EBEBEE",
+    track: compositeOver("#000000", "#FFFFFF", 0.08),
+  },
+  dark: {
+    page: "#121316",
+    card: compositeOver("#FFFFFF", "#121316", 0.045),
+    sidebar: "#17181B",
+    track: compositeOver("#FFFFFF", compositeOver("#FFFFFF", "#121316", 0.045), 0.1),
+  },
+} as const;
+
+/**
+ * Accent-colored text needs a stronger value than the UI accent on some color
+ * combinations (purple in dark, system blue in light). Darken in light mode or
+ * lighten in dark mode in small steps until the text clears the target ratio.
+ * Adjusting against the transfer-progress track keeps the same value readable
+ * on cards and the sidebar, and keeps the progress fill above 3:1.
+ */
+export function accentTextFor(input: string, background: string, theme: "dark" | "light", minimumContrast = 4.5): string {
+  const accent = normalizeAccent(input) ?? FALLBACK_ACCENT;
+  const bg = normalizeAccent(background) ?? (theme === "dark" ? "#000000" : "#FFFFFF");
+  if (contrastRatio(accent, bg) >= minimumContrast) return accent;
+  const [r, g, b] = channels(accent);
+  for (let step = 1; step <= 80; step += 1) {
+    const t = Math.min(1, step * 0.05);
+    const value =
+      theme === "light"
+        ? toHex([r * (1 - t), g * (1 - t), b * (1 - t)])
+        : toHex([r + (255 - r) * t, g + (255 - g) * t, b + (255 - b) * t]);
+    if (contrastRatio(value, bg) >= minimumContrast) return value;
+  }
+  return theme === "light" ? "#000000" : "#FFFFFF";
+}
+
 /** macOS reports one blue for both appearances; use the matching system blue. */
 export function accentForTheme(input: string, theme: "dark" | "light"): string {
   const accent = normalizeAccent(input) ?? BLUE_ACCENT[theme];

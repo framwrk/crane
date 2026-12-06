@@ -562,7 +562,9 @@ function Segmented<T extends string>({
             data-value={option.value}
             aria-checked={checked}
             tabIndex={checked ? 0 : -1}
-            onClick={() => onChange(option.value)}
+            onClick={() => {
+              if (!checked) onChange(option.value);
+            }}
             className={cn(
               "focus-visible:ring-ring/55 flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
               checked
@@ -761,7 +763,9 @@ function AppearanceTiles({ value, onChange }: { value: Appearance; onChange: (va
             data-value={tileValue}
             aria-checked={checked}
             tabIndex={checked ? 0 : -1}
-            onClick={() => onChange(tileValue)}
+            onClick={() => {
+              if (!checked) onChange(tileValue);
+            }}
             className="focus-visible:ring-ring/55 flex shrink-0 flex-col items-center gap-1.5 rounded-[12px] outline-none focus-visible:ring-2"
           >
             <span
@@ -1595,7 +1599,7 @@ function UpdatesPanel({
               className={cn(
                 "mt-0.5 text-[12px] leading-4",
                 available
-                  ? "text-[var(--accent)]"
+                  ? "text-primary dark:text-[var(--accent-text)]"
                   : updateCheck.status === "failed"
                     ? "text-danger-text"
                     : "text-text-secondary",
@@ -1631,7 +1635,7 @@ function UpdatesPanel({
               className="absolute right-3 bottom-1.5 left-3 h-[3px] overflow-hidden rounded-full bg-[var(--fill-selected-inactive)]"
             >
               <span
-                className="block h-full rounded-full bg-[var(--accent)] transition-[width] duration-300"
+                className="bg-primary block h-full rounded-full transition-[width] duration-300 dark:bg-[var(--accent-text)]"
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -2481,7 +2485,7 @@ function SettingsSidebarNav({
             searching && results[activeResultIndex] ? `settings-search-result-${results[activeResultIndex].id}` : undefined
           }
           spellCheck={false}
-          className="text-foreground placeholder:text-[color:color-mix(in_srgb,var(--text-secondary)_75%,var(--text))] min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+          className="text-foreground min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-[color:color-mix(in_srgb,var(--text-secondary)_75%,var(--text))]"
         />
         {searching ? (
           <button
@@ -2526,7 +2530,7 @@ function SettingsSidebarNav({
             <span
               className={cn(
                 "block truncate text-[12px] leading-4",
-                updateAvailable ? "text-[var(--accent)]" : "text-text-secondary",
+                updateAvailable ? "text-primary dark:text-[var(--accent-text)]" : "text-text-secondary",
               )}
             >
               {updateAvailable ? "Update available" : `Version ${appInfo?.version ?? ""}`}
@@ -2723,7 +2727,7 @@ export function SettingsDialog(): React.JSX.Element {
    * recorder handle their own layer; inline confirms register below search.
    */
   function handleEscapeCapture(event: React.KeyboardEvent<HTMLDivElement>): void {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (editingFavorite !== null || addingFavorite) return;
     if (isKeybindingRecorderOpen()) return;
     for (let index = escapeLayers.current.length - 1; index >= 0; index--) {
