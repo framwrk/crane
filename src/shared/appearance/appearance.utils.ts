@@ -4,6 +4,7 @@
  */
 const FALLBACK_ACCENT = "#0A84FF";
 const BLUE_ACCENTS = new Set(["#0A84FF", "#007AFF"]);
+const BLUE_ACCENT = { dark: "#0A84FF", light: "#007AFF" } as const;
 const BLUE_SELECTION = { dark: "#0058D0", light: "#0064E1" } as const;
 
 export const SYSTEM_ACCENTS = [
@@ -44,6 +45,12 @@ export function contrastRatio(a: string, b: string): number {
   const first = relativeLuminance(a);
   const second = relativeLuminance(b);
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
+/** macOS reports one blue for both appearances; use the matching system blue. */
+export function accentForTheme(input: string, theme: "dark" | "light"): string {
+  const accent = normalizeAccent(input) ?? BLUE_ACCENT[theme];
+  return BLUE_ACCENTS.has(accent) ? BLUE_ACCENT[theme] : accent;
 }
 
 /**

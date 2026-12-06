@@ -1,5 +1,6 @@
 import {
   SYSTEM_ACCENTS,
+  accentForTheme,
   accentSelectionFor,
   contrastRatio,
   normalizeAccent,
@@ -17,6 +18,20 @@ describe("normalizeAccent", () => {
     expect(normalizeAccent("blue")).toBeNull();
     expect(normalizeAccent("#12345")).toBeNull();
     expect(normalizeAccent("#GGGGGG")).toBeNull();
+  });
+});
+
+describe("accentForTheme", () => {
+  test("uses the design blue for the system blue in each appearance", () => {
+    expect(accentForTheme("#007AFF", "dark")).toBe("#0A84FF");
+    expect(accentForTheme("#0A84FF", "dark")).toBe("#0A84FF");
+    expect(accentForTheme("#0A84FF", "light")).toBe("#007AFF");
+    expect(accentForTheme("#007AFF", "light")).toBe("#007AFF");
+  });
+
+  test("keeps custom accents unchanged", () => {
+    expect(accentForTheme("#AF52DE", "dark")).toBe("#AF52DE");
+    expect(accentForTheme("#AF52DE", "light")).toBe("#AF52DE");
   });
 });
 

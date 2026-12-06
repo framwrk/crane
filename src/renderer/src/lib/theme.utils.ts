@@ -1,4 +1,4 @@
-import { accentSelectionFor, normalizeAccent } from "@shared/appearance/appearance.utils";
+import { accentForTheme, accentSelectionFor, normalizeAccent } from "@shared/appearance/appearance.utils";
 import type { Appearance } from "@shared/prefs/prefs.types";
 
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -15,9 +15,10 @@ function apply(): void {
 function applyAccent(value: string): void {
   accent = normalizeAccent(value) ?? FALLBACK_ACCENT;
   const theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
+  const themedAccent = accentForTheme(accent, theme);
   const root = document.documentElement;
-  root.style.setProperty("--accent", accent);
-  root.style.setProperty("--accent-selection", accentSelectionFor(accent, theme));
+  root.style.setProperty("--accent", themedAccent);
+  root.style.setProperty("--accent-selection", accentSelectionFor(themedAccent, theme));
 }
 
 function applyWindowFocus(focused: boolean): void {

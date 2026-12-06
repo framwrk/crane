@@ -598,7 +598,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
       </div>
 
       {!terminalView && (
-        <div className="grid h-[26px] shrink-0 grid-cols-1 items-center gap-4 border-b px-3 text-[11px] font-medium @min-[240px]:grid-cols-[minmax(0,1fr)_5.5rem] @min-[440px]:grid-cols-[minmax(0,1fr)_5.5rem_12rem]">
+        <div className="grid h-[26px] shrink-0 grid-cols-1 items-center gap-4 border-b px-3 text-[11px] font-medium @min-[240px]:grid-cols-[minmax(0,1fr)_4rem] @min-[440px]:grid-cols-[minmax(0,1fr)_4rem_10.5rem]">
           <SortHeader
             paneId={paneId}
             label="Name"
