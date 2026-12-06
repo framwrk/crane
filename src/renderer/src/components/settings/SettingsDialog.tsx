@@ -1059,6 +1059,9 @@ function GlassSlider({
   useEffect(() => {
     savedRef.current = savedValue;
   }, [savedValue]);
+  useEffect(() => {
+    if (disabled && trackRef.current && document.activeElement === trackRef.current) trackRef.current.blur();
+  }, [disabled]);
 
   function valueAt(clientX: number): number {
     const rect = trackRef.current?.getBoundingClientRect();

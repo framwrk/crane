@@ -869,6 +869,11 @@ export function settingsCases(root: string): Case[] {
             `document.getElementById('${color}').getAttribute('aria-disabled')==='true'`,
             "sliders disabled under RT",
           );
+          assert.equal(
+            await ui.read<boolean>(`document.activeElement===document.getElementById('${color}')`),
+            false,
+            "focused slider blurs when disabled",
+          );
           await keyEvent("keyUp", "ArrowRight", "ArrowRight", 39);
           await delay(200);
           await setRT(false);
