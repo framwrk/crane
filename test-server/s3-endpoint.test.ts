@@ -28,6 +28,7 @@ class FakeClient {
   bodyError?: Error;
   bodyHold = false;
   lastBody?: Readable;
+  lastSendOptions?: { abortSignal?: AbortSignal };
 
   getRange(): unknown {
     return this.calls.filter((call) => call.name === "GetObjectCommand")[0]?.input.Range;
@@ -37,9 +38,10 @@ class FakeClient {
     return this.calls.map((call) => call.name);
   }
 
-  async send<T>(command: object): Promise<T> {
+  async send<T>(command: object, options?: { abortSignal?: AbortSignal }): Promise<T> {
     const name = (command as { constructor: { name: string } }).constructor.name;
     const input = (command as { input: Record<string, unknown> }).input;
+    this.lastSendOptions = options;
     this.calls.push({ name, input });
     const failure = this.failWhen?.(name, input);
     if (failure) throw failure;
@@ -215,6 +217,53 @@ test("maps a missing object to ENOENT and reports the failure", async () => {
   const { endpoint, failures } = setup();
   await expect(endpoint.createReadStream("/missing.bin")).rejects.toMatchObject({ code: "ENOENT" });
   expect(failures.map((err) => err.code)).toEqual(["ENOENT"]);
+});
+
+test("sanitizes a body error before the consumer attaches", async () => {
+  const { client, endpoint } = setup();
+  client.objects.set("secret.bin", Buffer.from("data"));
+  client.bodyError = providerError();
+  let uncaught: unknown;
+  const guard = (err: unknown): void => {
+    uncaught = err;
+  };
+  process.once("uncaughtException", guard);
+  try {
+    const stream = await endpoint.createReadStream("/secret.bin");
+    await tick();
+    await tick();
+    expect(uncaught).toBeUndefined();
+    const error = (await collect(stream).catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+    expect(error.code).toBe("EACCES");
+    expect(error.message).toBe(S3_PUBLIC_MESSAGES.EACCES);
+    expect(error.message).not.toContain(ACCESS_KEY);
+    expect(error.message).not.toContain(SECRET);
+    expect(error.message).not.toContain(TOKEN);
+  } finally {
+    process.removeListener("uncaughtException", guard);
+  }
+});
+
+test("destroying a stalled download closes promptly and destroys the source", async () => {
+  const { client, endpoint } = setup();
+  client.objects.set("secret.bin", Buffer.from("data"));
+  client.bodyHold = true;
+  const stream = await endpoint.createReadStream("/secret.bin");
+  await tick();
+  const closed = new Promise<void>((resolve) => stream.once("close", resolve));
+  stream.destroy();
+  await Promise.race([closed, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("close timed out")), 500))]);
+  expect(client.lastBody?.destroyed).toBe(true);
+});
+
+test("passes the abort signal in S3 send options", async () => {
+  const { client, endpoint } = setup();
+  client.objects.set("read.bin", Buffer.from("data"));
+  const controller = new AbortController();
+  const stream = await endpoint.createReadStream("/read.bin", { signal: controller.signal });
+  expect(client.lastSendOptions?.abortSignal).toBe(controller.signal);
+  stream.destroy();
+  await tick();
 });
 
 test("sanitizes a mid-stream download error and destroys the source", async () => {

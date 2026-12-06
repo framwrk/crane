@@ -153,34 +153,28 @@ export class S3Endpoint implements TransferEndpoint {
       const start = options.start ?? 0;
       const end = Math.min(options.end ?? size - 1, size - 1);
       if (start > end) return Readable.from([]);
-      const out = await s3Call(() =>
+      const response = await s3Call(() =>
         client.send<{ Body?: Readable }>(
           new GetObjectCommand({
             Bucket: target.bucket,
             Key: key,
             Range: `bytes=${start}-${end}`,
-            ...(options.signal ? { abortSignal: options.signal } : {}),
           }),
+          options.signal ? { abortSignal: options.signal } : undefined,
         ),
       );
-      if (!out.Body) throw s3Error("EIO", `S3 returned no body for ${p}`);
-      const body = out.Body;
-      const sessions = this.sessions;
-      const sessionId = this.sessionId;
-      const output = Readable.from(
-        (async function* () {
-          try {
-            for await (const chunk of body) yield chunk;
-          } catch (err) {
-            const normalized = normalizeS3Error(err);
-            sessions.noteS3Failure(sessionId, normalized);
-            throw publicS3Error(normalized);
-          }
-        })(),
-      );
+      if (!response.Body) throw s3Error("EIO", `S3 returned no body for ${p}`);
+      const body = response.Body;
+      const output = new PassThrough();
+      output.on("error", () => {});
       const abort = (): void => {
         output.destroy(new Error("Transfer interrupted"));
       };
+      body.once("error", (err) => {
+        const normalized = normalizeS3Error(err);
+        this.sessions.noteS3Failure(this.sessionId, normalized);
+        output.destroy(publicS3Error(normalized));
+      });
       output.once("close", () => {
         options.signal?.removeEventListener("abort", abort);
         if (!body.destroyed) body.destroy();
@@ -189,6 +183,7 @@ export class S3Endpoint implements TransferEndpoint {
         options.signal.addEventListener("abort", abort, { once: true });
         if (options.signal.aborted) abort();
       }
+      if (!output.destroyed) body.pipe(output);
       return output;
     } catch (err) {
       const normalized = normalizeS3Error(err);
