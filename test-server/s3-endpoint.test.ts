@@ -1,8 +1,21 @@
+import { PassThrough, Readable, Writable } from "node:stream";
 import { S3Endpoint, type S3UploadFactory } from "../src/main/services/s3/s3-endpoint";
 import { expect, test } from "bun:test";
-import { Readable } from "node:stream";
+import { S3_PUBLIC_MESSAGES } from "../src/main/services/s3/s3-client";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { locationFor } from "../src/main/services/s3/s3-path";
+import { pipeline } from "node:stream/promises";
+
+const ACCESS_KEY = "AKIA-SYNTHETIC-ACCESS-ID";
+const SECRET = "synthetic-secret-access-key";
+const TOKEN = "synthetic-session-token";
+
+function providerError(): Error {
+  return Object.assign(new Error(`AccessDenied for ${ACCESS_KEY} secret ${SECRET} token ${TOKEN}`), {
+    name: "AccessDenied",
+    $metadata: { httpStatusCode: 403 },
+  });
+}
 
 interface Call {
   name: string;
@@ -13,6 +26,11 @@ class FakeClient {
   readonly calls: Call[] = [];
   readonly objects = new Map<string, Buffer>();
   failWhen?: (name: string, input: Record<string, unknown>) => Error | undefined;
+  bodyError?: Error;
+  bodyHold = false;
+  bodyChunks?: Buffer[];
+  lastBody?: Readable;
+  lastSendOptions?: { abortSignal?: AbortSignal };
 
   getRange(): unknown {
     return this.calls.filter((call) => call.name === "GetObjectCommand")[0]?.input.Range;
@@ -22,9 +40,10 @@ class FakeClient {
     return this.calls.map((call) => call.name);
   }
 
-  async send<T>(command: object): Promise<T> {
+  async send<T>(command: object, options?: { abortSignal?: AbortSignal }): Promise<T> {
     const name = (command as { constructor: { name: string } }).constructor.name;
     const input = (command as { input: Record<string, unknown> }).input;
+    this.lastSendOptions = options;
     this.calls.push({ name, input });
     const failure = this.failWhen?.(name, input);
     if (failure) throw failure;
@@ -42,9 +61,44 @@ class FakeClient {
       case "GetObjectCommand": {
         const body = this.objects.get(String(input.Key));
         if (!body) throw new Error("Missing fake object");
+        if (this.bodyError) {
+          const bodyError = this.bodyError;
+          const stream = new Readable({
+            read() {
+              this.push(Buffer.from("partial"));
+              this.destroy(bodyError);
+            },
+          });
+          this.lastBody = stream;
+          return { Body: stream } as T;
+        }
+        if (this.bodyHold) {
+          const stream = new PassThrough();
+          this.lastBody = stream;
+          stream.write(Buffer.from("partial"));
+          return { Body: stream } as T;
+        }
+        if (this.bodyChunks) {
+          const chunks = this.bodyChunks;
+          const stream = new PassThrough();
+          this.lastBody = stream;
+          let index = 0;
+          const push = (): void => {
+            if (index >= chunks.length) {
+              stream.end();
+              return;
+            }
+            stream.write(chunks[index++]);
+            setTimeout(push, 5);
+          };
+          setTimeout(push, 0);
+          return { Body: stream } as T;
+        }
         const match = /^bytes=(\d+)-(\d+)$/.exec(String(input.Range));
         const data = match ? body.subarray(Number(match[1]), Number(match[2]) + 1) : body;
-        return { Body: Readable.from([data]) } as T;
+        const stream = Readable.from([data]);
+        this.lastBody = stream;
+        return { Body: stream } as T;
       }
       case "CopyObjectCommand": {
         const decoded = String(input.CopySource)
@@ -111,6 +165,29 @@ async function collect(stream: Readable): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+const runActions: [string, (endpoint: S3Endpoint) => Promise<unknown>][] = [
+  ["statOrNull", (endpoint) => endpoint.statOrNull("/file.bin")],
+  ["fileVersion", (endpoint) => endpoint.fileVersion("/file.bin")],
+  ["listNames", (endpoint) => endpoint.listNames("/")],
+  ["listEntries", (endpoint) => endpoint.listEntries("/")],
+  ["mkdirp", (endpoint) => endpoint.mkdirp("/folder")],
+  ["renameReplacing", (endpoint) => endpoint.renameReplacing("/old.bin", "/new.bin")],
+  ["removeFile", (endpoint) => endpoint.removeFile("/file.bin")],
+];
+
+for (const [name, action] of runActions) {
+  test(`S3Endpoint.${name} redacts provider text`, async () => {
+    const { client, endpoint } = setup();
+    client.failWhen = () => providerError();
+    const error = (await action(endpoint).catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+    expect(error.code).toBe("EACCES");
+    expect(error.message).toBe(S3_PUBLIC_MESSAGES.EACCES);
+    expect(error.message).not.toContain(ACCESS_KEY);
+    expect(error.message).not.toContain(SECRET);
+    expect(error.message).not.toContain(TOKEN);
+  });
+}
+
 test("S3Endpoint reports that it cannot resume ranges", () => {
   const { endpoint } = setup();
   expect(endpoint.supportsRanges).toBe(false);
@@ -160,13 +237,112 @@ test("maps a missing object to ENOENT and reports the failure", async () => {
   expect(failures.map((err) => err.code)).toEqual(["ENOENT"]);
 });
 
-test("maps a denied read to EACCES", async () => {
+test("destination failure does not report an S3 session failure", async () => {
+  const { client, endpoint, failures } = setup();
+  client.objects.set("file.bin", Buffer.from("x"));
+  client.bodyChunks = [Buffer.from("one"), Buffer.from("two"), Buffer.from("three")];
+  const stream = await endpoint.createReadStream("/file.bin");
+  let writes = 0;
+  const destination = new Writable({
+    write(_chunk, _encoding, callback) {
+      writes++;
+      if (writes === 2) callback(Object.assign(new Error("destination reset"), { code: "ECONNRESET" }));
+      else callback();
+    },
+  });
+  const error = (await pipeline(stream, destination).catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+  expect(error.code).toBe("ECONNRESET");
+  await tick();
+  expect(failures).toEqual([]);
+  expect(client.lastBody?.destroyed).toBe(true);
+});
+
+test("sanitizes a body error before the consumer attaches", async () => {
   const { client, endpoint } = setup();
-  client.failWhen = (name) =>
-    name === "HeadObjectCommand"
-      ? Object.assign(new Error("Access Denied"), { name: "AccessDenied", $metadata: { httpStatusCode: 403 } })
-      : undefined;
-  await expect(endpoint.createReadStream("/secret.bin")).rejects.toMatchObject({ code: "EACCES" });
+  client.objects.set("secret.bin", Buffer.from("data"));
+  client.bodyError = providerError();
+  let uncaught: unknown;
+  const guard = (err: unknown): void => {
+    uncaught = err;
+  };
+  process.once("uncaughtException", guard);
+  try {
+    const stream = await endpoint.createReadStream("/secret.bin");
+    await tick();
+    await tick();
+    expect(uncaught).toBeUndefined();
+    const error = (await collect(stream).catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+    expect(error.code).toBe("EACCES");
+    expect(error.message).toBe(S3_PUBLIC_MESSAGES.EACCES);
+    expect(error.message).not.toContain(ACCESS_KEY);
+    expect(error.message).not.toContain(SECRET);
+    expect(error.message).not.toContain(TOKEN);
+  } finally {
+    process.removeListener("uncaughtException", guard);
+  }
+});
+
+test("destroying a stalled download closes promptly and destroys the source", async () => {
+  const { client, endpoint } = setup();
+  client.objects.set("secret.bin", Buffer.from("data"));
+  client.bodyHold = true;
+  const stream = await endpoint.createReadStream("/secret.bin");
+  await tick();
+  const closed = new Promise<void>((resolve) => stream.once("close", resolve));
+  stream.destroy();
+  await Promise.race([closed, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("close timed out")), 500))]);
+  expect(client.lastBody?.destroyed).toBe(true);
+});
+
+test("passes the abort signal in S3 send options", async () => {
+  const { client, endpoint } = setup();
+  client.objects.set("read.bin", Buffer.from("data"));
+  const controller = new AbortController();
+  const stream = await endpoint.createReadStream("/read.bin", { signal: controller.signal });
+  expect(client.lastSendOptions?.abortSignal).toBe(controller.signal);
+  stream.destroy();
+  await tick();
+});
+
+test("sanitizes a mid-stream download error and destroys the source", async () => {
+  const { client, endpoint } = setup();
+  client.objects.set("secret.bin", Buffer.from("data"));
+  client.bodyError = Object.assign(new Error(`stream failed for ${ACCESS_KEY} ${SECRET} ${TOKEN}`), {
+    name: "Error",
+    code: "ECONNRESET",
+  });
+  const stream = await endpoint.createReadStream("/secret.bin");
+  const error = (await collect(stream).catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+  expect(error.code).toBe("ECONNRESET");
+  expect(error.message).toBe(S3_PUBLIC_MESSAGES.ECONNRESET);
+  expect(error.message).not.toContain(ACCESS_KEY);
+  expect(error.message).not.toContain(SECRET);
+  expect(error.message).not.toContain(TOKEN);
+  await tick();
+  expect(client.lastBody?.destroyed).toBe(true);
+});
+
+test("destroying the download destroys the provider body", async () => {
+  const { client, endpoint } = setup();
+  client.objects.set("secret.bin", Buffer.from("data"));
+  client.bodyHold = true;
+  const stream = await endpoint.createReadStream("/secret.bin");
+  stream.destroy();
+  await tick();
+  expect(client.lastBody?.destroyed).toBe(true);
+});
+
+test("maps a denied download to a public EACCES error", async () => {
+  const { client, endpoint } = setup();
+  client.failWhen = (name) => (name === "HeadObjectCommand" ? providerError() : undefined);
+  const error = (await endpoint
+    .createReadStream("/secret.bin")
+    .catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+  expect(error.code).toBe("EACCES");
+  expect(error.message).toBe(S3_PUBLIC_MESSAGES.EACCES);
+  expect(error.message).not.toContain(ACCESS_KEY);
+  expect(error.message).not.toContain(SECRET);
+  expect(error.message).not.toContain(TOKEN);
 });
 
 test("a write stream finishes only after the upload's done() resolves", async () => {
@@ -223,9 +399,13 @@ test("done() rejection fails the write stream with the normalized error", async 
   stream.end(Buffer.from("hello"));
   await tick();
 
-  done.reject(Object.assign(new Error("Access Denied"), { name: "AccessDenied" }));
+  done.reject(providerError());
   const err = await failed;
   expect(err.code).toBe("EACCES");
+  expect(err.message).toBe(S3_PUBLIC_MESSAGES.EACCES);
+  expect(err.message).not.toContain(ACCESS_KEY);
+  expect(err.message).not.toContain(SECRET);
+  expect(err.message).not.toContain(TOKEN);
   expect(failures.map((failure) => failure.code)).toEqual(["EACCES"]);
 });
 

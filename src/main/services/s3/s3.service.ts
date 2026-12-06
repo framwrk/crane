@@ -30,7 +30,7 @@ export class S3Service {
     } catch (err) {
       const normalized = normalizeS3Error(err);
       this.sessions.noteS3Failure(sessionId, normalized);
-      throw normalized;
+      throw publicS3Error(normalized);
     }
   }
 

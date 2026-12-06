@@ -28,7 +28,7 @@ import { GCS_PRESET_ID } from "@shared/s3/s3-presets";
 
 /** Minimal command sender; the real S3Client and tests both satisfy it. */
 export interface S3Like {
-  send<T>(command: object): Promise<T>;
+  send<T>(command: object, options?: { abortSignal?: AbortSignal }): Promise<T>;
 }
 
 export interface S3Target {

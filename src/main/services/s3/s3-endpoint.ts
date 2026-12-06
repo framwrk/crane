@@ -18,7 +18,7 @@ import {
   statPathOrNull,
 } from "./s3-ops";
 import { S3_DIR_MODE, S3_FILE_MODE, keyForPath, normalizePath } from "./s3-path";
-import { normalizeS3Error, s3Call, s3Error } from "./s3-client";
+import { normalizeS3Error, publicS3Error, s3Call, s3Error } from "./s3-client";
 import type { SessionManager } from "../sftp/session-manager";
 import { Upload } from "@aws-sdk/lib-storage";
 
@@ -77,7 +77,7 @@ export class S3Endpoint implements TransferEndpoint {
     } catch (err) {
       const normalized = normalizeS3Error(err);
       this.sessions.noteS3Failure(this.sessionId, normalized);
-      throw normalized;
+      throw publicS3Error(normalized);
     }
   }
 
@@ -153,29 +153,43 @@ export class S3Endpoint implements TransferEndpoint {
       const start = options.start ?? 0;
       const end = Math.min(options.end ?? size - 1, size - 1);
       if (start > end) return Readable.from([]);
-      const out = await s3Call(() =>
+      const response = await s3Call(() =>
         client.send<{ Body?: Readable }>(
           new GetObjectCommand({
             Bucket: target.bucket,
             Key: key,
             Range: `bytes=${start}-${end}`,
-            ...(options.signal ? { abortSignal: options.signal } : {}),
           }),
+          options.signal ? { abortSignal: options.signal } : undefined,
         ),
       );
-      if (!out.Body) throw s3Error("EIO", `S3 returned no body for ${p}`);
-      const body = out.Body;
-      if (!options.signal) return body;
+      if (!response.Body) throw s3Error("EIO", `S3 returned no body for ${p}`);
+      const body = response.Body;
+      const output = new PassThrough();
+      output.on("error", () => {});
       const abort = (): void => {
-        body.destroy(new Error("Transfer interrupted"));
+        output.destroy(new Error("Transfer interrupted"));
       };
-      options.signal.addEventListener("abort", abort, { once: true });
-      body.once("close", () => options.signal?.removeEventListener("abort", abort));
-      return body;
+      body.on("error", (err) => {
+        if (output.destroyed) return;
+        const normalized = normalizeS3Error(err);
+        this.sessions.noteS3Failure(this.sessionId, normalized);
+        output.destroy(publicS3Error(normalized));
+      });
+      output.once("close", () => {
+        options.signal?.removeEventListener("abort", abort);
+        if (!body.destroyed) body.destroy();
+      });
+      if (options.signal) {
+        options.signal.addEventListener("abort", abort, { once: true });
+        if (options.signal.aborted) abort();
+      }
+      if (!output.destroyed) body.pipe(output);
+      return output;
     } catch (err) {
       const normalized = normalizeS3Error(err);
       this.sessions.noteS3Failure(this.sessionId, normalized);
-      throw normalized;
+      throw publicS3Error(normalized);
     }
   }
 
@@ -232,7 +246,7 @@ export class S3Endpoint implements TransferEndpoint {
             options.signal?.removeEventListener("abort", abort);
             const normalized = normalizeS3Error(err);
             sessions.noteS3Failure(sessionId, normalized);
-            callback(normalized);
+            callback(publicS3Error(normalized));
           },
         );
       },

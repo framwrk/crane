@@ -158,6 +158,9 @@ function messageOf(err: unknown): string {
  * into a reconnect loop.
  */
 export function normalizeS3Error(err: unknown): NodeJS.ErrnoException {
+  if (err === null || (typeof err !== "object" && typeof err !== "function")) {
+    return Object.assign(new Error(err == null ? "S3 request failed" : String(err)), { code: "EUNKNOWN" });
+  }
   const code = (err as NodeJS.ErrnoException).code;
   const name = nameOf(err);
   const status = statusOf(err);
@@ -215,6 +218,7 @@ export const S3_PUBLIC_MESSAGES: Record<string, string> = {
   ENOTSUP: "That operation is not supported by this S3 provider.",
   EISDIR: "That S3 path is a folder, not a file.",
   EIO: "The S3 request failed. Try again.",
+  ENOTCONN: S3_CONNECTIVITY_MESSAGE,
   ECONNRESET: S3_CONNECTIVITY_MESSAGE,
   ECONNREFUSED: S3_CONNECTIVITY_MESSAGE,
   ECONNABORTED: S3_CONNECTIVITY_MESSAGE,
