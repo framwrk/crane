@@ -47,6 +47,33 @@ export function contrastRatio(a: string, b: string): number {
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
 
+/** Composite `foreground` at `alpha` over an opaque `background`. */
+export function compositeOver(foreground: string, background: string, alpha: number): string {
+  const fg = channels(foreground);
+  const bg = channels(background);
+  return toHex([fg[0] * alpha + bg[0] * (1 - alpha), fg[1] * alpha + bg[1] * (1 - alpha), fg[2] * alpha + bg[2] * (1 - alpha)]);
+}
+
+/**
+ * Folder icons render at 90% opacity. Keep the approved system blue as-is;
+ * other accents are darkened until the rendered icon clears 3:1 on the
+ * inactive selected fill (the worst light-mode background).
+ */
+export function accentIconFor(input: string, background: string, minimumContrast = 3, opacity = 0.9): string {
+  const accent = normalizeAccent(input) ?? FALLBACK_ACCENT;
+  if (BLUE_ACCENTS.has(accent)) return accent;
+  const bg = normalizeAccent(background) ?? "#FFFFFF";
+  const [r, g, b] = channels(accent);
+  let factor = 1;
+  let icon = accent;
+  for (let step = 0; step < 64; step += 1) {
+    if (contrastRatio(compositeOver(icon, bg, opacity), bg) >= minimumContrast) return icon;
+    factor *= 0.94;
+    icon = toHex([r * factor, g * factor, b * factor]);
+  }
+  return icon;
+}
+
 /** macOS reports one blue for both appearances; use the matching system blue. */
 export function accentForTheme(input: string, theme: "dark" | "light"): string {
   const accent = normalizeAccent(input) ?? BLUE_ACCENT[theme];

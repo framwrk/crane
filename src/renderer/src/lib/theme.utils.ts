@@ -1,4 +1,4 @@
-import { accentForTheme, accentSelectionFor, normalizeAccent } from "@shared/appearance/appearance.utils";
+import { accentForTheme, accentIconFor, accentSelectionFor, normalizeAccent } from "@shared/appearance/appearance.utils";
 import type { Appearance } from "@shared/prefs/prefs.types";
 
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -18,6 +18,7 @@ function applyAccent(value: string): void {
   const themedAccent = accentForTheme(accent, theme);
   const root = document.documentElement;
   root.style.setProperty("--accent", themedAccent);
+  root.style.setProperty("--accent-icon", theme === "light" ? accentIconFor(themedAccent, "#EBEBEB") : themedAccent);
   root.style.setProperty("--accent-selection", accentSelectionFor(themedAccent, theme));
 }
 
