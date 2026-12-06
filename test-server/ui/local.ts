@@ -524,6 +524,23 @@ export function settingsCases(root: string): Case[] {
           { name: "off-inactive", enabled: false, inactive: true },
           { name: "rt-inactive", rt: true, inactive: true },
         ];
+        const sameColor = (a: string, b: string): boolean => {
+          const parse = (color: string): number[] | null => {
+            const match = color.match(/^rgba?\(([^)]+)\)$/);
+            if (!match) return null;
+            const values = match[1]
+              .split(/[,\s/]+/)
+              .filter(Boolean)
+              .map(Number);
+            if (values.length < 3 || values.length > 4 || values.some(Number.isNaN)) return null;
+            return [values[0], values[1], values[2], values[3] ?? 1];
+          };
+          const channelA = parse(a);
+          const channelB = parse(b);
+          if (!channelA || !channelB) return a === b;
+          if (channelA[3] === 0 && channelB[3] === 0) return true;
+          return channelA.every((value, index) => value === channelB[index]);
+        };
         const original = (
           await ui.call("Runtime.evaluate", {
             expression: "window.crane.prefs.get()",
@@ -644,9 +661,12 @@ export function settingsCases(root: string): Case[] {
               assert.equal(s.winSecondaryColor, s.previewSecondaryColor, `${label} secondary color`);
               const material = (state.color ?? 0) > 0 ? "menu" : "sidebar";
               assert.ok(s.previewPlate.includes(`${theme}-${material}`), `${label} material plate`);
-              assert.equal(s.previewTint, s.winTint, `${label} chrome tint`);
-              assert.equal(s.previewSidebar, s.winSidebar, `${label} sidebar tint`);
-              assert.equal(s.previewMute, s.winMute, `${label} mute tint`);
+              assert.ok(sameColor(s.previewTint, s.winTint), `${label} chrome tint: ${s.previewTint} vs ${s.winTint}`);
+              assert.ok(
+                sameColor(s.previewSidebar, s.winSidebar),
+                `${label} sidebar tint: ${s.previewSidebar} vs ${s.winSidebar}`,
+              );
+              assert.ok(sameColor(s.previewMute, s.winMute), `${label} mute tint: ${s.previewMute} vs ${s.winMute}`);
               if (opaque) {
                 assert.equal(s.previewPlateDisplay, "none", `${label} opaque plate`);
                 assert.equal(s.previewInactiveBaseDisplay, "none", `${label} opaque inactive base`);
@@ -654,10 +674,9 @@ export function settingsCases(root: string): Case[] {
               } else if (state.inactive) {
                 assert.equal(s.previewPlateDisplay, "none", `${label} inactive plate`);
                 assert.equal(s.previewInactiveBaseDisplay, "block", `${label} inactive base`);
-                assert.equal(
-                  s.previewInactiveBase,
-                  theme === "dark" ? "rgb(40, 40, 40)" : "rgb(240, 240, 240)",
-                  `${label} inactive gray`,
+                assert.ok(
+                  sameColor(s.previewInactiveBase, theme === "dark" ? "rgb(40, 40, 40)" : "rgb(240, 240, 240)"),
+                  `${label} inactive gray: ${s.previewInactiveBase}`,
                 );
                 assert.equal(s.previewMuteDisplay, "block", `${label} inactive mute layer`);
               } else {
