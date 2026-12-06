@@ -165,13 +165,31 @@ export class S3Endpoint implements TransferEndpoint {
       );
       if (!out.Body) throw s3Error("EIO", `S3 returned no body for ${p}`);
       const body = out.Body;
-      if (!options.signal) return body;
+      const sessions = this.sessions;
+      const sessionId = this.sessionId;
+      const output = Readable.from(
+        (async function* () {
+          try {
+            for await (const chunk of body) yield chunk;
+          } catch (err) {
+            const normalized = normalizeS3Error(err);
+            sessions.noteS3Failure(sessionId, normalized);
+            throw publicS3Error(normalized);
+          }
+        })(),
+      );
       const abort = (): void => {
-        body.destroy(new Error("Transfer interrupted"));
+        output.destroy(new Error("Transfer interrupted"));
       };
-      options.signal.addEventListener("abort", abort, { once: true });
-      body.once("close", () => options.signal?.removeEventListener("abort", abort));
-      return body;
+      output.once("close", () => {
+        options.signal?.removeEventListener("abort", abort);
+        if (!body.destroyed) body.destroy();
+      });
+      if (options.signal) {
+        options.signal.addEventListener("abort", abort, { once: true });
+        if (options.signal.aborted) abort();
+      }
+      return output;
     } catch (err) {
       const normalized = normalizeS3Error(err);
       this.sessions.noteS3Failure(this.sessionId, normalized);

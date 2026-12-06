@@ -163,6 +163,26 @@ describe("normalizeS3Error", () => {
 });
 
 describe("publicS3Error", () => {
+  test("preserves every transfer retry code with public copy", () => {
+    const codes = [
+      "ENOTCONN",
+      "ETIMEDOUT",
+      "ECONNRESET",
+      "ECONNREFUSED",
+      "ECONNABORTED",
+      "EPIPE",
+      "EHOSTUNREACH",
+      "ENETUNREACH",
+      "ERR_STREAM_PREMATURE_CLOSE",
+    ];
+    for (const code of codes) {
+      const error = Object.assign(new Error(`provider detail for ${code}`), { name: "Error", code });
+      const output = publicS3Error(error);
+      expect(output.code).toBe(code);
+      expect(output.message).toBe(S3_PUBLIC_MESSAGES[code]);
+    }
+  });
+
   test("handles null and non-object errors without throwing", () => {
     const nullError = publicS3Error(null);
     expect(nullError.code).toBe("EUNKNOWN");

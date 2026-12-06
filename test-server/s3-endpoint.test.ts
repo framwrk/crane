@@ -1,6 +1,6 @@
+import { PassThrough, Readable } from "node:stream";
 import { S3Endpoint, type S3UploadFactory } from "../src/main/services/s3/s3-endpoint";
 import { expect, test } from "bun:test";
-import { Readable } from "node:stream";
 import { S3_PUBLIC_MESSAGES } from "../src/main/services/s3/s3-client";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { locationFor } from "../src/main/services/s3/s3-path";
@@ -25,6 +25,9 @@ class FakeClient {
   readonly calls: Call[] = [];
   readonly objects = new Map<string, Buffer>();
   failWhen?: (name: string, input: Record<string, unknown>) => Error | undefined;
+  bodyError?: Error;
+  bodyHold = false;
+  lastBody?: Readable;
 
   getRange(): unknown {
     return this.calls.filter((call) => call.name === "GetObjectCommand")[0]?.input.Range;
@@ -54,9 +57,28 @@ class FakeClient {
       case "GetObjectCommand": {
         const body = this.objects.get(String(input.Key));
         if (!body) throw new Error("Missing fake object");
+        if (this.bodyError) {
+          const bodyError = this.bodyError;
+          const stream = new Readable({
+            read() {
+              this.push(Buffer.from("partial"));
+              this.destroy(bodyError);
+            },
+          });
+          this.lastBody = stream;
+          return { Body: stream } as T;
+        }
+        if (this.bodyHold) {
+          const stream = new PassThrough();
+          this.lastBody = stream;
+          stream.write(Buffer.from("partial"));
+          return { Body: stream } as T;
+        }
         const match = /^bytes=(\d+)-(\d+)$/.exec(String(input.Range));
         const data = match ? body.subarray(Number(match[1]), Number(match[2]) + 1) : body;
-        return { Body: Readable.from([data]) } as T;
+        const stream = Readable.from([data]);
+        this.lastBody = stream;
+        return { Body: stream } as T;
       }
       case "CopyObjectCommand": {
         const decoded = String(input.CopySource)
@@ -170,6 +192,34 @@ test("maps a missing object to ENOENT and reports the failure", async () => {
   const { endpoint, failures } = setup();
   await expect(endpoint.createReadStream("/missing.bin")).rejects.toMatchObject({ code: "ENOENT" });
   expect(failures.map((err) => err.code)).toEqual(["ENOENT"]);
+});
+
+test("sanitizes a mid-stream download error and destroys the source", async () => {
+  const { client, endpoint } = setup();
+  client.objects.set("secret.bin", Buffer.from("data"));
+  client.bodyError = Object.assign(new Error(`stream failed for ${ACCESS_KEY} ${SECRET} ${TOKEN}`), {
+    name: "Error",
+    code: "ECONNRESET",
+  });
+  const stream = await endpoint.createReadStream("/secret.bin");
+  const error = (await collect(stream).catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+  expect(error.code).toBe("ECONNRESET");
+  expect(error.message).toBe(S3_PUBLIC_MESSAGES.ECONNRESET);
+  expect(error.message).not.toContain(ACCESS_KEY);
+  expect(error.message).not.toContain(SECRET);
+  expect(error.message).not.toContain(TOKEN);
+  await tick();
+  expect(client.lastBody?.destroyed).toBe(true);
+});
+
+test("destroying the download destroys the provider body", async () => {
+  const { client, endpoint } = setup();
+  client.objects.set("secret.bin", Buffer.from("data"));
+  client.bodyHold = true;
+  const stream = await endpoint.createReadStream("/secret.bin");
+  stream.destroy();
+  await tick();
+  expect(client.lastBody?.destroyed).toBe(true);
 });
 
 test("maps a denied download to a public EACCES error", async () => {
