@@ -1,10 +1,35 @@
 import type { DirListing, Entry, KnownFolders, VolumeInfo } from "@shared/fs/fs.types";
 import { type Dirent, type Stats, promises as fs } from "fs";
+import { execFile } from "child_process";
 import { homedir } from "os";
 import { join } from "path";
 import { mapLimit } from "../utils/concurrency";
 
 const STAT_CONCURRENCY = 64;
+
+/**
+ * Mount paths under /Volumes that Finder hides because they were mounted with
+ * MNT_DONTBROWSE (`nobrowse` in `mount` output), such as the Recovery volume.
+ * Exported for the unit test; not used elsewhere.
+ */
+export function parseNobrowseVolumes(mountOutput: string): Set<string> {
+  const hidden = new Set<string>();
+  for (const line of mountOutput.split("\n")) {
+    const match = /^.+ on (\/Volumes\/.+) \(([^)]*)\)\s*$/.exec(line);
+    if (!match) continue;
+    const [, mountPoint, options] = match;
+    if (options.split(",").some((option) => option.trim() === "nobrowse")) hidden.add(mountPoint);
+  }
+  return hidden;
+}
+
+function readMountTable(): Promise<string> {
+  return new Promise((resolve) => {
+    execFile("/sbin/mount", [], { encoding: "utf8" }, (err, stdout) => {
+      resolve(err ? "" : stdout);
+    });
+  });
+}
 
 function entryFromStats(name: string, path: string, dirent: Dirent, stats: Stats | null): Entry {
   const isLink = dirent.isSymbolicLink();
@@ -119,10 +144,14 @@ export async function volumes(): Promise<VolumeInfo[]> {
   } catch {
     names = [];
   }
+  // Hide the same volumes Finder does: anything mounted with nobrowse (for
+  // example Recovery). If `mount` is unavailable, keep the old behavior.
+  const hidden = parseNobrowseVolumes(await readMountTable());
   // /Volumes contains a symlink to "/" for the boot volume; use it for the
   // user-visible boot volume name and point it at "/".
   for (const name of names.filter((n) => !n.startsWith(".")).sort()) {
     const p = join("/Volumes", name);
+    if (hidden.has(p)) continue;
     try {
       const link = await fs.readlink(p).catch(() => null);
       if (link === "/") {

@@ -40,6 +40,7 @@ function coerce(stored: Record<string, unknown>): Preferences {
     defaultSortKey,
     defaultSortDir,
     foldersFirst,
+    showFolderIconsInPath,
     rowDensity,
     previewMaxBytes,
     defaultKeepaliveSeconds,
@@ -66,6 +67,7 @@ function coerce(stored: Record<string, unknown>): Preferences {
       defaultSortKey === "size" || defaultSortKey === "mtime" ? defaultSortKey : DEFAULT_PREFERENCES.defaultSortKey,
     defaultSortDir: defaultSortDir === "desc" ? "desc" : DEFAULT_PREFERENCES.defaultSortDir,
     foldersFirst: bool(foldersFirst, DEFAULT_PREFERENCES.foldersFirst),
+    showFolderIconsInPath: bool(showFolderIconsInPath, DEFAULT_PREFERENCES.showFolderIconsInPath),
     rowDensity: rowDensity === "comfortable" ? "comfortable" : DEFAULT_PREFERENCES.rowDensity,
     previewMaxBytes: bounded(
       previewMaxBytes,

@@ -1,25 +1,43 @@
-import { AlertTriangle, ChevronDown, ChevronRight, ChevronUp, CircleX, RefreshCw, Server, SquareTerminal } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Ellipsis,
+  Folder,
+  HardDrive,
+  RefreshCw,
+  Server,
+  SquareTerminal,
+} from "lucide-react";
 import {
   type PaneBackend,
   type PaneId,
   getState,
   navigate,
+  openQuickConnect,
   pathLib,
+  refresh,
   setActive,
+  setGoToOpen,
   setSort,
   useAppState,
 } from "@/store/pane.store";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { disconnectPane, reconnectPane } from "@/store/sftp.store";
-import { useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FileList } from "./FileList";
 import type { SortKey } from "@shared/fs/fs.types";
 import { TerminalView } from "./TerminalView";
 import { cn } from "@/lib/utils";
+import { displayParts } from "@shared/keybindings/keybinding.utils";
 import { formatBytes } from "@/lib/format.utils";
 import { isSsh } from "@shared/sftp/sftp.utils";
 import { toggleTerminal } from "@/store/terminal.store";
+import { useKeybindings } from "@/store/keybinding.store";
 import { visibleEntries } from "@/lib/entry.utils";
+import { volumeNameFor } from "@/lib/volume.utils";
 
 function endpointHost(endpoint: string): string {
   try {
@@ -27,6 +45,24 @@ function endpointHost(endpoint: string): string {
   } catch {
     return endpoint;
   }
+}
+
+function EjectIcon({ className }: { className?: string }): React.JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M5 14h14l-7-9-7 9Z" />
+      <path d="M5 18h14" />
+    </svg>
+  );
 }
 
 function SortHeader({
@@ -49,7 +85,7 @@ function SortHeader({
   return (
     <button
       className={cn(
-        "text-muted-foreground hover:text-foreground flex items-center gap-0.5 px-1 text-xs font-medium",
+        "text-muted-foreground hover:text-foreground flex items-center gap-1 px-1 text-[11px] font-medium",
         isActive && "text-foreground",
         className,
       )}
@@ -57,27 +93,182 @@ function SortHeader({
       onClick={() => setSort(paneId, colKey)}
     >
       <span className="truncate">{label}</span>
-      {isActive && <Chevron className="size-3 shrink-0" />}
+      {isActive && <Chevron className="size-2.5 shrink-0" />}
     </button>
   );
 }
 
-function Breadcrumbs({ paneId, cwd, backend }: { paneId: PaneId; cwd: string; backend: PaneBackend }): React.JSX.Element {
+function PaneIconButton({
+  label,
+  icon,
+  onClick,
+  disabled,
+  className,
+}: {
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  onClick?: () => void;
+  disabled?: boolean;
+  className?: string;
+}): React.JSX.Element {
+  const Icon = icon;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        type="button"
+        aria-label={label}
+        disabled={disabled}
+        onClick={onClick}
+        className={cn(
+          "text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/55 grid size-[22px] shrink-0 place-items-center rounded-[5px] transition-colors duration-[120ms] outline-none focus-visible:ring-2",
+          "disabled:pointer-events-none disabled:opacity-40",
+          className,
+        )}
+      >
+        <Icon className="size-3.5" />
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+type CrumbItem = { kind: "segment"; name: string; path: string; index: number } | { kind: "more"; count: number; from: number };
+
+/** The overflow button plus the separator that precedes it. */
+const MORE_WIDTH = 30;
+
+/**
+ * The pref is read here rather than mirrored into pane.store: only the path
+ * row needs it, and the pane store has no preference surface of its own.
+ */
+function useShowFolderIconsInPath(): boolean {
+  const [show, setShow] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void window.crane.prefs.get().then((prefs) => {
+      if (active) setShow(prefs.showFolderIconsInPath ?? false);
+    });
+    const off = window.crane.prefs.onChange((prefs) => setShow(prefs.showFolderIconsInPath ?? false));
+    return () => {
+      active = false;
+      off();
+    };
+  }, []);
+
+  return show;
+}
+
+function useBreadcrumbFit(
+  segments: { name: string; path: string }[],
+  showIcons: boolean,
+  editing: boolean,
+): {
+  hidden: number;
+  items: CrumbItem[];
+  ref: React.RefObject<HTMLElement | null>;
+  compact: boolean;
+  reset: () => void;
+} {
+  const ref = useRef<HTMLElement | null>(null);
+  const widths = useRef<number[]>([]);
+  const [hidden, setHidden] = useState(0);
+  const [compact, setCompact] = useState(false);
+
+  // Widths are measured once per path while every segment is rendered; the
+  // fit below reuses them when the pane or window is resized. `editing`
+  // remounts the nav, so both effects must re-attach to the new node when the
+  // inline editor closes (Escape or a same-path submit).
+  useLayoutEffect(() => {
+    const nav = ref.current;
+    if (!nav || editing) return;
+    widths.current = Array.from(nav.children).map((child) => child.getBoundingClientRect().width);
+  }, [segments, showIcons, editing]);
+
+  useLayoutEffect(() => {
+    const nav = ref.current;
+    if (!nav || editing) return;
+    const fit = (): void => {
+      const measured = widths.current;
+      const available = nav.clientWidth;
+      if (measured.length === 0 || available === 0) return;
+      const max = Math.max(0, segments.length - 4);
+      const sum = (from: number, to: number): number => measured.slice(from, to).reduce((total, width) => total + width, 0);
+      let next = 0;
+      for (; next <= max; next++) {
+        const total = sum(0, 2) + (next > 0 ? MORE_WIDTH : 0) + sum(2 + next, segments.length);
+        if (total <= available) break;
+      }
+      next = Math.min(next, max);
+      // At the deepest collapse the fixed set is root, first, parent, current
+      // and the overflow button. If those still overflow, the visible labels
+      // shrink and ellipsize rather than letting the nav clip the parent.
+      const totalAtMax = sum(0, 2) + (max > 0 ? MORE_WIDTH : 0) + sum(2 + max, segments.length);
+      setHidden(next);
+      setCompact(next === max && totalAtMax > available);
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [segments, showIcons, editing]);
+
+  const items = useMemo(() => {
+    const list: CrumbItem[] = [];
+    segments.forEach((seg, index) => {
+      if (hidden > 0 && index >= 2 && index < 2 + hidden) {
+        if (index === 2) list.push({ kind: "more", count: hidden, from: 2 });
+        return;
+      }
+      list.push({ kind: "segment", name: seg.name, path: seg.path, index });
+    });
+    return list;
+  }, [segments, hidden]);
+
+  const reset = (): void => {
+    setHidden(0);
+    setCompact(false);
+  };
+
+  return { hidden, items, ref, compact, reset };
+}
+
+function PathRow({
+  paneId,
+  cwd,
+  backend,
+  isActive,
+  showIcons,
+  rootLabel,
+}: {
+  paneId: PaneId;
+  cwd: string;
+  backend: PaneBackend;
+  isActive: boolean;
+  showIcons: boolean;
+  rootLabel: string;
+}): React.JSX.Element {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(cwd);
   const [error, setError] = useState<string | null>(null);
   const lib = pathLib(backend);
-  const rootLabel = backend.kind === "sftp" ? "/" : "Macintosh HD";
 
-  const segments = useMemo(() => {
-    const segs = lib.segments(cwd);
-    return segs.length > 4 ? segs.slice(segs.length - 4) : segs;
-  }, [cwd, lib]);
+  const segments = useMemo(() => lib.segments(cwd), [cwd, lib]);
+  const { items, ref, compact, reset } = useBreadcrumbFit(segments, showIcons, editing);
+
+  function startEditing(): void {
+    // Render the full row again while the editor is open so the remounted
+    // breadcrumb can measure every segment before it fits itself.
+    reset();
+    setDraft(cwd);
+    setError(null);
+    setEditing(true);
+  }
 
   if (editing) {
     return (
-      <div className="relative flex-1">
+      <div className="relative flex h-7 items-center px-2 pb-0.5">
         <form
+          className="flex min-w-0 flex-1"
           onSubmit={(e) => {
             e.preventDefault();
             const target = draft.trim();
@@ -109,137 +300,305 @@ function Breadcrumbs({ paneId, cwd, backend }: { paneId: PaneId; cwd: string; ba
               e.stopPropagation();
             }}
             className={cn(
-              "border-input bg-background focus:ring-ring font-file w-full rounded-sm border px-1.5 py-0.5 text-xs outline-none focus:ring-1",
+              "border-input focus:ring-ring font-file h-6 w-full rounded-[5px] border bg-[var(--fill)] px-1.5 text-[12px] outline-none focus:ring-1",
               error && "border-destructive focus:ring-destructive",
             )}
             spellCheck={false}
           />
         </form>
-        {error && <p className="text-destructive absolute top-full left-0 z-20 mt-0.5 text-xs">{error}</p>}
+        {error && <p className="text-destructive absolute top-full left-2 z-20 mt-0.5 text-[11px]">{error}</p>}
       </div>
     );
   }
 
   return (
     <div
-      className="font-file flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden"
-      onDoubleClick={() => {
-        setDraft(cwd);
-        setEditing(true);
-      }}
+      className="flex h-7 min-w-0 items-center px-2 pb-0.5"
+      onDoubleClick={startEditing}
       title="Double-click to edit path"
     >
-      {segments.map((seg, i) => (
-        <span
-          key={seg.path}
-          className="flex min-w-0 items-center gap-0.5"
-        >
-          {i > 0 && <ChevronRight className="text-muted-foreground/60 size-3 shrink-0" />}
-          <button
-            className={cn(
-              "hover:bg-accent max-w-40 truncate rounded-sm px-1 py-0.5 text-xs",
-              seg.name === "/" && backend.kind === "sftp" && "px-2",
-              i === segments.length - 1 ? "font-medium" : "text-muted-foreground",
-            )}
-            onClick={() => {
-              if (seg.path !== cwd) void navigate(paneId, seg.path);
-            }}
-          >
-            {seg.name === "/" ? rootLabel : seg.name}
-          </button>
-        </span>
-      ))}
+      <nav
+        ref={ref}
+        aria-label="Path"
+        className={cn(
+          "flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap",
+          showIcons ? "gap-0 text-[12px]" : "gap-0 text-[13px]",
+        )}
+      >
+        {items.map((item, index) => {
+          const previous = items[index - 1];
+          const afterRoot = previous?.kind === "segment" && previous.index === 0;
+          const separator = index > 0 && !(afterRoot && !showIcons);
+          return (
+            <span
+              key={item.kind === "more" ? "more" : item.path}
+              className={cn("flex min-w-0 items-center", !(compact && item.kind === "segment") && "shrink-0")}
+            >
+              {separator &&
+                (showIcons ? (
+                  <ChevronRight className="text-muted-foreground/60 mx-px size-2.5 shrink-0" />
+                ) : (
+                  <span className="text-muted-foreground/60 px-px">/</span>
+                ))}
+              {item.kind === "more" ? (
+                <button
+                  type="button"
+                  aria-label={`Show ${item.count} hidden folder${item.count === 1 ? "" : "s"}`}
+                  className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/55 flex h-[22px] w-6 shrink-0 items-center justify-center rounded-[5px] px-0 outline-none focus-visible:ring-2"
+                  onClick={() => {
+                    const hiddenSegments = segments.slice(item.from, item.from + item.count);
+                    void window.crane.ui
+                      .contextMenu(hiddenSegments.map((seg, i) => ({ id: String(i), label: seg.name })))
+                      .then((choice) => {
+                        if (choice === null) return;
+                        const target = hiddenSegments[Number(choice)];
+                        if (target) void navigate(paneId, target.path);
+                      });
+                  }}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                >
+                  …
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  title={item.path}
+                  aria-current={item.index === segments.length - 1 ? "page" : undefined}
+                  className={cn(
+                    "hover:bg-accent hover:text-foreground focus-visible:ring-ring/55 flex h-[22px] max-w-48 min-w-0 items-center gap-1 rounded-[5px] px-1 outline-none focus-visible:ring-2",
+                    item.index === segments.length - 1 && isActive ? "text-foreground font-medium" : "text-muted-foreground",
+                    showIcons && "gap-1",
+                  )}
+                  onClick={() => {
+                    if (item.path !== cwd) void navigate(paneId, item.path);
+                  }}
+                  onDoubleClick={(e) => e.stopPropagation()}
+                >
+                  {showIcons &&
+                    (item.index === 0 ? (
+                      backend.kind === "local" ? (
+                        <HardDrive className="text-muted-foreground size-3 shrink-0" />
+                      ) : null
+                    ) : (
+                      <Folder className="text-primary/90 fill-primary/90 size-3 shrink-0" />
+                    ))}
+                  <span className="min-w-0 truncate">{item.index === 0 ? (showIcons ? rootLabel : "/") : item.name}</span>
+                </button>
+              )}
+            </span>
+          );
+        })}
+      </nav>
     </div>
   );
 }
 
 export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
   const app = useAppState();
+  const bindings = useKeybindings();
   const pane = app.panes[paneId];
   const isActive = app.active === paneId;
+  const local = pane.backend.kind === "local";
+  const volumeName = volumeNameFor(pane.cwd, app.volumes);
+  const terminalKey = bindings.effective["panels.toggleTerminal"];
+  const terminalShortcut = terminalKey ? displayParts(terminalKey).join("") : "";
+  const showFolderIcons = useShowFolderIconsInPath();
 
   const visible = useMemo(
     () => visibleEntries(pane.entries, pane.sortKey, pane.sortDir, app.showHidden, app.foldersFirst),
     [pane.entries, pane.sortKey, pane.sortDir, app.showHidden, app.foldersFirst],
   );
 
-  const statusLine = useMemo(() => {
-    const backend = pane.backend;
-    if (pane.view === "terminal" && backend.kind === "sftp") {
-      return `Terminal — ${backend.username}@${backend.host}`;
-    }
+  const counts = useMemo(() => {
     const items = `${visible.length} item${visible.length === 1 ? "" : "s"}`;
     const sel = pane.selected.size;
-    const selPart = sel > 0 ? `${sel} of ${visible.length} selected` : items;
-    const avail = pane.availBytes != null ? `, ${formatBytes(pane.availBytes)} available` : "";
-    return selPart + avail;
-  }, [visible.length, pane.selected.size, pane.availBytes, pane.view, pane.backend]);
+    return sel > 0 ? `${sel} of ${visible.length} selected` : items;
+  }, [visible.length, pane.selected.size]);
 
-  const shell = cn(
-    "bg-background @container relative flex min-w-0 flex-1 flex-col overflow-hidden",
-    isActive &&
-      "after:bg-primary after:pointer-events-none after:absolute after:top-0 after:right-2 after:left-2 after:h-1 after:rounded-full",
-  );
+  const statusLeft =
+    pane.view === "terminal" && pane.backend.kind === "sftp"
+      ? `Terminal — ${pane.backend.username}@${pane.backend.host}`
+      : pane.loading
+        ? "Loading…"
+        : counts;
 
   const failed = pane.error;
-  const s3 = pane.backend.kind === "sftp" ? pane.backend.s3 : undefined;
+  const remote = pane.backend.kind === "sftp" ? pane.backend : null;
+  const s3 = remote?.s3;
   const terminalView = pane.view === "terminal";
+  const isLeft = paneId === "left";
+  const protocolLabel = remote ? remote.protocol.toUpperCase() : "";
+  const remoteHost = s3 ? s3.bucket : remote ? `${remote.host}${remote.smbShare ? `/${remote.smbShare}` : ""}` : "";
+  const remoteTitle = s3
+    ? `S3 — ${s3.bucket} — ${s3.endpoint ? endpointHost(s3.endpoint) : "AWS"} — ${s3.region}${s3.prefix ? ` — ${s3.prefix}` : ""}`
+    : remote
+      ? `${protocolLabel} — ${remote.username}@${remote.host}${remote.smbShare ? `/${remote.smbShare}` : ""}`
+      : "";
+
+  const statusDotClass = remote
+    ? remote.status === "connected"
+      ? "bg-[var(--success,#30D158)]"
+      : remote.status === "disconnected"
+        ? "bg-destructive"
+        : "bg-caution"
+    : "";
 
   return (
     <section
-      className={shell}
+      className="bg-background @container relative flex min-w-0 flex-1 flex-col overflow-hidden"
       onMouseDownCapture={() => setActive(paneId)}
       data-pane={paneId}
+      data-loading={pane.loading ? "true" : undefined}
+      aria-busy={pane.loading}
     >
-      <div className="mt-1 flex h-8 items-center gap-1 border-b px-2">
-        {pane.backend.kind === "sftp" && (
-          <span
-            className="bg-primary/10 text-primary flex shrink-0 items-center gap-1 rounded-full py-0.5 pr-0.5 pl-2 text-[11px] font-medium"
-            title={
-              s3
-                ? `S3 — ${s3.bucket} — ${s3.endpoint ? endpointHost(s3.endpoint) : "AWS"} — ${s3.region}${s3.prefix ? ` — ${s3.prefix}` : ""} — click × to ${paneId === "left" ? "return to the local disk" : "disconnect"}`
-                : `${pane.backend.protocol.toUpperCase()} — ${pane.backend.username}@${pane.backend.host}${pane.backend.smbShare ? `/${pane.backend.smbShare}` : ""} — click × to ${paneId === "left" ? "return to the local disk" : "disconnect"}`
-            }
-          >
-            <Server className="size-3" />
-            {s3
-              ? `${s3.bucket}${s3.endpoint ? ` — ${endpointHost(s3.endpoint)}` : ""}`
-              : `${pane.backend.host}${pane.backend.smbShare ? `/${pane.backend.smbShare}` : ""}`}
-            {isSsh(pane.backend.protocol) && !s3 && (
-              <button
-                className="hover:bg-primary/20 rounded-full p-0.5 disabled:pointer-events-none disabled:opacity-40"
-                aria-label={terminalView ? "Show Files" : "Open Terminal"}
-                title={terminalView ? "Show Files" : "Open Terminal"}
-                aria-pressed={terminalView}
-                disabled={pane.backend.status !== "connected" && !pane.terminalId}
-                onClick={() => toggleTerminal(paneId)}
-              >
-                <SquareTerminal className="size-3.5" />
-              </button>
+      <div
+        className={cn(
+          "border-border shrink-0 border-b",
+          isActive &&
+            "[html[data-window-inactive]_&]:border-b-border border-b-[color:color-mix(in_srgb,var(--primary)_45%,transparent)]",
+        )}
+      >
+        {local ? (
+          <div className="flex h-9 items-center gap-2 pr-2 pl-3">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <HardDrive className="text-muted-foreground size-4 shrink-0" />
+              <span className={cn("truncate text-[13px] leading-[18px] font-semibold", !isActive && "text-muted-foreground")}>
+                {volumeName}
+              </span>
+            </div>
+            <div className="flex-1" />
+            {isLeft && (
+              <PaneIconButton
+                label="Replace Local Pane with Remote…"
+                icon={Server}
+                disabled={app.connecting !== null}
+                onClick={() => openQuickConnect(null, "left")}
+              />
             )}
-            <button
-              className="hover:bg-primary/20 rounded-full p-0.5"
-              aria-label="Disconnect"
-              onClick={() => void disconnectPane(paneId)}
+          </div>
+        ) : (
+          <div className="flex h-9 items-center gap-1 pr-2 pl-3">
+            <div
+              className="flex h-[22px] min-w-0 items-center gap-1.5 rounded-[5px] px-1"
+              title={remoteTitle}
             >
-              <CircleX className="size-3.5" />
-            </button>
-          </span>
+              <span
+                aria-hidden="true"
+                className={cn("size-2 shrink-0 rounded-full", statusDotClass)}
+              />
+              <span className="text-muted-foreground rounded-[5px] bg-[var(--fill)] px-[5px] py-px font-mono text-[10px] leading-3 font-semibold uppercase">
+                {protocolLabel}
+              </span>
+              <span
+                className={cn(
+                  "max-w-[220px] truncate text-[13px] leading-[18px] font-semibold",
+                  !isActive && "text-muted-foreground",
+                )}
+              >
+                {remoteHost}
+              </span>
+            </div>
+            <div className="flex-1" />
+            {remote && isSsh(remote.protocol) && !s3 && (
+              <div
+                role="group"
+                aria-label="Pane view"
+                className={cn(
+                  "mr-1 flex h-[22px] shrink-0 items-center rounded-full bg-[var(--fill)] p-0.5",
+                  remote.status !== "connected" && !pane.terminalId && "opacity-45",
+                )}
+              >
+                <button
+                  type="button"
+                  aria-label="Show Files"
+                  aria-pressed={!terminalView}
+                  disabled={remote.status !== "connected" && !pane.terminalId}
+                  onClick={() => {
+                    if (terminalView) toggleTerminal(paneId);
+                  }}
+                  className={cn(
+                    "focus-visible:ring-ring/55 flex h-[18px] items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
+                    !terminalView
+                      ? "text-foreground bg-[var(--thumb)] shadow-[0_0.5px_1px_rgba(0,0,0,0.2)]"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <Folder className="size-3" />
+                  <span className="hidden @min-[360px]:inline">Files</span>
+                </button>
+                <Tooltip>
+                  <TooltipTrigger
+                    type="button"
+                    aria-label="Open Terminal"
+                    aria-pressed={terminalView}
+                    disabled={remote.status !== "connected" && !pane.terminalId}
+                    onClick={() => {
+                      if (!terminalView) toggleTerminal(paneId);
+                    }}
+                    className={cn(
+                      "focus-visible:ring-ring/55 flex h-[18px] items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
+                      terminalView
+                        ? "text-foreground bg-[var(--thumb)] shadow-[0_0.5px_1px_rgba(0,0,0,0.2)]"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <SquareTerminal className="size-3" />
+                    <span className="hidden @min-[360px]:inline">Terminal</span>
+                  </TooltipTrigger>
+                  <TooltipContent
+                    side="bottom"
+                    className="flex items-center gap-2"
+                  >
+                    Toggle Terminal
+                    {terminalShortcut && (
+                      <kbd className="text-muted-foreground text-[11px] tracking-[0.04em]">{terminalShortcut}</kbd>
+                    )}
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            )}
+            <PaneIconButton
+              label="More"
+              icon={Ellipsis}
+              onClick={() => {
+                void (async () => {
+                  const choice = await window.crane.ui.contextMenu([
+                    { id: "refresh", label: "Refresh" },
+                    { id: "goto", label: "Go to Folder…" },
+                    { id: "copy", label: "Copy Path" },
+                    { type: "separator" },
+                    { id: "close", label: isLeft ? "Restore Local Pane" : "Disconnect" },
+                  ]);
+                  if (choice === "refresh") refresh(paneId);
+                  if (choice === "goto") {
+                    setActive(paneId);
+                    setGoToOpen(true);
+                  }
+                  if (choice === "copy") void navigator.clipboard.writeText(pane.cwd);
+                  if (choice === "close") void disconnectPane(paneId);
+                })();
+              }}
+            />
+            <PaneIconButton
+              label={isLeft ? "Restore Local Pane" : "Disconnect"}
+              icon={EjectIcon}
+              onClick={() => void disconnectPane(paneId)}
+            />
+          </div>
         )}
-        {!terminalView && (
-          <Breadcrumbs
-            paneId={paneId}
-            cwd={pane.cwd}
-            backend={pane.backend}
-          />
-        )}
-        {pane.loading && (
-          <span className="border-muted-foreground/40 border-t-foreground size-3 shrink-0 animate-spin rounded-full border" />
-        )}
+        <PathRow
+          key={`${pane.cwd}:${showFolderIcons}`}
+          paneId={paneId}
+          cwd={pane.cwd}
+          backend={pane.backend}
+          isActive={isActive}
+          showIcons={showFolderIcons}
+          rootLabel={local ? volumeNameFor("/", app.volumes) : "/"}
+        />
       </div>
 
       {!terminalView && (
-        <div className="grid grid-cols-1 gap-4 border-b px-3 py-1 @min-[240px]:grid-cols-[minmax(0,1fr)_4rem] @min-[440px]:grid-cols-[minmax(0,1fr)_4rem_10.5rem]">
+        <div className="grid h-[26px] shrink-0 grid-cols-1 items-center gap-4 border-b px-3 text-[11px] font-medium @min-[240px]:grid-cols-[minmax(0,1fr)_4rem] @min-[440px]:grid-cols-[minmax(0,1fr)_4rem_10.5rem]">
           <SortHeader
             paneId={paneId}
             label="Name"
@@ -322,12 +681,9 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                 </div>
               </>
             ) : (
-              <>
-                <span className="border-muted-foreground/40 border-t-foreground size-5 animate-spin rounded-full border-2" />
-                <p className="text-muted-foreground text-sm">
-                  {pane.backend.status === "connecting" ? "Connecting…" : "Reconnecting…"}
-                </p>
-              </>
+              <p className="text-muted-foreground text-sm">
+                {pane.backend.status === "connecting" ? "Connecting…" : "Reconnecting…"}
+              </p>
             )}
           </div>
         )}
@@ -344,7 +700,22 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
         </div>
       )}
 
-      <div className="text-muted-foreground border-t px-3 py-1 text-center text-[11px]">{statusLine}</div>
+      <div className="text-muted-foreground flex h-6 shrink-0 items-center justify-between gap-3 border-t px-3 text-[11px] font-medium">
+        <span className="truncate">{statusLeft}</span>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {pane.backend.kind === "sftp" && (
+            <>
+              <span className={cn("size-1.5 rounded-full", statusDotClass)} />
+              <span>
+                {terminalView
+                  ? "Connected"
+                  : `${pane.backend.protocol.toUpperCase()} · ${pane.backend.status === "connected" ? "Connected" : pane.backend.status === "disconnected" ? "Disconnected" : "Connecting…"}`}
+              </span>
+            </>
+          )}
+          {pane.backend.kind === "local" && pane.availBytes != null && <span>{formatBytes(pane.availBytes)} available</span>}
+        </span>
+      </div>
     </section>
   );
 }

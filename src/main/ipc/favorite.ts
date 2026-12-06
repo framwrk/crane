@@ -4,6 +4,7 @@ import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/f
 import { isSsh, isWebDav, verifiesTls } from "@shared/sftp/sftp.utils";
 import { FavoriteChannels } from "@shared/ipc/ipc.constants";
 import type { IpcResult } from "@shared/ipc/ipc.types";
+import { MISSING_SECRET_MESSAGES } from "@shared/favorite/favorite.utils";
 import { ipcMain } from "electron";
 import { parseS3Secret } from "../services/s3/s3-secret";
 import { readSecret } from "../services/secrets";
@@ -40,7 +41,7 @@ async function connectFavorite(id: string, attemptId?: string): Promise<ConnectR
     }
     const secret = favorite.secretStored ? parseS3Secret(readSecret(id)) : null;
     if (!secret) {
-      const err: NodeJS.ErrnoException = new Error("Enter S3 credentials for this favorite");
+      const err: NodeJS.ErrnoException = new Error(MISSING_SECRET_MESSAGES.s3);
       err.code = "ENOSECRET";
       throw err;
     }
@@ -77,7 +78,7 @@ async function connectFavorite(id: string, attemptId?: string): Promise<ConnectR
     const secret = favorite.secretStored ? readSecret(id) : null;
     if (favorite.authMethod === "password") {
       if (secret == null) {
-        const err: NodeJS.ErrnoException = new Error("No stored password for this favorite");
+        const err: NodeJS.ErrnoException = new Error(MISSING_SECRET_MESSAGES.password);
         err.code = "ENOSECRET";
         throw err;
       }
@@ -97,7 +98,7 @@ async function connectFavorite(id: string, attemptId?: string): Promise<ConnectR
     } else {
       if (!isSsh(favorite.protocol)) throw new Error("FTP, FTPS, SMB, and WebDAV favorites require password authentication");
       if (!favorite.privateKeyPath) {
-        const err: NodeJS.ErrnoException = new Error("Favorite has no private key path");
+        const err: NodeJS.ErrnoException = new Error(MISSING_SECRET_MESSAGES.key);
         err.code = "ENOSECRET";
         throw err;
       }

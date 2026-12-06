@@ -19,6 +19,8 @@ export type PaneBackend =
       sessionId: string;
       host: string;
       username: string;
+      /** Originating saved favorite, when this session came from one. */
+      favoriteId?: string;
       status: SessionStatus;
       statusDetail?: string;
       /** S3 identity; absent for SSH/FTP sessions. */

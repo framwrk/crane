@@ -1,5 +1,4 @@
 import { type ConnectionAttempt, useAppState } from "@/store/pane.store";
-import { LoaderCircle, Server } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
@@ -10,10 +9,10 @@ const NAME_WIDTHS = [72, 54, 88, 63, 79, 45, 95, 58, 70, 84, 50, 67, 91, 61, 77,
 
 /**
  * The right pane's slot while a remote session is opening, before any listing
- * exists (plans/05). Rows fill the measured viewport rather than a fixed count,
- * and pulse in a travelling wave so the real listing settles in without a
- * visible count jump. When the listing arrives, `leaving` fades the placeholder
- * out over the real pane so the handoff is a reveal, not a swap.
+ * exists (plans/05). Rows fill the measured viewport rather than a fixed count
+ * so the real listing settles in without a visible count jump. When the
+ * listing arrives, `leaving` fades the placeholder out over the real pane so
+ * the handoff is a reveal, not a swap.
  */
 export function PendingPane({
   attempt,
@@ -44,52 +43,53 @@ export function PendingPane({
   return (
     <section
       className={cn(
-        "bg-background absolute inset-0 z-10 flex flex-col overflow-hidden transition-opacity duration-[190ms] ease-[var(--ease-entrance)]",
+        "bg-background @container absolute inset-0 z-10 flex flex-col overflow-hidden transition-opacity duration-[190ms] ease-[var(--ease-entrance)]",
         leaving ? "pointer-events-none opacity-0" : "opacity-100",
-        isActive &&
-          "after:bg-primary after:pointer-events-none after:absolute after:top-0 after:right-2 after:left-2 after:h-1 after:rounded-full",
       )}
       role="status"
       aria-label={`Connecting to ${attempt.label}`}
       aria-hidden={leaving ? true : undefined}
     >
       <span className="sr-only">Connecting to {attempt.label}…</span>
-      <div className="mt-1 flex h-8 items-center gap-1 border-b px-2">
-        <span
-          aria-hidden="true"
-          className="bg-primary/10 text-primary flex shrink-0 items-center gap-1 rounded-full py-0.5 pr-2 pl-2 text-[11px] font-medium"
-        >
-          <Server className="size-3" />
-          <span className="max-w-56 truncate">{attempt.host}</span>
-        </span>
+      <div
+        className={cn(
+          "border-border shrink-0 border-b",
+          isActive &&
+            "[html[data-window-inactive]_&]:border-b-border border-b-[color:color-mix(in_srgb,var(--primary)_45%,transparent)]",
+        )}
+      >
+        <div className="flex h-9 items-center gap-1.5 pr-2 pl-3">
+          <span
+            aria-hidden="true"
+            className="bg-caution size-2 shrink-0 rounded-full"
+          />
+          <span className="max-w-[220px] truncate text-[13px] leading-[18px] font-semibold">{attempt.host}</span>
+          <span className="text-muted-foreground hidden truncate text-[12px] @min-[360px]:inline">Connecting…</span>
+          <div className="flex-1" />
+          <Button
+            size="xs"
+            variant="outline"
+            aria-label={`Cancel connecting to ${attempt.label}`}
+            onClick={cancelConnection}
+          >
+            Cancel
+          </Button>
+        </div>
         <div
           aria-hidden="true"
-          className="flex min-w-0 flex-1 items-center pl-1"
+          className="flex h-7 items-center px-2 pb-0.5"
         >
-          <span className="bg-muted h-2.5 w-28 rounded-sm" />
+          <span className="bg-muted h-2.5 w-40 rounded-[5px] opacity-60" />
         </div>
-        <LoaderCircle
-          aria-hidden="true"
-          className="text-muted-foreground size-3.5 shrink-0 animate-spin"
-        />
-        <Button
-          size="xs"
-          variant="outline"
-          className="ml-1"
-          aria-label={`Cancel connecting to ${attempt.label}`}
-          onClick={cancelConnection}
-        >
-          Cancel
-        </Button>
       </div>
 
       <div
-        className="text-muted-foreground grid grid-cols-[minmax(0,1fr)_4rem_10.5rem] gap-4 border-b px-3 py-1 text-xs font-medium"
+        className="text-muted-foreground grid h-[26px] grid-cols-1 items-center gap-4 border-b px-3 text-[11px] font-medium @min-[240px]:grid-cols-[minmax(0,1fr)_4rem] @min-[440px]:grid-cols-[minmax(0,1fr)_4rem_10.5rem]"
         aria-hidden="true"
       >
         <span className="px-1">Name</span>
-        <span className="px-1 text-right">Size</span>
-        <span className="px-1 text-right">Date Modified</span>
+        <span className="hidden px-1 text-right @min-[240px]:block">Size</span>
+        <span className="hidden px-1 text-right @min-[440px]:block">Date Modified</span>
       </div>
 
       <div
@@ -100,39 +100,28 @@ export function PendingPane({
         {Array.from({ length: rowCount }, (_, index) => (
           <div
             key={index}
-            className="font-file grid grid-cols-[minmax(0,1fr)_4rem_10.5rem] items-center gap-4 px-3"
+            className="font-file grid grid-cols-1 items-center gap-4 px-3 @min-[240px]:grid-cols-[minmax(0,1fr)_4rem] @min-[440px]:grid-cols-[minmax(0,1fr)_4rem_10.5rem]"
             style={{ height: rowHeight }}
           >
             <span className="flex min-w-0 items-center gap-2">
+              <span className="bg-muted size-4 shrink-0 rounded-[5px] opacity-60" />
               <span
-                className="crane-skeleton-bar size-4 shrink-0"
-                style={{ animationDelay: `${-index * 90}ms` }}
-              />
-              <span
-                className="crane-skeleton-bar h-3 max-w-full"
-                style={{
-                  width: `${NAME_WIDTHS[index % NAME_WIDTHS.length]}%`,
-                  animationDelay: `${-index * 90}ms`,
-                }}
+                className="bg-muted h-3 max-w-full rounded-[5px] opacity-60"
+                style={{ width: `${NAME_WIDTHS[index % NAME_WIDTHS.length]}%` }}
               />
             </span>
-            <span
-              className="crane-skeleton-bar ml-auto h-2.5 w-10"
-              style={{ animationDelay: `${-index * 90}ms` }}
-            />
-            <span
-              className="crane-skeleton-bar ml-auto h-2.5 w-24"
-              style={{ animationDelay: `${-index * 90}ms` }}
-            />
+            <span className="bg-muted ml-auto hidden h-2.5 w-10 rounded-[5px] opacity-60 @min-[240px]:block" />
+            <span className="bg-muted ml-auto hidden h-2.5 w-24 rounded-[5px] opacity-60 @min-[440px]:block" />
           </div>
         ))}
       </div>
 
       <div
-        className="border-t px-3 py-1"
+        className="border-t px-3"
         aria-hidden="true"
+        style={{ height: 24 }}
       >
-        <span className="bg-muted mx-auto block h-2.5 w-24 rounded-sm" />
+        <span className="bg-muted mt-2 block h-2.5 w-24 rounded-[5px] opacity-60" />
       </div>
     </section>
   );
