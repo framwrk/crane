@@ -43,18 +43,6 @@ export function FavoriteDialog(): React.JSX.Element {
         showCloseButton={false}
         className="max-h-[85vh] gap-4 overflow-y-auto p-5 sm:max-w-[480px]"
       >
-        <DialogPrimitive.Close
-          aria-label="Close"
-          render={
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="absolute top-[18px] right-4"
-            />
-          }
-        >
-          <XIcon className="size-3.5" />
-        </DialogPrimitive.Close>
         <DialogHeader className="gap-0.5 pr-8">
           <DialogTitle className="text-[15px] leading-5 font-semibold tracking-[-0.01em]">
             {editing ? "Edit Favorite" : "Add Favorite"}
@@ -76,6 +64,18 @@ export function FavoriteDialog(): React.JSX.Element {
             onClose={close}
           />
         )}
+        <DialogPrimitive.Close
+          aria-label="Close"
+          render={
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="absolute top-[18px] right-4"
+            />
+          }
+        >
+          <XIcon className="size-3.5" />
+        </DialogPrimitive.Close>
       </DialogContent>
     </Dialog>
   );

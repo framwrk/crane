@@ -257,6 +257,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await disconnect(ui);
         await ui.key("k", 4);
         await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "connect dialog");
+        await ui.wait("document.activeElement?.getAttribute('aria-label')==='Server'", "initial focus in server field");
         await ui.button("Connect", dialog);
         await ui.wait("document.activeElement?.getAttribute('role')==='alert'", "first validation error focused");
         const first = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
