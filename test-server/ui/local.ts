@@ -277,14 +277,16 @@ export function localCases(root: string): Case[] {
         assert.ok(labelFits(narrow, current), "820px current label is readable");
         assert.ok(narrow.more, "820px shows an overflow button");
 
-        await ui.read("(()=>{window.resizeTo(1280,600);return true})()");
+        const wideWidth = Math.min(1280, await ui.read<number>("screen.availWidth"));
+        assert.ok(wideWidth >= 1000, `screen is wide enough for the wide breadcrumb case (${wideWidth}px)`);
+        await ui.read(`(()=>{window.resizeTo(${wideWidth},600);return true})()`);
         await delay(400);
-        assert.equal(await ui.read<number>("window.innerWidth"), 1280, "window is 1280px wide");
+        assert.equal(await ui.read<number>("window.innerWidth"), wideWidth, `window is ${wideWidth}px wide`);
         const wide = await crumbs();
-        assert.ok(fits(wide), "1280px breadcrumb fits");
-        assert.ok(hidden(wide.more) < hidden(narrow.more), "1280px hides fewer folders than 820px");
-        assert.ok(labelFits(wide, parent), "1280px parent label is readable");
-        assert.ok(labelFits(wide, current), "1280px current label is readable");
+        assert.ok(fits(wide), `${wideWidth}px breadcrumb fits`);
+        assert.ok(hidden(wide.more) < hidden(narrow.more), `${wideWidth}px hides fewer folders than 820px`);
+        assert.ok(labelFits(wide, parent), `${wideWidth}px parent label is readable`);
+        assert.ok(labelFits(wide, current), `${wideWidth}px current label is readable`);
 
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
@@ -293,14 +295,14 @@ export function localCases(root: string): Case[] {
           `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');nav.parentElement.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()`,
         );
         await ui.wait(`!!document.querySelector('[data-pane="left"] input')`, "path editor");
-        await ui.read("(()=>{window.resizeTo(1280,600);return true})()");
+        await ui.read(`(()=>{window.resizeTo(${wideWidth},600);return true})()`);
         await delay(300);
         await ui.key("Escape");
         await ui.wait(`!document.querySelector('[data-pane="left"] input')`, "escape closed the editor");
-        assert.equal(await ui.read<number>("window.innerWidth"), 1280, "window is 1280px after escape");
+        assert.equal(await ui.read<number>("window.innerWidth"), wideWidth, `window is ${wideWidth}px after escape`);
         const afterEscapeWide = await crumbs();
-        assert.ok(fits(afterEscapeWide), "breadcrumb refits at 1280 after escape");
-        assert.equal(hidden(afterEscapeWide.more), hidden(wide.more), "escape observes the 1280 row");
+        assert.ok(fits(afterEscapeWide), `breadcrumb refits at ${wideWidth} after escape`);
+        assert.equal(hidden(afterEscapeWide.more), hidden(wide.more), "escape observes the wide row");
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
         assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px after escape");
@@ -313,14 +315,14 @@ export function localCases(root: string): Case[] {
           `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');nav.parentElement.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()`,
         );
         await ui.wait(`!!document.querySelector('[data-pane="left"] input')`, "path editor again");
-        await ui.read("(()=>{window.resizeTo(1280,600);return true})()");
+        await ui.read(`(()=>{window.resizeTo(${wideWidth},600);return true})()`);
         await delay(300);
         await ui.read("(()=>{document.querySelector('[data-pane=\"left\"] input').form.requestSubmit();return true})()");
         await ui.wait(`!document.querySelector('[data-pane="left"] input')`, "same-path submit closed the editor");
-        assert.equal(await ui.read<number>("window.innerWidth"), 1280, "window is 1280px after submit");
+        assert.equal(await ui.read<number>("window.innerWidth"), wideWidth, `window is ${wideWidth}px after submit`);
         const afterSubmitWide = await crumbs();
-        assert.ok(fits(afterSubmitWide), "breadcrumb refits at 1280 after same-path submit");
-        assert.equal(hidden(afterSubmitWide.more), hidden(wide.more), "submit observes the 1280 row");
+        assert.ok(fits(afterSubmitWide), `breadcrumb refits at ${wideWidth} after same-path submit`);
+        assert.equal(hidden(afterSubmitWide.more), hidden(wide.more), "submit observes the wide row");
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
         assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px after submit");
