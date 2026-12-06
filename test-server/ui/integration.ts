@@ -652,7 +652,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await writeFile(join(sourceDir, "denied-a.txt"), "a");
       await writeFile(join(sourceDir, "denied-b.txt"), "b");
       try {
-        await ui.go(denied, "right");
+        await ui.go(join(s.remote("sftp"), "denied-items"), "right");
         await ui.go(sourceDir);
         await clear(ui);
         await ui.key("a", 4);
@@ -684,8 +684,13 @@ export function integrationCases(root: string, s: Servers): Case[] {
           if (focusedError) break;
         }
         assert.equal(focusedError, true, "Tab reaches the clipped item error");
-        await ui.wait(`!!document.querySelector('[data-slot="tooltip-content"]')`, "tooltip opens on focus");
-        const tooltip = await ui.read<string>(`document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? ""`);
+        await ui.wait(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some((e) => /permission denied/i.test(e.textContent ?? ""))`,
+          "tooltip opens on focus",
+        );
+        const tooltip = await ui.read<string>(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].find((e) => /permission denied/i.test(e.textContent ?? ""))?.textContent ?? ""`,
+        );
         assert.equal(tooltip, expectedError);
         const redundant = await ui.read<number>(
           `[...document.querySelectorAll('#transfer-panel-jobs [data-hover-text]')].filter((e) => !e.hasAttribute('data-fulltext') && e.tabIndex >= 0).length`,

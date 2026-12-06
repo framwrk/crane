@@ -1110,7 +1110,7 @@ export function TransferPanel(): React.JSX.Element {
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={fillPct}
-            aria-valuetext={summary}
+            aria-valuetext={`${fillPct}% · ${summary}`}
           />
         )}
         <div
