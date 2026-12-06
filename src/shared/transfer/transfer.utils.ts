@@ -1,3 +1,13 @@
+import type { EndpointRef } from "./transfer.types";
+
+/** The row glyph follows the endpoint pair, not the protocol. */
+export function transferDirection(from: EndpointRef, to: EndpointRef): "upload" | "download" | "remote" | "copy" {
+  if (from.kind === "local" && to.kind === "local") return "copy";
+  if (from.kind === "local") return "upload";
+  if (to.kind === "local") return "download";
+  return "remote";
+}
+
 /**
  * Finder/ForkLift-style "Keep Both" naming: file.txt → file (2).txt → file (3).txt.
  * Pure so the decision table is unit-testable (§8).
