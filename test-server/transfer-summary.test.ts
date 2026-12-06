@@ -1,4 +1,5 @@
 import {
+  collapsedProgressText,
   collapsedTransferProgress,
   formatTransferSizePair,
   transferPercentOf,
@@ -68,6 +69,20 @@ describe("collapsedTransferProgress", () => {
     });
     expect(result.pct).toBe(45);
     expect(result.summary).toBe("2 items · 45% · 1 m left");
+  });
+
+  test("speaks the percentage exactly once in every state", () => {
+    const states = [
+      { activeCount: 1, activeItems: 2, activePct: 45, activeEtaMs: 60_000 },
+      { failedCount: 1, failedDoneBytes: 23, failedTotalBytes: 100, finishedCount: 1 },
+      { completedCount: 1, completedBytes: 300_000_000, completedElapsedMs: 9000, finishedCount: 1 },
+      { finishedCount: 1 },
+    ];
+    for (const state of states) {
+      const { pct, summary } = collapsedTransferProgress({ ...base, ...state });
+      const spoken = collapsedProgressText(pct, summary);
+      expect(spoken.split(`${pct}%`).length - 1).toBe(1);
+    }
   });
 });
 

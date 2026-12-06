@@ -66,3 +66,8 @@ export function collapsedTransferProgress(input: CollapsedTransferProgressInput)
           : `${input.finishedCount} finished`;
   return { pct, summary };
 }
+
+/** Spoken value: prepend the percentage only when the summary omits it. */
+export function collapsedProgressText(pct: number, summary: string): string {
+  return summary.includes(`${pct}%`) ? summary : `${pct}% · ${summary}`;
+}
