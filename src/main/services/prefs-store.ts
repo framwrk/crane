@@ -4,8 +4,6 @@ import {
   MAX_EDITOR_POLL_INTERVAL_MS,
   MAX_EDITOR_SAVE_DEBOUNCE_MS,
   MAX_EDITOR_UPLOAD_TIMEOUT_MS,
-  MAX_GLASS_COLOR,
-  MAX_GLASS_STRENGTH,
   MAX_KEEPALIVE_SECONDS,
   MAX_PREVIEW_MAX_BYTES,
   MAX_SPEED_STATS_WINDOW_SECONDS,
@@ -15,14 +13,13 @@ import {
   MIN_EDITOR_POLL_INTERVAL_MS,
   MIN_EDITOR_SAVE_DEBOUNCE_MS,
   MIN_EDITOR_UPLOAD_TIMEOUT_MS,
-  MIN_GLASS_COLOR,
-  MIN_GLASS_STRENGTH,
   MIN_KEEPALIVE_SECONDS,
   MIN_PREVIEW_MAX_BYTES,
   MIN_SPEED_STATS_WINDOW_SECONDS,
   MIN_TRANSFER_RETRIES,
   MIN_TRANSFER_TIMEOUT_SECONDS,
 } from "@shared/prefs/prefs.constants";
+import { clampGlassColor, clampGlassStrength } from "@shared/prefs/prefs.utils";
 import type { Preferences } from "@shared/prefs/prefs.types";
 import { getDb } from "./database";
 
@@ -76,8 +73,8 @@ function coerce(stored: Record<string, unknown>): Preferences {
     foldersFirst: bool(foldersFirst, DEFAULT_PREFERENCES.foldersFirst),
     showFolderIconsInPath: bool(showFolderIconsInPath, DEFAULT_PREFERENCES.showFolderIconsInPath),
     glassEnabled: bool(glassEnabled, DEFAULT_PREFERENCES.glassEnabled),
-    glassStrength: bounded(glassStrength, DEFAULT_PREFERENCES.glassStrength, MIN_GLASS_STRENGTH, MAX_GLASS_STRENGTH),
-    glassColor: bounded(glassColor, DEFAULT_PREFERENCES.glassColor, MIN_GLASS_COLOR, MAX_GLASS_COLOR),
+    glassStrength: clampGlassStrength(glassStrength),
+    glassColor: clampGlassColor(glassColor),
     rowDensity: rowDensity === "comfortable" ? "comfortable" : DEFAULT_PREFERENCES.rowDensity,
     previewMaxBytes: bounded(
       previewMaxBytes,

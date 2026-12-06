@@ -335,17 +335,6 @@
   transition: background-color 150ms ease-out;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  :is(.glass-mute, .glass-preview-mute) {
-    transition: none;
-  }
-
-  .glass-preview-plate-fade {
-    animation: none;
-    opacity: 0;
-  }
-}
-
 html:not(.dark):not([data-glass="off"]) :is(.crane-sidebar, .crane-titlebar, .glass-preview-sidebar, .glass-preview-toolbar) {
   --text-secondary: var(--text-secondary-glass);
   --muted-foreground: var(--text-secondary-glass);
@@ -363,17 +352,16 @@ html[data-glass="off"] .glass-mute {
   background: url("./preview-backdrop@2x.png") center / 536px 156px no-repeat;
 }
 
-/* Full-card native capture, clipped by the mini window. The plate is offset so
-   its 380x138 material region fills the mini window at any card width. */
+/* Native capture of the visible 380x138 material region, clipped by the mini window. */
 .glass-preview-plate {
   position: absolute;
-  top: -18px;
-  left: -78px;
-  width: 536px;
-  height: 156px;
+  top: 0;
+  left: 0;
+  width: 380px;
+  height: 138px;
   background-position: 0 0;
   background-repeat: no-repeat;
-  background-size: 536px 156px;
+  background-size: 380px 138px;
   pointer-events: none;
 }
 
@@ -390,14 +378,37 @@ html[data-glass="off"] .glass-mute {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  :is(.glass-mute, .glass-preview-mute) {
+    transition: none;
+  }
+
+  .glass-preview-plate-fade {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 .glass-preview-tint,
-.glass-preview-mute {
+.glass-preview-mute,
+.glass-preview-inactive-base {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
-/* Opaque and inactive surfaces do not use the material plate. */
+/* The native inactive material is a flat gray; the preview draws the same
+   mapping value as a base plate. Off and Reduce Transparency still win. */
+.glass-preview-inactive-base {
+  display: none;
+  background-color: var(--glass-inactive-base);
+}
+
+html[data-window-inactive]:not([data-rt]):not([data-glass="off"]) .glass-preview-inactive-base {
+  display: block;
+}
+
+/* Opaque and inactive surfaces do not use the active material plate. */
 html[data-glass="off"] .glass-preview-plate,
 html[data-rt] .glass-preview-plate,
 html[data-window-inactive]:not([data-rt]) .glass-preview-plate {
@@ -405,17 +416,8 @@ html[data-window-inactive]:not([data-rt]) .glass-preview-plate {
 }
 
 html[data-glass="off"] .glass-preview-mute,
-html[data-rt] .glass-preview-mute,
-html[data-window-inactive]:not([data-rt]) .glass-preview-mute {
+html[data-rt] .glass-preview-mute {
   display: none;
-}
-
-html[data-window-inactive]:not([data-rt]) .glass-preview-tint {
-  background-color: color-mix(in srgb, var(--chrome-opaque) 88%, #808080);
-}
-
-html[data-window-inactive] .glass-preview-sidebar {
-  background: var(--sidebar-opaque);
 }
 
 @layer base {

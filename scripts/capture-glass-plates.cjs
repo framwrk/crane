@@ -2,10 +2,10 @@
 // Run with `bun run capture:glass-plates` on a Retina macOS Mac with Screen Recording
 // permission. The script is not part of the app bundle and adds no dependency.
 //
-// Each plate is the full 536x156 pt preview card at @2x: the bundled backdrop with the
-// real native material (dark/light x sidebar/menu) over the mini window region. The
-// preview clips the plate to the mini window and keeps tint, mute, sidebar, text and
-// pane as CSS from the same glassMapping() call as the real window.
+// Each plate is the visible 380x138 pt material region at @2x: the real native material
+// (dark/light x sidebar/menu) over the bundled backdrop. Captures are cropped to the
+// mini window, converted to sRGB, and used with tint, mute, sidebar, text and pane as
+// CSS from the same glassMapping() call as the real window.
 const { app, BrowserWindow, nativeImage, nativeTheme } = require("electron");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
@@ -14,7 +14,9 @@ const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
 const BACKDROP = path.join(ROOT, "src/renderer/src/assets/preview-backdrop@2x.png");
-const OUT = path.join(ROOT, "src/renderer/src/assets/glass-plates/macos-27");
+const MACOS_MAJOR = Number.parseInt(process.getSystemVersion().split(".")[0], 10);
+const OUT = path.join(ROOT, "src/renderer/src/assets/glass-plates", `macos-${MACOS_MAJOR}`);
+const SRGB_PROFILE = "/System/Library/ColorSync/Profiles/sRGB Profile.icc";
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "crane-glass-plates-"));
 const CW = 536;
 const CH = 156;
@@ -52,7 +54,7 @@ function layer(background) {
 
 function previewCard(plate, tint) {
   const image = nativeImage.createFromPath(plate).toDataURL();
-  return `${backdrop()}<div style="position:absolute;left:${MX}px;top:${MY}px;width:${MW}px;height:160px;overflow:hidden;border-radius:9px"><img src="${image}" style="position:absolute;left:-${MX}px;top:-${MY}px;width:${CW}px;height:${CH}px">${layer(tint)}</div>`;
+  return `${backdrop()}<div style="position:absolute;left:${MX}px;top:${MY}px;width:${MW}px;height:160px;overflow:hidden;border-radius:9px"><img src="${image}" style="position:absolute;left:0;top:0;width:${MW}px;height:${MH}px">${layer(tint)}</div>`;
 }
 
 async function show(opts, html, wait) {
@@ -155,11 +157,20 @@ async function measureGray(theme, material) {
 async function capture(theme, material) {
   const tint = TINTS[theme];
   const card = await makeCard(backdrop());
-  grab(`bg-${theme}-${material}`);
   const native = await makeMaterial(card, theme, material);
   const nativeFile = grab(`native-${theme}-${material}`);
+  const cropped = nativeImage.createFromPath(nativeFile).crop({
+    x: MX * 2,
+    y: MY * 2,
+    width: MW * 2,
+    height: MH * 2,
+  });
+  const croppedFile = path.join(TMP, `plate-${theme}-${material}.png`);
+  fs.writeFileSync(croppedFile, cropped.toPNG());
   const plate = path.join(OUT, `${theme}-${material}.png`);
-  fs.copyFileSync(nativeFile, plate);
+  execFileSync("sips", ["-m", SRGB_PROFILE, "--optimizeColorForSharing", croppedFile, "--out", plate]);
+  const profile = execFileSync("sips", ["-g", "profile", plate], { encoding: "utf8" });
+  if (!profile.includes("sRGB")) throw new Error(`${plate} is not sRGB`);
   native.destroy();
   await sleep(250);
 
@@ -204,7 +215,7 @@ app.whenReady().then(async () => {
   const meta = {
     macOS: process.getSystemVersion(),
     capturedAt: new Date().toISOString(),
-    imageSize: [CW * 2, CH * 2],
+    imageSize: [MW * 2, MH * 2],
     plates: {},
   };
   let failed = false;

@@ -2,11 +2,11 @@
 
 The Settings › Appearance › Window preview shows the same native material as the
 main window. In-page content cannot use native vibrancy, so the preview uses four
-captured bitmaps ("plates"): dark/light × `sidebar`/`menu`. Each plate is the full
-536 × 156 pt preview card at @2x, with the real material over the bundled backdrop
-in the mini-window region. The preview clips the plate to the mini window and keeps
-tint, mute, sidebar tint, text and the pane as CSS from the same `glassMapping()`
-call as the real window.
+captured bitmaps ("plates"): dark/light × `sidebar`/`menu`. Each plate is the
+visible 380 × 138 pt material region at @2x (760 × 276 px), cropped from the
+native material over the bundled backdrop. The preview clips the plate to the
+mini window and keeps tint, mute, sidebar tint, text and the pane as CSS from the
+same `glassMapping()` call as the real window. Plates are stored in sRGB.
 
 ## Files
 
@@ -34,19 +34,22 @@ bun run capture:glass-plates
 ```
 
 The script opens its own card and vibrancy windows at 100,200 (536 × 156 pt),
-captures the four plates with `screencapture`, measures the material gray over a
-mid-gray backdrop, and compares the plate in a preview-like card against a live
-native capture. It writes `meta.json` and exits non-zero if the tinted error is
-outside the ~1/255 acceptance target.
+captures the material, crops it to the visible 760 × 276 px region, converts it to
+sRGB, measures the material gray over a mid-gray backdrop, and compares the plate
+in a preview-like card against a live native capture. It stages the set under the
+detected `macos-<major>` folder, writes `meta.json`, and exits non-zero if the
+tinted error is outside the ~1/255 acceptance target.
 
-Last capture: macOS 27.2.1, 1072 × 312 px @2x.
+Last capture: macOS 27.2.1, 760 × 276 px @2x, sRGB.
 
-| Plate           | Mean error, tinted | Worst pixel | Material gray      |
-| --------------- | ------------------ | ----------- | ------------------ |
-| dark / sidebar  | 0.52               | 1           | 58 (expected 58)   |
-| dark / menu     | 0.46               | 1           | 66 (expected 66)   |
-| light / sidebar | 0.31               | 1           | 227 (expected 227) |
-| light / menu    | 0.40               | 1           | 213 (expected 213) |
+| Plate           | Mean error, untinted | Mean error, tinted | Worst pixel | Material gray      |
+| --------------- | -------------------- | ------------------ | ----------- | ------------------ |
+| dark / sidebar  | 0.12                 | 0.49               | 1           | 58 (expected 58)   |
+| dark / menu     | 0.17                 | 0.44               | 1           | 66 (expected 66)   |
+| light / sidebar | 0.26                 | 0.40               | 1           | 227 (expected 227) |
+| light / menu    | 0.28                 | 0.53               | 1           | 213 (expected 213) |
+
+The four sRGB plates total about 216 KB (down from the full-card captures).
 
 The plate is captured from the native material over the bundled
 `preview-backdrop@2x.png`; if the backdrop changes, re-run the capture.
@@ -60,9 +63,11 @@ On each new macOS major (including betas):
    ≤1/255 and the measured material grays match, keep the previous set.
 3. Otherwise add `src/renderer/src/assets/glass-plates/macos-<major>/`, import the
    four plates in `glass-plates.ts`, and add the set to `GLASS_PLATE_SETS`.
-4. If the material grays changed, update the `gray` values in
-   `src/shared/appearance/glass.utils.ts` and re-run the accent/contrast and
-   mapping tests.
+4. If the material grays changed, update the global `gray` values in
+   `src/shared/appearance/glass.utils.ts` and re-run the mapping and glass-prefs
+   tests. The grays are global per theme/material, not stored per plate set. The
+   existing accent contrast tests do not cover glass; check glass text contrast
+   separately if the grays moved.
 5. Commit the new folder and `meta.json` with the release.
 
 Older macOS versions use the oldest captured set until plates are captured on

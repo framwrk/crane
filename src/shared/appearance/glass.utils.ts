@@ -16,6 +16,8 @@ type ThemeConstants = {
   sidebarAlpha: number;
   chromeRGB: readonly [number, number, number];
   sidebarRGB: readonly [number, number, number];
+  /** Native inactive material is a flat gray; the same value is drawn in the preview plate. */
+  inactiveGray: number;
   material: Record<GlassMaterial, { gray: number }>;
 };
 
@@ -27,6 +29,7 @@ const THEME: Record<GlassTheme, ThemeConstants> = {
     sidebarAlpha: 0.2,
     chromeRGB: [14, 15, 18],
     sidebarRGB: [30, 31, 36],
+    inactiveGray: 40,
     material: {
       sidebar: { gray: 58 },
       menu: { gray: 66 },
@@ -39,6 +42,7 @@ const THEME: Record<GlassTheme, ThemeConstants> = {
     sidebarAlpha: 0.26,
     chromeRGB: [236, 236, 239],
     sidebarRGB: [246, 246, 248],
+    inactiveGray: 240,
     material: {
       sidebar: { gray: 227 },
       menu: { gray: 213 },
@@ -57,6 +61,14 @@ export interface GlassMappingInput {
   material?: GlassMaterial;
 }
 
+export interface GlassInactiveSurface {
+  /** Flat native inactive material; the preview uses the same gray as its plate. */
+  base: string;
+  tint: string;
+  mute: string;
+  sidebar: string;
+}
+
 export interface GlassMapping {
   mode: GlassMode;
   material: GlassMaterial;
@@ -68,6 +80,7 @@ export interface GlassMapping {
   chromeRGB: readonly [number, number, number];
   sidebarRGB: readonly [number, number, number];
   sidebarAlpha: number;
+  inactive: GlassInactiveSurface;
 }
 
 export function glassMapping({
@@ -87,7 +100,10 @@ export function glassMapping({
     s <= 0.5 ? atSolid + (atDefault - atSolid) * (s / 0.5) : atDefault + (atClear - atDefault) * ((s - 0.5) / 0.5);
 
   const resolvedMaterial = material ?? (c > 0 ? "menu" : "sidebar");
-  const mute = c > 0 ? constants.d0 * (1 - c) : 0;
+  // While a committed material is previewing, keep the draft inside that
+  // material's range: sidebar has no mute; menu keeps at least the first step.
+  const effectiveColor = material === "sidebar" ? 0 : material === "menu" ? Math.max(c, 0.01) : c;
+  const mute = effectiveColor > 0 ? constants.d0 * (1 - effectiveColor) : 0;
   const floor =
     resolvedMaterial === "sidebar"
       ? constants.floor.sidebar
@@ -97,6 +113,7 @@ export function glassMapping({
   const muteRGB = constants.chromeRGB.map((channel) =>
     Math.round(channel * tint + materialGray * (1 - tint)),
   ) as unknown as readonly [number, number, number];
+  const inactiveGray = constants.inactiveGray;
 
   return {
     mode: !enabled || reduceTransparency ? "opaque" : active ? "glass" : "inactive",
@@ -109,5 +126,11 @@ export function glassMapping({
     chromeRGB: constants.chromeRGB,
     sidebarRGB: constants.sidebarRGB,
     sidebarAlpha: constants.sidebarAlpha,
+    inactive: {
+      base: `rgb(${inactiveGray}, ${inactiveGray}, ${inactiveGray})`,
+      tint: `rgba(${constants.chromeRGB.join(",")},${tint})`,
+      mute: `rgba(${muteRGB.join(",")},${mute})`,
+      sidebar: `rgba(${constants.sidebarRGB.join(",")},${constants.sidebarAlpha})`,
+    },
   };
 }

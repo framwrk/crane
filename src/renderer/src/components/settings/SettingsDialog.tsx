@@ -65,6 +65,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@renderer/components/ui/select";
 import type { SortDir, SortKey } from "@shared/fs/fs.types";
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
+import { commitGlassDraft, setGlassDraft } from "@/lib/theme.utils";
 import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
 import { pushToast, setAddingFavorite, setEditingFavorite, setSettingsOpen, useAppState } from "@/store/pane.store";
@@ -84,7 +85,6 @@ import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
 import { glassMapping } from "@shared/appearance/glass.utils";
 import { glassPlateFor } from "@/lib/glass-plates";
-import { setGlassDraft } from "@/lib/theme.utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
 
@@ -1018,6 +1018,7 @@ function GlassSlider({
   label,
   id,
   value,
+  savedValue,
   defaultValue,
   ticks,
   disabled,
@@ -1030,6 +1031,7 @@ function GlassSlider({
   label: string;
   id: string;
   value: number;
+  savedValue: number;
   defaultValue: number;
   ticks: number[];
   disabled: boolean;
@@ -1042,9 +1044,14 @@ function GlassSlider({
   const trackRef = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const valueRef = useRef(value);
+  const savedRef = useRef(savedValue);
+  const lastCommitted = useRef(savedValue);
   useEffect(() => {
     valueRef.current = value;
   }, [value]);
+  useEffect(() => {
+    savedRef.current = savedValue;
+  }, [savedValue]);
 
   function valueAt(clientX: number): number {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -1066,11 +1073,13 @@ function GlassSlider({
   function commit(): void {
     if (!dragging.current) return;
     dragging.current = false;
+    lastCommitted.current = valueRef.current;
     onCommit(valueRef.current);
   }
 
   function reset(): void {
     valueRef.current = defaultValue;
+    lastCommitted.current = defaultValue;
     onInput(defaultValue);
     onCommit(defaultValue);
   }
@@ -1099,6 +1108,7 @@ function GlassSlider({
         onPointerDown={(event) => {
           if (disabled) return;
           dragging.current = true;
+          event.currentTarget.focus();
           event.currentTarget.setPointerCapture(event.pointerId);
           update(event.clientX);
         }}
@@ -1107,11 +1117,19 @@ function GlassSlider({
         }}
         onPointerUp={commit}
         onPointerCancel={commit}
+        onBlur={() => {
+          if (disabled) return;
+          dragging.current = false;
+          if (valueRef.current !== savedRef.current && valueRef.current !== lastCommitted.current) {
+            lastCommitted.current = valueRef.current;
+            onCommit(valueRef.current);
+          }
+        }}
         onKeyDown={(event) => {
           if (disabled) return;
           let next = valueRef.current;
-          if (event.key === "ArrowLeft") next -= 5;
-          else if (event.key === "ArrowRight") next += 5;
+          if (event.key === "ArrowLeft" || event.key === "ArrowDown") next -= 5;
+          else if (event.key === "ArrowRight" || event.key === "ArrowUp") next += 5;
           else if (event.key === "PageDown") next -= 25;
           else if (event.key === "PageUp") next += 25;
           else if (event.key === "Home") next = 0;
@@ -1124,7 +1142,8 @@ function GlassSlider({
         }}
         onKeyUp={(event) => {
           if (disabled) return;
-          if (["ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"].includes(event.key)) {
+          if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) {
+            lastCommitted.current = valueRef.current;
             onCommit(valueRef.current);
           }
         }}
@@ -1204,6 +1223,7 @@ function GlassPreview({
             style={{ backgroundImage: `url("${previousPlate}")` }}
           />
         )}
+        <div className="glass-preview-inactive-base" />
         <div className="glass-preview-tint" />
         <div className="glass-preview-mute" />
         <div className="glass-preview-sidebar absolute top-[5px] bottom-[5px] left-[5px] w-[122px] rounded-[7px] px-1.5 py-[7px] text-[9px] leading-3 text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline)]">
@@ -1274,8 +1294,14 @@ function AppearancePanel({
   const systemDark = useSystemDark();
   const [draftStrength, setDraftStrength] = useState<number | null>(null);
   const [draftColor, setDraftColor] = useState<number | null>(null);
-  const strength = draftStrength ?? prefs.glassStrength;
-  const color = draftColor ?? prefs.glassColor;
+  const strengthDraftRef = useRef<number | null>(null);
+  const colorDraftRef = useRef<number | null>(null);
+  const strengthRevision = useRef(0);
+  const colorRevision = useRef(0);
+  const mounted = useRef(true);
+  const glassDisabled = !prefs.glassEnabled || reducedTransparency;
+  const strength = glassDisabled ? prefs.glassStrength : (draftStrength ?? prefs.glassStrength);
+  const color = glassDisabled ? prefs.glassColor : (draftColor ?? prefs.glassColor);
   const theme: GlassTheme = prefs.appearance === "dark" || (prefs.appearance === "system" && systemDark) ? "dark" : "light";
   const material: GlassMaterial = glassMapping({
     theme,
@@ -1285,9 +1311,53 @@ function AppearancePanel({
     reduceTransparency: reducedTransparency,
   }).material;
 
-  useEffect(() => () => setGlassDraft(null), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      setGlassDraft(null);
+    };
+  }, []);
 
-  const glassDisabled = !prefs.glassEnabled || reducedTransparency;
+  function changeStrength(value: number): void {
+    strengthRevision.current += 1;
+    strengthDraftRef.current = value;
+    setDraftStrength(value);
+    setGlassDraft({ strength: value });
+  }
+
+  function commitStrength(value: number): void {
+    strengthRevision.current += 1;
+    strengthDraftRef.current = value;
+    setDraftStrength(value);
+    const revision = strengthRevision.current;
+    void save({ glassStrength: value }).then(() => {
+      if (!mounted.current || strengthRevision.current !== revision || strengthDraftRef.current !== value) return;
+      strengthDraftRef.current = null;
+      setDraftStrength(null);
+      commitGlassDraft({ strength: value });
+    });
+  }
+
+  function changeColor(value: number): void {
+    colorRevision.current += 1;
+    colorDraftRef.current = value;
+    setDraftColor(value);
+    setGlassDraft({ color: value });
+  }
+
+  function commitColor(value: number): void {
+    colorRevision.current += 1;
+    colorDraftRef.current = value;
+    setDraftColor(value);
+    const revision = colorRevision.current;
+    void save({ glassColor: value }).then(() => {
+      if (!mounted.current || colorRevision.current !== revision || colorDraftRef.current !== value) return;
+      colorDraftRef.current = null;
+      setDraftColor(null);
+      commitGlassDraft({ color: value });
+    });
+  }
 
   return (
     <div className="flex flex-col">
@@ -1361,6 +1431,7 @@ function AppearancePanel({
             label="Strength"
             id="pref-liquid-glass-strength"
             value={strength}
+            savedValue={prefs.glassStrength}
             defaultValue={50}
             ticks={[0, 25, 50, 75, 100]}
             disabled={glassDisabled}
@@ -1377,19 +1448,14 @@ function AppearancePanel({
                 label="More glass"
               />
             }
-            onInput={(value) => {
-              setDraftStrength(value);
-              setGlassDraft({ strength: value });
-            }}
-            onCommit={(value) => {
-              setDraftStrength(value);
-              void save({ glassStrength: value }).then(() => setDraftStrength(null));
-            }}
+            onInput={changeStrength}
+            onCommit={commitStrength}
           />
           <GlassSlider
             label="Color"
             id="pref-liquid-glass-color"
             value={color}
+            savedValue={prefs.glassColor}
             defaultValue={0}
             ticks={[0, 50, 100]}
             disabled={glassDisabled}
@@ -1406,14 +1472,8 @@ function AppearancePanel({
                 label="More color"
               />
             }
-            onInput={(value) => {
-              setDraftColor(value);
-              setGlassDraft({ color: value });
-            }}
-            onCommit={(value) => {
-              setDraftColor(value);
-              void save({ glassColor: value }).then(() => setDraftColor(null));
-            }}
+            onInput={changeColor}
+            onCommit={commitColor}
           />
         </div>
         {reducedTransparency && (

@@ -42,11 +42,19 @@ function applyGlass(): void {
   const root = document.documentElement;
   root.dataset.glass = glassEnabled && !reduceTransparency ? "on" : "off";
   root.toggleAttribute("data-rt", reduceTransparency);
+  root.style.setProperty("--glass-inactive-base", mapping.inactive.base);
   if (mapping.mode === "opaque") {
     root.style.setProperty("--chrome-tint", "var(--chrome-opaque)");
     root.style.setProperty("--sidebar-glass", "var(--sidebar-opaque)");
     root.style.setProperty("--sidebar-tint", "var(--sidebar-opaque)");
     root.style.setProperty("--glass-mute", "transparent");
+    return;
+  }
+  if (mapping.mode === "inactive") {
+    root.style.setProperty("--chrome-tint", mapping.inactive.tint);
+    root.style.setProperty("--sidebar-glass", mapping.inactive.sidebar);
+    root.style.setProperty("--sidebar-tint", mapping.inactive.sidebar);
+    root.style.setProperty("--glass-mute", mapping.inactive.mute);
     return;
   }
   root.style.setProperty("--chrome-tint", `rgba(${mapping.chromeRGB.join(",")},${mapping.tint})`);
@@ -57,7 +65,24 @@ function applyGlass(): void {
 
 /** Live dragging for Color (and Strength) without writing prefs yet. */
 export function setGlassDraft(patch: { strength?: number; color?: number } | null): void {
-  glassDraft = patch;
+  glassDraft = patch === null ? null : { ...glassDraft, ...patch };
+  applyGlass();
+}
+
+/**
+ * A committed slider value replaces only its own draft field. The other slider
+ * can keep previewing until its own commit.
+ */
+export function commitGlassDraft(patch: { strength?: number; color?: number }): void {
+  if (patch.strength !== undefined) {
+    glassStrength = patch.strength;
+    if (glassDraft) glassDraft.strength = undefined;
+  }
+  if (patch.color !== undefined) {
+    glassColor = patch.color;
+    if (glassDraft) glassDraft.color = undefined;
+  }
+  if (glassDraft && glassDraft.strength === undefined && glassDraft.color === undefined) glassDraft = null;
   applyGlass();
 }
 
@@ -95,7 +120,6 @@ export function initTheme(): void {
     glassEnabled = prefs.glassEnabled;
     glassStrength = prefs.glassStrength;
     glassColor = prefs.glassColor;
-    glassDraft = null;
     apply();
   });
   void window.crane.prefs.get().then((prefs) => {
