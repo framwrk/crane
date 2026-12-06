@@ -141,7 +141,8 @@ function PaneIconButton({
 
 type CrumbItem = { kind: "segment"; name: string; path: string; index: number } | { kind: "more"; count: number; from: number };
 
-const MORE_WIDTH = 24;
+/** The overflow button plus the separator that precedes it. */
+const MORE_WIDTH = 30;
 
 /**
  * The pref is read here rather than mirrored into pane.store: only the path
@@ -168,28 +169,32 @@ function useShowFolderIconsInPath(): boolean {
 function useBreadcrumbFit(
   segments: { name: string; path: string }[],
   showIcons: boolean,
+  editing: boolean,
 ): {
   hidden: number;
   items: CrumbItem[];
   ref: React.RefObject<HTMLElement | null>;
-  shrinkLast: boolean;
+  compact: boolean;
+  reset: () => void;
 } {
   const ref = useRef<HTMLElement | null>(null);
   const widths = useRef<number[]>([]);
   const [hidden, setHidden] = useState(0);
-  const [shrinkLast, setShrinkLast] = useState(false);
+  const [compact, setCompact] = useState(false);
 
   // Widths are measured once per path while every segment is rendered; the
-  // fit below reuses them when the pane or window is resized.
+  // fit below reuses them when the pane or window is resized. `editing`
+  // remounts the nav, so both effects must re-attach to the new node when the
+  // inline editor closes (Escape or a same-path submit).
   useLayoutEffect(() => {
     const nav = ref.current;
-    if (!nav) return;
+    if (!nav || editing) return;
     widths.current = Array.from(nav.children).map((child) => child.getBoundingClientRect().width);
-  }, [segments, showIcons]);
+  }, [segments, showIcons, editing]);
 
   useLayoutEffect(() => {
     const nav = ref.current;
-    if (!nav) return;
+    if (!nav || editing) return;
     const fit = (): void => {
       const measured = widths.current;
       const available = nav.clientWidth;
@@ -202,14 +207,17 @@ function useBreadcrumbFit(
         if (total <= available) break;
       }
       next = Math.min(next, max);
-      const overflowAtMax = sum(0, 2) + (max > 0 ? MORE_WIDTH : 0) + sum(2 + max, segments.length) > available;
+      // At the deepest collapse the fixed set is root, first, parent, current
+      // and the overflow button. If those still overflow, the visible labels
+      // shrink and ellipsize rather than letting the nav clip the parent.
+      const totalAtMax = sum(0, 2) + (max > 0 ? MORE_WIDTH : 0) + sum(2 + max, segments.length);
       setHidden(next);
-      setShrinkLast(next === max && overflowAtMax);
+      setCompact(next === max && totalAtMax > available);
     };
     const observer = new ResizeObserver(fit);
     observer.observe(nav);
     return () => observer.disconnect();
-  }, [segments, showIcons]);
+  }, [segments, showIcons, editing]);
 
   const items = useMemo(() => {
     const list: CrumbItem[] = [];
@@ -223,7 +231,12 @@ function useBreadcrumbFit(
     return list;
   }, [segments, hidden]);
 
-  return { hidden, items, ref, shrinkLast };
+  const reset = (): void => {
+    setHidden(0);
+    setCompact(false);
+  };
+
+  return { hidden, items, ref, compact, reset };
 }
 
 function PathRow({
@@ -247,9 +260,12 @@ function PathRow({
   const lib = pathLib(backend);
 
   const segments = useMemo(() => lib.segments(cwd), [cwd, lib]);
-  const { items, ref, shrinkLast } = useBreadcrumbFit(segments, showIcons);
+  const { items, ref, compact, reset } = useBreadcrumbFit(segments, showIcons, editing);
 
   function startEditing(): void {
+    // Render the full row again while the editor is open so the remounted
+    // breadcrumb can measure every segment before it fits itself.
+    reset();
     setDraft(cwd);
     setError(null);
     setEditing(true);
@@ -320,11 +336,10 @@ function PathRow({
           const previous = items[index - 1];
           const afterRoot = previous?.kind === "segment" && previous.index === 0;
           const separator = index > 0 && !(afterRoot && !showIcons);
-          const isLast = item.kind === "segment" && item.index === segments.length - 1;
           return (
             <span
               key={item.kind === "more" ? "more" : item.path}
-              className={cn("flex min-w-0 items-center", !(isLast && shrinkLast) && "shrink-0")}
+              className={cn("flex min-w-0 items-center", !(compact && item.kind === "segment") && "shrink-0")}
             >
               {separator &&
                 (showIcons ? (
@@ -336,7 +351,7 @@ function PathRow({
                 <button
                   type="button"
                   aria-label={`Show ${item.count} hidden folder${item.count === 1 ? "" : "s"}`}
-                  className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/55 h-[22px] shrink-0 rounded-[5px] px-1.5 outline-none focus-visible:ring-2"
+                  className="text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/55 flex h-[22px] w-6 shrink-0 items-center justify-center rounded-[5px] px-0 outline-none focus-visible:ring-2"
                   onClick={() => {
                     const hiddenSegments = segments.slice(item.from, item.from + item.count);
                     void window.crane.ui
@@ -374,7 +389,7 @@ function PathRow({
                     ) : (
                       <Folder className="text-primary/90 fill-primary/90 size-3 shrink-0" />
                     ))}
-                  <span className="truncate">{item.index === 0 ? (showIcons ? rootLabel : "/") : item.name}</span>
+                  <span className="min-w-0 truncate">{item.index === 0 ? (showIcons ? rootLabel : "/") : item.name}</span>
                 </button>
               )}
             </span>

@@ -188,6 +188,112 @@ export function localCases(root: string): Case[] {
         assert.ok((await ui.read<number>(`${pane()}.querySelectorAll('[role=row]').length`)) < 100);
       },
     ],
+    [
+      "window chrome: empty favorites and breadcrumb refit after editing",
+      async (ui) => {
+        await ui.wait("document.body.innerText.includes('No favorites yet')", "empty favorites row");
+        const empty = JSON.parse(
+          await ui.read<string>(
+            `(()=>{const b=[...document.querySelectorAll('aside button')].find((e)=>e.innerText.trim()==='Add…');return JSON.stringify({h:b.parentElement.getBoundingClientRect().height,connect:getComputedStyle(document.querySelector('aside button')).borderRadius})})()`,
+          ),
+        ) as { h: number; connect: string };
+        assert.equal(Math.round(empty.h), 28);
+        assert.equal(empty.connect, "8px");
+
+        await ui.read(
+          `(()=>{const b=[...document.querySelectorAll('aside button')].find((e)=>e.innerText.trim()==='Add…');b.focus();return document.activeElement===b})()`,
+        );
+        await ui.call("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          nativeVirtualKeyCode: 13,
+          text: "\r",
+          unmodifiedText: "\r",
+        });
+        await ui.call("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          nativeVirtualKeyCode: 13,
+        });
+        await ui.wait(
+          "!!document.querySelector('[role=dialog]') && document.body.innerText.includes('Add Favorite')",
+          "Add Favorite from empty row",
+        );
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "Add Favorite closed");
+
+        const segments = Array.from({ length: 14 }, (_, index) => `segment-${index}-with-a-long-name`);
+        const parent = "a-very-long-parent-folder-name-for-the-test";
+        const current = "current-folder";
+        const deep = join(root, "crumb", ...segments, parent, current);
+        await mkdir(deep, { recursive: true });
+        await writeFile(join(deep, "file.txt"), "crumb");
+        await ui.read("(()=>{window.resizeTo(820,600);return true})()");
+        await delay(400);
+        await ui.go(deep);
+
+        const crumbs = async (): Promise<{ navW: number; navScroll: number; more: string | null; names: string[] }> =>
+          JSON.parse(
+            await ui.read<string>(
+              `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');const buttons=[...nav.querySelectorAll('button')];return JSON.stringify({navW:nav.clientWidth,navScroll:nav.scrollWidth,more:buttons.find((b)=>b.getAttribute('aria-label')?.startsWith('Show '))?.getAttribute('aria-label')||null,names:buttons.map((b)=>b.innerText.trim())})})()`,
+            ),
+          ) as { navW: number; navScroll: number; more: string | null; names: string[] };
+        const hidden = (value: string | null): number => Number(value?.match(/^Show (\d+) hidden/)?.[1] || 0);
+        const fits = (state: { navW: number; navScroll: number }): boolean => state.navScroll <= state.navW + 1;
+
+        const narrow = await crumbs();
+        assert.ok(fits(narrow), "820px breadcrumb fits");
+        assert.ok(narrow.names.includes(parent), "820px keeps the parent");
+        assert.ok(narrow.names.includes(current), "820px keeps the current folder");
+        assert.ok(narrow.more, "820px shows an overflow button");
+
+        await ui.read("(()=>{window.resizeTo(1280,600);return true})()");
+        await delay(400);
+        const wide = await crumbs();
+        assert.ok(fits(wide), "1280px breadcrumb fits");
+        assert.ok(hidden(wide.more) <= hidden(narrow.more), "1280px hides no more than 820px");
+
+        await ui.read("(()=>{window.resizeTo(820,600);return true})()");
+        await delay(400);
+        await ui.read(
+          `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');nav.parentElement.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()`,
+        );
+        await ui.wait(`!!document.querySelector('[data-pane="left"] input')`, "path editor");
+        await ui.read("(()=>{window.resizeTo(1280,600);return true})()");
+        await delay(300);
+        await ui.key("Escape");
+        await ui.wait(`!document.querySelector('[data-pane="left"] input')`, "escape closed the editor");
+        const afterEscapeWide = await crumbs();
+        assert.ok(fits(afterEscapeWide), "breadcrumb refits at 1280 after escape");
+        assert.equal(hidden(afterEscapeWide.more), hidden(wide.more), "escape observes the 1280 row");
+        await ui.read("(()=>{window.resizeTo(820,600);return true})()");
+        await delay(400);
+        const afterEscape = await crumbs();
+        assert.ok(fits(afterEscape), "breadcrumb refits after escape");
+        assert.equal(hidden(afterEscape.more), hidden(narrow.more), "escape observes the resized row");
+
+        await ui.read(
+          `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');nav.parentElement.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()`,
+        );
+        await ui.wait(`!!document.querySelector('[data-pane="left"] input')`, "path editor again");
+        await ui.read("(()=>{window.resizeTo(1280,600);return true})()");
+        await delay(300);
+        await ui.read("(()=>{document.querySelector('[data-pane=\"left\"] input').form.requestSubmit();return true})()");
+        await ui.wait(`!document.querySelector('[data-pane="left"] input')`, "same-path submit closed the editor");
+        const afterSubmitWide = await crumbs();
+        assert.ok(fits(afterSubmitWide), "breadcrumb refits at 1280 after same-path submit");
+        assert.equal(hidden(afterSubmitWide.more), hidden(wide.more), "submit observes the 1280 row");
+        await ui.read("(()=>{window.resizeTo(820,600);return true})()");
+        await delay(400);
+        const afterSubmit = await crumbs();
+        assert.ok(fits(afterSubmit), "breadcrumb refits after same-path submit");
+        assert.equal(hidden(afterSubmit.more), hidden(narrow.more), "submit observes the resized row");
+      },
+    ],
   ];
 }
 

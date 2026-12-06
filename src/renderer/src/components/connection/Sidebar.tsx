@@ -282,7 +282,7 @@ export function Sidebar(): React.JSX.Element {
           type="button"
           disabled={connecting !== null}
           className={cn(
-            "text-foreground flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] font-medium outline-none",
+            "text-foreground flex h-7 w-full items-center gap-2 rounded-[8px] px-2 text-left text-[13px] font-medium outline-none",
             "bg-[var(--fill)] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] hover:bg-[var(--fill-pressed)]",
             FOCUS_CLASSES,
             "transition-colors duration-[120ms] disabled:cursor-not-allowed disabled:opacity-50",
@@ -385,16 +385,16 @@ export function Sidebar(): React.JSX.Element {
           </section>
         )}
 
-        {app.favorites.length > 0 && (
-          <section
-            aria-labelledby="sidebar-favorites-title"
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropIndex(null);
-            }}
-          >
-            <div id="sidebar-favorites-title">
-              <SectionTitle
-                action={
+        <section
+          aria-labelledby="sidebar-favorites-title"
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropIndex(null);
+          }}
+        >
+          <div id="sidebar-favorites-title">
+            <SectionTitle
+              action={
+                app.favorites.length > 0 ? (
                   <button
                     type="button"
                     aria-label="Add Favorite…"
@@ -406,11 +406,24 @@ export function Sidebar(): React.JSX.Element {
                   >
                     <Plus className="size-3.5" />
                   </button>
-                }
+                ) : undefined
+              }
+            >
+              Favorites
+            </SectionTitle>
+          </div>
+          {app.favorites.length === 0 ? (
+            <div className="text-muted-foreground flex h-7 items-center gap-1 px-2 text-[13px]">
+              <span className="truncate">No favorites yet</span>
+              <button
+                type="button"
+                className="text-primary focus-visible:ring-ring/55 shrink-0 rounded-[5px] px-0.5 outline-none hover:underline focus-visible:ring-2"
+                onClick={() => setAddingFavorite(true)}
               >
-                Favorites
-              </SectionTitle>
+                Add…
+              </button>
             </div>
+          ) : (
             <div className="flex flex-col gap-px">
               {app.favorites.map((favorite, i) => (
                 <FavoriteItem
@@ -435,8 +448,8 @@ export function Sidebar(): React.JSX.Element {
                 />
               ))}
             </div>
-          </section>
-        )}
+          )}
+        </section>
       </nav>
     </aside>
   );
