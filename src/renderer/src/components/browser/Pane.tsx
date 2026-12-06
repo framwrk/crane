@@ -459,12 +459,14 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
               </span>
             </div>
             <div className="flex-1" />
-            <PaneIconButton
-              label="Replace Local Pane with Remote…"
-              icon={Server}
-              disabled={app.connecting !== null}
-              onClick={() => openQuickConnect(null, "left")}
-            />
+            {isLeft && (
+              <PaneIconButton
+                label="Replace Local Pane with Remote…"
+                icon={Server}
+                disabled={app.connecting !== null}
+                onClick={() => openQuickConnect(null, "left")}
+              />
+            )}
           </div>
         ) : (
           <div className="flex h-9 items-center gap-1 pr-2 pl-3">

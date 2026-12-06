@@ -696,6 +696,36 @@ export function integrationCases(root: string, s: Servers): Case[] {
     },
   ]);
   cases.push([
+    "local pane header only offers Replace in the left pane",
+    async (ui) => {
+      await connect(ui, s, "sftp", "left");
+      await ui.button("Home");
+      await ui.wait(`${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local pane");
+      assert.equal(
+        await ui.read(`!!${pane("right")}?.querySelector('[aria-label="Replace Local Pane with Remote…"]')`),
+        false,
+        "right local pane does not offer Replace",
+      );
+      assert.equal(
+        await ui.read(`!!${pane("left")}?.querySelector('[aria-label="Restore Local Pane"]')`),
+        true,
+        "left remote keeps Restore",
+      );
+
+      await ui.button("Restore Local Pane", pane("left"));
+      await ui.wait(`!${pane("left")}?.querySelector('[aria-label="Restore Local Pane"]')`, "left local restored");
+      assert.equal(
+        await ui.read(`!!${pane("left")}?.querySelector('[aria-label="Replace Local Pane with Remote…"]')`),
+        true,
+        "left local exposes Replace",
+      );
+      await ui.button("Replace Local Pane with Remote…", pane("left"));
+      await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "targeted connect dialog");
+      await ui.key("Escape");
+      await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
+    },
+  ]);
+  cases.push([
     "disconnect and local-pane restoration discard pending remote listings",
     async (ui) => {
       async function delayed(id: string): Promise<void> {
