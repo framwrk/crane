@@ -268,6 +268,35 @@ export function integrationCases(root: string, s: Servers): Case[] {
       },
     ],
     [
+      "SFTP rejected key auth leaves the optional passphrase unmarked",
+      async (ui) => {
+        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
+        await disconnect(ui);
+        await ui.key("k", 4);
+        await form(ui, s, "sftp", "key");
+        await ui.fill(field("Username"), "wrong-user");
+        await ui.button("Connect");
+        await ui.wait(
+          `document.body.innerText.includes('Unknown Host') || !!document.querySelector('[role=dialog] [role=alert]')`,
+          "trust or key rejection",
+          20000,
+        );
+        if (await ui.read("document.body.innerText.includes('Unknown Host')")) {
+          await ui.button("Trust");
+          await ui.wait("!!document.querySelector('[role=dialog] [role=alert]')", "key rejection", 20000);
+        }
+        const alert = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
+        assert.match(alert, /rejected the private key/);
+        assert.equal(
+          await ui.read<number>(`document.querySelectorAll('[role=dialog] input[aria-invalid=true]').length`),
+          0,
+          "a rejected key did not mark the optional passphrase invalid",
+        );
+        await ui.button("Cancel", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
+      },
+    ],
+    [
       "favorite create, native edit, encrypted storage, restart reconnect and delete",
       async (ui) => {
         await disconnect(ui);

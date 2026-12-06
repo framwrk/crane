@@ -6,10 +6,15 @@ import type {
   SessionStatus,
   SessionStatusEvent,
 } from "@shared/sftp/sftp.types";
+import {
+  ConnectionCancelledError,
+  SSH_AUTH_EXHAUSTED_CODE,
+  SSH_AUTH_EXHAUSTED_MESSAGE,
+  isConnectionCancelledError,
+} from "@shared/sftp/sftp-errors";
 import { DEFAULT_CONCURRENCY, MAX_CONCURRENCY } from "@shared/prefs/prefs.constants";
 import { ListObjectsV2Command, type S3Client } from "@aws-sdk/client-s3";
 import { type S3Like, type S3Target } from "../s3/s3-ops";
-import { SSH_AUTH_EXHAUSTED_CODE, SSH_AUTH_EXHAUSTED_MESSAGE } from "@shared/sftp/sftp-errors";
 import {
   type SmbConnection,
   isConnectivityError as isSmbConnectivityError,
@@ -174,9 +179,11 @@ const REDACTED = "[redacted]";
 /** Keep submitted credentials out of errors that cross IPC. */
 export function redactConnectError(err: unknown, profile: ConnectProfile): unknown {
   if (!(err instanceof Error) || !err.message) return err;
-  if ((err as NodeJS.ErrnoException).code === SSH_AUTH_EXHAUSTED_CODE || err.message === SSH_AUTH_EXHAUSTED_MESSAGE) {
-    return err;
-  }
+  if (isConnectionCancelledError(err)) return err;
+  const sshAuthFailure =
+    isSsh(protocolOf(profile)) &&
+    ((err as NodeJS.ErrnoException).code === SSH_AUTH_EXHAUSTED_CODE || err.message === SSH_AUTH_EXHAUSTED_MESSAGE);
+  if (sshAuthFailure) return err;
   const secrets =
     profile.auth.method === "password"
       ? [profile.auth.password]
@@ -375,7 +382,7 @@ export class SessionManager {
       this.attempts.set(attemptId, () => {
         cancelled = true;
         this.abandon(session);
-        reject(Object.assign(new Error("Connection cancelled"), { code: "ECANCELED" }));
+        reject(new ConnectionCancelledError());
       });
     });
     const opening = open();

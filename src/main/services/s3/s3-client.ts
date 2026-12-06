@@ -1,6 +1,7 @@
 import type { ConnectProfile, S3ConnectionOptions } from "@shared/sftp/sftp.types";
 import { GCS_ENDPOINT, GCS_PRESET_ID, GCS_REGION } from "@shared/s3/s3-presets";
 import { S3Client, type S3ClientConfig } from "@aws-sdk/client-s3";
+import { isConnectionCancelledError } from "@shared/sftp/sftp-errors";
 
 export interface S3Credentials {
   accessKeyId: string;
@@ -17,10 +18,17 @@ export interface ResolvedS3Config {
   forcePathStyle: boolean;
 }
 
+const appOwnedS3Errors = new WeakSet<object>();
+
 export function s3Error(code: string, message: string): NodeJS.ErrnoException {
   const err: NodeJS.ErrnoException = new Error(message);
   err.code = code;
+  appOwnedS3Errors.add(err);
   return err;
+}
+
+export function isAppOwnedS3Error(err: unknown): boolean {
+  return typeof err === "object" && err !== null && appOwnedS3Errors.has(err);
 }
 
 /**
@@ -226,8 +234,11 @@ export const S3_PUBLIC_MESSAGES: Record<string, string> = {
  * tokens, or request details, so neither is forwarded.
  */
 export function publicS3Error(err: unknown): NodeJS.ErrnoException {
+  if (isConnectionCancelledError(err)) return err;
+  if (isAppOwnedS3Error(err) && (err as NodeJS.ErrnoException).code === "EINVAL") {
+    return err as NodeJS.ErrnoException;
+  }
   const normalized = normalizeS3Error(err);
-  if (normalized.code === "ECANCELED" && normalized.message === "Connection cancelled") return normalized;
   const code = normalized.code && Object.hasOwn(S3_PUBLIC_MESSAGES, normalized.code) ? normalized.code : "EUNKNOWN";
   return Object.assign(new Error(S3_PUBLIC_MESSAGES[code]), { code });
 }

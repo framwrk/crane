@@ -326,13 +326,12 @@ export function ConnectForm({
       code === SSH_AUTH_EXHAUSTED_CODE ||
       message === SSH_AUTH_EXHAUSTED_MESSAGE ||
       message === "The connection isn't reachable";
-    if (credentialsRejected && protocol !== "s3") {
+    if (credentialsRejected && isSsh(protocol)) {
       const method = authMethod === "password" ? "password" : authMethod === "key" ? "private key" : "SSH agent";
-      const field = authMethod === "password" ? "password" : authMethod === "key" ? "passphrase" : undefined;
       return {
         title: "The connection isn't reachable with these credentials.",
         detail: `${address} rejected the ${method} for “${username.trim() || "this user"}”.`,
-        ...(field ? { field } : {}),
+        ...(authMethod === "password" ? { field: "password" as const } : {}),
       };
     }
     return {
