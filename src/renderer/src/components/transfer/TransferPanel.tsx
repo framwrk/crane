@@ -109,7 +109,15 @@ function jobName(job: TransferJobSnapshot): string {
   return job.label;
 }
 
-function DirectionGlyph({ job, compact = false }: { job: TransferJobSnapshot; compact?: boolean }): React.JSX.Element {
+function DirectionGlyph({
+  job,
+  compact = false,
+  dimmed = false,
+}: {
+  job: TransferJobSnapshot;
+  compact?: boolean;
+  dimmed?: boolean;
+}): React.JSX.Element {
   if (job.state === "failed")
     return (
       <AlertCircle
@@ -132,7 +140,7 @@ function DirectionGlyph({ job, compact = false }: { job: TransferJobSnapshot; co
     <Icon
       aria-hidden
       strokeWidth={1.5}
-      className={cn(compact ? "size-3.5" : "size-4", tone, "shrink-0")}
+      className={cn(compact ? "size-3.5" : "size-4", tone, "shrink-0", dimmed && "opacity-70")}
     />
   );
 }
@@ -805,12 +813,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
     job.state === "running"
       ? [job.bytesPerSec > 0 ? formatSpeed(job.bytesPerSec) : null, jobTimeLeft(job)].filter(Boolean).join(" · ")
       : "";
-  const showDest =
-    job.state === "running" ||
-    job.state === "paused" ||
-    job.state === "queued" ||
-    job.state === "enumerating" ||
-    job.state === "waiting";
+  const showDest = Boolean(job.destDir);
   const fullStatus = [lead, showDest && job.destDir ? `to ${job.destDir}` : "", timing].filter(Boolean).join("\n");
   const showDetails = job.items.length > 1 && canDetails;
   const actionsVisible = job.state === "failed" || job.state === "canceled";
@@ -819,7 +822,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
     <div
       role="listitem"
       data-job-row=""
-      className={cn("group/row border-hairline border-t first:border-t-0", job.state === "completed" && "opacity-70")}
+      className="group/row border-hairline border-t first:border-t-0"
       style={{ animationDelay: `${Math.min(index, 12) * 30}ms` }}
     >
       <div
@@ -828,7 +831,10 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
           job.state === "failed" ? "bg-fill-hover" : "hover:bg-fill-hover",
         )}
       >
-        <DirectionGlyph job={job} />
+        <DirectionGlyph
+          job={job}
+          dimmed={job.state === "completed"}
+        />
         <div className="min-w-0 flex-1">
           {job.state === "completed" && <span className="sr-only">Completed</span>}
           <div className="flex items-baseline gap-3">
@@ -841,13 +847,15 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
             <span className="text-text-secondary ml-auto shrink-0 text-[12px] tabular-nums">{sizeLabel}</span>
           </div>
           <div className="mt-1.5 flex items-center gap-2">
-            <ProgressTrack
-              value={pct}
-              state={job.state}
-              label={`${jobName(job)} progress`}
-              text={progressValueText(job.state, pct, job.totalBytes > 0)}
-              indeterminate={job.state === "queued" || job.state === "enumerating"}
-            />
+            <div className={cn("flex min-w-0 flex-1 items-center", job.state === "completed" && "opacity-70")}>
+              <ProgressTrack
+                value={pct}
+                state={job.state}
+                label={`${jobName(job)} progress`}
+                text={progressValueText(job.state, pct, job.totalBytes > 0)}
+                indeterminate={job.state === "queued" || job.state === "enumerating"}
+              />
+            </div>
             <span className="text-text w-9 shrink-0 text-right text-[12px] font-medium tabular-nums">
               {job.state === "enumerating" || job.state === "queued" ? "—" : `${pct}%`}
             </span>
@@ -861,7 +869,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
                 <span
                   className={cn(
                     "min-w-0 shrink truncate",
-                    showDest && job.destDir ? "max-w-[60%]" : "flex-1",
+                    showDest ? "max-w-[45%]" : "flex-1",
                     detail.destructive ? "text-danger-text" : "text-text-secondary",
                   )}
                 >
@@ -1110,7 +1118,7 @@ export function TransferPanel(): React.JSX.Element {
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={fillPct}
-            aria-valuetext={summary}
+            aria-valuetext={`${fillPct}% · ${summary}`}
           />
         )}
         <div

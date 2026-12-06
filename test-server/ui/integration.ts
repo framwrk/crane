@@ -764,7 +764,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await writeFile(join(sourceDir, "denied-a.txt"), "a");
       await writeFile(join(sourceDir, "denied-b.txt"), "b");
       try {
-        await ui.go(denied, "right");
+        await ui.go(join(s.remote("sftp"), "denied-items"), "right");
         await ui.go(sourceDir);
         await clear(ui);
         await ui.key("a", 4);
@@ -780,7 +780,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await ui.button("Show items");
         await ui.wait(`!!document.querySelector('#transfer-panel-jobs [role=list] [role=listitem]')`, "failed item rows");
         await ui.read(`document.querySelector('section[aria-label="Transfer queue"]').style.width = '140px'`);
-        const itemError = `(() => [...document.querySelectorAll('#transfer-panel-jobs [role=list] [data-hover-text]')].find((e) => /permission denied/i.test(e.textContent ?? "")) ?? null)()`;
+        const itemError = `(() => [...document.querySelectorAll('#transfer-panel-jobs [id^="transfer-items-"] [data-hover-text]')].find((e) => /permission denied/i.test(e.textContent ?? "")) ?? null)()`;
         await ui.wait(
           `(() => { const e = ${itemError}; return !!e && e.getAttribute('tabindex') === '0'; })()`,
           "clipped item error is a focus stop",
@@ -791,23 +791,42 @@ export function integrationCases(root: string, s: Servers): Case[] {
         for (let index = 0; index < 8; index += 1) {
           await ui.key("Tab");
           focusedError = await ui.read<boolean>(
-            `(() => { const e = document.activeElement; return !!e && e.hasAttribute('data-hover-text') && /permission denied/i.test(e.textContent ?? ""); })()`,
+            `(() => { const e = document.activeElement; return !!e && !!e.closest('[id^="transfer-items-"]') && e.hasAttribute('data-hover-text') && /permission denied/i.test(e.textContent ?? ""); })()`,
           );
           if (focusedError) break;
         }
         assert.equal(focusedError, true, "Tab reaches the clipped item error");
-        await ui.wait(`!!document.querySelector('[data-slot="tooltip-content"]')`, "tooltip opens on focus");
-        const tooltip = await ui.read<string>(`document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? ""`);
+        await ui.wait(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some((e) => /permission denied/i.test(e.textContent ?? ""))`,
+          "tooltip opens on focus",
+        );
+        const tooltip = await ui.read<string>(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].find((e) => /permission denied/i.test(e.textContent ?? ""))?.textContent ?? ""`,
+        );
         assert.equal(tooltip, expectedError);
         const redundant = await ui.read<number>(
-          `[...document.querySelectorAll('#transfer-panel-jobs [data-hover-text]')].filter((e) => !e.hasAttribute('data-fulltext') && e.tabIndex >= 0).length`,
+          `[...document.querySelectorAll('#transfer-panel-jobs [id^="transfer-items-"] [data-hover-text]')].filter((e) => !e.hasAttribute('data-fulltext') && e.tabIndex >= 0).length`,
         );
         assert.equal(redundant, 0, "text that fits has no extra focus stop");
         await ui.read(`document.querySelector('section[aria-label="Transfer queue"]').style.width = '420px'`);
+        await ui.wait(
+          `(() => { const e = ${itemError}; return !!e && e.scrollWidth <= e.clientWidth + 1; })()`,
+          "item error fits after widening",
+        );
+        assert.equal(
+          await ui.read<boolean>(`document.activeElement === ${itemError}`),
+          true,
+          "the clipped item error keeps focus after widening",
+        );
+        assert.equal(
+          await ui.read<number>(`(${itemError})?.tabIndex ?? -1`),
+          0,
+          "the focused item error keeps its tab stop after widening",
+        );
         await ui.key("Tab");
         await ui.wait(
           `(() => { const e = ${itemError}; return !!e && !e.hasAttribute('data-fulltext') && e.tabIndex === -1; })()`,
-          "focus stop clears after widening",
+          "focus stop clears after leaving the fitted text",
         );
       } finally {
         await chmod(denied, 0o777);

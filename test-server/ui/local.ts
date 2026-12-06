@@ -330,6 +330,13 @@ export function localCases(root: string): Case[] {
         assert.ok(labelFits(afterSubmit, parent) && labelFits(afterSubmit, current), "submit keeps labels readable");
       },
     ],
+    [
+      "transfer live region mounts before the queue",
+      async (ui) => {
+        assert.equal(await ui.read<boolean>(`!!document.querySelector('[data-transfer-announcer][aria-live="polite"]')`), true);
+        assert.equal(await ui.read<number>(`document.querySelectorAll('section[aria-label="Transfer queue"]').length`), 0);
+      },
+    ],
   ];
 }
 
@@ -462,13 +469,6 @@ export function settingsCases(root: string): Case[] {
         await ui.wait(`!document.querySelector('[title="Modified"]')`, "reset all cleared modified markers");
         assert.equal(await readFile(file, "utf8"), "{}\n");
         await rm(file, { force: true });
-      },
-    ],
-    [
-      "transfer live region mounts before the queue",
-      async (ui) => {
-        assert.equal(await ui.read<boolean>(`!!document.querySelector('[data-transfer-announcer][aria-live="polite"]')`), true);
-        assert.equal(await ui.read<number>(`document.querySelectorAll('section[aria-label="Transfer queue"]').length`), 0);
       },
     ],
   ];
