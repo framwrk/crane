@@ -790,17 +790,21 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await mkdir(join(s.path("sftp"), "goto-target"), { recursive: true });
       await connect(ui, s, "sftp", "right");
       await ui.go(gotoLocal);
-      const leftBefore = await ui.read<string>(
-        `${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`,
-      );
+      const leftBefore = await ui.read<string>(`${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`);
       await ui.click(grid("left"));
+      const morePoint = await ui.read<{ x: number; y: number }>(
+        `(()=>{const r=document.querySelector('[data-pane="right"] button[aria-label=More]').getBoundingClientRect();return {x:window.screenX+r.x+r.width/2,y:window.screenY+r.y+r.height/2}})()`,
+      );
+      execFileSync("swift", ["test-server/ui/warp-pointer.swift", String(morePoint.x), String(morePoint.y)], {
+        stdio: "pipe",
+        timeout: 10000,
+      });
       await pressFocused(ui, `document.querySelector('[data-pane="right"] button[aria-label=More]')`);
       await delay(600);
-      const menu = execFileSync(
-        "swift",
-        ["test-server/ui/pane-menu.swift", String(ui.child!.pid), "Go to Folder…"],
-        { encoding: "utf8", timeout: 30000 },
-      );
+      const menu = execFileSync("swift", ["test-server/ui/pane-menu.swift", String(ui.child!.pid), "Go to Folder…"], {
+        encoding: "utf8",
+        timeout: 30000,
+      });
       assert.match(menu, /Go to Folder/, "pane menu opened");
       await ui.wait("!!document.querySelector('[role=dialog] input')", "go to folder from the right menu");
       assert.equal(
@@ -812,12 +816,8 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await ui.button("Go");
       await ui.wait("!document.querySelector('[role=dialog]')", "go to folder closed");
       await delay(500);
-      const rightAfter = await ui.read<string>(
-        `${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`,
-      );
-      const leftAfter = await ui.read<string>(
-        `${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`,
-      );
+      const rightAfter = await ui.read<string>(`${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`);
+      const leftAfter = await ui.read<string>(`${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`);
       assert.ok(rightAfter.includes("goto-target"), "right pane navigated");
       assert.equal(leftAfter, leftBefore, "left pane did not navigate");
 
@@ -850,7 +850,8 @@ export function integrationCases(root: string, s: Servers): Case[] {
       });
       await ui.call("Page.reload", { ignoreCache: true });
       await ui.wait(`!!${pane("right")} && document.body.innerText.includes("Marker Favorite")`, "favorites reloaded", 20000);
-      const marked = (name: string): string => `(()=>{const b=${favorite(name)};return !!b&&b.innerHTML.includes('--success')})()`;
+      const marked = (name: string): string =>
+        `(()=>{const b=${favorite(name)};return !!b&&b.innerHTML.includes('--success')})()`;
       assert.equal(await ui.read(marked("Marker Favorite")), false);
       assert.equal(await ui.read(marked("Wrong Port Favorite")), false);
       assert.equal(await ui.read(marked("Seeded Favorite")), false);

@@ -2,20 +2,21 @@ import type { ConnectProfile } from "../sftp/sftp.types";
 import type { Favorite } from "./favorite.types";
 
 /**
- * Error codes are dropped when an Error crosses the context bridge, so the
- * missing-secret state is recognized by the app-owned message the main
- * favorites handler uses. Keep these strings in sync with ipc/favorite.ts.
+ * Error codes are dropped when an Error crosses the context bridge, so both
+ * the main handler and the renderer fallback use these app-owned messages.
  */
-const MISSING_SECRET_MESSAGES = [
-  "No stored password for this favorite",
-  "Enter S3 credentials for this favorite",
-  "Favorite has no private key path",
-];
+export const MISSING_SECRET_MESSAGES = {
+  password: "No stored password for this favorite",
+  s3: "Enter S3 credentials for this favorite",
+  key: "Favorite has no private key path",
+} as const;
+
+const MISSING_SECRET_VALUES: readonly string[] = Object.values(MISSING_SECRET_MESSAGES);
 
 export function isMissingSecretError(err: unknown): boolean {
   if (err === null || typeof err !== "object") return false;
   const e = err as { code?: string; message?: string };
-  return e.code === "ENOSECRET" || MISSING_SECRET_MESSAGES.includes(e.message ?? "");
+  return e.code === "ENOSECRET" || MISSING_SECRET_VALUES.includes(e.message ?? "");
 }
 
 /**

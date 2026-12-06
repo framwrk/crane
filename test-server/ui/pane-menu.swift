@@ -25,6 +25,21 @@ if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(),Float(point.x)
         item = parent as! AXUIElement
     }
 }
+// A pop-up menu is not always listed in the app's AXWindows. Fall back to the
+// system-wide focused element's ancestor chain (the test moves the pointer
+// over the More button before opening the menu).
+var focusedValue: CFTypeRef?
+let systemWide = AXUIElementCreateSystemWide()
+if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedValue) == .success,
+   let focused = focusedValue as! AXUIElement? {
+    var item = focused
+    for _ in 0..<8 {
+        if text(item,kAXRoleAttribute) == kAXMenuRole { menus.append(item); break }
+        guard let parent = attribute(item,kAXParentAttribute) else { break }
+        item = parent as! AXUIElement
+    }
+}
+
 for menu in menus {
     let items = children(menu)
     let names = items.map { text($0,kAXTitleAttribute) }

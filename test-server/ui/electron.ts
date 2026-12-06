@@ -239,16 +239,22 @@ export class ElectronUI {
    * Restore the window before waiting on dialog removal.
    */
   private async ensureVisible(): Promise<void> {
-    if ((await this.read("document.visibilityState")) !== "hidden") return;
-    execFileSync(
-      "osascript",
-      [
-        "-e",
-        `tell application "System Events"\ntell (first process whose unix id is ${this.child!.pid})\nset value of attribute "AXMinimized" of window 1 to false\nset frontmost to true\nend tell\nend tell`,
-      ],
-      { stdio: "pipe", timeout: 10000 },
-    );
-    await this.wait("document.visibilityState==='visible'", "window visible", 5000);
+    if ((await this.read<string>("document.visibilityState")) !== "hidden") return;
+    try {
+      execFileSync(
+        "osascript",
+        [
+          "-e",
+          `tell application "System Events"\ntell (first process whose unix id is ${this.child!.pid})\nset value of attribute "AXMinimized" of window 1 to false\nset frontmost to true\nend tell\nend tell`,
+        ],
+        { stdio: "pipe", timeout: 10000 },
+      );
+      await this.wait("document.visibilityState==='visible'", "window visible", 5000);
+    } catch (error) {
+      // Best effort: a missing Automation permission must not mask the real
+      // dialog-closed assertion that follows.
+      console.warn(`Could not restore the hidden test window: ${String(error)}`);
+    }
   }
 
   async go(path: string, id = "left"): Promise<void> {
@@ -260,7 +266,7 @@ export class ElectronUI {
     try {
       await this.wait("!document.querySelector('[role=dialog]')", "Go to Folder closed", 2500);
     } catch (error) {
-      await this.ensureVisible();
+      await this.ensureVisible().catch(() => undefined);
       try {
         await this.wait("!document.querySelector('[role=dialog]')", "Go to Folder closed", 5000);
       } catch {

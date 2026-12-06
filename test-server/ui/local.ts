@@ -192,6 +192,13 @@ export function localCases(root: string): Case[] {
       "window chrome: empty favorites and breadcrumb refit after editing",
       async (ui) => {
         await ui.wait("document.body.innerText.includes('No favorites yet')", "empty favorites row");
+        const geometry = JSON.parse(
+          await ui.read<string>(
+            `(()=>{const a=document.querySelector('aside[aria-label="Locations and connections"]');const p=document.querySelector('[data-pane="left"]');return JSON.stringify({aside:a.getBoundingClientRect().width,pane:p.getBoundingClientRect().x})})()`,
+          ),
+        ) as { aside: number; pane: number };
+        assert.equal(Math.round(geometry.aside), 240, "sidebar is 240px wide");
+        assert.equal(Math.round(geometry.pane), 256, "workspace starts at 256px");
         const empty = JSON.parse(
           await ui.read<string>(
             `(()=>{const b=[...document.querySelectorAll('aside button')].find((e)=>e.innerText.trim()==='Add…');return JSON.stringify({h:b.parentElement.getBoundingClientRect().height,connect:getComputedStyle(document.querySelector('aside button')).borderRadius})})()`,
@@ -226,39 +233,62 @@ export function localCases(root: string): Case[] {
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')", "Add Favorite closed");
 
-        const segments = Array.from({ length: 14 }, (_, index) => `segment-${index}-with-a-long-name`);
-        const parent = "a-very-long-parent-folder-name-for-the-test";
+        const segments = Array.from({ length: 24 }, (_, index) => `s${index}`);
+        const parent = "parent-folder";
         const current = "current-folder";
         const deep = join(root, "crumb", ...segments, parent, current);
         await mkdir(deep, { recursive: true });
         await writeFile(join(deep, "file.txt"), "crumb");
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px wide");
         await ui.go(deep);
 
-        const crumbs = async (): Promise<{ navW: number; navScroll: number; more: string | null; names: string[] }> =>
+        const crumbs = async (): Promise<{
+          navW: number;
+          navScroll: number;
+          more: string | null;
+          names: string[];
+          labels: { text: string; sw: number; cw: number }[];
+        }> =>
           JSON.parse(
             await ui.read<string>(
-              `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');const buttons=[...nav.querySelectorAll('button')];return JSON.stringify({navW:nav.clientWidth,navScroll:nav.scrollWidth,more:buttons.find((b)=>b.getAttribute('aria-label')?.startsWith('Show '))?.getAttribute('aria-label')||null,names:buttons.map((b)=>b.innerText.trim())})})()`,
+              `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');const buttons=[...nav.querySelectorAll('button')];return JSON.stringify({navW:nav.clientWidth,navScroll:nav.scrollWidth,more:buttons.find((b)=>b.getAttribute('aria-label')?.startsWith('Show '))?.getAttribute('aria-label')||null,names:buttons.map((b)=>b.innerText.trim()),labels:buttons.map((b)=>{const s=b.querySelector('span');return {text:b.innerText.trim(),sw:s?.scrollWidth??0,cw:s?.clientWidth??0}})})})()`,
             ),
-          ) as { navW: number; navScroll: number; more: string | null; names: string[] };
+          ) as {
+            navW: number;
+            navScroll: number;
+            more: string | null;
+            names: string[];
+            labels: { text: string; sw: number; cw: number }[];
+          };
         const hidden = (value: string | null): number => Number(value?.match(/^Show (\d+) hidden/)?.[1] || 0);
         const fits = (state: { navW: number; navScroll: number }): boolean => state.navScroll <= state.navW + 1;
+        const labelFits = (state: { labels: { text: string; sw: number; cw: number }[] }, name: string): boolean => {
+          const label = state.labels.find((entry) => entry.text === name);
+          return !!label && label.sw <= label.cw + 1;
+        };
 
         const narrow = await crumbs();
         assert.ok(fits(narrow), "820px breadcrumb fits");
         assert.ok(narrow.names.includes(parent), "820px keeps the parent");
         assert.ok(narrow.names.includes(current), "820px keeps the current folder");
+        assert.ok(labelFits(narrow, parent), "820px parent label is readable");
+        assert.ok(labelFits(narrow, current), "820px current label is readable");
         assert.ok(narrow.more, "820px shows an overflow button");
 
         await ui.read("(()=>{window.resizeTo(1280,600);return true})()");
         await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), 1280, "window is 1280px wide");
         const wide = await crumbs();
         assert.ok(fits(wide), "1280px breadcrumb fits");
-        assert.ok(hidden(wide.more) <= hidden(narrow.more), "1280px hides no more than 820px");
+        assert.ok(hidden(wide.more) < hidden(narrow.more), "1280px hides fewer folders than 820px");
+        assert.ok(labelFits(wide, parent), "1280px parent label is readable");
+        assert.ok(labelFits(wide, current), "1280px current label is readable");
 
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px wide again");
         await ui.read(
           `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');nav.parentElement.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()`,
         );
@@ -267,14 +297,17 @@ export function localCases(root: string): Case[] {
         await delay(300);
         await ui.key("Escape");
         await ui.wait(`!document.querySelector('[data-pane="left"] input')`, "escape closed the editor");
+        assert.equal(await ui.read<number>("window.innerWidth"), 1280, "window is 1280px after escape");
         const afterEscapeWide = await crumbs();
         assert.ok(fits(afterEscapeWide), "breadcrumb refits at 1280 after escape");
         assert.equal(hidden(afterEscapeWide.more), hidden(wide.more), "escape observes the 1280 row");
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px after escape");
         const afterEscape = await crumbs();
         assert.ok(fits(afterEscape), "breadcrumb refits after escape");
         assert.equal(hidden(afterEscape.more), hidden(narrow.more), "escape observes the resized row");
+        assert.ok(labelFits(afterEscape, parent) && labelFits(afterEscape, current), "escape keeps labels readable");
 
         await ui.read(
           `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');nav.parentElement.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()`,
@@ -284,14 +317,17 @@ export function localCases(root: string): Case[] {
         await delay(300);
         await ui.read("(()=>{document.querySelector('[data-pane=\"left\"] input').form.requestSubmit();return true})()");
         await ui.wait(`!document.querySelector('[data-pane="left"] input')`, "same-path submit closed the editor");
+        assert.equal(await ui.read<number>("window.innerWidth"), 1280, "window is 1280px after submit");
         const afterSubmitWide = await crumbs();
         assert.ok(fits(afterSubmitWide), "breadcrumb refits at 1280 after same-path submit");
         assert.equal(hidden(afterSubmitWide.more), hidden(wide.more), "submit observes the 1280 row");
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px after submit");
         const afterSubmit = await crumbs();
         assert.ok(fits(afterSubmit), "breadcrumb refits after same-path submit");
         assert.equal(hidden(afterSubmit.more), hidden(narrow.more), "submit observes the resized row");
+        assert.ok(labelFits(afterSubmit, parent) && labelFits(afterSubmit, current), "submit keeps labels readable");
       },
     ],
   ];

@@ -411,6 +411,7 @@ export function Sidebar(): React.JSX.Element {
               <span className="truncate">No favorites yet</span>
               <button
                 type="button"
+                aria-label="Add Favorite…"
                 className="text-primary focus-visible:ring-ring/55 shrink-0 rounded-[5px] px-0.5 outline-none hover:underline focus-visible:ring-2"
                 onClick={() => setAddingFavorite(true)}
               >
