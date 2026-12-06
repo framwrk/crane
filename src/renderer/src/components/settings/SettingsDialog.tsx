@@ -873,7 +873,7 @@ function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
             ))}
           <span
             className={cn(
-              "flex items-center gap-1 text-[12px]",
+              "flex items-center gap-1 px-1 text-[12px]",
               index === segments.length - 1 ? "text-foreground" : "text-text-secondary",
             )}
           >
