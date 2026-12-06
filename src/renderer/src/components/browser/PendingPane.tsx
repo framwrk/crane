@@ -53,12 +53,12 @@ export function PendingPane({
       <span className="sr-only">Connecting to {attempt.label}…</span>
       <div
         className={cn(
-          "border-border shrink-0 border-b",
+          "border-border flex shrink-0 flex-col gap-[3px] border-b py-[6px]",
           isActive &&
             "[html[data-window-inactive]_&]:border-b-border border-b-[color:color-mix(in_srgb,var(--primary)_45%,transparent)]",
         )}
       >
-        <div className="flex h-9 items-center gap-1.5 pr-2 pl-3">
+        <div className="flex h-[22px] items-center gap-1.5 pr-2 pl-3">
           <span
             aria-hidden="true"
             className="bg-caution size-2 shrink-0 rounded-full"
@@ -77,7 +77,7 @@ export function PendingPane({
         </div>
         <div
           aria-hidden="true"
-          className="flex h-7 items-center px-2 pb-0.5"
+          className="flex h-[22px] items-center px-2"
         >
           <span className="bg-muted h-2.5 w-40 rounded-[5px] opacity-60" />
         </div>

@@ -465,7 +465,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
     >
       <div
         className={cn(
-          "border-border flex shrink-0 flex-col gap-[3px] border-b py-[3px]",
+          "border-border flex shrink-0 flex-col gap-[3px] border-b py-[6px]",
           isActive &&
             "[html[data-window-inactive]_&]:border-b-border border-b-[color:color-mix(in_srgb,var(--primary)_45%,transparent)]",
         )}

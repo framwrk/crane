@@ -249,13 +249,13 @@ export function localCases(root: string): Case[] {
             `(()=>{const pane=${pane()};const header=pane.querySelector(':scope > div');const rect=header.getBoundingClientRect();const title=header.children[0].getBoundingClientRect();const pathRow=header.children[1].getBoundingClientRect();const border=parseFloat(getComputedStyle(header).borderBottomWidth);return JSON.stringify({header:rect.height,border,title:title.height,path:pathRow.height,top:title.top-rect.top,middle:pathRow.top-title.bottom,bottom:(rect.bottom-border)-pathRow.bottom})})()`,
           ),
         ) as { header: number; border: number; title: number; path: number; top: number; middle: number; bottom: number };
-        assert.equal(Math.round(header.header), 54, "pane header is 54px including the hairline");
+        assert.equal(Math.round(header.header), 60, "pane header is 60px including the hairline");
         assert.equal(Math.round(header.border * 2) / 2, 1, "pane header keeps a 1px hairline");
         assert.equal(Math.round(header.title), 22, "pane title row is 22px");
         assert.equal(Math.round(header.path), 22, "pane path row is 22px");
-        assert.equal(Math.round(header.top), 3, "pane header has 3px above the title row");
+        assert.equal(Math.round(header.top), 6, "pane header has 6px above the title row");
         assert.equal(Math.round(header.middle), 3, "pane header has 3px between rows");
-        assert.equal(Math.round(header.bottom), 3, "pane header has 3px below the path row");
+        assert.equal(Math.round(header.bottom), 6, "pane header has 6px below the path row");
 
         const crumbs = async (): Promise<{
           navW: number;
@@ -679,6 +679,26 @@ export function settingsCases(root: string): Case[] {
           await ui.settings();
           await ui.button("Appearance");
           await ui.wait("!!document.querySelector('.glass-preview-plate')", "glass preview");
+          const pathPreview =
+            "(()=>{const section=[...document.querySelectorAll('[role=dialog] section')].find(e=>e.querySelector('h2')?.textContent.trim()==='Path bar');return section?.querySelector('h2')?.parentElement?.nextElementSibling?.lastElementChild})()";
+          await ui.wait(`!!(${pathPreview})`, "path bar preview");
+          const pathType = async (): Promise<{ labels: number[]; separators: number[] }> =>
+            JSON.parse(
+              await ui.read<string>(
+                `(()=>{const p=(${pathPreview});const size=(e)=>parseFloat(getComputedStyle(e).fontSize);const labels=[...p.querySelectorAll(':scope > span > span:last-child')].map(size);const separators=[...p.querySelectorAll(':scope > span > span:first-child')].filter(e=>e.textContent.trim()==='/').map(size);return JSON.stringify({labels,separators})})()`,
+              ),
+            ) as { labels: number[]; separators: number[] };
+          await setPrefs({ showFolderIconsInPath: false });
+          await ui.wait(`!(${pathPreview}).querySelector('svg.lucide-chevron-right')`, "slash separators in path preview");
+          const slashType = await pathType();
+          assert.deepEqual(slashType.labels, [13, 13, 13, 13], "path preview labels are 13px in slash mode");
+          assert.deepEqual(slashType.separators, [13, 13, 13], "path preview slashes are 13px");
+          await setPrefs({ showFolderIconsInPath: true });
+          await ui.wait(`!!(${pathPreview}).querySelector('svg.lucide-chevron-right')`, "icon separators in path preview");
+          const iconType = await pathType();
+          assert.deepEqual(iconType.labels, [12, 12, 12, 12], "path preview labels are 12px in icon mode");
+          assert.deepEqual(iconType.separators, [], "path preview has no text separators in icon mode");
+          await setPrefs({ showFolderIconsInPath: false });
           const geometry = async (): Promise<{
             cardW: number;
             left: number;
