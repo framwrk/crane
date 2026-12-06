@@ -411,7 +411,7 @@ html[data-window-inactive]:not([data-rt]):not([data-glass="off"]) .glass-preview
 /* Opaque and inactive surfaces do not use the active material plate. */
 html[data-glass="off"] .glass-preview-plate,
 html[data-rt] .glass-preview-plate,
-html[data-window-inactive]:not([data-rt]) .glass-preview-plate {
+html[data-window-inactive]:not([data-rt]):not([data-glass="off"]) .glass-preview-plate {
   display: none;
 }
 

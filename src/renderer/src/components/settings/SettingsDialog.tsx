@@ -448,7 +448,7 @@ function SettingsSwitch({ className, ...props }: SettingsSwitchPrimitive.Root.Pr
     <SettingsSwitchPrimitive.Root
       data-slot="switch"
       className={cn(
-        "data-checked:bg-primary focus-visible:ring-ring/55 focus-visible:ring-offset-background inline-flex h-5 w-8 shrink-0 items-center rounded-full bg-[var(--switch-off,rgba(120,120,128,0.32))] p-[2px] transition-colors duration-[160ms] outline-none focus-visible:ring-[3px] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none",
+        "data-checked:bg-primary focus-visible:ring-ring/55 focus-visible:ring-offset-background inline-flex h-5 w-8 shrink-0 items-center rounded-full bg-[var(--switch-off,rgba(120,120,128,0.32))] p-[2px] transition-colors duration-[160ms] outline-none focus-visible:ring-[3px] focus-visible:ring-offset-1 data-disabled:cursor-not-allowed data-disabled:opacity-50 motion-reduce:transition-none",
         className,
       )}
       {...props}
@@ -968,18 +968,23 @@ function GlassCap(): React.JSX.Element {
 }
 
 function ColorCaps({ filled }: { filled: boolean }): React.JSX.Element {
+  const centers = [
+    [7, 4.6],
+    [4.5, 9.2],
+    [9.5, 9.2],
+  ] as const;
   return (
     <svg
       aria-hidden="true"
-      viewBox="0 0 18 14"
-      className="h-3.5 w-[18px]"
+      viewBox="0 0 14 14"
+      className="size-3.5"
     >
-      {[4, 9, 14].map((cx, index) => (
+      {centers.map(([cx, cy], index) => (
         <circle
-          key={cx}
+          key={`${cx}-${cy}`}
           cx={cx}
-          cy="7"
-          r="3.5"
+          cy={cy}
+          r="3.2"
           fill={filled ? ["#FF453A", "#FFD60A", "#0A84FF"][index] : "none"}
           fillOpacity={filled ? 0.85 : 0}
           stroke={filled ? "none" : "currentColor"}
@@ -1084,6 +1089,15 @@ function GlassSlider({
     onCommit(defaultValue);
   }
 
+  function resetIfOnKnob(event: React.MouseEvent<HTMLDivElement>): void {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const knobX = rect.left + 13 + (rect.width - 26) * (valueRef.current / 100);
+    if (Math.abs(event.clientX - knobX) > 13) return;
+    event.stopPropagation();
+    reset();
+  }
+
   return (
     <div
       className={cn(
@@ -1117,6 +1131,7 @@ function GlassSlider({
         }}
         onPointerUp={commit}
         onPointerCancel={commit}
+        onDoubleClick={resetIfOnKnob}
         onBlur={() => {
           if (disabled) return;
           dragging.current = false;
@@ -1154,17 +1169,13 @@ function GlassSlider({
             key={tick}
             aria-hidden="true"
             className={cn(
-              "bg-text-tertiary absolute top-[17px] size-[3px] -translate-x-1/2 rounded-full",
-              tick === defaultValue && "bg-text-secondary top-[16.5px] size-1",
+              "bg-text-tertiary absolute top-[21px] size-[3px] -translate-x-1/2 rounded-full",
+              tick === defaultValue && "bg-text-secondary top-[20.5px] size-1",
             )}
             style={{ left: `calc(13px + (100% - 26px) * ${tick / 100})` }}
           />
         ))}
         <span
-          onDoubleClick={(event) => {
-            event.stopPropagation();
-            reset();
-          }}
           className="absolute top-px h-[18px] w-[26px] -translate-x-1/2 rounded-full bg-white shadow-[0_0_0_0.5px_rgba(0,0,0,0.18),0_1px_3px_rgba(0,0,0,0.3)] group-focus-visible:shadow-[0_0_0_0.5px_rgba(0,0,0,0.18),0_1px_3px_rgba(0,0,0,0.3),0_0_0_3px_color-mix(in_srgb,var(--accent)_55%,transparent)]"
           style={{ left: `calc(13px + (100% - 26px) * ${value / 100})` }}
         />
@@ -1200,10 +1211,10 @@ function GlassPreview({
   }, [previousPlate]);
 
   const rows = [
-    { name: "assets", icon: Folder },
-    { name: "config", icon: Folder },
-    { name: "README.md", icon: FileText },
-    { name: "backup.tar.gz", icon: FileArchive },
+    { name: "assets", icon: Folder, filled: true },
+    { name: "config", icon: Folder, filled: true },
+    { name: "README.md", icon: FileText, filled: false },
+    { name: "backup.tar.gz", icon: FileArchive, filled: false },
   ];
   return (
     <div
@@ -1263,13 +1274,14 @@ function GlassPreview({
           </span>
         </div>
         <div className="absolute top-7 right-[5px] bottom-[5px] left-[134px] rounded-[7px] bg-[var(--workspace)] px-1.5 py-[5px] text-[9px] text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]">
-          {rows.map(({ name, icon: Icon }, index) => (
+          {rows.map(({ name, icon: Icon, filled }) => (
             <div
               key={name}
-              className={cn("flex h-4 items-center gap-1.5 px-1", index === 0 && "bg-[var(--accent-selection)] text-white")}
+              className="flex h-4 items-center gap-1.5 px-1"
             >
               <Icon
-                className={cn("size-[9px] shrink-0", index === 0 ? "text-white" : "text-[var(--accent)]")}
+                className="size-[9px] shrink-0 text-[var(--accent)]"
+                fill={filled ? "currentColor" : "none"}
                 strokeWidth={1.5}
               />
               <span className="truncate">{name}</span>
