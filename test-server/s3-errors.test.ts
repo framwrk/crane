@@ -1,12 +1,14 @@
-import { describe, expect, test } from "bun:test";
 import {
+  S3_PUBLIC_MESSAGES,
   isConnectivityError,
   normalizeS3Error,
+  publicS3Error,
   resolveS3Config,
   s3Call,
   s3Error,
   validateEndpoint,
 } from "../src/main/services/s3/s3-client";
+import { describe, expect, test } from "bun:test";
 import type { S3ConnectionOptions } from "../src/shared/sftp/sftp.types";
 
 function options(overrides: Partial<S3ConnectionOptions> = {}): S3ConnectionOptions {
@@ -157,6 +159,18 @@ describe("normalizeS3Error", () => {
   test("passes Crane's own coded errors through unchanged", () => {
     const original = s3Error("EINVAL", "S3 bucket is required");
     expect(normalizeS3Error(original)).toBe(original);
+  });
+});
+
+describe("publicS3Error", () => {
+  test("handles null and non-object errors without throwing", () => {
+    const nullError = publicS3Error(null);
+    expect(nullError.code).toBe("EUNKNOWN");
+    expect(nullError.message).toBe(S3_PUBLIC_MESSAGES.EUNKNOWN);
+    expect(normalizeS3Error(null).code).toBe("EUNKNOWN");
+    expect(normalizeS3Error(undefined).code).toBe("EUNKNOWN");
+    expect(normalizeS3Error(42).code).toBe("EUNKNOWN");
+    expect(normalizeS3Error("not an error").code).toBe("EUNKNOWN");
   });
 });
 

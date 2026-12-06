@@ -1,8 +1,20 @@
 import { S3Endpoint, type S3UploadFactory } from "../src/main/services/s3/s3-endpoint";
 import { expect, test } from "bun:test";
 import { Readable } from "node:stream";
+import { S3_PUBLIC_MESSAGES } from "../src/main/services/s3/s3-client";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { locationFor } from "../src/main/services/s3/s3-path";
+
+const ACCESS_KEY = "AKIA-SYNTHETIC-ACCESS-ID";
+const SECRET = "synthetic-secret-access-key";
+const TOKEN = "synthetic-session-token";
+
+function providerError(): Error {
+  return Object.assign(new Error(`AccessDenied for ${ACCESS_KEY} secret ${SECRET} token ${TOKEN}`), {
+    name: "AccessDenied",
+    $metadata: { httpStatusCode: 403 },
+  });
+}
 
 interface Call {
   name: string;
@@ -160,13 +172,17 @@ test("maps a missing object to ENOENT and reports the failure", async () => {
   expect(failures.map((err) => err.code)).toEqual(["ENOENT"]);
 });
 
-test("maps a denied read to EACCES", async () => {
+test("maps a denied download to a public EACCES error", async () => {
   const { client, endpoint } = setup();
-  client.failWhen = (name) =>
-    name === "HeadObjectCommand"
-      ? Object.assign(new Error("Access Denied"), { name: "AccessDenied", $metadata: { httpStatusCode: 403 } })
-      : undefined;
-  await expect(endpoint.createReadStream("/secret.bin")).rejects.toMatchObject({ code: "EACCES" });
+  client.failWhen = (name) => (name === "HeadObjectCommand" ? providerError() : undefined);
+  const error = (await endpoint
+    .createReadStream("/secret.bin")
+    .catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+  expect(error.code).toBe("EACCES");
+  expect(error.message).toBe(S3_PUBLIC_MESSAGES.EACCES);
+  expect(error.message).not.toContain(ACCESS_KEY);
+  expect(error.message).not.toContain(SECRET);
+  expect(error.message).not.toContain(TOKEN);
 });
 
 test("a write stream finishes only after the upload's done() resolves", async () => {
@@ -223,9 +239,13 @@ test("done() rejection fails the write stream with the normalized error", async 
   stream.end(Buffer.from("hello"));
   await tick();
 
-  done.reject(Object.assign(new Error("Access Denied"), { name: "AccessDenied" }));
+  done.reject(providerError());
   const err = await failed;
   expect(err.code).toBe("EACCES");
+  expect(err.message).toBe(S3_PUBLIC_MESSAGES.EACCES);
+  expect(err.message).not.toContain(ACCESS_KEY);
+  expect(err.message).not.toContain(SECRET);
+  expect(err.message).not.toContain(TOKEN);
   expect(failures.map((failure) => failure.code)).toEqual(["EACCES"]);
 });
 

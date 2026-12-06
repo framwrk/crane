@@ -158,6 +158,9 @@ function messageOf(err: unknown): string {
  * into a reconnect loop.
  */
 export function normalizeS3Error(err: unknown): NodeJS.ErrnoException {
+  if (err === null || (typeof err !== "object" && typeof err !== "function")) {
+    return Object.assign(new Error(err == null ? "S3 request failed" : String(err)), { code: "EUNKNOWN" });
+  }
   const code = (err as NodeJS.ErrnoException).code;
   const name = nameOf(err);
   const status = statusOf(err);

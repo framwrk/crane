@@ -18,7 +18,7 @@ import {
   statPathOrNull,
 } from "./s3-ops";
 import { S3_DIR_MODE, S3_FILE_MODE, keyForPath, normalizePath } from "./s3-path";
-import { normalizeS3Error, s3Call, s3Error } from "./s3-client";
+import { normalizeS3Error, publicS3Error, s3Call, s3Error } from "./s3-client";
 import type { SessionManager } from "../sftp/session-manager";
 import { Upload } from "@aws-sdk/lib-storage";
 
@@ -77,7 +77,7 @@ export class S3Endpoint implements TransferEndpoint {
     } catch (err) {
       const normalized = normalizeS3Error(err);
       this.sessions.noteS3Failure(this.sessionId, normalized);
-      throw normalized;
+      throw publicS3Error(normalized);
     }
   }
 
@@ -175,7 +175,7 @@ export class S3Endpoint implements TransferEndpoint {
     } catch (err) {
       const normalized = normalizeS3Error(err);
       this.sessions.noteS3Failure(this.sessionId, normalized);
-      throw normalized;
+      throw publicS3Error(normalized);
     }
   }
 
@@ -232,7 +232,7 @@ export class S3Endpoint implements TransferEndpoint {
             options.signal?.removeEventListener("abort", abort);
             const normalized = normalizeS3Error(err);
             sessions.noteS3Failure(sessionId, normalized);
-            callback(normalized);
+            callback(publicS3Error(normalized));
           },
         );
       },
