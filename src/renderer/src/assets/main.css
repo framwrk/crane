@@ -126,7 +126,7 @@
   --sidebar-width: 240px;
   --traffic-light-inset: 20px;
   --workspace-radius: 10px;
-  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Variable", sans-serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
 
   /* Light appearance */
@@ -424,6 +424,10 @@ html[data-window-inactive] [role="row"][aria-selected="true"] {
 
 html[data-window-inactive] [role="row"][aria-selected="true"] [role="gridcell"] {
   color: var(--text);
+}
+
+html[data-window-inactive] [role="row"][aria-selected="true"] svg {
+  color: var(--text) !important;
 }
 
 html[data-window-inactive] .crane-sidebar [aria-current="location"] svg {
