@@ -860,20 +860,20 @@ function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
       {segments.map((segment, index) => (
         <span
           key={segment}
-          className="flex items-center gap-1"
+          className="flex items-center"
         >
           {index > 0 &&
             (icons ? (
               <ChevronRight
-                className="text-text-tertiary size-2.5"
+                className="text-text-tertiary mx-[3px] size-2.5"
                 strokeWidth={1.75}
               />
             ) : (
-              <span className="text-text-tertiary px-0.5 text-[12px]">/</span>
+              <span className="text-text-tertiary px-[3px] text-[12px]">/</span>
             ))}
           <span
             className={cn(
-              "flex items-center gap-1 text-[12px]",
+              "flex items-center gap-1 px-1 text-[12px]",
               index === segments.length - 1 ? "text-foreground" : "text-text-secondary",
             )}
           >
