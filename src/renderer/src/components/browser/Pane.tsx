@@ -134,9 +134,6 @@ function PaneIconButton({
 
 type CrumbItem = { kind: "segment"; name: string; path: string; index: number } | { kind: "more"; count: number; from: number };
 
-/** The overflow button plus the separator that precedes it. */
-const MORE_WIDTH = 30;
-
 /**
  * The pref is read here rather than mirrored into pane.store: only the path
  * row needs it, and the pane store has no preference surface of its own.
@@ -188,26 +185,33 @@ function useBreadcrumbFit(
   useLayoutEffect(() => {
     const nav = ref.current;
     if (!nav || editing) return;
-    const fit = (): void => {
+    const fit = (available: number): void => {
       const measured = widths.current;
-      const available = nav.clientWidth;
       if (measured.length === 0 || available === 0) return;
+      const separator = nav.querySelector<HTMLElement>("[data-crumb-separator]");
+      const separatorWidth = separator
+        ? separator.getBoundingClientRect().width +
+          parseFloat(getComputedStyle(separator).marginLeft) +
+          parseFloat(getComputedStyle(separator).marginRight)
+        : 0;
+      // The overflow control is the 24px button preceded by a separator.
+      const moreWidth = 24 + separatorWidth;
       const max = Math.max(0, segments.length - 4);
       const sum = (from: number, to: number): number => measured.slice(from, to).reduce((total, width) => total + width, 0);
       let next = 0;
       for (; next <= max; next++) {
-        const total = sum(0, 2) + (next > 0 ? MORE_WIDTH : 0) + sum(2 + next, segments.length);
+        const total = sum(0, 2) + (next > 0 ? moreWidth : 0) + sum(2 + next, segments.length);
         if (total <= available) break;
       }
       next = Math.min(next, max);
       // At the deepest collapse the fixed set is root, first, parent, current
       // and the overflow button. If those still overflow, the visible labels
       // shrink and ellipsize rather than letting the nav clip the parent.
-      const totalAtMax = sum(0, 2) + (max > 0 ? MORE_WIDTH : 0) + sum(2 + max, segments.length);
+      const totalAtMax = sum(0, 2) + (max > 0 ? moreWidth : 0) + sum(2 + max, segments.length);
       setHidden(next);
       setCompact(next === max && totalAtMax > available);
     };
-    const observer = new ResizeObserver(fit);
+    const observer = new ResizeObserver((entries) => fit(entries[0]?.contentRect.width ?? 0));
     observer.observe(nav);
     return () => observer.disconnect();
   }, [segments, showIcons, editing]);
@@ -266,7 +270,7 @@ function PathRow({
 
   if (editing) {
     return (
-      <div className="relative flex h-7 items-center px-2 pb-0.5">
+      <div className="relative flex h-[22px] items-center px-2">
         <form
           className="flex min-w-0 flex-1"
           onSubmit={(e) => {
@@ -300,7 +304,7 @@ function PathRow({
               e.stopPropagation();
             }}
             className={cn(
-              "border-input focus:ring-ring font-file h-6 w-full rounded-[5px] border bg-[var(--fill)] px-1.5 text-[12px] outline-none focus:ring-1",
+              "border-input focus:ring-ring font-file h-[22px] w-full rounded-[5px] border bg-[var(--fill)] px-1.5 text-[12px] outline-none focus:ring-1",
               error && "border-destructive focus:ring-destructive",
             )}
             spellCheck={false}
@@ -313,7 +317,7 @@ function PathRow({
 
   return (
     <div
-      className="flex h-7 min-w-0 items-center px-2 pb-0.5"
+      className="flex h-[22px] min-w-0 items-center px-2"
       onDoubleClick={startEditing}
       title="Double-click to edit path"
     >
@@ -321,7 +325,7 @@ function PathRow({
         ref={ref}
         aria-label="Path"
         className={cn(
-          "flex min-w-0 flex-1 items-center overflow-hidden whitespace-nowrap",
+          "-m-0.5 flex min-w-0 flex-1 items-center overflow-hidden p-0.5 whitespace-nowrap",
           showIcons ? "gap-0 text-[12px]" : "gap-0 text-[13px]",
         )}
       >
@@ -336,9 +340,17 @@ function PathRow({
             >
               {separator &&
                 (showIcons ? (
-                  <ChevronRight className="text-muted-foreground/60 mx-px size-2.5 shrink-0" />
+                  <ChevronRight
+                    data-crumb-separator
+                    className="text-muted-foreground/60 mx-[3px] size-2.5 shrink-0"
+                  />
                 ) : (
-                  <span className="text-muted-foreground/60 px-px">/</span>
+                  <span
+                    data-crumb-separator
+                    className="text-muted-foreground/60 px-[3px]"
+                  >
+                    /
+                  </span>
                 ))}
               {item.kind === "more" ? (
                 <button
@@ -453,13 +465,13 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
     >
       <div
         className={cn(
-          "border-border shrink-0 border-b",
+          "border-border flex shrink-0 flex-col gap-[3px] border-b py-[3px]",
           isActive &&
             "[html[data-window-inactive]_&]:border-b-border border-b-[color:color-mix(in_srgb,var(--primary)_45%,transparent)]",
         )}
       >
         {local ? (
-          <div className="flex h-9 items-center gap-2 pr-2 pl-3">
+          <div className="flex h-[22px] items-center gap-2 pr-2 pl-3">
             <div className="flex min-w-0 items-center gap-1.5">
               <HardDrive className="text-muted-foreground size-4 shrink-0" />
               <span className={cn("truncate text-[13px] leading-[18px] font-semibold", !isActive && "text-muted-foreground")}>
@@ -477,7 +489,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
             )}
           </div>
         ) : (
-          <div className="flex h-9 items-center gap-1 pr-2 pl-3">
+          <div className="flex h-[22px] items-center gap-1 pr-2 pl-3">
             <div
               className="flex h-[22px] min-w-0 items-center gap-1.5 rounded-[5px] px-1"
               title={remoteTitle}

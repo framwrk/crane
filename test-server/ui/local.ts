@@ -244,26 +244,42 @@ export function localCases(root: string): Case[] {
         assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px wide");
         await ui.go(deep);
 
+        const header = JSON.parse(
+          await ui.read<string>(
+            `(()=>{const pane=${pane()};const header=pane.querySelector(':scope > div');const rect=header.getBoundingClientRect();const title=header.children[0].getBoundingClientRect();const pathRow=header.children[1].getBoundingClientRect();const border=parseFloat(getComputedStyle(header).borderBottomWidth);return JSON.stringify({header:rect.height,border,title:title.height,path:pathRow.height,top:title.top-rect.top,middle:pathRow.top-title.bottom,bottom:(rect.bottom-border)-pathRow.bottom})})()`,
+          ),
+        ) as { header: number; border: number; title: number; path: number; top: number; middle: number; bottom: number };
+        assert.equal(Math.round(header.header), 54, "pane header is 54px including the hairline");
+        assert.equal(Math.round(header.border * 2) / 2, 1, "pane header keeps a 1px hairline");
+        assert.equal(Math.round(header.title), 22, "pane title row is 22px");
+        assert.equal(Math.round(header.path), 22, "pane path row is 22px");
+        assert.equal(Math.round(header.top), 3, "pane header has 3px above the title row");
+        assert.equal(Math.round(header.middle), 3, "pane header has 3px between rows");
+        assert.equal(Math.round(header.bottom), 3, "pane header has 3px below the path row");
+
         const crumbs = async (): Promise<{
           navW: number;
           navScroll: number;
+          ringInNav: boolean;
           more: string | null;
           names: string[];
           labels: { text: string; sw: number; cw: number }[];
         }> =>
           JSON.parse(
             await ui.read<string>(
-              `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');const buttons=[...nav.querySelectorAll('button')];return JSON.stringify({navW:nav.clientWidth,navScroll:nav.scrollWidth,more:buttons.find((b)=>b.getAttribute('aria-label')?.startsWith('Show '))?.getAttribute('aria-label')||null,names:buttons.map((b)=>b.innerText.trim()),labels:buttons.map((b)=>{const s=b.querySelector('span');return {text:b.innerText.trim(),sw:s?.scrollWidth??0,cw:s?.clientWidth??0}})})})()`,
+              `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');const buttons=[...nav.querySelectorAll('button')];const last=buttons.at(-1);const navRect=nav.getBoundingClientRect();const lastRect=last?.getBoundingClientRect();return JSON.stringify({navW:nav.clientWidth,navScroll:nav.scrollWidth,ringInNav:!!lastRect&&lastRect.left-2>=navRect.left-0.5&&lastRect.right+2<=navRect.right+0.5&&lastRect.top-2>=navRect.top-0.5&&lastRect.bottom+2<=navRect.bottom+0.5,more:buttons.find((b)=>b.getAttribute('aria-label')?.startsWith('Show '))?.getAttribute('aria-label')||null,names:buttons.map((b)=>b.innerText.trim()),labels:buttons.map((b)=>{const s=b.querySelector('span');return {text:b.innerText.trim(),sw:s?.scrollWidth??0,cw:s?.clientWidth??0}})})})()`,
             ),
           ) as {
             navW: number;
             navScroll: number;
+            ringInNav: boolean;
             more: string | null;
             names: string[];
             labels: { text: string; sw: number; cw: number }[];
           };
         const hidden = (value: string | null): number => Number(value?.match(/^Show (\d+) hidden/)?.[1] || 0);
         const fits = (state: { navW: number; navScroll: number }): boolean => state.navScroll <= state.navW + 1;
+        const ringFits = (state: { ringInNav: boolean }): boolean => state.ringInNav;
         const labelFits = (state: { labels: { text: string; sw: number; cw: number }[] }, name: string): boolean => {
           const label = state.labels.find((entry) => entry.text === name);
           return !!label && label.sw <= label.cw + 1;
@@ -275,6 +291,7 @@ export function localCases(root: string): Case[] {
         assert.ok(narrow.names.includes(current), "820px keeps the current folder");
         assert.ok(labelFits(narrow, parent), "820px parent label is readable");
         assert.ok(labelFits(narrow, current), "820px current label is readable");
+        assert.ok(ringFits(narrow), "820px keeps the last crumb's focus-ring gutter");
         assert.ok(narrow.more, "820px shows an overflow button");
 
         const wideWidth = Math.min(1280, await ui.read<number>("screen.availWidth"));
@@ -287,6 +304,7 @@ export function localCases(root: string): Case[] {
         assert.ok(hidden(wide.more) < hidden(narrow.more), `${wideWidth}px hides fewer folders than 820px`);
         assert.ok(labelFits(wide, parent), `${wideWidth}px parent label is readable`);
         assert.ok(labelFits(wide, current), `${wideWidth}px current label is readable`);
+        assert.ok(ringFits(wide), `${wideWidth}px keeps the last crumb's focus-ring gutter`);
 
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
@@ -302,12 +320,14 @@ export function localCases(root: string): Case[] {
         assert.equal(await ui.read<number>("window.innerWidth"), wideWidth, `window is ${wideWidth}px after escape`);
         const afterEscapeWide = await crumbs();
         assert.ok(fits(afterEscapeWide), `breadcrumb refits at ${wideWidth} after escape`);
+        assert.ok(ringFits(afterEscapeWide), `escape keeps the last crumb's focus-ring gutter at ${wideWidth}`);
         assert.equal(hidden(afterEscapeWide.more), hidden(wide.more), "escape observes the wide row");
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
         assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px after escape");
         const afterEscape = await crumbs();
         assert.ok(fits(afterEscape), "breadcrumb refits after escape");
+        assert.ok(ringFits(afterEscape), "escape keeps the last crumb's focus-ring gutter at 820px");
         assert.equal(hidden(afterEscape.more), hidden(narrow.more), "escape observes the resized row");
         assert.ok(labelFits(afterEscape, parent) && labelFits(afterEscape, current), "escape keeps labels readable");
 
@@ -322,14 +342,87 @@ export function localCases(root: string): Case[] {
         assert.equal(await ui.read<number>("window.innerWidth"), wideWidth, `window is ${wideWidth}px after submit`);
         const afterSubmitWide = await crumbs();
         assert.ok(fits(afterSubmitWide), `breadcrumb refits at ${wideWidth} after same-path submit`);
+        assert.ok(ringFits(afterSubmitWide), `submit keeps the last crumb's focus-ring gutter at ${wideWidth}`);
         assert.equal(hidden(afterSubmitWide.more), hidden(wide.more), "submit observes the wide row");
         await ui.read("(()=>{window.resizeTo(820,600);return true})()");
         await delay(400);
         assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px after submit");
         const afterSubmit = await crumbs();
         assert.ok(fits(afterSubmit), "breadcrumb refits after same-path submit");
+        assert.ok(ringFits(afterSubmit), "submit keeps the last crumb's focus-ring gutter at 820px");
         assert.equal(hidden(afterSubmit.more), hidden(narrow.more), "submit observes the resized row");
         assert.ok(labelFits(afterSubmit, parent) && labelFits(afterSubmit, current), "submit keeps labels readable");
+      },
+    ],
+    [
+      "breadcrumb threshold keeps focus rings inside the nav",
+      async (ui) => {
+        const segments = ["alpha-01", "beta-02", "gamma-03", "delta-04", "epsilon-05", "zeta-06"];
+        const deep = join(root, "crumb-threshold", ...segments);
+        await mkdir(deep, { recursive: true });
+        await writeFile(join(deep, "file.txt"), "crumb");
+        await ui.go(deep);
+
+        const setWidth = async (width: number): Promise<void> => {
+          await ui.call("Emulation.setDeviceMetricsOverride", {
+            width,
+            height: 800,
+            deviceScaleFactor: 1,
+            mobile: false,
+          });
+          await delay(350);
+        };
+        const measure = async (): Promise<{
+          content: number;
+          total: number;
+          second: number;
+          hidden: number;
+          ringInNav: boolean;
+        }> =>
+          JSON.parse(
+            await ui.read<string>(
+              `(()=>{const nav=${pane()}.querySelector('nav[aria-label=Path]');const children=[...nav.children];const style=getComputedStyle(nav);const content=nav.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);const total=children.reduce((n,c)=>n+c.getBoundingClientRect().width,0);const buttons=[...nav.querySelectorAll('button')];const last=buttons.at(-1);const navRect=nav.getBoundingClientRect();const lastRect=last?.getBoundingClientRect();const more=buttons.find(b=>b.getAttribute('aria-label')?.startsWith('Show '));return JSON.stringify({content,total,second:children[2]?.getBoundingClientRect().width??0,hidden:Number(more?.getAttribute('aria-label')?.match(/^Show (\\d+)/)?.[1]||0),ringInNav:!!lastRect&&lastRect.left-2>=navRect.left-0.5&&lastRect.right+2<=navRect.right+0.5&&lastRect.top-2>=navRect.top-0.5&&lastRect.bottom+2<=navRect.bottom+0.5})})()`,
+            ),
+          ) as {
+            content: number;
+            total: number;
+            second: number;
+            hidden: number;
+            ringInNav: boolean;
+          };
+
+        try {
+          for (const icons of [false, true]) {
+            await ui.read(`window.crane.prefs.set({showFolderIconsInPath:${icons}})`);
+            await until(
+              async () =>
+                (await ui.read<boolean>(`!!${pane()}.querySelector('nav[aria-label=Path] svg.lucide-chevron-right')`)) ===
+                icons,
+              `${icons ? "chevron" : "slash"} path separators`,
+            );
+            await setWidth(4000);
+            const start = await measure();
+            assert.equal(start.hidden, 0, "all crumbs fit at the calibration width");
+            assert.ok(start.total < start.content, "calibration width leaves slack");
+            const paneCount = await ui.read<number>(`document.querySelectorAll('[data-pane]').length`);
+            const widthFactor = paneCount === 2 ? 2 : 1;
+            // One pixel past the old 30px overflow width: a stale constant overruns the nav here.
+            const targetContent = start.total - start.second + 31;
+            let targetWidth = Math.round(4000 + widthFactor * (targetContent - start.content));
+            await setWidth(targetWidth);
+            let state = await measure();
+            targetWidth = Math.round(targetWidth + widthFactor * (targetContent - state.content));
+            await setWidth(targetWidth);
+            state = await measure();
+            console.log(`CALIBRATION ${icons ? "chevron" : "slash"} panes=${paneCount} start=${JSON.stringify(start)}`);
+            console.log(`THRESHOLD ${icons ? "chevron" : "slash"} ${JSON.stringify(state)}`);
+            assert.ok(state.content >= targetContent - 1.5 && state.content <= targetContent + 1.5, "threshold content width");
+            assert.ok(state.ringInNav, `${icons ? "chevron" : "slash"} threshold keeps the ring inside the nav`);
+          }
+        } finally {
+          await ui.call("Emulation.clearDeviceMetricsOverride");
+          await ui.read("window.crane.prefs.set({showFolderIconsInPath:false})");
+        }
       },
     ],
     [
