@@ -1595,7 +1595,7 @@ function UpdatesPanel({
               className={cn(
                 "mt-0.5 text-[12px] leading-4",
                 available
-                  ? "text-primary dark:text-[var(--accent-text,var(--accent))]"
+                  ? "text-primary dark:text-[var(--accent-text)]"
                   : updateCheck.status === "failed"
                     ? "text-danger-text"
                     : "text-text-secondary",
@@ -1631,7 +1631,7 @@ function UpdatesPanel({
               className="absolute right-3 bottom-1.5 left-3 h-[3px] overflow-hidden rounded-full bg-[var(--fill-selected-inactive)]"
             >
               <span
-                className="bg-primary block h-full rounded-full transition-[width] duration-300 dark:bg-[var(--accent-text,var(--accent))]"
+                className="bg-primary block h-full rounded-full transition-[width] duration-300 dark:bg-[var(--accent-text)]"
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -2526,7 +2526,7 @@ function SettingsSidebarNav({
             <span
               className={cn(
                 "block truncate text-[12px] leading-4",
-                updateAvailable ? "text-primary dark:text-[var(--accent-text,var(--accent))]" : "text-text-secondary",
+                updateAvailable ? "text-primary dark:text-[var(--accent-text)]" : "text-text-secondary",
               )}
             >
               {updateAvailable ? "Update available" : `Version ${appInfo?.version ?? ""}`}
