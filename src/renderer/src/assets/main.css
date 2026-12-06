@@ -58,6 +58,9 @@
   --color-danger-text: var(--danger-text);
   --color-caution-text: var(--caution-text);
   --color-primary-hover: var(--primary-hover);
+  --color-settings-sidebar: var(--settings-sidebar);
+  --color-settings-page: var(--settings-page);
+  --color-settings-card: var(--settings-card);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -163,6 +166,30 @@
     0 0 0 0.5px var(--hairline-strong), 0 24px 64px rgba(0, 0, 0, 0.24),
     0 4px 16px rgba(0, 0, 0, 0.12);
 
+  /* Settings surfaces and nav tiles (approved settings prototype, §12.1). */
+  --settings-sidebar: #ebebee;
+  --settings-page: #f5f5f7;
+  --settings-card: #ffffff;
+  --settings-card-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+  --settings-tile-glyph: rgba(255, 255, 255, 0.9);
+  --settings-tile-edge:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+  --settings-tile-general-top: #a3a3a8;
+  --settings-tile-general-bottom: #6a6a70;
+  --settings-tile-appearance-top: #7c79f2;
+  --settings-tile-appearance-bottom: #4643c9;
+  --settings-tile-favorites-top: #f78b10;
+  --settings-tile-favorites-bottom: #b04400;
+  --settings-tile-transfers-top: #3d9bff;
+  --settings-tile-transfers-bottom: #005bcc;
+  --settings-tile-keybindings-top: #919aad;
+  --settings-tile-keybindings-bottom: #566072;
+  --settings-tile-updates-top: #38aee6;
+  --settings-tile-updates-bottom: #05679c;
+  --settings-tile-advanced-top: #c875f2;
+  --settings-tile-advanced-bottom: #8530b8;
+
   /* shadcn aliases keep every existing component on the new tokens. */
   --background: var(--workspace);
   --foreground: var(--text);
@@ -248,6 +275,30 @@
   --shadow-dialog:
     0 0 0 0.5px var(--hairline-strong), 0 24px 64px rgba(0, 0, 0, 0.55),
     0 4px 16px rgba(0, 0, 0, 0.3);
+
+  /* Settings surfaces and nav tiles (approved settings prototype, §12.1). */
+  --settings-sidebar: #17181b;
+  --settings-page: #121316;
+  --settings-card: rgba(255, 255, 255, 0.045);
+  --settings-card-edge: none;
+  --settings-tile-glyph: rgba(255, 255, 255, 0.9);
+  --settings-tile-edge:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.35);
+  --settings-tile-general-top: #9a9aa0;
+  --settings-tile-general-bottom: #5e5e64;
+  --settings-tile-appearance-top: #8583ff;
+  --settings-tile-appearance-bottom: #4744d6;
+  --settings-tile-favorites-top: #f78b10;
+  --settings-tile-favorites-bottom: #b04400;
+  --settings-tile-transfers-top: #3f9dff;
+  --settings-tile-transfers-bottom: #005ac2;
+  --settings-tile-keybindings-top: #8a93a6;
+  --settings-tile-keybindings-bottom: #4d5566;
+  --settings-tile-updates-top: #38aee6;
+  --settings-tile-updates-bottom: #05679c;
+  --settings-tile-advanced-top: #cd7cfa;
+  --settings-tile-advanced-bottom: #8a2fbe;
   color-scheme: dark;
 }
 
