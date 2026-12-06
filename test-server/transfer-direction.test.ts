@@ -6,5 +6,6 @@ describe("transferDirection", () => {
     expect(transferDirection({ kind: "local" }, { kind: "sftp", sessionId: "remote" })).toBe("upload");
     expect(transferDirection({ kind: "sftp", sessionId: "remote" }, { kind: "local" })).toBe("download");
     expect(transferDirection({ kind: "sftp", sessionId: "one" }, { kind: "sftp", sessionId: "two" })).toBe("remote");
+    expect(transferDirection({ kind: "local" }, { kind: "local" })).toBe("copy");
   });
 });

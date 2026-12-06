@@ -80,7 +80,7 @@ export interface TransferJobSnapshot {
   id: string;
   state: TransferState;
   /** Direction of the transfer, for the row glyph. */
-  direction: "upload" | "download" | "remote";
+  direction: "upload" | "download" | "remote" | "copy";
   /** True when paused by a connection drop rather than the user. */
   autoPaused: boolean;
   label: string;

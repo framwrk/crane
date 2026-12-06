@@ -1,5 +1,5 @@
 import type { ConflictAction, ConflictPrompt, EndpointRef, TransferJobSnapshot } from "@shared/transfer/transfer.types";
-import { type PaneId, getState, pushToast, refresh, setConflictPromptCount } from "./pane.store";
+import { type PaneId, getState, isModalOpen, pushToast, refresh, setConflictPromptCount } from "./pane.store";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { useSyncExternalStore } from "react";
 
@@ -33,6 +33,11 @@ function nextAnnouncement(text: string): string {
   return state.announcement === text ? `${text}\u200b` : text;
 }
 
+/** The panel's aria-live text, exposed for tests. */
+export function getTransferAnnouncement(): string {
+  return state.announcement;
+}
+
 let bound = false;
 export function initTransferEvents(): void {
   if (bound) return;
@@ -58,9 +63,8 @@ export function initTransferEvents(): void {
       refresh("right");
       if (snapshot.state === "completed" && snapshot.errors.length === 0) {
         // Quietly done; the panel row shows it.
-      } else if (snapshot.state === "failed" && state.jobs.length === 0) {
-        // The collapsed bar is mounted whenever a job exists; this only fires when no
-        // transfer UI is on screen.
+      } else if (snapshot.state === "failed" && isModalOpen()) {
+        // A dialog is covering the transfer bar or panel; keep the toast for that case.
         pushToast(failure);
       }
     }

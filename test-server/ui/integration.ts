@@ -594,6 +594,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await clear(ui);
         await ui.key("a", 4);
         await ui.key("F5");
+        await ui.button("Show items");
         await ui.button("Pause item-a.bin");
         await ui.wait(`!!(${button("Resume item-a.bin")})`);
         await until(
@@ -616,6 +617,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await clear(ui);
         await ui.key("a", 4);
         await ui.key("F5");
+        await ui.button("Show items");
         await ui.button("Cancel cancel-a.bin");
         await terminal(ui);
         assert.equal(await hash(join(more, "cancel-b.bin")), await hash(join(s.path(p), "cancel-b.bin")));

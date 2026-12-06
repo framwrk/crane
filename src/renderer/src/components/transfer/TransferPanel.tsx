@@ -139,7 +139,7 @@ function DirectionGlyph({ job, compact = false }: { job: TransferJobSnapshot; co
       />
     );
   const Icon = job.direction === "download" ? ArrowDown : job.direction === "upload" ? ArrowUp : ArrowRight;
-  const tone = job.state === "running" ? "text-[var(--accent)]" : "text-text-tertiary";
+  const tone = job.state === "running" && job.direction !== "copy" ? "text-[var(--accent)]" : "text-text-tertiary";
   return (
     <Icon
       aria-hidden
@@ -612,6 +612,28 @@ function DetailsToggle({
   );
 }
 
+function HoverText({
+  text,
+  className,
+  children,
+}: {
+  text: string;
+  className: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className={className}>{children}</span>} />
+      <TooltipContent
+        side="top"
+        className="max-w-80 break-words whitespace-pre-wrap"
+      >
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function ProgressTrack({
   value,
   state,
@@ -672,7 +694,12 @@ function ItemRow({ job, item }: { job: TransferJobSnapshot; item: TransferItemSn
       />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <span className="text-text truncate text-[12px]">{item.name}</span>
+          <HoverText
+            text={item.name}
+            className="text-text min-w-0 truncate text-[12px]"
+          >
+            {item.name}
+          </HoverText>
           <span className="text-text-secondary ml-auto shrink-0 text-[11px] tabular-nums">{summary}</span>
         </div>
         <div className="mt-1 flex items-center gap-2">
@@ -688,9 +715,12 @@ function ItemRow({ job, item }: { job: TransferJobSnapshot; item: TransferItemSn
           </span>
         </div>
         {detail.text && (
-          <p className={cn("mt-1 truncate text-[11px]", detail.destructive ? "text-danger-text" : "text-text-secondary")}>
+          <HoverText
+            text={detail.full}
+            className={cn("mt-1 block truncate text-[11px]", detail.destructive ? "text-danger-text" : "text-text-secondary")}
+          >
             {detail.text}
-          </p>
+          </HoverText>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
@@ -720,7 +750,7 @@ function ItemRow({ job, item }: { job: TransferJobSnapshot; item: TransferItemSn
 
 function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): React.JSX.Element {
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [itemsOpen, setItemsOpen] = useState(true);
+  const [itemsOpen, setItemsOpen] = useState(false);
   const terminal = TERMINAL_TRANSFER_STATES.includes(job.state);
   const canDetails = job.state !== "queued" && job.state !== "enumerating" && job.state !== "waiting";
   const detailsId = `transfer-stats-${job.id}`;
@@ -739,6 +769,11 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
           : job.state === "running"
             ? (verificationText(job.verifyingFiles) ?? "")
             : detail.text;
+  const timing =
+    job.state === "running"
+      ? [job.bytesPerSec > 0 ? formatSpeed(job.bytesPerSec) : null, jobTimeLeft(job)].filter(Boolean).join(" · ")
+      : "";
+  const fullStatus = [lead, job.destDir ? `to ${job.destDir}` : "", timing].filter(Boolean).join("\n");
   const showDetails = job.items.length > 1 && canDetails;
   const actionsVisible = job.state === "failed" || job.state === "canceled";
 
@@ -754,7 +789,12 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
         <div className="min-w-0 flex-1">
           {job.state === "completed" && <span className="sr-only">Completed</span>}
           <div className="flex items-baseline gap-3">
-            <span className="text-text truncate text-[13px] font-medium">{jobName(job)}</span>
+            <HoverText
+              text={jobName(job)}
+              className="text-text min-w-0 truncate text-[13px] font-medium"
+            >
+              {jobName(job)}
+            </HoverText>
             <span className="text-text-secondary ml-auto shrink-0 text-[12px] tabular-nums">{sizeLabel}</span>
           </div>
           <div className="mt-1.5 flex items-center gap-2">
@@ -770,28 +810,31 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
             </span>
           </div>
           <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px]">
-            {lead && (
-              <span className={cn("shrink-0", detail.destructive ? "text-danger-text" : "text-text-secondary")}>{lead}</span>
-            )}
-            {job.destDir && (
-              <>
-                <span className="text-text-secondary shrink-0">{lead ? "· to" : "to"}</span>
-                <span className="text-text-secondary min-w-0 flex-1 truncate text-left [direction:rtl] [unicode-bidi:plaintext]">
-                  {job.destDir}
+            <HoverText
+              text={fullStatus}
+              className="flex min-w-0 flex-1 items-center gap-1.5"
+            >
+              {lead && (
+                <span
+                  className={cn(
+                    "min-w-0 shrink truncate",
+                    job.destDir ? "max-w-[60%]" : "flex-1",
+                    detail.destructive ? "text-danger-text" : "text-text-secondary",
+                  )}
+                >
+                  {lead}
                 </span>
-              </>
-            )}
-            {job.state === "running" && (
-              <span className="text-text-secondary flex shrink-0 items-center gap-1.5 tabular-nums">
-                {job.bytesPerSec > 0 && (
-                  <>
-                    <span>{formatSpeed(job.bytesPerSec)}</span>
-                    <span aria-hidden>·</span>
-                  </>
-                )}
-                <span>{jobTimeLeft(job)}</span>
-              </span>
-            )}
+              )}
+              {job.destDir && (
+                <>
+                  <span className="text-text-secondary shrink-0">{lead ? "· to" : "to"}</span>
+                  <span className="text-text-secondary min-w-0 flex-1 truncate text-left [direction:rtl] [unicode-bidi:plaintext]">
+                    {job.destDir}
+                  </span>
+                </>
+              )}
+              {timing && <span className="text-text-secondary shrink-0 tabular-nums">{timing}</span>}
+            </HoverText>
             {showDetails && (
               <DetailsToggle
                 expanded={detailsOpen}
@@ -953,9 +996,11 @@ export function TransferPanel(): React.JSX.Element | null {
     ).length;
     return sum + Math.max(1, remaining);
   }, 0);
+  const failedBytes = failed.reduce((sum, job) => sum + job.totalBytes, 0);
+  const failedDone = failed.reduce((sum, job) => sum + job.doneBytes, 0);
   const failedState = active.length === 0 && failed.length > 0;
   const completedState = active.length === 0 && failed.length === 0 && completed.length > 0;
-  const fillPct = active.length > 0 ? activePct : failedState || completedState ? 100 : 0;
+  const fillPct = active.length > 0 ? activePct : failedState ? percentOf(failedDone, failedBytes) : completedState ? 100 : 0;
   const fillTone = failedState
     ? "bg-[color-mix(in_srgb,var(--danger)_14%,var(--raised))] dark:bg-[color-mix(in_srgb,var(--danger)_26%,var(--raised))]"
     : completedState
