@@ -556,13 +556,23 @@ export function settingsCases(root: string): Case[] {
         await ui.button("Appearance");
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')", "settings closed");
-        await ui.settings();
+        ui.native('keystroke "," using command down');
+        await ui.wait("!!document.querySelector('[role=dialog]')", "settings reopened without navigation");
+        assert.equal(
+          await ui.read<string>(`document.querySelector('[role=dialog] nav button[aria-current=page]')?.innerText.trim()`),
+          "Appearance",
+          "last page is the reset default",
+        );
         assert.equal(
           await ui.read<boolean>(`document.querySelector('[role=dialog] button[aria-label="Back"]').disabled`),
           true,
           "history resets on close",
         );
-        assert.equal(await ui.read<string>("document.querySelector('[role=dialog]').innerText.includes('Appearance')"), true);
+        assert.equal(
+          await ui.read<boolean>(`document.querySelector('[role=dialog] button[aria-label="Forward"]').disabled`),
+          true,
+          "no forward history after reopen",
+        );
 
         await ui.fill(`document.querySelector('input[aria-label="Search settings"]')`, "about");
         await delay(200);

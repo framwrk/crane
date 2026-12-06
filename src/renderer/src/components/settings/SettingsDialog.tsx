@@ -2481,7 +2481,7 @@ function SettingsSidebarNav({
             searching && results[activeResultIndex] ? `settings-search-result-${results[activeResultIndex].id}` : undefined
           }
           spellCheck={false}
-          className="text-foreground placeholder:text-[color:color-mix(in_srgb,var(--text-secondary)_75%,var(--text))] min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+          className="text-foreground min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-[color:color-mix(in_srgb,var(--text-secondary)_75%,var(--text))]"
         />
         {searching ? (
           <button
@@ -2526,7 +2526,7 @@ function SettingsSidebarNav({
             <span
               className={cn(
                 "block truncate text-[12px] leading-4",
-                updateAvailable ? "text-[var(--accent)]" : "text-text-secondary",
+                updateAvailable ? "text-[var(--accent-text,var(--accent))]" : "text-text-secondary",
               )}
             >
               {updateAvailable ? "Update available" : `Version ${appInfo?.version ?? ""}`}
@@ -2723,7 +2723,7 @@ export function SettingsDialog(): React.JSX.Element {
    * recorder handle their own layer; inline confirms register below search.
    */
   function handleEscapeCapture(event: React.KeyboardEvent<HTMLDivElement>): void {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (editingFavorite !== null || addingFavorite) return;
     if (isKeybindingRecorderOpen()) return;
     for (let index = escapeLayers.current.length - 1; index >= 0; index--) {
