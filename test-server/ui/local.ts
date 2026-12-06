@@ -357,10 +357,10 @@ export function settingsCases(root: string): Case[] {
           "document.getElementById('pref-verify-copied-files').checked===true || document.getElementById('pref-verify-copied-files').getAttribute('aria-checked')==='true'",
         );
         await ui.button("Appearance");
-        await ui.click("document.getElementById('pref-appearance')");
-        await ui.click("[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim()==='Dark')");
-        await ui.click("document.getElementById('pref-row-density')");
-        await ui.click("[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim()==='Comfortable')");
+        await ui.click("[...document.querySelectorAll('#pref-appearance [role=radio]')].find(e=>e.innerText.trim()==='Dark')");
+        await ui.click(
+          "[...document.querySelectorAll('#pref-row-density [role=radio]')].find(e=>e.innerText.trim()==='Comfortable')",
+        );
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')");
         await ui.close();
@@ -381,8 +381,16 @@ export function settingsCases(root: string): Case[] {
           true,
         );
         await ui.button("Appearance");
-        assert.match(await ui.read<string>("document.getElementById('pref-appearance').innerText"), /Dark/);
-        assert.match(await ui.read<string>("document.getElementById('pref-row-density').innerText"), /Comfortable/);
+        assert.equal(
+          await ui.read<string>("document.querySelector('#pref-appearance [role=radio][aria-checked=true]')?.innerText.trim()"),
+          "Dark",
+        );
+        assert.equal(
+          await ui.read<string>(
+            "document.querySelector('#pref-row-density [role=radio][aria-checked=true]')?.innerText.trim()",
+          ),
+          "Comfortable",
+        );
         await ui.key("Escape");
         await ui.go(dir);
         await ui.wait(`!!(${row(".hidden")})`);
