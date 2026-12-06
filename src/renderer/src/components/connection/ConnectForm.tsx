@@ -554,7 +554,7 @@ export function ConnectForm({
   );
 
   const credentialsFields = (
-    <div className="crane-credentials-grid grid grid-cols-2 gap-3">
+    <div className="crane-credentials-grid grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1">
       <Row
         label="Username"
         layout="stacked"
@@ -932,7 +932,7 @@ export function ConnectForm({
             {authPicker}
             {credentialsFields}
             {protocol === "smb" && (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1">
                 {smbShareRow}
                 {smbDomainRow}
               </div>
@@ -1003,7 +1003,7 @@ export function ConnectForm({
         </button>
 
         {showOptions && (
-          <div className="crane-options-grid grid grid-cols-2 gap-3">
+          <div className="crane-options-grid grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1">
             <Row
               label={protocol === "s3" ? "Prefix" : "Remote Path"}
               hint={
