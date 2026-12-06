@@ -34,20 +34,21 @@ to send it to the other pane. The rest of this document covers the details.
 
 Crane is a dual-pane file manager with a fixed layout: the left pane starts on your Mac, and the
 right pane is the server. Until you connect a server, the right pane shows
-[Quick Connect](#connecting-to-a-server) instead of a file list. The toolbar can replace the local
-left pane with a second server for [remote-to-remote transfers](#transferring-files).
+[Quick Connect](#connecting-to-a-server) instead of a file list. The local pane's header can replace
+it with a second server for [remote-to-remote transfers](#transferring-files).
 
-| Region           | What it is                                                                                                                                     |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Toolbar**      | Back, Forward, Replace Local Pane with Remote / Restore Local Pane, Refresh, New Folder, Move to Trash, Get Info. Acts on the **active pane**. |
-| **Sidebar**      | `Connect to Server`, then Devices (mounted volumes; right-click one to eject it), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), and Favorites.    |
-| **Panes**        | Either pane can show the local disk or a server, each with its own breadcrumb bar and status line.                                             |
-| **Transfer panel** | Floating transfer queue in a bottom corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing. |
-| **Inspector**    | Right-hand info panel. Toggle with **⌘I**.                                                                                        |
+| Region             | What it is                                                                                                                                                                                     |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Refresh, New Folder, Move to Trash, and Get Info. Acts on the **active pane**.                                                |
+| **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one to eject it), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), and Favorites. |
+| **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                            |
+| **Transfer panel** | Floating transfer queue in a bottom corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                                  |
+| **Inspector**      | Right-hand info panel. Toggle with **⌘I**.                                                                                                                                                     |
 
-**The active pane** is the pane with the accent-colored top border. Every toolbar button and
-keyboard shortcut applies to it. Click a pane or press **⇥** to switch. Keyboard focus and the
-active pane are the same thing.
+**The active pane** is marked by a faint accent-tinted hairline under its header and full-strength
+labels; the other pane's labels are muted. Every toolbar button and keyboard shortcut applies to
+it. Click a pane or press **⇥** to switch. Keyboard focus and the active pane are the same thing.
+The title dims when the window is inactive.
 
 The window follows your system light or dark appearance by default, and you can pin it to light or
 dark in [Settings](#settings).
@@ -61,9 +62,16 @@ dark in [Settings](#settings).
 selected, as in Finder. **Back** and **Forward:** the toolbar arrows. Each pane keeps its own
 independent history.
 
-**Breadcrumbs.** The bar above each list shows your path. Click any segment to jump there.
-**Double-click the breadcrumb bar** to turn it into an editable text field: type a path and press
-Return. Escape cancels.
+**Breadcrumbs.** The path row under each pane's title shows your path. It is mirrored on local and
+remote panes and stays visible in the terminal view. Click any segment to jump there.
+**Double-click the path row** to turn it into an editable text field: type a path and press Return.
+Escape cancels. On a deep path, middle folders collapse into a **…** button labelled **Show N hidden
+folders**; the first, parent, and current folder stay visible, and clicking **…** lists the hidden
+folders.
+
+**Path row icons.** With **Show folder icons in path** turned on in
+[Settings → Appearance](#appearance), the row uses folder glyphs and › separators instead of
+slashes. It is off by default.
 
 **Go to Folder (⌘⇧G).** Opens a dialog for typing a path directly, in either pane.
 
@@ -119,13 +127,13 @@ discards its totals.
 
 ## Selecting files
 
-| Action          | How                              |
-| --------------- | -------------------------------- |
-| Select one      | Click, **↑** up, or **↓** down   |
+| Action          | How                                    |
+| --------------- | -------------------------------------- |
+| Select one      | Click, **↑** up, or **↓** down         |
 | Extend a range  | **⇧**-click, **⇧↑** up, or **⇧↓** down |
-| Add/remove one  | **⌘**-click                      |
-| Select all      | **⌘A**                           |
-| Clear selection | **Escape**, or click empty space |
+| Add/remove one  | **⌘**-click                            |
+| Select all      | **⌘A**                                 |
+| Clear selection | **Escape**, or click empty space       |
 
 Selection survives a refresh of the same directory: if you re-list a folder, whatever still exists
 stays selected.
@@ -171,24 +179,25 @@ A connection that is taking too long can be stopped while it opens: click **Canc
 connecting placeholder or the connection dialog, or click the favorite's row in the sidebar again.
 The pane keeps whatever it showed before.
 
-**Remote to remote:** click the **Replace Local Pane with Remote** button in the toolbar to connect
-a server in the left pane. While that pane is remote, a local folder picked in the sidebar opens in
-the right pane; click the **×** on the server chip in the left pane (or the toolbar's **Restore
-Local Pane** button) to move the local disk back at the folder you left. A new connection replaces
+**Remote to remote:** click the **Replace Local Pane with Remote** button in the local pane's header
+to connect a server in the left pane. While that pane is remote, a local folder picked in the
+sidebar opens in the right pane; click **Restore Local Pane** in the left pane's header to move the
+local disk back at the folder you left. A new connection replaces
 the selected pane when the right pane is already connected, and otherwise opens in the right pane.
 
 | Field                               | Notes                                                                                                                               |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | **Protocol**                        | SFTP or SCP (with an SSH terminal), FTP, explicit FTPS, implicit FTPS, S3, SMB, WebDAV, or WebDAVS. SFTP is selected by default.    |
 | **Server**                          | Hostname or IP.                                                                                                                     |
-| **Port**                            | Defaults to 22 for SFTP and SCP, 21 for FTP and FTPS, 990 for implicit FTPS, 445 for SMB, and 80 or 443 for WebDAV or WebDAVS.              |
+| **Port**                            | Defaults to 22 for SFTP and SCP, 21 for FTP and FTPS, 990 for implicit FTPS, 445 for SMB, and 80 or 443 for WebDAV or WebDAVS.      |
 | **Username**                        |                                                                                                                                     |
-| **Authenticate**                    | Password for every protocol; **Private Key** and **SSH Agent** are also available for SFTP and SCP.                                 |
+| **Authenticate**                    | Equal-width **Password**, **Private Key**, and **SSH Agent** buttons (the last two for SFTP and SCP).                               |
 | **Password** / **Key + Passphrase** | Key auth takes a path to your private key; the passphrase field appears with it. Agent auth uses keys already loaded in your agent. |
 | **Remote Path**                     | Where to start browsing. Blank means your home directory, the SMB share root, or the WebDAV server path.                            |
-| **Local Path**                      | Optional. Opens this folder in the left pane when connecting the right pane, if the left pane is still local.                     |
+| **Local Path**                      | Optional. Opens this folder in the left pane when connecting the right pane, if the left pane is still local.                       |
+| **Favorite name**                   | Shown while **Save as Favorite** is on; names the saved entry.                                                                      |
 | **Note**                            | Free text, shown when editing the favorite.                                                                                         |
-| **Color Label**                     | A dot for spotting the connection in a long favorites list.                                                                         |
+| **Label**                           | A color dot for spotting the connection in a long favorites list.                                                                   |
 
 Crane keeps a custom port when you switch protocols. In **Local Path**, `~` expands to your home folder (for example `~/Downloads`).
 
@@ -202,8 +211,9 @@ Crane keeps a custom port when you switch protocols. In **Local Path**, `~` expa
 - **Verify TLS certificate**: explicit and implicit FTPS only, and enabled by default. Disable it only for a trusted
   private or test server that uses a self-signed certificate.
 
-Click **Connect** to connect. Turn on **Add to Favorites** at the bottom of the form to save the
-settings once the connection succeeds.
+Click **Connect** to connect. Turn on **Save as Favorite** at the bottom of the form to save the
+settings once the connection succeeds. The **Favorite name** and **Label** fields appear only while
+the switch is on; with it off, nothing is saved and those fields stay hidden.
 
 **SSH agent authentication** (SFTP and SCP only) signs with a key held by your SSH agent over `SSH_AUTH_SOCK`,
 including 1Password's SSH agent. Crane never reads or stores the key. The agent must be running with
@@ -217,16 +227,17 @@ and resume when the connection returns. If all five attempts fail, use **Reconne
 Transfers also retry a refused replacement connection during a short server restart, within the
 configured transfer retry limit.
 
-Disconnect with the **×** on the server chip, or **⌘W** / **File → Close Remote Pane** for the active
-remote pane. The window stays open; the right pane shows Quick Connect, or the left returns to disk.
+Disconnect with **Disconnect** in the remote pane's header, or **⌘W** / **File → Close Remote Pane**
+for the active remote pane. The window stays open; the right pane shows Quick Connect, or the left returns to disk.
 
 ---
 
 ## SSH terminal
 
-Crane's SFTP and SCP panes include an interactive terminal on the same server. Click the terminal button in
-the pane's server chip, or press **⌃&#96;** (Control-backtick), to swap that pane's file browser for a
-login shell. Click the button again (**Show Files**) or press **⌃&#96;** to return to the files.
+Crane's SFTP and SCP panes include an interactive terminal on the same server. Click the
+**Terminal** segment in the pane's header, or press **⌃&#96;** (Control-backtick), to swap that pane's
+file browser for a login shell. Click the **Files** segment (or press **⌃&#96;** again) to return to
+the files. The path row stays visible above the terminal.
 
 - The shell starts in your login home, exactly like `ssh user@host`. Crane injects no commands or
   environment.
@@ -259,15 +270,15 @@ AWS S3 and MinIO are verified. Other S3-compatible services use the same setting
 verified. See [S3 connections](docs/s3-connections.md) for required IAM permissions and complete
 behavior.
 
-| Field                       | Notes                                                                                                  |
-| --------------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Provider**                | **AWS or custom endpoint**; **Backblaze B2**, which derives the endpoint from the region and labels the keys **Key ID** and **Application key**; or **Google Cloud Storage**, which fixes the endpoint to `https://storage.googleapis.com`, the region to `auto`, and path-style addressing, and labels the keys **HMAC Access ID** and **HMAC Secret**. See [Google Cloud Storage](docs/s3-connections.md#google-cloud-storage). |
-| **Endpoint**                | Optional `http(s)` origin for MinIO, Cloudflare R2, Wasabi, or another compatible service. Blank uses AWS. It must be an origin, without credentials or a path prefix. |
-| **Region**                  | Required for request signing, including with a custom endpoint.                                        |
-| **Bucket**                  | One existing general-purpose bucket.                                                                   |
-| **Starting Prefix**         | Optional key prefix. The pane's `/` is this prefix; blank means the bucket root. Shown as **Prefix** and stored as **Remote Path**. |
-| **Access Key ID / Secret**  | Static credentials. A **Session Token** is optional for temporary credentials.                         |
-| **Path-style addressing**   | On by default for custom endpoints, off for AWS. Can be overridden per connection.                     |
+| Field                      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Provider**               | **AWS or custom endpoint**; **Backblaze B2**, which derives the endpoint from the region and labels the keys **Key ID** and **Application key**; or **Google Cloud Storage**, which fixes the endpoint to `https://storage.googleapis.com`, the region to `auto`, and path-style addressing, and labels the keys **HMAC Access ID** and **HMAC Secret**. See [Google Cloud Storage](docs/s3-connections.md#google-cloud-storage). |
+| **Endpoint**               | Optional `http(s)` origin for MinIO, Cloudflare R2, Wasabi, or another compatible service. Blank uses AWS. It must be an origin, without credentials or a path prefix.                                                                                                                                                                                                                                                            |
+| **Region**                 | Required for request signing, including with a custom endpoint.                                                                                                                                                                                                                                                                                                                                                                   |
+| **Bucket**                 | One existing general-purpose bucket.                                                                                                                                                                                                                                                                                                                                                                                              |
+| **Starting Prefix**        | Optional key prefix. The pane's `/` is this prefix; blank means the bucket root. Shown as **Prefix** and stored as **Remote Path**.                                                                                                                                                                                                                                                                                               |
+| **Access Key ID / Secret** | Static credentials. A **Session Token** is optional for temporary credentials.                                                                                                                                                                                                                                                                                                                                                    |
+| **Path-style addressing**  | On by default for custom endpoints, off for AWS. Can be overridden per connection.                                                                                                                                                                                                                                                                                                                                                |
 
 Pane paths are POSIX-like, and `/` is the configured prefix. A folder is a key prefix. If an object
 and a folder share a visible name, Crane reports the ambiguity instead of merging them. The
@@ -404,13 +415,13 @@ connection, and the fingerprint alone cannot tell you which. Choose **Cancel** t
 
 Saved connections live in the Favorites section of the sidebar, each with its color dot.
 
-| Action   | How                                      |
-| -------- | ---------------------------------------- |
-| Save one | Turn on **Add to Favorites** in Quick Connect, then connect; or add one directly in **Settings → Favorites** |
-| Connect  | Click it in the sidebar                  |
-| Edit     | Right-click → **Edit**                   |
-| Delete   | Right-click → **Delete**                 |
-| Reorder  | Drag it up or down the list              |
+| Action   | How                                                                                                          |
+| -------- | ------------------------------------------------------------------------------------------------------------ |
+| Save one | Turn on **Save as Favorite** in Quick Connect, then connect; or add one directly in **Settings → Favorites** |
+| Connect  | Click it in the sidebar                                                                                      |
+| Edit     | Right-click → **Edit**                                                                                       |
+| Delete   | Right-click → **Delete**                                                                                     |
+| Reorder  | Drag it up or down the list                                                                                  |
 
 **Settings → Favorites** lists every saved connection in one place to connect, edit, reorder, or
 delete it. See [Settings](#settings).
@@ -502,7 +513,9 @@ disk durability, and cannot prevent another writer changing a file after it was 
 The transfer panel floats in the bottom-right corner of the workspace (bottom-left if you choose
 that in **Settings › Transfers**). It opens when a transfer starts; the chevron at its top collapses
 it to a summary card with the overall progress and rate, so the panes stay usable while transfers
-run. Click the card or the chevron to open it again, and press **Escape** inside it to collapse it.
+run. The card's own background is the progress fill: it tracks running progress and turns green
+when finished or red on failure. Click the card or the chevron to open it again, and press
+**Escape** inside it to collapse it.
 Toasts stack above the panel when they share its corner.
 
 The panel shows one row per selected item, each with its own progress bar, transfer rate, and
@@ -605,8 +618,14 @@ removes the temporary copy. Closing the editor alone does not end monitoring.
 
 ## Settings
 
-Press **⌘,** or choose **Crane → Settings**. An in-app modal opens with eight sidebar sections.
-Use **⌘F** or **/** to focus its section search when not editing a field.
+Press **⌘,** or choose **Crane → Settings**. Settings opens as an in-window sheet with a 220px
+sidebar: a search field, a Crane/version item that opens About, and seven navigation sections with
+gradient icon tiles. **⌘F** or **/** focuses the search when not editing a field, and a matching section
+opens from the results. Back and Forward in the title row track pages visited since Settings
+opened; closing Settings resets that history. **⌘[** and **⌘]** also move Back and Forward. Escape
+closes a nested dialog, cancels a shortcut recording or inline confirmation, clears a search, then
+closes Settings, one layer at a time. The pages are General, Appearance, Favorites, Transfers,
+Keybindings, Updates, Advanced, and About.
 
 ### General
 
@@ -624,36 +643,40 @@ Use **⌘F** or **/** to focus its section search when not editing a field.
 **Appearance**: System, Light, or Dark. System follows the macOS setting, including changes you
 make while Crane is running.
 
-**Row density**: Compact or Comfortable. Compact matches Finder's default row height.
+**Row density**: Compact (the default) or Comfortable. Compact matches Finder's default row
+height; the card previews the selected density.
+
+**Show folder icons in path** (Off): under **Path bar**. Adds folder glyphs and › separators to
+each pane's path row, with a live preview. The setting is stored as `showFolderIconsInPath`.
 
 ### Favorites
 
 The **Favorites** tab manages every saved connection in one list. Each row shows its color label,
 protocol, endpoint, and when it was last used.
 
-| Action   | How                                                                                    |
-| -------- | -------------------------------------------------------------------------------------- |
-| Add      | **Add Favorite…** opens the connection form. **Save** shows a spinner while Crane connects once and disconnects to test the details. If the test fails, the message stays in the form and **Save Anyway** persists the favorite; editing the connection details makes the next save test again. |
-| Connect  | **Connect** closes Settings and connects the pane the sidebar would use.                |
-| Edit     | The pencil button opens the same Edit Favorite form as the sidebar's context menu; saving or dismissing returns to this tab. |
-| Reorder  | The up and down arrows move the favorite; the sidebar follows the new order.            |
-| Delete   | The trash button asks for confirmation, then removes the favorite and its saved secret. |
+| Action  | How                                                                                                                                                                                                                                                                                             |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add     | **Add Favorite…** opens the connection form. **Save** shows a spinner while Crane connects once and disconnects to test the details. If the test fails, the message stays in the form and **Save Anyway** persists the favorite; editing the connection details makes the next save test again. |
+| Connect | **Connect** closes Settings and connects the pane the sidebar would use.                                                                                                                                                                                                                        |
+| Edit    | The pencil button opens the same Edit Favorite form as the sidebar's context menu; saving or dismissing returns to this tab.                                                                                                                                                                    |
+| Reorder | The up and down arrows move the favorite; the sidebar follows the new order.                                                                                                                                                                                                                    |
+| Delete  | The trash button asks for confirmation, then removes the favorite and its saved secret.                                                                                                                                                                                                         |
 
-Favorites can still be saved from **Add to Favorites** in Connect to Server; the tab adds them
+Favorites can still be saved with **Save as Favorite** in Connect to Server; the tab adds them
 without connecting a pane.
 
 ### Transfers
 
-| Setting                     | Default | What it does                                                                           |
-| --------------------------- | ------- | -------------------------------------------------------------------------------------- |
-| **Default concurrency**     | 4       | 1-7. Seeds the concurrency field in Quick Connect; existing connections are unchanged. |
-| **Default keepalive**       | 15 s    | 0-300. Seeds the keepalive field; 0 disables keepalive.                                |
-| **Reconnect automatically** | On      | Reconnect dropped sessions with backoff instead of disconnecting.                      |
-| **Verify copied files with SHA-256** | Off | Reread full source and staged destination before replacement; adds traffic and requires read permission. |
-| **Stall timeout**           | 60 s    | Abandon a file after this long without progress.                                       |
-| **Retries per file**        | 5       | Per-file retries after a dead channel before reporting failure.                        |
-| **Speed window**            | 30 s    | Trailing window for the transfer panel's average and median speeds.                    |
-| **Transfer panel position** | Bottom right | Which bottom corner of the workspace the transfer panel floats in.                |
+| Setting                              | Default      | What it does                                                                                             |
+| ------------------------------------ | ------------ | -------------------------------------------------------------------------------------------------------- |
+| **Default concurrency**              | 4            | 1-7. Seeds the concurrency field in Quick Connect; existing connections are unchanged.                   |
+| **Default keepalive**                | 15 s         | 0-300. Seeds the keepalive field; 0 disables keepalive.                                                  |
+| **Reconnect automatically**          | On           | Reconnect dropped sessions with backoff instead of disconnecting.                                        |
+| **Verify copied files with SHA-256** | Off          | Reread full source and staged destination before replacement; adds traffic and requires read permission. |
+| **Stall timeout**                    | 60 s         | Abandon a file after this long without progress.                                                         |
+| **Retries per file**                 | 5            | Per-file retries after a dead channel before reporting failure.                                          |
+| **Speed window**                     | 30 s         | Trailing window for the transfer panel's average and median speeds.                                      |
+| **Transfer panel position**          | Bottom right | Which bottom corner of the workspace the transfer panel floats in.                                       |
 
 ### Keybindings
 
@@ -699,6 +722,11 @@ period key and **⌥** combinations match their position on non-US keyboards.
 
 ### Updates
 
+The tab starts with an update card for the running version. **Check Now** / **Check Again** runs a
+check immediately; an available release shows **Update** (or **View Release** when Crane cannot
+install it), and downloading shows progress in the card. The two switches below control automatic
+checks.
+
 | Setting                             | Default | What it does                                    |
 | ----------------------------------- | ------- | ----------------------------------------------- |
 | **Check for updates automatically** | On      | Check GitHub Releases on launch and once a day. |
@@ -709,7 +737,7 @@ period key and **⌥** combinations match their position on non-US keyboards.
 | Setting            | Default  | What it does                                                         |
 | ------------------ | -------- | -------------------------------------------------------------------- |
 | **Upload delay**   | 800 ms   | Wait for an external editor to settle before uploading a saved file. |
-| **Change polling** | 1000 ms  | How often Crane checks the editor's local copy for changes.         |
+| **Change polling** | 1000 ms  | How often Crane checks the editor's local copy for changes.          |
 | **Upload timeout** | 60000 ms | Maximum duration of an external-editor upload.                       |
 
 **Database path** lets you copy or reveal the SQLite file containing favorites, preferences, host
@@ -718,9 +746,8 @@ keys, and diagnostic transfer history. The history is not a resumable queue.
 ### About
 
 The About tab shows the Crane version and description, then links to the GitHub repository,
-release notes, and issue tracker. It also provides:
+release notes, and issue tracker. Manual update checks live in [Updates](#updates). It also provides:
 
-- **Check for updates**: runs the same GitHub Releases check as the scheduled one, immediately.
 - **Data collection**: states that Crane has no accounts and no telemetry.
 - **Log file**: reveals the scrubbed log in Finder for a bug report.
 - **Version info**: copies Crane, Electron, macOS, and architecture details to the clipboard.
@@ -775,20 +802,20 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 
 ### Navigation
 
-| Key         | Action                     |
-| ----------- | -------------------------- |
-| `↑`         | Move selection up          |
-| `↓`         | Move selection down        |
-| `⇧↑`        | Extend selection up        |
-| `⇧↓`        | Extend selection down      |
-| `⌘↓`       | Open / descend into folder |
-| `⌘↑`        | Go to parent folder        |
-| `⇥`         | Switch active pane         |
-| `⌘⇧G`       | Go to folder               |
-| `⌘R`        | Refresh                    |
-| `⌘A`        | Select all                 |
-| `Escape`    | Clear selection            |
-| `⌘⇧.`       | Show/hide hidden files     |
+| Key      | Action                     |
+| -------- | -------------------------- |
+| `↑`      | Move selection up          |
+| `↓`      | Move selection down        |
+| `⇧↑`     | Extend selection up        |
+| `⇧↓`     | Extend selection down      |
+| `⌘↓`     | Open / descend into folder |
+| `⌘↑`     | Go to parent folder        |
+| `⇥`      | Switch active pane         |
+| `⌘⇧G`    | Go to folder               |
+| `⌘R`     | Refresh                    |
+| `⌘A`     | Select all                 |
+| `Escape` | Clear selection            |
+| `⌘⇧.`    | Show/hide hidden files     |
 
 ### Files
 
@@ -809,13 +836,13 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 
 ### Panels
 
-| Key            | Action            |
-| -------------- | ----------------- |
-| `⌘I`           | Toggle inspector  |
-| `⌘K`           | Connect to server |
-| `⌘W`           | Disconnect active remote pane; keep window open |
-| `⌃&#96;`       | Toggle the terminal on the active SFTP pane     |
-| `⌘,`           | Settings          |
+| Key      | Action                                          |
+| -------- | ----------------------------------------------- |
+| `⌘I`     | Toggle inspector                                |
+| `⌘K`     | Connect to server                               |
+| `⌘W`     | Disconnect active remote pane; keep window open |
+| `⌃&#96;` | Toggle the terminal on the active SFTP pane     |
+| `⌘,`     | Settings                                        |
 
 ---
 

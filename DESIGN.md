@@ -9,7 +9,7 @@ colors:
   window-dark: "#0B0C0E"
   surface-dark: "#121316"
   raised-dark: "#1C1D21"
-  glass-dark: "rgba(30, 31, 36, 0.72)"
+  glass-dark: "rgba(30, 31, 36, 0.20)"
   fill-dark: "rgba(255, 255, 255, 0.06)"
   text-dark: "#F5F5F7"
   secondary-text-dark: "#A1A1A6"
@@ -19,7 +19,7 @@ colors:
   window-light: "#ECECEF"
   surface-light: "#FFFFFF"
   raised-light: "#FFFFFF"
-  glass-light: "rgba(246, 246, 248, 0.72)"
+  glass-light: "rgba(246, 246, 248, 0.26)"
   fill-light: "rgba(0, 0, 0, 0.045)"
   text-light: "#1D1D1F"
   secondary-text-light: "#6E6E73"
@@ -148,11 +148,11 @@ The palette follows the user's macOS appearance. Dark and light are equally auth
 
 - **Night Window** (`#0B0C0E`): dark window backdrop visible behind glass chrome.
 - **Night Workspace** (`#121316`): stable dark file panes and data surfaces.
-- **Night Glass** (`rgba(30, 31, 36, 0.72)`): dark sidebar and titlebar over native vibrancy.
+- **Night Glass** (`rgba(30, 31, 36, 0.20)`): the dark sidebar tint. It layers over the 0.66 `--chrome-tint` so the native material shows through, reaching about 0.72 combined coverage.
 - **Dark Primary Text** (`#F5F5F7`) and **Dark Secondary Text** (`#A1A1A6`): high-confidence text and quieter metadata.
 - **Morning Window** (`#ECECEF`): light window backdrop visible behind glass chrome.
 - **Morning Workspace** (`#FFFFFF`): stable light file panes and data surfaces.
-- **Morning Glass** (`rgba(246, 246, 248, 0.72)`): light structural material.
+- **Morning Glass** (`rgba(246, 246, 248, 0.26)`): the light sidebar tint. It layers over the 0.62 `--chrome-tint`, reaching about 0.72 combined coverage.
 - **Light Primary Text** (`#1D1D1F`) and **Light Secondary Text** (`#6E6E73`): Apple's familiar neutral contrast range.
 - **Dark Hairline** (`rgba(255, 255, 255, 0.08)`) and **Light Hairline** (`rgba(0, 0, 0, 0.08)`): panel edges, table dividers, and material boundaries.
 - **Selection Blue Dark** (`#0058D0`) and **Selection Blue Light** (`#0064E1`): selected rows and primary buttons, sized for white text at WCAG AA (≥4.5:1) or better.
