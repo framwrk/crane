@@ -144,7 +144,10 @@ export function Toolbar(): React.JSX.Element {
           disabled={terminalView || pane.historyIndex >= pane.history.length - 1}
         />
       </div>
-      <div className="[html[data-window-inactive]_&]:text-muted-foreground flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden text-[13px] leading-[18px] font-semibold whitespace-nowrap">
+      <div
+        data-toolbar-title=""
+        className="[html[data-window-inactive]_&]:text-muted-foreground flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden text-[13px] leading-[18px] font-semibold whitespace-nowrap"
+      >
         <span className={cn("truncate", terminalView && "shrink-0")}>{folderTitle}</span>
         {context && (
           <span className="text-muted-foreground min-w-0 truncate font-normal">

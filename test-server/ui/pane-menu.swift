@@ -32,11 +32,14 @@ var focusedValue: CFTypeRef?
 let systemWide = AXUIElementCreateSystemWide()
 if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedValue) == .success,
    let focused = focusedValue as! AXUIElement? {
-    var item = focused
-    for _ in 0..<8 {
-        if text(item,kAXRoleAttribute) == kAXMenuRole { menus.append(item); break }
-        guard let parent = attribute(item,kAXParentAttribute) else { break }
-        item = parent as! AXUIElement
+    var focusedPid: pid_t = 0
+    if AXUIElementGetPid(focused, &focusedPid) == .success, focusedPid == pid {
+        var item = focused
+        for _ in 0..<8 {
+            if text(item,kAXRoleAttribute) == kAXMenuRole { menus.append(item); break }
+            guard let parent = attribute(item,kAXParentAttribute) else { break }
+            item = parent as! AXUIElement
+        }
     }
 }
 

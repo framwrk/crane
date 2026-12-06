@@ -100,7 +100,7 @@ export function PendingPane({
         {Array.from({ length: rowCount }, (_, index) => (
           <div
             key={index}
-            className="font-file grid grid-cols-1 items-center gap-4 px-3 @min-[240px]:grid-cols-[minmax(0,1fr)_4rem] @min-[440px]:grid-cols-[minmax(0,1fr)_4rem_10.5rem]"
+            className="grid grid-cols-1 items-center gap-4 px-3 @min-[240px]:grid-cols-[minmax(0,1fr)_4rem] @min-[440px]:grid-cols-[minmax(0,1fr)_4rem_10.5rem]"
             style={{ height: rowHeight }}
           >
             <span className="flex min-w-0 items-center gap-2">
