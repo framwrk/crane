@@ -673,6 +673,8 @@ export function integrationCases(root: string, s: Servers): Case[] {
           `(() => { const e = ${itemError}; return !!e && e.getAttribute('tabindex') === '0'; })()`,
           "clipped item error is a focus stop",
         );
+        const expectedError = await ui.read<string>(`(${itemError})?.textContent ?? ""`);
+        assert.ok(expectedError.length > 0, "item error text is present");
         let focusedError = false;
         for (let index = 0; index < 8; index += 1) {
           await ui.key("Tab");
@@ -684,7 +686,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         assert.equal(focusedError, true, "Tab reaches the clipped item error");
         await ui.wait(`!!document.querySelector('[data-slot="tooltip-content"]')`, "tooltip opens on focus");
         const tooltip = await ui.read<string>(`document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? ""`);
-        assert.match(tooltip, /permission denied/i);
+        assert.equal(tooltip, expectedError);
         const redundant = await ui.read<number>(
           `[...document.querySelectorAll('#transfer-panel-jobs [data-hover-text]')].filter((e) => !e.hasAttribute('data-fulltext') && e.tabIndex >= 0).length`,
         );
