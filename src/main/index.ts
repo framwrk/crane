@@ -1,6 +1,6 @@
 import { AppChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
 import { BrowserWindow, Menu, app, session, shell } from "electron";
-import { applyNativeTheme, broadcastAccentColor, broadcastWindowFocus, watchAccentColor } from "./services/appearance";
+import { applyNativeTheme, broadcastWindowFocus, refreshAccentColor, watchAccentColor } from "./services/appearance";
 import { editSessions, sessionManager } from "./ipc/sftp";
 import {
   getKeybindingsState,
@@ -77,11 +77,14 @@ function createWindow(): void {
     setKeybindingRecording(false);
     broadcastWindowFocus(win);
   });
-  win.on("focus", () => broadcastWindowFocus(win));
+  win.on("focus", () => {
+    broadcastWindowFocus(win);
+    refreshAccentColor();
+  });
   win.webContents.on("did-start-loading", () => setKeybindingRecording(false));
   win.webContents.on("did-finish-load", () => {
     broadcastWindowFocus(win);
-    broadcastAccentColor();
+    refreshAccentColor();
   });
 
   win.on("ready-to-show", () => {

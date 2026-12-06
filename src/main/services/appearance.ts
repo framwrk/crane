@@ -29,28 +29,26 @@ export function broadcastAccentColor(accent = getAccentColor()): void {
   }
 }
 
+let lastAccent: string | null = null;
+
+/** Re-read the accent and notify windows only when it changed. */
+export function refreshAccentColor(): void {
+  const next = getAccentColor();
+  if (next === lastAccent) return;
+  lastAccent = next;
+  broadcastAccentColor(next);
+}
+
 /**
- * macOS has no Electron accent-color event. AppKit posts a notification, but
- * it is not delivered reliably on every release, so also poll the preference
- * and broadcast only when the value changes.
+ * macOS has no Electron accent-color event. AppKit posts this notification;
+ * window focus also re-reads the preference because the notification is not
+ * delivered reliably on every release.
  */
 export function watchAccentColor(): () => void {
-  let last = getAccentColor();
-  const broadcast = (): void => {
-    const next = getAccentColor();
-    if (next === last) return;
-    last = next;
-    broadcastAccentColor(next);
-  };
-  let subscription: number | null = null;
   try {
-    subscription = systemPreferences.subscribeNotification(ACCENT_NOTIFICATION, broadcast);
+    const subscription = systemPreferences.subscribeNotification(ACCENT_NOTIFICATION, refreshAccentColor);
+    return () => systemPreferences.unsubscribeNotification(subscription);
   } catch {
-    // The poll below still keeps the accent in sync.
+    return () => {};
   }
-  const timer = setInterval(broadcast, 1000);
-  return () => {
-    clearInterval(timer);
-    if (subscription) systemPreferences.unsubscribeNotification(subscription);
-  };
 }
