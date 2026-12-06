@@ -9,6 +9,7 @@ import type {
 import { DEFAULT_CONCURRENCY, MAX_CONCURRENCY } from "@shared/prefs/prefs.constants";
 import { ListObjectsV2Command, type S3Client } from "@aws-sdk/client-s3";
 import { type S3Like, type S3Target } from "../s3/s3-ops";
+import { SSH_AUTH_EXHAUSTED_CODE, SSH_AUTH_EXHAUSTED_MESSAGE } from "@shared/sftp/sftp-errors";
 import {
   type SmbConnection,
   isConnectivityError as isSmbConnectivityError,
@@ -26,6 +27,7 @@ import {
   credentialsFromProfile,
   isConnectivityError,
   normalizeS3Error,
+  publicS3Error,
   s3ConfigFromProfile,
 } from "../s3/s3-client";
 import { ftpTlsMode, isSsh, isWebDav } from "@shared/sftp/sftp.utils";
@@ -160,13 +162,11 @@ export function fingerprintOf(keyBlob: Buffer): string {
 /**
  * ssh2 reports exhausted credentials as "All configured authentication
  * methods failed", which reads like an internal fault rather than a failed
- * connection attempt. Keep the error code, replace the wording.
+ * connection attempt. Replace it with a stable app-owned code and wording.
  */
-function connectionError(err: Error): Error {
-  if (!err.message.includes("All configured authentication methods failed")) return err;
-  return Object.assign(new Error("The connection isn't reachable"), {
-    code: (err as NodeJS.ErrnoException).code,
-  });
+export function connectionError(err: Error): Error {
+  if (!/All configured authentication methods failed/i.test(err.message)) return err;
+  return Object.assign(new Error(SSH_AUTH_EXHAUSTED_MESSAGE), { code: SSH_AUTH_EXHAUSTED_CODE });
 }
 
 const REDACTED = "[redacted]";
@@ -174,6 +174,9 @@ const REDACTED = "[redacted]";
 /** Keep submitted credentials out of errors that cross IPC. */
 export function redactConnectError(err: unknown, profile: ConnectProfile): unknown {
   if (!(err instanceof Error) || !err.message) return err;
+  if ((err as NodeJS.ErrnoException).code === SSH_AUTH_EXHAUSTED_CODE || err.message === SSH_AUTH_EXHAUSTED_MESSAGE) {
+    return err;
+  }
   const secrets =
     profile.auth.method === "password"
       ? [profile.auth.password]
@@ -323,6 +326,7 @@ export class SessionManager {
     try {
       return await this.openConnection(profile, attemptId);
     } catch (err) {
+      if (protocolOf(profile) === "s3") throw publicS3Error(err);
       throw redactConnectError(err, profile);
     }
   }

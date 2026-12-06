@@ -195,6 +195,43 @@ export function normalizeS3Error(err: unknown): NodeJS.ErrnoException {
   return Object.assign(new Error(message), { code: "EUNKNOWN" });
 }
 
+const S3_CONNECTIVITY_MESSAGE = "Couldn’t reach the S3 endpoint. Check the endpoint, network, and bucket region.";
+
+/** App-owned IPC copy. Provider response bodies never appear here. */
+export const S3_PUBLIC_MESSAGES: Record<string, string> = {
+  EACCES: "S3 access was denied. Check the access key, secret key, bucket permissions, and session token.",
+  EEXPIRED: "The S3 session token has expired or is invalid. Refresh the token and try again.",
+  EINVAL: "The S3 settings are invalid. Check the endpoint, region, and bucket.",
+  ENOENT: "The S3 bucket or path was not found. Check the bucket name and remote path.",
+  EEXIST: "An S3 item with that name already exists.",
+  ENOTSUP: "That operation is not supported by this S3 provider.",
+  EISDIR: "That S3 path is a folder, not a file.",
+  EIO: "The S3 request failed. Try again.",
+  ECONNRESET: S3_CONNECTIVITY_MESSAGE,
+  ECONNREFUSED: S3_CONNECTIVITY_MESSAGE,
+  ECONNABORTED: S3_CONNECTIVITY_MESSAGE,
+  EPIPE: S3_CONNECTIVITY_MESSAGE,
+  ETIMEDOUT: S3_CONNECTIVITY_MESSAGE,
+  EHOSTUNREACH: S3_CONNECTIVITY_MESSAGE,
+  ENETUNREACH: S3_CONNECTIVITY_MESSAGE,
+  EAI_AGAIN: S3_CONNECTIVITY_MESSAGE,
+  ENOTFOUND: S3_CONNECTIVITY_MESSAGE,
+  ERR_STREAM_PREMATURE_CLOSE: S3_CONNECTIVITY_MESSAGE,
+  EUNKNOWN: "The S3 request failed. Check the endpoint, credentials, and bucket, then try again.",
+};
+
+/**
+ * Reduce any S3 failure crossing IPC to app-owned copy and an allowlisted
+ * code. Provider messages and arbitrary codes can contain submitted keys,
+ * tokens, or request details, so neither is forwarded.
+ */
+export function publicS3Error(err: unknown): NodeJS.ErrnoException {
+  const normalized = normalizeS3Error(err);
+  if (normalized.code === "ECANCELED" && normalized.message === "Connection cancelled") return normalized;
+  const code = normalized.code && Object.hasOwn(S3_PUBLIC_MESSAGES, normalized.code) ? normalized.code : "EUNKNOWN";
+  return Object.assign(new Error(S3_PUBLIC_MESSAGES[code]), { code });
+}
+
 const CONNECTIVITY_CODES = new Set([
   "ECONNRESET",
   "ECONNREFUSED",

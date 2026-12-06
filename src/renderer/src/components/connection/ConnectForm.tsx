@@ -4,6 +4,7 @@ import type { ColorLabel, Favorite, FavoriteInput, FavoriteSecret } from "@share
 import type { ConnectProfile, ConnectionProtocol } from "@shared/sftp/sftp.types";
 import { type PaneId, getState, pushToast, useAppState } from "@/store/pane.store";
 import { S3_PRESETS, findS3Preset, presetEndpoint } from "@shared/s3/s3-presets";
+import { SSH_AUTH_EXHAUSTED_CODE, SSH_AUTH_EXHAUSTED_MESSAGE } from "@shared/sftp/sftp-errors";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cancelConnection, connectRemote, isCancelledConnection } from "@/store/sftp.store";
@@ -188,7 +189,7 @@ const optionSpan = "col-span-2 @max-[260px]:col-span-1";
 interface FormError {
   title: string;
   detail?: string;
-  field?: "password";
+  field?: "password" | "passphrase";
 }
 
 /**
@@ -262,6 +263,7 @@ export function ConnectForm({
   const [addToFavorites, setAddToFavorites] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
+  const [errorFocusToken, setErrorFocusToken] = useState(0);
   const [failedProfileKey, setFailedProfileKey] = useState<string | null>(null);
   const connecting = useAppState().connecting;
   const connectionBlocked = !editing && connecting !== null && !busy;
@@ -269,7 +271,6 @@ export function ConnectForm({
   const favoriteNameRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
-  const errorTitle = error?.title;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -277,8 +278,13 @@ export function ConnectForm({
     };
   }, []);
   useEffect(() => {
-    if (errorTitle) errorRef.current?.focus();
-  }, [errorTitle]);
+    if (errorFocusToken > 0) errorRef.current?.focus();
+  }, [errorFocusToken]);
+
+  function showError(next: FormError): void {
+    setError(next);
+    setErrorFocusToken((token) => token + 1);
+  }
   useEffect(() => {
     if (isPane && addToFavorites) favoriteNameRef.current?.focus();
   }, [addToFavorites, isPane]);
@@ -309,17 +315,24 @@ export function ConnectForm({
   function changeAuthMethod(nextMethod: "password" | "key" | "agent"): void {
     setShowSecret(false);
     setAuthMethod(nextMethod);
+    setError((previous) => (previous?.field ? { ...previous, field: undefined } : previous));
   }
 
   function describeError(err: unknown): FormError {
     const message = err instanceof Error && err.message ? err.message : "Connection failed";
+    const code = (err as { code?: string } | null)?.code;
     const address = protocol === "s3" ? s3Host() : `${server.trim() || "server"}:${port.trim() || "?"}`;
-    if (message === "The connection isn't reachable" && protocol !== "s3") {
+    const credentialsRejected =
+      code === SSH_AUTH_EXHAUSTED_CODE ||
+      message === SSH_AUTH_EXHAUSTED_MESSAGE ||
+      message === "The connection isn't reachable";
+    if (credentialsRejected && protocol !== "s3") {
       const method = authMethod === "password" ? "password" : authMethod === "key" ? "private key" : "SSH agent";
+      const field = authMethod === "password" ? "password" : authMethod === "key" ? "passphrase" : undefined;
       return {
         title: "The connection isn't reachable with these credentials.",
         detail: `${address} rejected the ${method} for “${username.trim() || "this user"}”.`,
-        ...(authMethod === "password" ? { field: "password" as const } : {}),
+        ...(field ? { field } : {}),
       };
     }
     return {
@@ -461,12 +474,12 @@ export function ConnectForm({
   async function doConnect(): Promise<void> {
     const pending = getState().connecting;
     if (pending) {
-      setError({ title: `Connecting to ${pending.label} — wait for it to finish` });
+      showError({ title: `Connecting to ${pending.label} — wait for it to finish` });
       return;
     }
     const invalid = validate();
     if (invalid) {
-      setError({ title: invalid });
+      showError({ title: invalid });
       return;
     }
     setBusy(true);
@@ -479,14 +492,14 @@ export function ConnectForm({
       }
     } catch (err) {
       setBusy(false);
-      if (!isCancelledConnection(err)) setError(describeError(err));
+      if (!isCancelledConnection(err)) showError(describeError(err));
     }
   }
 
   async function doSaveFavorite(): Promise<void> {
     const invalid = validate();
     if (invalid) {
-      setError({ title: invalid });
+      showError({ title: invalid });
       return;
     }
     const profileKey = creating ? JSON.stringify(buildProfile()) : null;
@@ -501,7 +514,7 @@ export function ConnectForm({
           if (!mounted.current) return;
           setBusy(false);
           setFailedProfileKey(profileKey);
-          setError(describeError(err));
+          showError(describeError(err));
           return;
         }
         if (!mounted.current) return;
@@ -518,7 +531,7 @@ export function ConnectForm({
     } catch (err) {
       if (!mounted.current) return;
       setBusy(false);
-      setError({ title: (err as Error).message });
+      showError({ title: (err as Error).message });
     }
   }
 
@@ -636,16 +649,13 @@ export function ConnectForm({
               type={showSecret ? "text" : "password"}
               value={authMethod === "password" ? password : passphrase}
               onChange={(e) => {
-                if (authMethod === "password") {
-                  setPassword(e.target.value);
-                  if (error?.field === "password")
-                    setError((previous) => (previous ? { ...previous, field: undefined } : previous));
-                } else {
-                  setPassphrase(e.target.value);
-                }
+                const field = authMethod === "password" ? "password" : "passphrase";
+                if (authMethod === "password") setPassword(e.target.value);
+                else setPassphrase(e.target.value);
+                if (error?.field === field) setError((previous) => (previous ? { ...previous, field: undefined } : previous));
               }}
               placeholder={authMethod === "key" ? secretPlaceholder || "Optional" : secretPlaceholder}
-              aria-invalid={error?.field === "password" ? true : undefined}
+              aria-invalid={error?.field === (authMethod === "password" ? "password" : "passphrase") ? true : undefined}
               autoFocus={isPane && autoFocus && !!seed}
             />
             <button
