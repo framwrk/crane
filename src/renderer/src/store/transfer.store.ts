@@ -43,20 +43,25 @@ export function initTransferEvents(): void {
     const wasTerminal = existing && TERMINAL_TRANSFER_STATES.includes(existing.state);
     const jobs = existing ? state.jobs.map((j) => (j.id === snapshot.id ? snapshot : j)) : [...state.jobs, snapshot];
     const finished = !wasTerminal && TERMINAL_TRANSFER_STATES.includes(snapshot.state);
+    const failure = `Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}`;
     set({
       jobs,
       panelExpanded: state.panelExpanded || !existing,
-      // Failures are announced by their toast. A trailing zero-width space alternates so a
-      // repeat of the same text still changes the live region and is read again.
-      ...(finished && snapshot.state !== "failed" && { announcement: nextAnnouncement(`${snapshot.label} ${snapshot.state}`) }),
+      // The panel's aria-live region carries the announcement in both cases. A trailing
+      // zero-width space alternates so a repeat still changes the live region.
+      ...(finished && {
+        announcement: nextAnnouncement(snapshot.state === "failed" ? failure : `${snapshot.label} ${snapshot.state}`),
+      }),
     });
     if (finished) {
       refresh("left");
       refresh("right");
       if (snapshot.state === "completed" && snapshot.errors.length === 0) {
         // Quietly done; the panel row shows it.
-      } else if (snapshot.state === "failed" && !state.panelExpanded) {
-        pushToast(`Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}`);
+      } else if (snapshot.state === "failed" && state.jobs.length === 0) {
+        // The collapsed bar is mounted whenever a job exists; this only fires when no
+        // transfer UI is on screen.
+        pushToast(failure);
       }
     }
   });

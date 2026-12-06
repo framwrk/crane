@@ -2,6 +2,7 @@ import {
   AlertCircle,
   ArrowDown,
   ArrowLeftRight,
+  ArrowRight,
   ArrowUp,
   ChartNoAxesColumn,
   CheckCircle2,
@@ -137,7 +138,7 @@ function DirectionGlyph({ job, compact = false }: { job: TransferJobSnapshot; co
         className={cn(compact ? "size-3.5" : "size-4", "text-success-text shrink-0")}
       />
     );
-  const Icon = job.direction === "download" ? ArrowDown : job.direction === "upload" ? ArrowUp : ArrowLeftRight;
+  const Icon = job.direction === "download" ? ArrowDown : job.direction === "upload" ? ArrowUp : ArrowRight;
   const tone = job.state === "running" ? "text-[var(--accent)]" : "text-text-tertiary";
   return (
     <Icon
