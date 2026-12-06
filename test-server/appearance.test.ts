@@ -1,7 +1,9 @@
 import {
   SYSTEM_ACCENTS,
   accentForTheme,
+  accentIconFor,
   accentSelectionFor,
+  compositeOver,
   contrastRatio,
   normalizeAccent,
   relativeLuminance,
@@ -32,6 +34,26 @@ describe("accentForTheme", () => {
   test("keeps custom accents unchanged", () => {
     expect(accentForTheme("#AF52DE", "dark")).toBe("#AF52DE");
     expect(accentForTheme("#AF52DE", "light")).toBe("#AF52DE");
+  });
+});
+
+describe("accentIconFor", () => {
+  const lightWorkspace = "#FFFFFF";
+  const lightInactiveFill = "#EBEBEB";
+
+  test("keeps the approved blue and clamps other folder icons for both light backgrounds", () => {
+    for (const accent of SYSTEM_ACCENTS) {
+      const icon = accentIconFor(accent, lightInactiveFill);
+      if (accent === "#0A84FF") {
+        expect(icon).toBe(accent);
+        continue;
+      }
+      for (const background of [lightWorkspace, lightInactiveFill]) {
+        const rendered = compositeOver(icon, background, 0.9);
+        expect(contrastRatio(rendered, background)).toBeGreaterThanOrEqual(3);
+      }
+    }
+    expect(accentIconFor("#007AFF", lightInactiveFill)).toBe("#007AFF");
   });
 });
 

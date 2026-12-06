@@ -309,7 +309,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
                     data-folder-icon=""
                     className={cn(
                       "size-4 shrink-0",
-                      selected && isActive ? "text-primary-foreground" : "text-[var(--accent)] opacity-90",
+                      selected && isActive ? "text-primary-foreground" : "text-[var(--accent-icon)] opacity-90",
                     )}
                     fill="currentColor"
                     strokeWidth={0}
