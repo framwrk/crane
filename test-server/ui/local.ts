@@ -679,6 +679,26 @@ export function settingsCases(root: string): Case[] {
           await ui.settings();
           await ui.button("Appearance");
           await ui.wait("!!document.querySelector('.glass-preview-plate')", "glass preview");
+          const pathPreview =
+            "(()=>{const section=[...document.querySelectorAll('[role=dialog] section')].find(e=>e.querySelector('h2')?.textContent.trim()==='Path bar');return section?.querySelector('h2')?.parentElement?.nextElementSibling?.lastElementChild})()";
+          await ui.wait(`!!(${pathPreview})`, "path bar preview");
+          const pathType = async (): Promise<{ labels: number[]; separators: number[] }> =>
+            JSON.parse(
+              await ui.read<string>(
+                `(()=>{const p=(${pathPreview});const size=(e)=>parseFloat(getComputedStyle(e).fontSize);const labels=[...p.querySelectorAll(':scope > span > span:last-child')].map(size);const separators=[...p.querySelectorAll(':scope > span > span:first-child')].filter(e=>e.textContent.trim()==='/').map(size);return JSON.stringify({labels,separators})})()`,
+              ),
+            ) as { labels: number[]; separators: number[] };
+          await setPrefs({ showFolderIconsInPath: false });
+          await ui.wait(`!(${pathPreview}).querySelector('svg.lucide-chevron-right')`, "slash separators in path preview");
+          const slashType = await pathType();
+          assert.deepEqual(slashType.labels, [13, 13, 13, 13], "path preview labels are 13px in slash mode");
+          assert.deepEqual(slashType.separators, [13, 13, 13], "path preview slashes are 13px");
+          await setPrefs({ showFolderIconsInPath: true });
+          await ui.wait(`!!(${pathPreview}).querySelector('svg.lucide-chevron-right')`, "icon separators in path preview");
+          const iconType = await pathType();
+          assert.deepEqual(iconType.labels, [12, 12, 12, 12], "path preview labels are 12px in icon mode");
+          assert.deepEqual(iconType.separators, [], "path preview has no text separators in icon mode");
+          await setPrefs({ showFolderIconsInPath: false });
           const geometry = async (): Promise<{
             cardW: number;
             left: number;
