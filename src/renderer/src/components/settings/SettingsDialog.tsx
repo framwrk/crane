@@ -869,11 +869,12 @@ function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
                 strokeWidth={1.75}
               />
             ) : (
-              <span className="text-text-tertiary px-[3px] text-[12px]">/</span>
+              <span className="text-text-tertiary px-[3px] text-[13px]">/</span>
             ))}
           <span
             className={cn(
-              "flex items-center gap-1 px-1 text-[12px]",
+              "flex items-center gap-1 px-1",
+              icons ? "text-[12px]" : "text-[13px]",
               index === segments.length - 1 ? "text-foreground" : "text-text-secondary",
             )}
           >

@@ -249,13 +249,13 @@ export function localCases(root: string): Case[] {
             `(()=>{const pane=${pane()};const header=pane.querySelector(':scope > div');const rect=header.getBoundingClientRect();const title=header.children[0].getBoundingClientRect();const pathRow=header.children[1].getBoundingClientRect();const border=parseFloat(getComputedStyle(header).borderBottomWidth);return JSON.stringify({header:rect.height,border,title:title.height,path:pathRow.height,top:title.top-rect.top,middle:pathRow.top-title.bottom,bottom:(rect.bottom-border)-pathRow.bottom})})()`,
           ),
         ) as { header: number; border: number; title: number; path: number; top: number; middle: number; bottom: number };
-        assert.equal(Math.round(header.header), 54, "pane header is 54px including the hairline");
+        assert.equal(Math.round(header.header), 60, "pane header is 60px including the hairline");
         assert.equal(Math.round(header.border * 2) / 2, 1, "pane header keeps a 1px hairline");
         assert.equal(Math.round(header.title), 22, "pane title row is 22px");
         assert.equal(Math.round(header.path), 22, "pane path row is 22px");
-        assert.equal(Math.round(header.top), 3, "pane header has 3px above the title row");
+        assert.equal(Math.round(header.top), 6, "pane header has 6px above the title row");
         assert.equal(Math.round(header.middle), 3, "pane header has 3px between rows");
-        assert.equal(Math.round(header.bottom), 3, "pane header has 3px below the path row");
+        assert.equal(Math.round(header.bottom), 6, "pane header has 6px below the path row");
 
         const crumbs = async (): Promise<{
           navW: number;
