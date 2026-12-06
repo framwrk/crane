@@ -239,7 +239,7 @@ export class ElectronUI {
     await this.fill(dialogInput, path);
     await this.button("Go");
     await this.wait("!document.querySelector('[role=dialog]')", "Go to Folder closed");
-    await this.wait(`!!${grid(id)} && !${pane(id)}.querySelector('.animate-spin')`, "directory loaded");
+    await this.wait(`!!${grid(id)} && ${pane(id)}?.getAttribute('aria-busy')!=='true'`, "directory loaded");
   }
   async select(name: string, id = "left", modifiers = 0): Promise<void> {
     if (!(await this.read(`!!(${row(name, id)})`))) {

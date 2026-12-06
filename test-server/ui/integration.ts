@@ -8,7 +8,10 @@ import { createReadStream } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-const connected = (id = "right"): string => `!!${pane(id)}?.querySelector('[aria-label=Disconnect]')`;
+const connected = (id = "right"): string =>
+  id === "left"
+    ? `!!${pane(id)}?.querySelector('[aria-label="Restore Local Pane"]')`
+    : `!!${pane(id)}?.querySelector('[aria-label=Disconnect]')`;
 const job = "[...document.querySelectorAll('#transfer-panel-jobs > [role=listitem]')].at(-1)";
 const panelExpanded = "!!document.querySelector('section[aria-label=\"Transfer queue\"] [aria-expanded=true]')";
 const favorite = (name: string): string =>
@@ -31,7 +34,7 @@ async function tree(path: string): Promise<Record<string, string>> {
   return result;
 }
 async function disconnect(ui: ElectronUI, id = "right"): Promise<void> {
-  if (await ui.read(connected(id))) await ui.button("Disconnect", pane(id));
+  if (await ui.read(connected(id))) await ui.button(id === "left" ? "Restore Local Pane" : "Disconnect", pane(id));
   await ui.wait(`!(${connected(id)})`, "pane disconnected");
 }
 async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"): Promise<void> {
@@ -52,7 +55,7 @@ async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"):
 }
 async function finishConnect(ui: ElectronUI, id = "right"): Promise<void> {
   await ui.wait(`${connected(id)} && !document.querySelector('[role=dialog]')`, "connection complete", 25000);
-  await ui.wait(`!!${grid(id)} && !${pane(id)}.querySelector('.animate-spin')`, "initial remote listing", 20000);
+  await ui.wait(`!!${grid(id)} && ${pane(id)}?.getAttribute('aria-busy')!=='true'`, "initial remote listing", 20000);
 }
 async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", auth = "password"): Promise<void> {
   await disconnect(ui, id);
@@ -698,7 +701,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         try {
           await ui.click(grid(id));
           await ui.button("Refresh");
-          await ui.wait(`!!${pane(id)}?.querySelector('.animate-spin')`, "listing is pending");
+          await ui.wait(`${pane(id)}?.getAttribute('aria-busy')==='true'`, "listing is pending");
           if (id === "left") await ui.button("Restore Local Pane");
           else await ui.button("Disconnect", pane(id));
           await ui.wait(`!(${connected(id)})`, "remote backend removed");
