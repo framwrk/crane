@@ -217,7 +217,7 @@ app.whenReady().then(async () => {
       console.log(
         `${label.padEnd(14)} untinted ${String(result.untinted.mae).padStart(5)}  tinted ${String(result.tinted.mae).padStart(5)}  worst ${String(result.tinted.worst).padStart(4)}  gray ${result.gray} (delta ${result.grayDelta >= 0 ? "+" : ""}${result.grayDelta})`,
       );
-      if (result.tinted.mae > 1 || result.tinted.worst > 1.5) failed = true;
+      if (result.tinted.mae > 1 || result.tinted.worst > 1) failed = true;
     }
   }
   fs.writeFileSync(path.join(OUT, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
