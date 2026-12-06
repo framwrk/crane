@@ -27,6 +27,7 @@ import type {
 } from "@shared/transfer/transfer.types";
 import { clearFinishedJobs, itemAction, jobAction, removeJob, setPanelExpanded, useTransfers } from "@/store/transfer.store";
 import {
+  collapsedProgressText,
   collapsedTransferProgress,
   formatTransferDuration as formatDuration,
   formatTransferSize as formatSize,
@@ -1118,7 +1119,7 @@ export function TransferPanel(): React.JSX.Element {
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={fillPct}
-            aria-valuetext={`${fillPct}% · ${summary}`}
+            aria-valuetext={collapsedProgressText(fillPct, summary)}
           />
         )}
         <div
