@@ -41,7 +41,8 @@ import {
   XIcon,
 } from "lucide-react";
 import type { CommandId, KeybindingCommand } from "@shared/keybindings/keybinding.types";
-import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { GlassMaterial, GlassTheme } from "@shared/appearance/glass.utils";
 import { KEYBINDING_COMMANDS, KEYBINDING_GROUPS, LOCKED_KEYBINDINGS } from "@shared/keybindings/keybinding.constants";
 import {
   MAX_CONCURRENCY,
@@ -81,6 +82,7 @@ import { Switch as SettingsSwitchPrimitive } from "@base-ui/react/switch";
 import appIcon from "@renderer/assets/crane-icon.png";
 import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
+import { glassPlateFor } from "@/lib/glass-plates";
 import { setGlassDraft } from "@/lib/theme.utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
@@ -897,6 +899,17 @@ function useReducedTransparency(): boolean {
   return reduced;
 }
 
+function useSystemDark(): boolean {
+  const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (): void => setDark(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return dark;
+}
+
 function SolidCap(): React.JSX.Element {
   return (
     <svg
@@ -1141,7 +1154,31 @@ function GlassSlider({
   );
 }
 
-function GlassPreview(): React.JSX.Element {
+function GlassPreview({
+  theme,
+  material,
+  systemVersion,
+}: {
+  theme: GlassTheme;
+  material: GlassMaterial;
+  systemVersion: string | null;
+}): React.JSX.Element {
+  const plate = glassPlateFor(systemVersion, theme, material);
+  const [previousPlate, setPreviousPlate] = useState<string | null>(null);
+  const lastPlate = useRef({ plate, theme, material });
+  useLayoutEffect(() => {
+    const previous = lastPlate.current;
+    if (previous.plate !== plate) {
+      setPreviousPlate(previous.theme === theme && previous.material !== material ? previous.plate : null);
+    }
+    lastPlate.current = { plate, theme, material };
+  }, [plate, theme, material]);
+  useEffect(() => {
+    if (!previousPlate) return;
+    const timer = setTimeout(() => setPreviousPlate(null), 170);
+    return () => clearTimeout(timer);
+  }, [previousPlate]);
+
   const rows = [
     { name: "assets", icon: Folder },
     { name: "config", icon: Folder },
@@ -1155,10 +1192,19 @@ function GlassPreview(): React.JSX.Element {
     >
       <div className="glass-preview-backdrop" />
       <div className="glass-preview-window absolute top-[18px] left-1/2 h-[160px] w-[380px] -translate-x-1/2 overflow-hidden rounded-[9px] shadow-[0_0_0_0.5px_rgba(0,0,0,0.35),0_8px_24px_rgba(0,0,0,0.35)]">
-        <div className="glass-preview-material">
-          <div className="glass-preview-tint" />
-          <div className="glass-preview-mute" />
-        </div>
+        <div
+          className="glass-preview-plate"
+          style={{ backgroundImage: `url("${plate}")` }}
+        />
+        {previousPlate && (
+          <div
+            key={previousPlate}
+            className="glass-preview-plate glass-preview-plate-fade"
+            style={{ backgroundImage: `url("${previousPlate}")` }}
+          />
+        )}
+        <div className="glass-preview-tint" />
+        <div className="glass-preview-mute" />
         <div className="glass-preview-sidebar absolute top-[5px] bottom-[5px] left-[5px] w-[122px] rounded-[7px] px-1.5 py-[7px] text-[9px] leading-3 text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline)]">
           <div className="mb-1.5 ml-0.5 flex gap-1">
             <span className="size-[7px] rounded-full bg-[#FF5F57]" />
@@ -1217,15 +1263,20 @@ function GlassPreview(): React.JSX.Element {
 function AppearancePanel({
   prefs,
   save,
+  systemVersion,
 }: {
   prefs: Preferences;
   save: (patch: Partial<Preferences>) => Promise<Preferences>;
+  systemVersion: string | null;
 }): React.JSX.Element {
   const reducedTransparency = useReducedTransparency();
+  const systemDark = useSystemDark();
   const [draftStrength, setDraftStrength] = useState<number | null>(null);
   const [draftColor, setDraftColor] = useState<number | null>(null);
   const strength = draftStrength ?? prefs.glassStrength;
   const color = draftColor ?? prefs.glassColor;
+  const theme: GlassTheme = prefs.appearance === "dark" || (prefs.appearance === "system" && systemDark) ? "dark" : "light";
+  const material: GlassMaterial = prefs.glassColor > 0 ? "menu" : "sidebar";
 
   useEffect(() => () => setGlassDraft(null), []);
 
@@ -1293,7 +1344,11 @@ function AppearancePanel({
             onCheckedChange={(checked) => save({ glassEnabled: checked })}
           />
         </Row>
-        <GlassPreview />
+        <GlassPreview
+          theme={theme}
+          material={material}
+          systemVersion={systemVersion}
+        />
         <div className="px-3 pb-2">
           <GlassSlider
             label="Strength"
@@ -3368,6 +3423,7 @@ export function SettingsDialog(): React.JSX.Element {
                         <AppearancePanel
                           prefs={prefs}
                           save={save}
+                          systemVersion={appInfo?.systemVersion ?? null}
                         />
                       ) : tab === "favorites" ? (
                         <FavoritesPanel onClose={requestSettingsClose} />

@@ -1,0 +1,70 @@
+{
+  "macOS": "27.2.1",
+  "capturedAt": "2026-12-06T16:33:45.501Z",
+  "imageSize": [
+    1072,
+    312
+  ],
+  "plates": {
+    "dark": {
+      "sidebar": {
+        "plate": "src/renderer/src/assets/glass-plates/macos-27/dark-sidebar.png",
+        "gray": 58,
+        "grayExpected": 58,
+        "grayDelta": 0,
+        "untinted": {
+          "mae": 0,
+          "worst": 0
+        },
+        "tinted": {
+          "mae": 0.52,
+          "worst": 1
+        }
+      },
+      "menu": {
+        "plate": "src/renderer/src/assets/glass-plates/macos-27/dark-menu.png",
+        "gray": 66,
+        "grayExpected": 66,
+        "grayDelta": 0,
+        "untinted": {
+          "mae": 0,
+          "worst": 0
+        },
+        "tinted": {
+          "mae": 0.46,
+          "worst": 1
+        }
+      }
+    },
+    "light": {
+      "sidebar": {
+        "plate": "src/renderer/src/assets/glass-plates/macos-27/light-sidebar.png",
+        "gray": 227,
+        "grayExpected": 227,
+        "grayDelta": 0,
+        "untinted": {
+          "mae": 0,
+          "worst": 0
+        },
+        "tinted": {
+          "mae": 0.31,
+          "worst": 1
+        }
+      },
+      "menu": {
+        "plate": "src/renderer/src/assets/glass-plates/macos-27/light-menu.png",
+        "gray": 213,
+        "grayExpected": 213,
+        "grayDelta": 0,
+        "untinted": {
+          "mae": 0,
+          "worst": 0
+        },
+        "tinted": {
+          "mae": 0.4,
+          "worst": 1
+        }
+      }
+    }
+  }
+}

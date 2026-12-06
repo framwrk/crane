@@ -500,7 +500,8 @@ export function settingsCases(root: string): Case[] {
           winMute: string;
           previewMute: string;
           previewMuteDisplay: string;
-          previewFilter: string;
+          previewPlate: string;
+          previewPlateDisplay: string;
           previewCardOpacity: string;
           previewCardFilter: string;
           sliderDisabled: string;
@@ -549,7 +550,7 @@ export function settingsCases(root: string): Case[] {
         const surfaces = async (): Promise<GlassSurfaces> =>
           JSON.parse(
             await ui.read<string>(
-              `(()=>{const root=document.documentElement;const s=(el)=>getComputedStyle(el);const win=document.querySelector('.crane-window');const side=document.querySelector('.crane-sidebar');const mat=document.querySelector('.glass-preview-material');const tint=document.querySelector('.glass-preview-tint');const mute=document.querySelector('.glass-preview-mute');const pside=document.querySelector('.glass-preview-sidebar');const card=document.querySelector('.glass-preview-backdrop').parentElement;const slider=document.getElementById('pref-liquid-glass-strength');const sw=document.getElementById('pref-liquid-glass');return JSON.stringify({theme:root.classList.contains('dark')?'dark':'light',glass:root.dataset.glass,rt:root.hasAttribute('data-rt'),inactive:root.hasAttribute('data-window-inactive'),winTint:s(win).backgroundColor,previewTint:s(tint).backgroundColor,winSidebar:s(side).backgroundColor,previewSidebar:s(pside).backgroundColor,winSecondaryToken:s(side).getPropertyValue('--text-secondary').trim(),previewSecondaryToken:s(pside).getPropertyValue('--text-secondary').trim(),winSecondaryColor:s(side.querySelector('h2')).color,previewSecondaryColor:s(pside.querySelector('.text-text-secondary')).color,winMute:s(document.querySelector('.glass-mute')).backgroundColor,previewMute:s(mute).backgroundColor,previewMuteDisplay:s(mute).display,previewFilter:s(mat).backdropFilter,previewCardOpacity:s(card).opacity,previewCardFilter:s(card).filter,sliderDisabled:slider.getAttribute('aria-disabled'),sliderTabIndex:slider.tabIndex,switchDisabled:!!sw.disabled})})()`,
+              `(()=>{const root=document.documentElement;const s=(el)=>getComputedStyle(el);const win=document.querySelector('.crane-window');const side=document.querySelector('.crane-sidebar');const plate=document.querySelector('.glass-preview-plate');const tint=document.querySelector('.glass-preview-tint');const mute=document.querySelector('.glass-preview-mute');const pside=document.querySelector('.glass-preview-sidebar');const card=document.querySelector('.glass-preview-backdrop').parentElement;const slider=document.getElementById('pref-liquid-glass-strength');const sw=document.getElementById('pref-liquid-glass');return JSON.stringify({theme:root.classList.contains('dark')?'dark':'light',glass:root.dataset.glass,rt:root.hasAttribute('data-rt'),inactive:root.hasAttribute('data-window-inactive'),winTint:s(win).backgroundColor,previewTint:s(tint).backgroundColor,winSidebar:s(side).backgroundColor,previewSidebar:s(pside).backgroundColor,winSecondaryToken:s(side).getPropertyValue('--text-secondary').trim(),previewSecondaryToken:s(pside).getPropertyValue('--text-secondary').trim(),winSecondaryColor:s(side.querySelector('h2')).color,previewSecondaryColor:s(pside.querySelector('.text-text-secondary')).color,winMute:s(document.querySelector('.glass-mute')).backgroundColor,previewMute:s(mute).backgroundColor,previewMuteDisplay:s(mute).display,previewPlate:plate?s(plate).backgroundImage:'',previewPlateDisplay:plate?s(plate).display:'',previewCardOpacity:s(card).opacity,previewCardFilter:s(card).filter,sliderDisabled:slider.getAttribute('aria-disabled'),sliderTabIndex:slider.tabIndex,switchDisabled:!!sw.disabled})})()`,
             ),
           ) as GlassSurfaces;
         try {
@@ -560,7 +561,7 @@ export function settingsCases(root: string): Case[] {
           await setPrefs({ appearance: "dark", glassEnabled: true, glassStrength: 50, glassColor: 0 });
           await ui.settings();
           await ui.button("Appearance");
-          await ui.wait("!!document.querySelector('.glass-preview-material')", "glass preview");
+          await ui.wait("!!document.querySelector('.glass-preview-plate')", "glass preview");
           const geometry = async (): Promise<{
             cardW: number;
             left: number;
@@ -617,8 +618,10 @@ export function settingsCases(root: string): Case[] {
               assert.equal(s.switchDisabled, state.rt === true, `${label} switch disabled state`);
               assert.equal(s.winSecondaryToken, s.previewSecondaryToken, `${label} secondary token`);
               assert.equal(s.winSecondaryColor, s.previewSecondaryColor, `${label} secondary color`);
+              const material = (state.color ?? 0) > 0 ? "menu" : "sidebar";
+              assert.ok(s.previewPlate.includes(`${theme}-${material}`), `${label} material plate`);
               if (state.inactive) {
-                assert.equal(s.previewFilter, "none", `${label} inactive material filter`);
+                assert.equal(s.previewPlateDisplay, "none", `${label} inactive plate`);
                 assert.equal(s.previewMuteDisplay, "none", `${label} inactive mute layer`);
                 assert.notEqual(s.previewTint, s.winTint, `${label} inactive flat tint`);
                 assert.notEqual(s.previewSidebar, s.winSidebar, `${label} inactive opaque sidebar`);
@@ -628,12 +631,10 @@ export function settingsCases(root: string): Case[] {
               assert.equal(s.previewSidebar, s.winSidebar, `${label} sidebar tint`);
               assert.equal(s.previewMute, s.winMute, `${label} mute tint`);
               if (opaque) {
-                assert.equal(s.previewFilter, "none", `${label} opaque material filter`);
+                assert.equal(s.previewPlateDisplay, "none", `${label} opaque plate`);
                 assert.equal(s.previewMuteDisplay, "none", `${label} opaque mute layer`);
               } else {
-                const saturate =
-                  theme === "dark" ? ((state.color ?? 0) > 0 ? "2.4" : "2.2") : (state.color ?? 0) > 0 ? "1.9" : "1.7";
-                assert.ok(s.previewFilter.includes(`blur(24px) saturate(${saturate})`), `${label} material filter`);
+                assert.equal(s.previewPlateDisplay, "block", `${label} glass plate`);
               }
             }
           }

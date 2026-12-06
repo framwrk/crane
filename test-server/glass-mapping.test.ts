@@ -77,21 +77,7 @@ describe("liquid glass mapping", () => {
         expect(mapping.material).toBe(color > 0 ? "menu" : "sidebar");
         expect(mapping.tint >= mapping.floor - 1e-9).toBe(true);
         expect(mapping.tint <= 0.9 + 1e-9).toBe(true);
-        expect(mapping.recipe).toEqual(
-          mapping.material === "sidebar"
-            ? {
-                blur: 24,
-                saturate: theme === "dark" ? 2.2 : 1.7,
-                base: theme === "dark" ? [44, 44, 44, 0.816] : [231, 231, 231, 0.898],
-                gray: theme === "dark" ? 58 : 227,
-              }
-            : {
-                blur: 24,
-                saturate: theme === "dark" ? 2.4 : 1.9,
-                base: theme === "dark" ? [45, 45, 45, 0.718] : [232, 232, 232, 0.765],
-                gray: theme === "dark" ? 66 : 213,
-              },
-        );
+        expect(mapping.muteRGB.every((channel) => Number.isInteger(channel) && channel >= 0 && channel <= 255)).toBe(true);
       }
     }
   });

@@ -42,11 +42,6 @@ function applyGlass(): void {
   const root = document.documentElement;
   root.dataset.glass = glassEnabled && !reduceTransparency ? "on" : "off";
   root.toggleAttribute("data-rt", reduceTransparency);
-  root.style.setProperty("--glass-material-filter", `blur(${mapping.recipe.blur}px) saturate(${mapping.recipe.saturate})`);
-  root.style.setProperty(
-    "--glass-material-base",
-    `rgba(${mapping.recipe.base[0]},${mapping.recipe.base[1]},${mapping.recipe.base[2]},${mapping.recipe.base[3]})`,
-  );
   if (mapping.mode === "opaque") {
     root.style.setProperty("--chrome-tint", "var(--chrome-opaque)");
     root.style.setProperty("--sidebar-glass", "var(--sidebar-opaque)");

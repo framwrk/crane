@@ -138,8 +138,6 @@
   --sidebar-opaque: #f3f3f5;
   --sidebar-tint: var(--sidebar-glass);
   --glass-mute: transparent;
-  --glass-material-filter: blur(24px) saturate(1.7);
-  --glass-material-base: rgba(231, 231, 231, 0.898);
   --text-secondary-glass: #515155;
   --chrome-tint: rgba(236, 236, 239, 0.62);
   --toolbar-tint: var(--chrome-tint);
@@ -252,8 +250,6 @@
   --sidebar-opaque: #1a1b1f;
   --sidebar-tint: var(--sidebar-glass);
   --glass-mute: transparent;
-  --glass-material-filter: blur(24px) saturate(2.2);
-  --glass-material-base: rgba(44, 44, 44, 0.816);
   --text-secondary-glass: var(--text-secondary);
   --chrome-tint: rgba(14, 15, 18, 0.66);
   --toolbar-tint: var(--chrome-tint);
@@ -343,6 +339,11 @@
   :is(.glass-mute, .glass-preview-mute) {
     transition: none;
   }
+
+  .glass-preview-plate-fade {
+    animation: none;
+    opacity: 0;
+  }
 }
 
 html:not(.dark):not([data-glass="off"]) :is(.crane-sidebar, .crane-titlebar, .glass-preview-sidebar, .glass-preview-toolbar) {
@@ -362,11 +363,31 @@ html[data-glass="off"] .glass-mute {
   background: url("./preview-backdrop@2x.png") center / 536px 156px no-repeat;
 }
 
-.glass-preview-material {
+/* Full-card native capture, clipped by the mini window. The plate is offset so
+   its 380x138 material region fills the mini window at any card width. */
+.glass-preview-plate {
   position: absolute;
-  inset: 0;
-  background: var(--glass-material-base);
-  backdrop-filter: var(--glass-material-filter);
+  top: -18px;
+  left: -78px;
+  width: 536px;
+  height: 156px;
+  background-position: 0 0;
+  background-repeat: no-repeat;
+  background-size: 536px 156px;
+  pointer-events: none;
+}
+
+.glass-preview-plate-fade {
+  animation: glass-preview-plate-fade 150ms ease-out forwards;
+}
+
+@keyframes glass-preview-plate-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }
 
 .glass-preview-tint,
@@ -376,13 +397,11 @@ html[data-glass="off"] .glass-mute {
   pointer-events: none;
 }
 
-/* Opaque: the preview shows the window's real opaque surface, not a greyed
-   thumbnail. The tint stays; the material base and mute are removed. */
-html[data-glass="off"] .glass-preview-material,
-html[data-rt] .glass-preview-material,
-html[data-window-inactive]:not([data-rt]) .glass-preview-material {
-  background: transparent;
-  backdrop-filter: none;
+/* Opaque and inactive surfaces do not use the material plate. */
+html[data-glass="off"] .glass-preview-plate,
+html[data-rt] .glass-preview-plate,
+html[data-window-inactive]:not([data-rt]) .glass-preview-plate {
+  display: none;
 }
 
 html[data-glass="off"] .glass-preview-mute,

@@ -16,10 +16,7 @@ type ThemeConstants = {
   sidebarAlpha: number;
   chromeRGB: readonly [number, number, number];
   sidebarRGB: readonly [number, number, number];
-  material: Record<
-    GlassMaterial,
-    { blur: number; saturate: number; base: readonly [number, number, number, number]; gray: number }
-  >;
+  material: Record<GlassMaterial, { gray: number }>;
 };
 
 const THEME: Record<GlassTheme, ThemeConstants> = {
@@ -31,8 +28,8 @@ const THEME: Record<GlassTheme, ThemeConstants> = {
     chromeRGB: [14, 15, 18],
     sidebarRGB: [30, 31, 36],
     material: {
-      sidebar: { blur: 24, saturate: 2.2, base: [44, 44, 44, 0.816], gray: 58 },
-      menu: { blur: 24, saturate: 2.4, base: [45, 45, 45, 0.718], gray: 66 },
+      sidebar: { gray: 58 },
+      menu: { gray: 66 },
     },
   },
   light: {
@@ -43,8 +40,8 @@ const THEME: Record<GlassTheme, ThemeConstants> = {
     chromeRGB: [236, 236, 239],
     sidebarRGB: [246, 246, 248],
     material: {
-      sidebar: { blur: 24, saturate: 1.7, base: [231, 231, 231, 0.898], gray: 227 },
-      menu: { blur: 24, saturate: 1.9, base: [232, 232, 232, 0.765], gray: 213 },
+      sidebar: { gray: 227 },
+      menu: { gray: 213 },
     },
   },
 };
@@ -71,7 +68,6 @@ export interface GlassMapping {
   chromeRGB: readonly [number, number, number];
   sidebarRGB: readonly [number, number, number];
   sidebarAlpha: number;
-  recipe: ThemeConstants["material"][GlassMaterial];
 }
 
 export function glassMapping({
@@ -97,9 +93,9 @@ export function glassMapping({
       ? constants.floor.sidebar
       : constants.floor.menuAtZero + (constants.floor.menuAtD0 - constants.floor.menuAtZero) * (mute / constants.d0);
   const tint = Math.max(strengthAlpha, floor);
-  const recipe = constants.material[resolvedMaterial];
+  const materialGray = constants.material[resolvedMaterial].gray;
   const muteRGB = constants.chromeRGB.map((channel) =>
-    Math.round(channel * tint + recipe.gray * (1 - tint)),
+    Math.round(channel * tint + materialGray * (1 - tint)),
   ) as unknown as readonly [number, number, number];
 
   return {
@@ -113,6 +109,5 @@ export function glassMapping({
     chromeRGB: constants.chromeRGB,
     sidebarRGB: constants.sidebarRGB,
     sidebarAlpha: constants.sidebarAlpha,
-    recipe,
   };
 }
