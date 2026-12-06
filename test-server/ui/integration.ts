@@ -69,8 +69,22 @@ async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", au
 }
 async function clear(ui: ElectronUI): Promise<void> {
   if (await ui.read(`!!(${button("Expand transfers")})`)) await ui.button("Expand transfers");
-  if (await ui.read(`!!(${button("Clear")})`)) await ui.button("Clear");
-  await ui.wait("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length===0", "empty queue");
+  const clearButton = `!!(${button("Clear")})`;
+  const emptyQueue = "document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length===0";
+  if (await ui.read(clearButton)) {
+    await ui.button("Clear");
+    try {
+      await ui.wait(`!(${clearButton})`, "Clear button disappears", 3000);
+    } catch {
+      // Full-suite load can drop the click. The button remaining means the
+      // finished jobs are still present, so retry the action once.
+      if (!(await ui.read(emptyQueue)) && (await ui.read(clearButton))) {
+        await ui.button("Clear");
+        await ui.wait(`!(${clearButton})`, "Clear button disappears after retry", 3000);
+      }
+    }
+  }
+  await ui.wait(emptyQueue, "empty queue");
 }
 async function copy(ui: ElectronUI, name: string, id = "left"): Promise<void> {
   await clear(ui);
