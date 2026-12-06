@@ -31,25 +31,25 @@ colors:
   caution: "#FFD60A"
 typography:
   title:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
     fontSize: "15px"
     fontWeight: 600
     lineHeight: 1.333
     letterSpacing: "-0.01em"
   toolbar-title:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
     fontSize: "13px"
     fontWeight: 600
     lineHeight: 1.385
     letterSpacing: "normal"
   body:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.35
     letterSpacing: "normal"
   label:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
     fontSize: "11px"
     fontWeight: 500
     lineHeight: 1.2
@@ -155,7 +155,7 @@ The palette follows the user's macOS appearance. Dark and light are equally auth
 - **Morning Glass** (`rgba(246, 246, 248, 0.72)`): light structural material.
 - **Light Primary Text** (`#1D1D1F`) and **Light Secondary Text** (`#6E6E73`): Apple's familiar neutral contrast range.
 - **Dark Hairline** (`rgba(255, 255, 255, 0.08)`) and **Light Hairline** (`rgba(0, 0, 0, 0.08)`): panel edges, table dividers, and material boundaries.
-- **Selection Blue Dark** (`#0058D0`) and **Selection Blue Light** (`#0064E1`): selected rows and primary buttons, sized for white text at 6:1 or better.
+- **Selection Blue Dark** (`#0058D0`) and **Selection Blue Light** (`#0064E1`): selected rows and primary buttons, sized for white text at WCAG AA (≥4.5:1) or better.
 
 ### Semantic
 

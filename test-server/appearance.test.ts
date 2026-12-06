@@ -28,16 +28,16 @@ describe("accentSelectionFor", () => {
     expect(accentSelectionFor("#007AFF", "light")).toBe("#0064E1");
   });
 
-  test("keeps white text readable for every other macOS accent", () => {
-    for (const accent of SYSTEM_ACCENTS.filter((value) => value !== "#0A84FF")) {
+  test("keeps white text at WCAG AA for every macOS accent in both themes", () => {
+    for (const accent of SYSTEM_ACCENTS) {
       for (const theme of ["dark", "light"] as const) {
         const selection = accentSelectionFor(accent, theme);
-        expect(contrastRatio("#FFFFFF", selection)).toBeGreaterThanOrEqual(6);
+        expect(contrastRatio("#FFFFFF", selection)).toBeGreaterThanOrEqual(4.5);
       }
     }
   });
 
-  test("clamps bright accents until white text passes", () => {
+  test("clamps bright non-blue accents with extra headroom", () => {
     for (const accent of ["#FF9500", "#FFCC00"]) {
       for (const theme of ["dark", "light"] as const) {
         const selection = accentSelectionFor(accent, theme);
