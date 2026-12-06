@@ -1,5 +1,6 @@
 import { AppChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
 import { BrowserWindow, Menu, app, session, shell } from "electron";
+import { applyNativeTheme, broadcastAccentColor, broadcastWindowFocus, watchAccentColor } from "./services/appearance";
 import { editSessions, sessionManager } from "./ipc/sftp";
 import {
   getKeybindingsState,
@@ -16,6 +17,7 @@ import { isAllowedExternalUrl, isAllowedNavigation } from "./utils/navigation-po
 import { quitAfterTransfers, setQuitCleanup } from "./services/quit";
 import { restoreWindowState, trackWindowState } from "./services/window-state";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
+import { getPreferences } from "./services/prefs-store";
 import { is } from "@electron-toolkit/utils";
 import { join } from "path";
 import { pathToFileURL } from "url";
@@ -43,6 +45,7 @@ function guardWindowNavigation(win: BrowserWindow, entryFile: string): void {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let stopWatchingAccent: (() => void) | null = null;
 
 function createWindow(): void {
   const entryFile = join(__dirname, "../renderer/index.html");
@@ -53,7 +56,10 @@ function createWindow(): void {
     minHeight: 480,
     show: false,
     titleBarStyle: "hiddenInset",
-    trafficLightPosition: { x: 18, y: 18 },
+    trafficLightPosition: { x: 20, y: 20 },
+    vibrancy: "sidebar",
+    visualEffectState: "followWindow",
+    backgroundColor: "#00000000",
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       sandbox: true,
@@ -67,8 +73,16 @@ function createWindow(): void {
 
   trackWindowState(win);
 
-  win.on("blur", () => setKeybindingRecording(false));
+  win.on("blur", () => {
+    setKeybindingRecording(false);
+    broadcastWindowFocus(win);
+  });
+  win.on("focus", () => broadcastWindowFocus(win));
   win.webContents.on("did-start-loading", () => setKeybindingRecording(false));
+  win.webContents.on("did-finish-load", () => {
+    broadcastWindowFocus(win);
+    broadcastAccentColor();
+  });
 
   win.on("ready-to-show", () => {
     if (restored.maximized) win.maximize();
@@ -207,6 +221,8 @@ app.whenReady().then(() => {
 
   loadKeybindings();
   registerIpcHandlers();
+  applyNativeTheme(getPreferences().appearance);
+  stopWatchingAccent = watchAccentColor();
   onKeybindingsChange(() => buildMenu());
   onKeybindingRecordingChange(() => buildMenu());
   buildMenu();
@@ -243,6 +259,10 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   cleaningUp = true;
   void quitAfterTransfers();
+});
+
+app.on("will-quit", () => {
+  stopWatchingAccent?.();
 });
 
 setQuitCleanup(async () => {

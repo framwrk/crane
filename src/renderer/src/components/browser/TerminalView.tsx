@@ -110,7 +110,10 @@ export function TerminalView({
     const themeObserver = new MutationObserver(() => {
       term.options.theme = themeFromTokens();
     });
-    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style"],
+    });
 
     let sent = { cols: 0, rows: 0 };
     const measure = (): void => {

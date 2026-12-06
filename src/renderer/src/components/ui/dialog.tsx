@@ -31,7 +31,7 @@ function DialogOverlay({
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/20 duration-[200ms] supports-backdrop-filter:backdrop-blur-[2px] supports-backdrop-filter:backdrop-saturate-75 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:duration-[160ms] data-closed:fade-out-0 dark:bg-black/35",
+        "fixed inset-0 isolate z-50 bg-[var(--backdrop)] duration-[200ms] data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:duration-[160ms] data-closed:fade-out-0",
         className
       )}
       {...props}
@@ -53,7 +53,7 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "crane-dialog fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 rounded-[18px] p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-[200ms] ease-entrance outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:duration-[160ms] data-closed:fade-out-0 data-closed:zoom-out-95",
+          "crane-dialog fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-[18px] p-5 text-[13px] text-popover-foreground duration-[200ms] ease-entrance outline-none sm:max-w-[480px] data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:duration-[160ms] data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}
@@ -65,7 +65,7 @@ function DialogContent({
             render={
               <Button
                 variant="ghost"
-                className="absolute top-4 right-4"
+                className="absolute top-[18px] right-4"
                 size="icon-sm"
               />
             }
