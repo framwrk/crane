@@ -1052,7 +1052,7 @@ function GlassSlider({
   const savedRef = useRef(savedValue);
   const lastCommitted = useRef(savedValue);
   const knobPress = useRef(false);
-  const lastPointerDown = useRef(0);
+  const pointerId = useRef<number | null>(null);
   useEffect(() => {
     valueRef.current = value;
   }, [value]);
@@ -1060,7 +1060,13 @@ function GlassSlider({
     savedRef.current = savedValue;
   }, [savedValue]);
   useEffect(() => {
-    if (disabled && trackRef.current && document.activeElement === trackRef.current) trackRef.current.blur();
+    if (!disabled) return;
+    dragging.current = false;
+    const track = trackRef.current;
+    const id = pointerId.current;
+    if (track && id !== null && track.hasPointerCapture(id)) track.releasePointerCapture(id);
+    pointerId.current = null;
+    if (track && document.activeElement === track) track.blur();
   }, [disabled]);
 
   function valueAt(clientX: number): number {
@@ -1083,6 +1089,7 @@ function GlassSlider({
   function commit(): void {
     if (!dragging.current) return;
     dragging.current = false;
+    pointerId.current = null;
     lastCommitted.current = valueRef.current;
     onCommit(valueRef.current);
   }
@@ -1130,19 +1137,30 @@ function GlassSlider({
         className="group relative h-5 outline-none"
         onPointerDown={(event) => {
           if (disabled) return;
-          const now = performance.now();
-          if (now - lastPointerDown.current > 400) knobPress.current = pointerOverKnob(event.clientX);
-          lastPointerDown.current = now;
-          dragging.current = true;
+          pointerId.current = event.pointerId;
           event.currentTarget.focus();
           event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onMouseDown={(event) => {
+          if (disabled || event.detail >= 2) return;
+          knobPress.current = pointerOverKnob(event.clientX);
+          dragging.current = true;
           update(event.clientX);
         }}
         onPointerMove={(event) => {
+          if (disabled) return;
           if (dragging.current) update(event.clientX);
         }}
-        onPointerUp={commit}
-        onPointerCancel={commit}
+        onPointerUp={() => {
+          if (disabled) return;
+          pointerId.current = null;
+          commit();
+        }}
+        onPointerCancel={() => {
+          if (disabled) return;
+          pointerId.current = null;
+          commit();
+        }}
         onDoubleClick={resetIfOnKnob}
         onBlur={() => {
           if (disabled) return;
@@ -1322,6 +1340,7 @@ function AppearancePanel({
   const colorDraftRef = useRef<number | null>(null);
   const strengthRevision = useRef(0);
   const colorRevision = useRef(0);
+  const acknowledged = useRef({ strength: prefs.glassStrength, color: prefs.glassColor });
   const mounted = useRef(true);
   const glassDisabled = !prefs.glassEnabled || reducedTransparency;
   const strength = glassDisabled ? prefs.glassStrength : (draftStrength ?? prefs.glassStrength);
@@ -1342,6 +1361,10 @@ function AppearancePanel({
       setGlassDraft(null);
     };
   }, []);
+
+  useEffect(() => {
+    acknowledged.current = { strength: prefs.glassStrength, color: prefs.glassColor };
+  }, [prefs.glassStrength, prefs.glassColor]);
 
   useEffect(() => {
     if (!glassDisabled) return;
@@ -1370,6 +1393,7 @@ function AppearancePanel({
     const revision = strengthRevision.current;
     void save({ glassStrength: value })
       .then(() => {
+        acknowledged.current.strength = value;
         if (!mounted.current || strengthRevision.current !== revision || strengthDraftRef.current !== value) return;
         strengthDraftRef.current = null;
         setDraftStrength(null);
@@ -1379,7 +1403,7 @@ function AppearancePanel({
         if (!mounted.current || strengthRevision.current !== revision || strengthDraftRef.current !== value) return;
         strengthDraftRef.current = null;
         setDraftStrength(null);
-        commitGlassDraft({ strength: prefs.glassStrength });
+        commitGlassDraft({ strength: acknowledged.current.strength });
       });
   }
 
@@ -1397,6 +1421,7 @@ function AppearancePanel({
     const revision = colorRevision.current;
     void save({ glassColor: value })
       .then(() => {
+        acknowledged.current.color = value;
         if (!mounted.current || colorRevision.current !== revision || colorDraftRef.current !== value) return;
         colorDraftRef.current = null;
         setDraftColor(null);
@@ -1406,7 +1431,7 @@ function AppearancePanel({
         if (!mounted.current || colorRevision.current !== revision || colorDraftRef.current !== value) return;
         colorDraftRef.current = null;
         setDraftColor(null);
-        commitGlassDraft({ color: prefs.glassColor });
+        commitGlassDraft({ color: acknowledged.current.color });
       });
   }
 

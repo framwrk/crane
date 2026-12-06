@@ -720,7 +720,7 @@ export function settingsCases(root: string): Case[] {
           ui.read<boolean>(
             `(()=>{const el=document.querySelector('${selector}');if(!el)return false;const parts=getComputedStyle(el).backgroundColor.match(/[\\d.]+/g)?.map(Number)??[];return (parts.length===4?parts[3]:1)>0})()`,
           );
-        const pointer = async (type: "mousePressed" | "mouseReleased", x: number, y: number): Promise<void> => {
+        const pointer = async (type: "mousePressed" | "mouseReleased" | "mouseMoved", x: number, y: number): Promise<void> => {
           await ui.call("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
         };
         const keyEvent = async (type: "keyDown" | "keyUp", key: string, code: string, vk: number): Promise<void> => {
@@ -884,6 +884,45 @@ export function settingsCases(root: string): Case[] {
           await colorPref(0);
           assert.equal((await slider(color)).value, 0, "RT mid-edit clears the local draft");
           assert.equal(await muted(".glass-preview-mute"), false, "RT mid-edit clears the preview draft");
+
+          await setPrefs({ glassColor: 0 });
+          await colorPref(0);
+          const dragRect = JSON.parse(
+            await ui.read<string>(
+              `(()=>{const r=document.getElementById('${color}').getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height})})()`,
+            ),
+          ) as { x: number; y: number; w: number; h: number };
+          const dragY = dragRect.y + dragRect.h / 2;
+          await pointer("mousePressed", dragRect.x + 13 + (dragRect.w - 26) * 0.25, dragY);
+          await delay(100);
+          await setRT(true);
+          await ui.wait(
+            `document.getElementById('${color}').getAttribute('aria-disabled')==='true'`,
+            "sliders disabled mid-drag",
+          );
+          await pointer("mouseMoved", dragRect.x + 13 + (dragRect.w - 26) * 0.6, dragY);
+          await pointer("mouseReleased", dragRect.x + 13 + (dragRect.w - 26) * 0.6, dragY);
+          await delay(200);
+          await setRT(false);
+          await ui.wait(
+            `document.getElementById('${color}').getAttribute('aria-disabled')==='false'`,
+            "sliders enabled after mid-drag RT",
+          );
+          await colorPref(0);
+          assert.equal((await slider(color)).value, 0, "disabled mid-drag does not save");
+          assert.equal(await muted(".glass-preview-mute"), false, "disabled mid-drag drops the mute");
+
+          await setPrefs({ glassColor: 0 });
+          await colorPref(0);
+          const unrelatedRect = JSON.parse(
+            await ui.read<string>(
+              `(()=>{const r=document.getElementById('${color}').getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height})})()`,
+            ),
+          ) as { x: number; y: number; w: number; h: number };
+          await ui.click(knob);
+          await doubleClickAt(unrelatedRect.x + 13 + (unrelatedRect.w - 26) * 0.8, unrelatedRect.y + unrelatedRect.h / 2);
+          await colorPref(80);
+          assert.equal((await slider(color)).value, 80, "unrelated knob click does not carry into an off-knob double-click");
         } finally {
           await ui.call("Emulation.setEmulatedMedia", { features: [] });
           if (original) await setPrefs(original);
