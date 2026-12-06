@@ -81,6 +81,7 @@ import { Switch as SettingsSwitchPrimitive } from "@base-ui/react/switch";
 import appIcon from "@renderer/assets/crane-icon.png";
 import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
+import { setGlassDraft } from "@/lib/theme.utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
 
@@ -885,13 +886,353 @@ function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
   );
 }
 
+function useReducedTransparency(): boolean {
+  const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-transparency: reduce)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-transparency: reduce)");
+    const onChange = (): void => setReduced(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return reduced;
+}
+
+function SolidCap(): React.JSX.Element {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 14 14"
+      className="size-3.5"
+    >
+      <rect
+        x="2"
+        y="2"
+        width="10"
+        height="10"
+        rx="3"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function GlassCap(): React.JSX.Element {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 14 14"
+      className="size-3.5"
+    >
+      <rect
+        x="2"
+        y="2"
+        width="10"
+        height="10"
+        rx="3"
+        fill="var(--fill)"
+        stroke="currentColor"
+        strokeWidth="1"
+      />
+      <path
+        d="M4.5 9 6.5 7"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeLinecap="round"
+        opacity="0.65"
+      />
+      <path
+        d="M6.5 10 9 7.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeLinecap="round"
+        opacity="0.4"
+      />
+    </svg>
+  );
+}
+
+function ColorCaps({ filled }: { filled: boolean }): React.JSX.Element {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 18 14"
+      className="h-3.5 w-[18px]"
+    >
+      {[4, 9, 14].map((cx, index) => (
+        <circle
+          key={cx}
+          cx={cx}
+          cy="7"
+          r="3.5"
+          fill={filled ? ["#FF453A", "#FFD60A", "#0A84FF"][index] : "none"}
+          fillOpacity={filled ? 0.85 : 0}
+          stroke={filled ? "none" : "currentColor"}
+          strokeWidth="1"
+        />
+      ))}
+    </svg>
+  );
+}
+
+function GlassCapButton({ side, label }: { side: "left" | "right"; label: string }): React.JSX.Element {
+  return (
+    <span
+      aria-hidden="true"
+      title={label}
+      className="text-text-secondary grid size-[18px] place-items-center"
+    >
+      {side === "left" ? <SolidCap /> : <GlassCap />}
+    </span>
+  );
+}
+
+function ColorCapButton({ side, label }: { side: "left" | "right"; label: string }): React.JSX.Element {
+  return (
+    <span
+      aria-hidden="true"
+      title={label}
+      className="text-text-secondary grid size-[18px] place-items-center"
+    >
+      <ColorCaps filled={side === "right"} />
+    </span>
+  );
+}
+
+function GlassSlider({
+  label,
+  id,
+  value,
+  defaultValue,
+  ticks,
+  disabled,
+  valueText,
+  leftCap,
+  rightCap,
+  onInput,
+  onCommit,
+}: {
+  label: string;
+  id: string;
+  value: number;
+  defaultValue: number;
+  ticks: number[];
+  disabled: boolean;
+  valueText: (value: number) => string;
+  leftCap: React.ReactNode;
+  rightCap: React.ReactNode;
+  onInput: (value: number) => void;
+  onCommit: (value: number) => void;
+}): React.JSX.Element {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+  const valueRef = useRef(value);
+  useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
+
+  function valueAt(clientX: number): number {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect) return value;
+    const usable = rect.width - 26;
+    const raw = usable > 0 ? ((clientX - rect.left - 13) / usable) * 100 : value;
+    const clamped = Math.max(0, Math.min(100, Math.round(raw)));
+    const snapped = ticks.find((tick) => Math.abs(tick - clamped) <= 3);
+    return snapped ?? clamped;
+  }
+
+  function update(clientX: number): void {
+    const next = valueAt(clientX);
+    if (next === valueRef.current) return;
+    valueRef.current = next;
+    onInput(next);
+  }
+
+  function commit(): void {
+    if (!dragging.current) return;
+    dragging.current = false;
+    onCommit(valueRef.current);
+  }
+
+  function reset(): void {
+    valueRef.current = defaultValue;
+    onInput(defaultValue);
+    onCommit(defaultValue);
+  }
+
+  return (
+    <div
+      className={cn(
+        "grid h-[34px] grid-cols-[56px_18px_1fr_18px] items-center gap-2",
+        disabled && "pointer-events-none opacity-40",
+      )}
+    >
+      <span className="text-text text-[13px]">{label}</span>
+      {leftCap}
+      <div
+        ref={trackRef}
+        role="slider"
+        id={id}
+        tabIndex={disabled ? -1 : 0}
+        aria-label={`Liquid Glass ${label.toLowerCase()}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={value}
+        aria-valuetext={valueText(value)}
+        aria-disabled={disabled}
+        className="group relative h-5 outline-none"
+        onPointerDown={(event) => {
+          if (disabled) return;
+          dragging.current = true;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          update(event.clientX);
+        }}
+        onPointerMove={(event) => {
+          if (dragging.current) update(event.clientX);
+        }}
+        onPointerUp={commit}
+        onPointerCancel={commit}
+        onKeyDown={(event) => {
+          if (disabled) return;
+          let next = valueRef.current;
+          if (event.key === "ArrowLeft") next -= 5;
+          else if (event.key === "ArrowRight") next += 5;
+          else if (event.key === "PageDown") next -= 25;
+          else if (event.key === "PageUp") next += 25;
+          else if (event.key === "Home") next = 0;
+          else if (event.key === "End") next = 100;
+          else return;
+          event.preventDefault();
+          next = Math.max(0, Math.min(100, next));
+          valueRef.current = next;
+          onInput(next);
+        }}
+        onKeyUp={(event) => {
+          if (disabled) return;
+          if (["ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"].includes(event.key)) {
+            onCommit(valueRef.current);
+          }
+        }}
+      >
+        <span className="absolute inset-x-[13px] top-[8px] h-1 rounded-full bg-[var(--fill-pressed)] shadow-[inset_0_0_0_0.5px_var(--hairline)]" />
+        {ticks.map((tick) => (
+          <span
+            key={tick}
+            aria-hidden="true"
+            className={cn(
+              "bg-text-tertiary absolute top-[17px] size-[3px] -translate-x-1/2 rounded-full",
+              tick === defaultValue && "bg-text-secondary top-[16.5px] size-1",
+            )}
+            style={{ left: `calc(13px + (100% - 26px) * ${tick / 100})` }}
+          />
+        ))}
+        <span
+          onDoubleClick={(event) => {
+            event.stopPropagation();
+            reset();
+          }}
+          className="absolute top-px h-[18px] w-[26px] -translate-x-1/2 rounded-full bg-white shadow-[0_0_0_0.5px_rgba(0,0,0,0.18),0_1px_3px_rgba(0,0,0,0.3)] group-focus-visible:shadow-[0_0_0_0.5px_rgba(0,0,0,0.18),0_1px_3px_rgba(0,0,0,0.3),0_0_0_3px_color-mix(in_srgb,var(--accent)_55%,transparent)]"
+          style={{ left: `calc(13px + (100% - 26px) * ${value / 100})` }}
+        />
+      </div>
+      {rightCap}
+    </div>
+  );
+}
+
+function GlassPreview({ enabled, reduceTransparency }: { enabled: boolean; reduceTransparency: boolean }): React.JSX.Element {
+  const solid = !enabled || reduceTransparency;
+  const materialStyle = solid
+    ? { background: "var(--window)" }
+    : {
+        backdropFilter: "var(--glass-material-filter)",
+        background:
+          "linear-gradient(var(--glass-mute), var(--glass-mute)), linear-gradient(var(--chrome-tint), var(--chrome-tint)), linear-gradient(var(--glass-material-base), var(--glass-material-base))",
+      };
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        "relative mx-3 mb-1 h-[156px] overflow-hidden rounded-[10px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]",
+        solid && "opacity-45 grayscale",
+      )}
+    >
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            "radial-gradient(36% 70% at 12% 78%, #FF2D55 0%, transparent 72%), radial-gradient(34% 62% at 30% 18%, #FFCC00 0%, transparent 70%), radial-gradient(40% 72% at 55% 68%, #34C759 0%, transparent 70%), radial-gradient(38% 68% at 78% 18%, #0A84FF 0%, transparent 72%), radial-gradient(40% 70% at 92% 74%, #AF52DE 0%, transparent 70%), linear-gradient(118deg, #FF9500, #5AC8FA)",
+        }}
+      />
+      <div className="glass-preview-window absolute top-[18px] left-1/2 h-[160px] w-[380px] -translate-x-1/2 overflow-hidden rounded-[9px] shadow-[0_0_0_0.5px_rgba(0,0,0,0.35),0_8px_24px_rgba(0,0,0,0.35)]">
+        <div
+          className="glass-preview-material absolute inset-0"
+          style={materialStyle}
+        />
+        <div
+          className="glass-preview-sidebar absolute top-[5px] bottom-[5px] left-[5px] w-[122px] rounded-[7px] px-1.5 py-[7px] text-[9px] leading-3 text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline)]"
+          style={{ background: solid ? "var(--sidebar-opaque)" : "var(--sidebar-tint)" }}
+        >
+          <div className="mb-1.5 ml-0.5 flex gap-1">
+            <span className="size-[7px] rounded-full bg-[#FF5F57]" />
+            <span className="size-[7px] rounded-full bg-[#FEBC2E]" />
+            <span className="size-[7px] rounded-full bg-[#28C840]" />
+          </div>
+          <div className="mb-1.5 flex h-[17px] items-center gap-1 rounded-[5px] bg-[var(--fill)] px-1.5 text-[var(--text-secondary)]">
+            Connect to Server
+          </div>
+          <div className="text-text-secondary mt-1.5 mb-0.5 px-1 text-[8px] font-semibold">Favorites</div>
+          {["Production", "Staging", "Media"].map((item, index) => (
+            <div
+              key={item}
+              className={cn(
+                "flex h-4 items-center gap-1 rounded-[4px] px-1",
+                index === 0 && "bg-[var(--fill-selected-inactive)]",
+              )}
+            >
+              <span className="size-[9px] rounded-[2px] bg-[var(--fill)] shadow-[inset_0_0_0_0.5px_var(--hairline)]" />
+              <span className="truncate">{item}</span>
+            </div>
+          ))}
+        </div>
+        <div className="glass-preview-toolbar absolute top-0 right-0 left-[134px] flex h-7 items-center gap-1.5 px-2 text-[10px]">
+          <span className="text-[var(--text-secondary)]">‹ ›</span>
+          <span className="font-medium text-[var(--text)]">public — files.example.com</span>
+        </div>
+        <div className="absolute top-7 right-[5px] bottom-[5px] left-[134px] rounded-[7px] bg-[var(--workspace)] px-1.5 py-[5px] text-[9px] text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]">
+          {["assets", "index.html", "README.md", "release.zip"].map((row, index) => (
+            <div
+              key={row}
+              className={cn("flex h-4 items-center gap-1.5 px-1", index === 1 && "bg-[var(--accent-selection)] text-white")}
+            >
+              <span className="text-[var(--accent)]">▰</span>
+              <span className="truncate">{row}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AppearancePanel({
   prefs,
   save,
 }: {
   prefs: Preferences;
-  save: (patch: Partial<Preferences>) => void;
+  save: (patch: Partial<Preferences>) => Promise<Preferences>;
 }): React.JSX.Element {
+  const reducedTransparency = useReducedTransparency();
+  const [draftStrength, setDraftStrength] = useState<number | null>(null);
+  const [draftColor, setDraftColor] = useState<number | null>(null);
+  const strength = draftStrength ?? prefs.glassStrength;
+  const color = draftColor ?? prefs.glassColor;
+
+  useEffect(() => () => setGlassDraft(null), []);
+
+  const glassDisabled = !prefs.glassEnabled || reducedTransparency;
+
   return (
     <div className="flex flex-col">
       <Section title="Appearance">
@@ -936,6 +1277,100 @@ function AppearancePanel({
           />
         </Row>
         <DensityPreview density={prefs.rowDensity} />
+      </Section>
+      <Section
+        title="Window"
+        footnote="Glass shows while Crane is the front window. Panes, dialogs and the transfer panel stay solid."
+      >
+        <Row
+          label="Liquid Glass"
+          description="Lets the desktop show through the sidebar and toolbar."
+          htmlFor="pref-liquid-glass"
+        >
+          <SettingsSwitch
+            id="pref-liquid-glass"
+            aria-describedby="pref-liquid-glass-desc"
+            checked={prefs.glassEnabled}
+            disabled={reducedTransparency}
+            onCheckedChange={(checked) => save({ glassEnabled: checked })}
+          />
+        </Row>
+        <GlassPreview
+          enabled={prefs.glassEnabled}
+          reduceTransparency={reducedTransparency}
+        />
+        <div className="px-3 pb-2">
+          <GlassSlider
+            label="Strength"
+            id="pref-liquid-glass-strength"
+            value={strength}
+            defaultValue={50}
+            ticks={[0, 25, 50, 75, 100]}
+            disabled={glassDisabled}
+            valueText={(value) => (value === 50 ? "Default" : value < 50 ? `More solid, ${value}%` : `More glass, ${value}%`)}
+            leftCap={
+              <GlassCapButton
+                side="left"
+                label="More solid"
+              />
+            }
+            rightCap={
+              <GlassCapButton
+                side="right"
+                label="More glass"
+              />
+            }
+            onInput={(value) => {
+              setDraftStrength(value);
+              setGlassDraft({ strength: value });
+            }}
+            onCommit={(value) => {
+              setDraftStrength(value);
+              void save({ glassStrength: value }).then(() => setDraftStrength(null));
+            }}
+          />
+          <GlassSlider
+            label="Color"
+            id="pref-liquid-glass-color"
+            value={color}
+            defaultValue={0}
+            ticks={[0, 50, 100]}
+            disabled={glassDisabled}
+            valueText={(value) => (value === 0 ? "Default" : `More color, ${value}%`)}
+            leftCap={
+              <ColorCapButton
+                side="left"
+                label="Less color"
+              />
+            }
+            rightCap={
+              <ColorCapButton
+                side="right"
+                label="More color"
+              />
+            }
+            onInput={(value) => {
+              setDraftColor(value);
+              setGlassDraft({ color: value });
+            }}
+            onCommit={(value) => {
+              setDraftColor(value);
+              void save({ glassColor: value }).then(() => setDraftColor(null));
+            }}
+          />
+        </div>
+        {reducedTransparency && (
+          <div className="mx-3 mb-3 flex items-start gap-2 rounded-[8px] bg-[var(--fill)] px-2.5 py-2 text-[12px] leading-4">
+            <Info
+              className="mt-0.5 size-3 shrink-0"
+              strokeWidth={1.75}
+            />
+            <p className="text-text-secondary">
+              <span className="text-text font-medium">Reduce transparency</span> is on in System Settings › Accessibility ›
+              Display, so Crane uses solid backgrounds.
+            </p>
+          </div>
+        )}
       </Section>
       <Section title="Path bar">
         <Row
@@ -2746,8 +3181,11 @@ export function SettingsDialog(): React.JSX.Element {
     }
   }
 
-  function save(patch: Partial<Preferences>): void {
-    void window.crane.prefs.set(patch).then(setPrefs);
+  function save(patch: Partial<Preferences>): Promise<Preferences> {
+    return window.crane.prefs.set(patch).then((next) => {
+      setPrefs(next);
+      return next;
+    });
   }
 
   function copyDbPath(): void {

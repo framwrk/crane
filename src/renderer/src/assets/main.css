@@ -135,6 +135,11 @@
   --raised: #ffffff;
   --sidebar-glass: rgba(246, 246, 248, 0.26);
   --sidebar-opaque: #f3f3f5;
+  --sidebar-tint: var(--sidebar-glass);
+  --glass-mute: transparent;
+  --glass-material-filter: blur(24px) saturate(1.7);
+  --glass-material-base: rgba(231, 231, 231, 0.898);
+  --text-secondary-glass: #515155;
   --chrome-tint: rgba(236, 236, 239, 0.62);
   --toolbar-tint: var(--chrome-tint);
   --raised-glass: rgba(252, 252, 253, 0.86);
@@ -163,12 +168,8 @@
   --highlight: rgba(255, 255, 255, 0.7);
   --pill-text2: #48484d;
   --backdrop: rgba(0, 0, 0, 0.18);
-  --shadow-pop:
-    0 0 0 0.5px var(--hairline-strong), 0 8px 24px rgba(0, 0, 0, 0.18),
-    0 2px 6px rgba(0, 0, 0, 0.1);
-  --shadow-dialog:
-    0 0 0 0.5px var(--hairline-strong), 0 24px 64px rgba(0, 0, 0, 0.24),
-    0 4px 16px rgba(0, 0, 0, 0.12);
+  --shadow-pop: 0 0 0 0.5px var(--hairline-strong), 0 8px 24px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.1);
+  --shadow-dialog: 0 0 0 0.5px var(--hairline-strong), 0 24px 64px rgba(0, 0, 0, 0.24), 0 4px 16px rgba(0, 0, 0, 0.12);
 
   /* Settings surfaces and nav tiles (approved settings prototype, §12.1). */
   --settings-sidebar: #ebebee;
@@ -177,8 +178,7 @@
   --settings-card-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.07);
   --settings-tile-glyph: rgba(255, 255, 255, 0.9);
   --settings-tile-edge:
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.35),
-    inset 0 -0.5px 0 rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.35), inset 0 -0.5px 0 rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
   --settings-tile-general-top: #a3a3a8;
   --settings-tile-general-bottom: #6a6a70;
   --settings-tile-appearance-top: #7c79f2;
@@ -249,6 +249,11 @@
   --raised: #1c1d21;
   --sidebar-glass: rgba(30, 31, 36, 0.2);
   --sidebar-opaque: #1a1b1f;
+  --sidebar-tint: var(--sidebar-glass);
+  --glass-mute: transparent;
+  --glass-material-filter: blur(24px) saturate(2.2);
+  --glass-material-base: rgba(44, 44, 44, 0.816);
+  --text-secondary-glass: var(--text-secondary);
   --chrome-tint: rgba(14, 15, 18, 0.66);
   --toolbar-tint: var(--chrome-tint);
   --raised-glass: rgba(30, 31, 36, 0.82);
@@ -277,12 +282,8 @@
   --highlight: rgba(255, 255, 255, 0.08);
   --pill-text2: #c7c7cc;
   --backdrop: rgba(0, 0, 0, 0.4);
-  --shadow-pop:
-    0 0 0 0.5px var(--hairline-strong), 0 8px 24px rgba(0, 0, 0, 0.45),
-    0 2px 6px rgba(0, 0, 0, 0.3);
-  --shadow-dialog:
-    0 0 0 0.5px var(--hairline-strong), 0 24px 64px rgba(0, 0, 0, 0.55),
-    0 4px 16px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 0 0 0.5px var(--hairline-strong), 0 8px 24px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-dialog: 0 0 0 0.5px var(--hairline-strong), 0 24px 64px rgba(0, 0, 0, 0.55), 0 4px 16px rgba(0, 0, 0, 0.3);
 
   /* Settings surfaces and nav tiles (approved settings prototype, §12.1). */
   --settings-sidebar: #17181b;
@@ -291,8 +292,7 @@
   --settings-card-edge: none;
   --settings-tile-glyph: rgba(255, 255, 255, 0.9);
   --settings-tile-edge:
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.28),
-    inset 0 -0.5px 0 rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.35);
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.28), inset 0 -0.5px 0 rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.35);
   --settings-tile-general-top: #9a9aa0;
   --settings-tile-general-bottom: #5e5e64;
   --settings-tile-appearance-top: #8583ff;
@@ -321,12 +321,39 @@
   }
 }
 
+html:not(.dark):not([data-glass="off"]) .crane-sidebar,
+html:not(.dark):not([data-glass="off"]) .crane-titlebar {
+  --text-secondary: var(--text-secondary-glass);
+  --muted-foreground: var(--text-secondary-glass);
+  --sidebar-muted-foreground: var(--text-secondary-glass);
+  --sidebar-icon-color: var(--text-secondary-glass);
+}
+
+html[data-glass="off"] .glass-mute {
+  background-color: transparent;
+}
+
+html:not(.dark):not([data-glass="off"]) .glass-preview-sidebar,
+html:not(.dark):not([data-glass="off"]) .glass-preview-toolbar {
+  --text-secondary: var(--text-secondary-glass);
+  --muted-foreground: var(--text-secondary-glass);
+}
+
+html[data-window-inactive] .glass-preview-material {
+  backdrop-filter: none;
+  background: color-mix(in srgb, var(--window) 88%, #808080);
+}
+
+html[data-window-inactive] .glass-preview-sidebar {
+  background: var(--sidebar-opaque);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
   html {
-    @apply font-sans h-full overflow-hidden;
+    @apply h-full overflow-hidden font-sans;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
@@ -380,6 +407,22 @@
   }
   .crane-window {
     background: var(--chrome-tint);
+  }
+
+  .crane-window > :not(.glass-mute) {
+    position: relative;
+    z-index: 1;
+  }
+
+  .glass-mute {
+    background-color: var(--glass-mute);
+    transition: background-color 150ms ease-out;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .glass-mute {
+      transition: none;
+    }
   }
 
   .crane-titlebar {

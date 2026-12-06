@@ -1,5 +1,6 @@
 import { AppearanceChannels, WindowChannels } from "@shared/ipc/ipc.constants";
 import { BrowserWindow, nativeTheme, systemPreferences } from "electron";
+import { type GlassMaterial, glassMapping } from "@shared/appearance/glass.utils";
 import type { Preferences } from "@shared/prefs/prefs.types";
 
 const FALLBACK_ACCENT = "0A84FFFF";
@@ -16,6 +17,19 @@ export function getAccentColor(): string {
 
 export function applyNativeTheme(appearance: Preferences["appearance"]): void {
   nativeTheme.themeSource = appearance;
+}
+const windowMaterials = new WeakMap<BrowserWindow, GlassMaterial>();
+
+/**
+ * Native glass is discrete; only swap materials when the committed Color
+ * value crosses from sidebar to menu. Glass-off keeps the material running
+ * under the opaque CSS, so this does not call setVibrancy(null).
+ */
+export function applyWindowMaterial(win: BrowserWindow, prefs: Pick<Preferences, "glassColor">): void {
+  const material = glassMapping({ theme: "dark", color: prefs.glassColor }).material;
+  if (windowMaterials.get(win) === material) return;
+  win.setVibrancy(material);
+  windowMaterials.set(win, material);
 }
 
 export function broadcastWindowFocus(win: BrowserWindow): void {

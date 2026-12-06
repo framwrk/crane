@@ -42,6 +42,11 @@ export const ROW_HEIGHTS: Record<RowDensity, number> = {
   comfortable: 32,
 };
 
+export const MIN_GLASS_STRENGTH = 0;
+export const MAX_GLASS_STRENGTH = 100;
+export const MIN_GLASS_COLOR = 0;
+export const MAX_GLASS_COLOR = 100;
+
 export const DEFAULT_PREFERENCES: Preferences = {
   showHidden: false,
   appearance: "system",
@@ -52,6 +57,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   defaultSortDir: "asc",
   foldersFirst: true,
   showFolderIconsInPath: false,
+  glassEnabled: true,
+  glassStrength: 50,
+  glassColor: 0,
   rowDensity: "compact",
   previewMaxBytes: 1024 * 1024,
   defaultKeepaliveSeconds: 15,

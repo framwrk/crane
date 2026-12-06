@@ -51,7 +51,9 @@ it. Click a pane or press **⇥** to switch. Keyboard focus and the active pane 
 The title dims when the window is inactive.
 
 The window follows your system light or dark appearance by default, and you can pin it to light or
-dark in [Settings](#settings).
+dark in [Settings](#settings). **Liquid Glass** (Settings → Appearance → Window) lets the desktop
+show through the sidebar and toolbar; the panes, dialogs and transfer panel stay solid. The
+default setting reproduces the standard look.
 
 ---
 
@@ -645,6 +647,15 @@ make while Crane is running.
 
 **Row density**: Compact (the default) or Comfortable. Compact matches Finder's default row
 height; the card previews the selected density.
+
+**Window — Liquid Glass** (On): lets the desktop show through the sidebar and toolbar while the
+panes, dialogs, and transfer panel stay solid. **Strength** runs from 0 (most solid) to 100 (most
+transparent); 50 is the default and matches the standard look. **Color** is off at 0; at 1–100 the
+window uses a more colorful native material with a shrinking mute layer. The card previews the
+result live, and both settings save when you release the slider. With Liquid Glass off, Crane uses
+opaque backgrounds and keeps the slider values. When macOS **Reduce Transparency** is on, the whole
+group is disabled and a note explains that Crane is using solid backgrounds. Glass shows only while
+Crane is the active window. Light glass uses a darker secondary text token so labels stay readable.
 
 **Show folder icons in path** (Off): under **Path bar**. Adds folder glyphs and › separators to
 each pane's path row, with a live preview. The setting is stored as `showFolderIconsInPath`.

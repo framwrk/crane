@@ -1,6 +1,12 @@
 import { AppChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
 import { BrowserWindow, Menu, app, session, shell } from "electron";
-import { applyNativeTheme, broadcastWindowFocus, refreshAccentColor, watchAccentColor } from "./services/appearance";
+import {
+  applyNativeTheme,
+  applyWindowMaterial,
+  broadcastWindowFocus,
+  refreshAccentColor,
+  watchAccentColor,
+} from "./services/appearance";
 import { editSessions, sessionManager } from "./ipc/sftp";
 import {
   getKeybindingsState,
@@ -70,6 +76,7 @@ function createWindow(): void {
   });
 
   mainWindow = win;
+  applyWindowMaterial(win, getPreferences());
 
   trackWindowState(win);
 
