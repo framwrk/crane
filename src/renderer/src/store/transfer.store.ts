@@ -1,5 +1,5 @@
 import type { ConflictAction, ConflictPrompt, EndpointRef, TransferJobSnapshot } from "@shared/transfer/transfer.types";
-import { type PaneId, getState, pushToast, refresh, setConflictPromptCount } from "./pane.store";
+import { type PaneId, getState, isModalOpen, pushToast, refresh, setConflictPromptCount } from "./pane.store";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { useSyncExternalStore } from "react";
 
@@ -33,6 +33,16 @@ function nextAnnouncement(text: string): string {
   return state.announcement === text ? `${text}\u200b` : text;
 }
 
+/** The panel's aria-live text, exposed for tests. */
+export function getTransferAnnouncement(): string {
+  return state.announcement;
+}
+
+/** The current job snapshots, exposed for tests. */
+export function getTransferJobs(): TransferJobSnapshot[] {
+  return state.jobs;
+}
+
 let bound = false;
 export function initTransferEvents(): void {
   if (bound) return;
@@ -43,20 +53,28 @@ export function initTransferEvents(): void {
     const wasTerminal = existing && TERMINAL_TRANSFER_STATES.includes(existing.state);
     const jobs = existing ? state.jobs.map((j) => (j.id === snapshot.id ? snapshot : j)) : [...state.jobs, snapshot];
     const finished = !wasTerminal && TERMINAL_TRANSFER_STATES.includes(snapshot.state);
+    const failed = finished && snapshot.state === "failed";
+    // Compute this once for the event: a modal changes which live region owns
+    // the failure for its whole lifetime. Base UI keeps both regions in the
+    // accessibility tree, so writing to both would announce twice.
+    const modalOpen = failed && isModalOpen();
+    const failure = failed ? `Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}` : "";
     set({
       jobs,
       panelExpanded: state.panelExpanded || !existing,
-      // Failures are announced by their toast. A trailing zero-width space alternates so a
-      // repeat of the same text still changes the live region and is read again.
-      ...(finished && snapshot.state !== "failed" && { announcement: nextAnnouncement(`${snapshot.label} ${snapshot.state}`) }),
+      // Failures announce from one region only. A trailing zero-width space
+      // alternates so a repeat still changes the live region.
+      ...(finished &&
+        (!failed || !modalOpen) && {
+          announcement: nextAnnouncement(failed ? failure : `${snapshot.label} ${snapshot.state}`),
+        }),
     });
     if (finished) {
       refresh("left");
       refresh("right");
-      if (snapshot.state === "completed" && snapshot.errors.length === 0) {
-        // Quietly done; the panel row shows it.
-      } else if (snapshot.state === "failed") {
-        pushToast(`Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}`);
+      if (failed && modalOpen) {
+        // The panel is covered; the toast is the only live announcement.
+        pushToast(failure);
       }
     }
   });

@@ -1,9 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/inter";
-@import "@fontsource/ibm-plex-mono/400.css";
-@import "@fontsource/ibm-plex-mono/500.css";
 
 /* Tailwind's automatic detection only walks the renderer tree. Shared
    constants hold class names too (the favorite label swatches), and without
@@ -13,19 +10,57 @@
 @custom-variant dark (&:is(.dark *));
 
 @utility dialog-backdrop {
-  background: color-mix(in srgb, var(--background) 60%, transparent);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+  background: var(--backdrop);
+}
 
-  @variant dark {
-    background: color-mix(in srgb, var(--background) 64%, transparent);
+@utility crane-busy {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+@utility focus-ring {
+  &:focus-visible {
+    outline: none;
+    box-shadow:
+      0 0 0 1px var(--focus-ring-gap, var(--workspace)),
+      0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent);
   }
 }
 
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: "Inter Variable", sans-serif;
-  --font-file: "IBM Plex Mono", ui-monospace, monospace;
+  --font-heading: var(--font-ui);
+  --font-sans: var(--font-ui);
+  /* Legacy token used by file rows, breadcrumbs and pending rows. The spec
+     treats those as UI text, not machine output. */
+  --font-file: var(--font-ui);
+  --text-xs: 11px;
+  --text-xs--line-height: 14px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-base: 15px;
+  --text-base--line-height: 20px;
+  --color-window: var(--window);
+  --color-workspace: var(--workspace);
+  --color-raised: var(--raised);
+  --color-fill: var(--fill);
+  --color-fill-hover: var(--fill-hover);
+  --color-fill-pressed: var(--fill-pressed);
+  --color-fill-selected-inactive: var(--fill-selected-inactive);
+  --color-hairline: var(--hairline);
+  --color-hairline-strong: var(--hairline-strong);
+  --color-text: var(--text);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-tertiary: var(--text-tertiary);
+  --color-accent-selection: var(--accent-selection);
+  --color-success: var(--success);
+  --color-success-text: var(--success-text);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-caution-text: var(--caution-text);
+  --color-primary-hover: var(--primary-hover);
+  --color-settings-sidebar: var(--settings-sidebar);
+  --color-settings-page: var(--settings-page);
+  --color-settings-card: var(--settings-card);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -48,7 +83,8 @@
   --color-border: var(--border);
   --color-destructive: var(--destructive);
   --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
+  /* The shadcn hover alias, not the blue accent token. */
+  --color-accent: var(--fill-hover);
   --color-muted-foreground: var(--muted-foreground);
   --color-muted: var(--muted);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -69,167 +105,305 @@
   --color-favorite-label-blue: var(--favorite-label-blue);
   --color-favorite-label-purple: var(--favorite-label-purple);
   --color-favorite-label-gray: var(--favorite-label-gray);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xs: 5px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-2xl: 22px;
+  --radius-3xl: 26px;
+  --radius-4xl: 30px;
   --ease-entrance: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-onscreen: cubic-bezier(0.45, 0.05, 0.55, 0.95);
 }
 
 :root {
-  --background: oklch(0.97 0 0);
-  --foreground: oklch(0.2 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: var(--foreground);
-  --popover: var(--background);
-  --popover-foreground: var(--foreground);
-  --primary: #0071e3;
+  /* Shell geometry. Main mirrors the traffic-light inset; the sidebar card
+     is inset by the same amount, so its 36px top padding plus the card inset
+     lines its content up with the 52px toolbar. */
+  --titlebar-height: 52px;
+  --sidebar-inset: 8px;
+  --sidebar-width: 240px;
+  --traffic-light-inset: 20px;
+  --workspace-radius: 10px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Light appearance */
+  --window: #ececef;
+  --workspace: #ffffff;
+  --raised: #ffffff;
+  --sidebar-glass: rgba(246, 246, 248, 0.26);
+  --sidebar-opaque: #f3f3f5;
+  --chrome-tint: rgba(236, 236, 239, 0.62);
+  --toolbar-tint: var(--chrome-tint);
+  --raised-glass: rgba(252, 252, 253, 0.86);
+  --fill: rgba(0, 0, 0, 0.045);
+  --fill-hover: rgba(0, 0, 0, 0.04);
+  --fill-pressed: rgba(0, 0, 0, 0.08);
+  --fill-selected-inactive: rgba(0, 0, 0, 0.08);
+  --hairline: rgba(0, 0, 0, 0.08);
+  --hairline-strong: rgba(0, 0, 0, 0.14);
+  --text: #1d1d1f;
+  --text-secondary: #6e6e73;
+  --text-secondary-inactive: #6a6a6f;
+  --text-tertiary: #a1a1a6;
+  --accent: #007aff;
+  --accent-icon: var(--accent);
+  --accent-selection: #0064e1;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --primary-hover: color-mix(in srgb, var(--accent-selection) 94%, white);
+  --success: #34c759;
+  --success-text: #248a3d;
+  --danger: #ff3b30;
+  --danger-text: #d70015;
+  --caution: #ffcc00;
+  --caution-text: #9a6700;
+  --thumb: #ffffff;
+  --highlight: rgba(255, 255, 255, 0.7);
+  --pill-text2: #48484d;
+  --backdrop: rgba(0, 0, 0, 0.18);
+  --shadow-pop:
+    0 0 0 0.5px var(--hairline-strong), 0 8px 24px rgba(0, 0, 0, 0.18),
+    0 2px 6px rgba(0, 0, 0, 0.1);
+  --shadow-dialog:
+    0 0 0 0.5px var(--hairline-strong), 0 24px 64px rgba(0, 0, 0, 0.24),
+    0 4px 16px rgba(0, 0, 0, 0.12);
+
+  /* Settings surfaces and nav tiles (approved settings prototype, §12.1). */
+  --settings-sidebar: #ebebee;
+  --settings-page: #f5f5f7;
+  --settings-card: #ffffff;
+  --settings-card-edge: 0 0 0 0.5px rgba(0, 0, 0, 0.07);
+  --settings-tile-glyph: rgba(255, 255, 255, 0.9);
+  --settings-tile-edge:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.35),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.1);
+  --settings-tile-general-top: #a3a3a8;
+  --settings-tile-general-bottom: #6a6a70;
+  --settings-tile-appearance-top: #7c79f2;
+  --settings-tile-appearance-bottom: #4643c9;
+  --settings-tile-favorites-top: #f78b10;
+  --settings-tile-favorites-bottom: #b04400;
+  --settings-tile-transfers-top: #3d9bff;
+  --settings-tile-transfers-bottom: #005bcc;
+  --settings-tile-keybindings-top: #919aad;
+  --settings-tile-keybindings-bottom: #566072;
+  --settings-tile-updates-top: #38aee6;
+  --settings-tile-updates-bottom: #05679c;
+  --settings-tile-advanced-top: #c875f2;
+  --settings-tile-advanced-bottom: #8530b8;
+
+  /* shadcn aliases keep every existing component on the new tokens. */
+  --background: var(--workspace);
+  --foreground: var(--text);
+  --card: var(--raised);
+  --card-foreground: var(--text);
+  --popover: var(--raised);
+  --popover-foreground: var(--text);
+  --primary: var(--accent-selection);
   --primary-foreground: #ffffff;
-  --secondary: color-mix(in oklch, var(--foreground) 7%, var(--background));
-  --secondary-foreground: var(--foreground);
-  --muted: oklch(0.92 0 0);
-  --muted-foreground: oklch(0.45 0 0);
-  --accent: color-mix(in srgb, var(--foreground) 6%, transparent);
-  --accent-foreground: var(--foreground);
-  --destructive: oklch(0.6434 0.2343 28.32);
-  --border: oklch(0 0 0 / 10%);
-  --input: var(--border);
-  --ring: var(--primary);
-  --chart-1: oklch(0.1 0 0);
-  --chart-2: oklch(0.3 0 0);
-  --chart-3: oklch(0.5 0 0);
-  --chart-4: oklch(0.7 0 0);
-  --chart-5: oklch(0.9 0 0);
-  --sidebar: oklch(0.93 0 0);
-  --sidebar-foreground: var(--foreground);
-  --sidebar-muted-foreground: var(--muted-foreground);
-  --sidebar-row-hover: color-mix(in oklch, var(--foreground) 3%, var(--sidebar));
-  --sidebar-row-selected: var(--card);
-  --sidebar-icon-color: color-mix(in oklch, var(--sidebar-muted-foreground) 85%, var(--sidebar));
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: var(--background);
-  --sidebar-accent-foreground: var(--sidebar-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
-  --caution: oklch(0.769 0.188 70.08);
-  --favorite-label-red: oklch(0.637 0.237 25.331);
-  --favorite-label-orange: oklch(0.705 0.213 47.604);
-  --favorite-label-yellow: oklch(0.852 0.199 91.936);
-  --favorite-label-green: oklch(0.723 0.219 149.579);
-  --favorite-label-blue: oklch(0.623 0.214 259.815);
-  --favorite-label-purple: oklch(0.627 0.265 303.9);
-  --favorite-label-gray: oklch(0.707 0.022 261.325);
-  --radius: 0.625rem;
+  --secondary: var(--fill);
+  --secondary-foreground: var(--text);
+  --muted: var(--fill-selected-inactive);
+  --muted-foreground: var(--text-secondary);
+  --accent-foreground: var(--text);
+  --destructive: var(--danger);
+  --border: var(--hairline);
+  --input: var(--hairline-strong);
+  --ring: var(--accent);
+  --chart-1: var(--accent);
+  --chart-2: var(--success);
+  --chart-3: var(--caution);
+  --chart-4: var(--danger);
+  --chart-5: var(--text-secondary);
+  /* Components that predate the floating shell (inspector, toolbar groups)
+     use bg-sidebar and must stay opaque over the workspace. The shell itself
+     uses --sidebar-glass. */
+  --sidebar: var(--raised);
+  --sidebar-foreground: var(--text);
+  --sidebar-muted-foreground: var(--text-secondary);
+  --sidebar-row-hover: var(--fill-hover);
+  --sidebar-row-selected: var(--fill-selected-inactive);
+  --sidebar-icon-color: var(--text-secondary);
+  --sidebar-primary: var(--accent);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--fill-hover);
+  --sidebar-accent-foreground: var(--text);
+  --sidebar-border: var(--hairline-strong);
+  --sidebar-ring: var(--accent);
+  --favorite-label-red: #ff453a;
+  --favorite-label-orange: #ff9f0a;
+  --favorite-label-yellow: #ffd60a;
+  --favorite-label-green: #30d158;
+  --favorite-label-blue: #0a84ff;
+  --favorite-label-purple: #bf5af2;
+  --favorite-label-gray: #8e8e93;
+  --radius: 10px;
   color-scheme: light;
 }
 
 .dark {
-  --background: oklch(0.2 0 0);
-  --foreground: oklch(0.9 0 0);
-  --card: oklch(0.4 0 0);
-  --card-foreground: var(--foreground);
-  --popover: var(--background);
-  --popover-foreground: var(--foreground);
-  --primary: #0a72e0;
-  --primary-foreground: #ffffff;
-  --secondary: color-mix(in oklch, var(--foreground) 12%, var(--background));
-  --secondary-foreground: var(--foreground);
-  --muted: oklch(0 0 0);
-  --muted-foreground: oklch(0.7 0 0);
-  --accent: color-mix(in srgb, var(--foreground) 8%, transparent);
-  --accent-foreground: var(--foreground);
-  --destructive: oklch(0.6434 0.2343 28.32);
-  --border: oklch(1 0 0 / 10%);
-  --input: var(--border);
-  --ring: var(--primary);
-  --chart-1: oklch(0.9 0 0);
-  --chart-2: oklch(0.7 0 0);
-  --chart-3: oklch(0.5 0 0);
-  --chart-4: oklch(0.3 0 0);
-  --chart-5: oklch(0.1 0 0);
-  --sidebar: oklch(0.25 0 0);
-  --sidebar-foreground: var(--foreground);
-  --sidebar-muted-foreground: var(--muted-foreground);
-  --sidebar-row-hover: color-mix(in oklch, var(--foreground) 4%, transparent);
-  --sidebar-row-selected: color-mix(in oklch, var(--foreground) 7%, transparent);
-  --sidebar-icon-color: color-mix(in oklch, var(--sidebar-muted-foreground) 85%, var(--sidebar));
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: var(--background);
-  --sidebar-accent-foreground: var(--sidebar-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
-  --caution: oklch(0.769 0.188 70.08);
-  --favorite-label-red: oklch(0.637 0.237 25.331);
-  --favorite-label-orange: oklch(0.705 0.213 47.604);
-  --favorite-label-yellow: oklch(0.852 0.199 91.936);
-  --favorite-label-green: oklch(0.723 0.219 149.579);
-  --favorite-label-blue: oklch(0.623 0.214 259.815);
-  --favorite-label-purple: oklch(0.627 0.265 303.9);
-  --favorite-label-gray: oklch(0.707 0.022 261.325);
-  --radius: 0.625rem;
+  --window: #0b0c0e;
+  --workspace: #121316;
+  --raised: #1c1d21;
+  --sidebar-glass: rgba(30, 31, 36, 0.2);
+  --sidebar-opaque: #1a1b1f;
+  --chrome-tint: rgba(14, 15, 18, 0.66);
+  --toolbar-tint: var(--chrome-tint);
+  --raised-glass: rgba(30, 31, 36, 0.82);
+  --fill: rgba(255, 255, 255, 0.06);
+  --fill-hover: rgba(255, 255, 255, 0.05);
+  --fill-pressed: rgba(255, 255, 255, 0.09);
+  --fill-selected-inactive: rgba(255, 255, 255, 0.1);
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.14);
+  --text: #f5f5f7;
+  --text-secondary: #a1a1a6;
+  --text-secondary-inactive: var(--text-secondary);
+  --text-tertiary: #6e6e73;
+  --accent: #0a84ff;
+  --accent-icon: var(--accent);
+  --accent-selection: #0058d0;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --primary-hover: color-mix(in srgb, var(--accent-selection) 94%, white);
+  --success: #30d158;
+  --success-text: #30d158;
+  --danger: #ff453a;
+  --danger-text: #ff6961;
+  --caution: #ffd60a;
+  --caution-text: #ffd60a;
+  --thumb: rgba(255, 255, 255, 0.12);
+  --highlight: rgba(255, 255, 255, 0.08);
+  --pill-text2: #c7c7cc;
+  --backdrop: rgba(0, 0, 0, 0.4);
+  --shadow-pop:
+    0 0 0 0.5px var(--hairline-strong), 0 8px 24px rgba(0, 0, 0, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-dialog:
+    0 0 0 0.5px var(--hairline-strong), 0 24px 64px rgba(0, 0, 0, 0.55),
+    0 4px 16px rgba(0, 0, 0, 0.3);
+
+  /* Settings surfaces and nav tiles (approved settings prototype, §12.1). */
+  --settings-sidebar: #17181b;
+  --settings-page: #121316;
+  --settings-card: rgba(255, 255, 255, 0.045);
+  --settings-card-edge: none;
+  --settings-tile-glyph: rgba(255, 255, 255, 0.9);
+  --settings-tile-edge:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.35);
+  --settings-tile-general-top: #9a9aa0;
+  --settings-tile-general-bottom: #5e5e64;
+  --settings-tile-appearance-top: #8583ff;
+  --settings-tile-appearance-bottom: #4744d6;
+  --settings-tile-favorites-top: #f78b10;
+  --settings-tile-favorites-bottom: #b04400;
+  --settings-tile-transfers-top: #3f9dff;
+  --settings-tile-transfers-bottom: #005ac2;
+  --settings-tile-keybindings-top: #8a93a6;
+  --settings-tile-keybindings-bottom: #4d5566;
+  --settings-tile-updates-top: #38aee6;
+  --settings-tile-updates-bottom: #05679c;
+  --settings-tile-advanced-top: #cd7cfa;
+  --settings-tile-advanced-bottom: #8a2fbe;
   color-scheme: dark;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --sidebar-glass: var(--sidebar-opaque);
+    --chrome-tint: var(--window);
+  }
+  .dark {
+    --sidebar-glass: var(--sidebar-opaque);
+    --chrome-tint: var(--window);
+  }
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
-  body {
-    @apply bg-background text-foreground;
-  }
   html {
-    @apply font-sans;
+    @apply font-sans h-full overflow-hidden;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
-  html,
-  body,
+  body {
+    @apply text-foreground h-full overflow-hidden;
+    background: transparent;
+    font-size: 13px;
+    line-height: 18px;
+  }
   #root {
     @apply h-full overflow-hidden;
+    background: transparent;
+  }
+  svg.lucide {
+    stroke-width: 1.5;
+  }
+  [role="gridcell"] {
+    font-variant-numeric: tabular-nums;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  /* Foundation guard: busy states are static until the area tasks replace
+     their spinner elements with text or determinate progress. */
+  .animate-spin {
+    animation: none !important;
   }
 }
 
-@keyframes crane-switch-thumb-on {
-  0% {
-    transform: translateX(0) scaleX(1);
+@layer components {
+  .text-title {
+    font-size: 15px;
+    line-height: 20px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
   }
-  50% {
-    transform: translateX(6px) scaleX(1.12);
+  .text-headline {
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 600;
   }
-  100% {
-    transform: translateX(12px) scaleX(1);
+  .text-subhead {
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .text-caption {
+    font-size: 11px;
+    line-height: 14px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+  }
+  .crane-window {
+    background: var(--chrome-tint);
+  }
+
+  .crane-titlebar {
+    background: transparent;
+  }
+
+  .crane-workspace {
+    position: relative;
+  }
+
+  .crane-workspace::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 0.5px var(--hairline-strong);
+    content: "";
+    pointer-events: none;
   }
 }
 
-@keyframes crane-switch-thumb-off {
-  0% {
-    transform: translateX(12px) scaleX(1);
-  }
-  50% {
-    transform: translateX(6px) scaleX(1.12);
-  }
-  100% {
-    transform: translateX(0) scaleX(1);
-  }
-}
-
-@keyframes crane-confirm-pulse {
-  0% {
-    transform: scale(1);
-  }
-  35% {
-    transform: scale(1.15);
-  }
-  70% {
-    transform: scale(0.96);
-  }
-  100% {
-    transform: scale(1);
-  }
+/* The toolbar is reworked by the window-chrome task; until then the shell
+   owns its height so the traffic lights and controls share one centerline. */
+.crane-titlebar > header {
+  height: var(--titlebar-height);
 }
 
 @keyframes crane-detail-settle {
@@ -267,70 +441,69 @@
   animation-delay: 150ms;
 }
 
-@keyframes crane-skeleton-wave {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
+/* Window inactive: Finder-style gray selection instead of accent blue. */
+html[data-window-inactive] [role="row"][aria-selected="true"] {
+  background: var(--fill-selected-inactive) !important;
+  color: var(--text) !important;
+}
 
-  50% {
-    opacity: 1;
-  }
+html[data-window-inactive] [role="row"][aria-selected="true"] [role="gridcell"] {
+  color: var(--text);
+}
+
+html[data-window-inactive] [role="row"][aria-selected="true"] [data-folder-icon] {
+  color: var(--accent-icon);
+}
+
+html[data-window-inactive] [role="row"][aria-selected="true"] [data-file-icon] {
+  color: var(--text-secondary);
+}
+
+html[data-window-inactive] [role="row"][aria-selected="true"] [data-row-meta] {
+  color: var(--text-secondary-inactive);
+}
+
+html[data-window-inactive] [data-toolbar-title] {
+  color: var(--text-secondary);
+}
+
+html[data-window-inactive] .crane-sidebar [aria-current="location"] svg {
+  color: var(--text-secondary);
+}
+
+/* The window-chrome task replaces the active-pane stripe; until then it still
+   needs to stand down with the rest of the accent cue. */
+html[data-window-inactive] [data-pane]::after {
+  background: var(--text-tertiary) !important;
 }
 
 @layer components {
   .crane-dialog {
-    background: color-mix(in srgb, var(--popover) 92%, transparent);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.72),
-      0 24px 64px rgb(0 0 0 / 0.18),
-      0 4px 16px rgb(0 0 0 / 0.12);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
-    backdrop-filter: blur(24px) saturate(160%);
-  }
-
-  .dark .crane-dialog {
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.07),
-      0 24px 64px rgb(0 0 0 / 0.32),
-      0 4px 16px rgb(0 0 0 / 0.18);
+    background: var(--raised);
+    box-shadow: var(--shadow-dialog);
   }
 
   .crane-popover {
-    background: color-mix(in srgb, var(--popover) 90%, var(--foreground) 10%);
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.65),
-      0 12px 36px rgb(0 0 0 / 0.24),
-      0 2px 8px rgb(0 0 0 / 0.16);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
-    backdrop-filter: blur(24px) saturate(160%);
-  }
-
-  .dark .crane-popover {
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.08),
-      0 12px 36px rgb(0 0 0 / 0.4),
-      0 2px 8px rgb(0 0 0 / 0.28);
+    background: var(--raised);
+    box-shadow: var(--shadow-pop);
   }
 
   .crane-skeleton-bar {
     border-radius: 2px;
-    background: color-mix(in oklch, var(--muted-foreground) 32%, transparent);
-    animation: crane-skeleton-wave 1600ms var(--ease-onscreen) infinite;
+    background: color-mix(in srgb, var(--text-tertiary) 32%, transparent);
+    opacity: 0.55;
   }
 
   .crane-sidebar {
     isolation: isolate;
-    background: color-mix(in oklch, var(--sidebar) 74%, transparent);
+    background: var(--sidebar-glass);
     box-shadow:
-      inset 0 0 0 1px color-mix(in oklch, var(--foreground) 10%, transparent),
-      inset 0 1px 0 color-mix(in oklch, var(--foreground) 8%, transparent);
-    backdrop-filter: blur(28px) saturate(165%);
-    -webkit-backdrop-filter: blur(28px) saturate(165%);
+      inset 0 0 0 0.5px var(--hairline-strong),
+      inset 0 0.5px 0 var(--highlight);
   }
 
   .crane-sidebar-scroll {
-    scrollbar-color: color-mix(in oklch, var(--muted-foreground) 38%, transparent) transparent;
+    scrollbar-color: color-mix(in srgb, var(--text-secondary) 38%, transparent) transparent;
     scrollbar-width: thin;
   }
 
@@ -339,7 +512,7 @@
   }
 
   .crane-sidebar-scroll::-webkit-scrollbar-thumb {
-    background: color-mix(in oklch, var(--muted-foreground) 38%, transparent);
+    background: color-mix(in srgb, var(--text-secondary) 38%, transparent);
     background-clip: padding-box;
     border: 2px solid transparent;
     border-radius: 999px;
@@ -352,7 +525,7 @@
     left: 8px;
     height: 2px;
     border-radius: 999px;
-    background: var(--primary);
+    background: var(--accent);
     content: "";
   }
 
@@ -376,22 +549,16 @@
 
 @media (prefers-reduced-transparency: reduce) {
   .crane-sidebar {
-    background: var(--sidebar);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+    background: var(--sidebar-opaque);
+  }
+
+  .crane-window {
+    background: var(--window);
   }
 
   .crane-dialog,
   .crane-popover {
-    background: var(--popover);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-
-  .crane-dialog {
-    box-shadow:
-      inset 0 1px 0 rgb(255 255 255 / 0.06),
-      0 24px 64px rgb(0 0 0 / 0.3);
+    background: var(--raised);
   }
 }
 
@@ -415,6 +582,6 @@
 
   .crane-skeleton-bar {
     animation: none !important;
-    opacity: 0.65;
+    opacity: 0.55;
   }
 }

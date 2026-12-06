@@ -34,18 +34,28 @@ function withAlpha(hex: string, alpha: number): string {
 function themeFromTokens(): ITheme {
   const background = tokenColor("--background", "#101116");
   const foreground = tokenColor("--foreground", "#f5f5f7");
-  const primary = tokenColor("--primary", "#0a84ff");
+  const accent = tokenColor("--accent", "#0a84ff");
   return {
     background,
     foreground,
-    cursor: primary,
+    cursor: accent,
     cursorAccent: background,
-    selectionBackground: withAlpha(primary, 0.3),
+    selectionBackground: withAlpha(accent, 0.35),
   };
 }
 
+function sameTheme(a: ITheme, b: ITheme): boolean {
+  return (
+    a.background === b.background &&
+    a.foreground === b.foreground &&
+    a.cursor === b.cursor &&
+    a.cursorAccent === b.cursorAccent &&
+    a.selectionBackground === b.selectionBackground
+  );
+}
+
 function terminalFontFamily(): string {
-  return getComputedStyle(document.documentElement).getPropertyValue("--font-file").trim() || "monospace";
+  return getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
 }
 
 export function TerminalView({
@@ -74,12 +84,14 @@ export function TerminalView({
     const container = containerRef.current;
     if (!container) return;
 
+    const initialTheme = themeFromTokens();
     const term = new Terminal({
       fontFamily: terminalFontFamily(),
       fontSize: 12,
+      lineHeight: 1.4,
       cursorBlink: false,
       scrollback: 5000,
-      theme: themeFromTokens(),
+      theme: initialTheme,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -107,10 +119,17 @@ export function TerminalView({
     const sink = (data: Uint8Array): void => term.write(data);
     registerTerminalSink(terminalId, sink);
 
+    let appliedTheme = initialTheme;
     const themeObserver = new MutationObserver(() => {
-      term.options.theme = themeFromTokens();
+      const next = themeFromTokens();
+      if (sameTheme(appliedTheme, next)) return;
+      appliedTheme = next;
+      term.options.theme = next;
     });
-    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style"],
+    });
 
     let sent = { cols: 0, rows: 0 };
     const measure = (): void => {
@@ -170,7 +189,7 @@ export function TerminalView({
     >
       <div
         ref={containerRef}
-        className="min-h-0 flex-1 overflow-hidden px-2 pt-1"
+        className="min-h-0 flex-1 overflow-hidden px-3 py-2.5"
       />
       {opening && (
         <div className="bg-background/60 text-muted-foreground pointer-events-none absolute inset-0 flex items-center justify-center text-xs">

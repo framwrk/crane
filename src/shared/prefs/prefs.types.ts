@@ -31,6 +31,8 @@ export interface Preferences {
   defaultSortDir: SortDir;
   /** Keep folders above files regardless of the sort key. */
   foldersFirst: boolean;
+  /** Draw folder glyphs and chevrons in the pane path row instead of slashes. */
+  showFolderIconsInPath: boolean;
   rowDensity: RowDensity;
   /**
    * Largest file the inspector will preview inline. Bigger files still show

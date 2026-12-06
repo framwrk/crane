@@ -1,4 +1,4 @@
-import { type ElectronUI, button, field, grid, pane, until } from "./electron";
+import { type ElectronUI, button, delay, field, grid, pane, until } from "./electron";
 import { type Protocol, type Servers, protocols } from "./servers";
 import { appendFile, chmod, mkdir, open, readFile, readdir, stat, truncate, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
@@ -8,7 +8,10 @@ import { createReadStream } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-const connected = (id = "right"): string => `!!${pane(id)}?.querySelector('[aria-label=Disconnect]')`;
+const connected = (id = "right"): string =>
+  id === "left"
+    ? `!!${pane(id)}?.querySelector('[aria-label="Restore Local Pane"]')`
+    : `!!${pane(id)}?.querySelector('[aria-label=Disconnect]')`;
 const job = "[...document.querySelectorAll('#transfer-panel-jobs > [role=listitem]')].at(-1)";
 const panelExpanded = "!!document.querySelector('section[aria-label=\"Transfer queue\"] [aria-expanded=true]')";
 const favorite = (name: string): string =>
@@ -30,14 +33,37 @@ async function tree(path: string): Promise<Record<string, string>> {
   await walk(path, "");
   return result;
 }
+
+async function pressFocused(ui: ElectronUI, expression: string): Promise<void> {
+  await ui.read(`(()=>{const e=${expression};e.focus();return document.activeElement===e})()`);
+  await ui.call("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+    text: "\r",
+    unmodifiedText: "\r",
+  });
+  await ui.call("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+  });
+}
+
 async function disconnect(ui: ElectronUI, id = "right"): Promise<void> {
-  if (await ui.read(connected(id))) await ui.button("Disconnect", pane(id));
+  if (await ui.read(connected(id))) await ui.button(id === "left" ? "Restore Local Pane" : "Disconnect", pane(id));
   await ui.wait(`!(${connected(id)})`, "pane disconnected");
 }
 async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"): Promise<void> {
   await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')");
   await ui.button("Connection protocol");
-  await ui.click(`[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim()==='${p.toUpperCase()}')`);
+  await ui.click(`[...document.querySelectorAll('[role=option]')]
+    .filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility==='visible'&&e.innerText.trim()==='${p.toUpperCase()}'})
+    .at(-1)`);
   await ui.fill("document.querySelector('[role=dialog] input[aria-label=Server]')", "127.0.0.1");
   await ui.fill("document.querySelector('[role=dialog] input[aria-label=Port]')", String(s.ports.get(p)));
   await ui.fill(field("Username"), "crane");
@@ -47,12 +73,12 @@ async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"):
     await ui.fill(field("Private key"), s.key);
   } else await ui.button("SSH Agent");
   await ui.button("Connection options");
-  await ui.fill(field("Remote Path"), s.remote(p));
-  await ui.fill(field("Concurrency"), "2");
+  await ui.fill(field("Remote path"), s.remote(p));
+  await ui.fill(field("Concurrent transfers"), "2");
 }
 async function finishConnect(ui: ElectronUI, id = "right"): Promise<void> {
   await ui.wait(`${connected(id)} && !document.querySelector('[role=dialog]')`, "connection complete", 25000);
-  await ui.wait(`!!${grid(id)} && !${pane(id)}.querySelector('.animate-spin')`, "initial remote listing", 20000);
+  await ui.wait(`!!${grid(id)} && ${pane(id)}?.getAttribute('aria-busy')!=='true'`, "initial remote listing", 20000);
 }
 async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", auth = "password"): Promise<void> {
   await disconnect(ui, id);
@@ -69,8 +95,22 @@ async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", au
 }
 async function clear(ui: ElectronUI): Promise<void> {
   if (await ui.read(`!!(${button("Expand transfers")})`)) await ui.button("Expand transfers");
-  if (await ui.read(`!!(${button("Clear")})`)) await ui.button("Clear");
-  await ui.wait("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length===0", "empty queue");
+  const clearButton = `!!(${button("Clear")})`;
+  const emptyQueue = "document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length===0";
+  if (await ui.read(clearButton)) {
+    await ui.button("Clear");
+    try {
+      await ui.wait(`!(${clearButton})`, "Clear button disappears", 3000);
+    } catch {
+      // Full-suite load can drop the click. The button remaining means the
+      // finished jobs are still present, so retry the action once.
+      if (!(await ui.read(emptyQueue)) && (await ui.read(clearButton))) {
+        await ui.button("Clear");
+        await ui.wait(`!(${clearButton})`, "Clear button disappears after retry", 3000);
+      }
+    }
+  }
+  await ui.wait(emptyQueue, "empty queue");
 }
 async function copy(ui: ElectronUI, name: string, id = "left"): Promise<void> {
   await clear(ui);
@@ -208,6 +248,92 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await ui.click("document.querySelector('[role=checkbox][aria-label=\"Verify TLS certificate\"]')");
         await ui.button("Connect");
         await finishConnect(ui);
+      },
+    ],
+    [
+      "Connect refocuses an identical validation error on every submit",
+      async (ui) => {
+        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
+        await disconnect(ui);
+        await ui.key("k", 4);
+        await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "connect dialog");
+        await ui.wait("document.activeElement?.getAttribute('aria-label')==='Server'", "initial focus in server field");
+        await ui.button("Connect", dialog);
+        await ui.wait("document.activeElement?.getAttribute('role')==='alert'", "first validation error focused");
+        const first = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
+        assert.match(first, /Server and username are required/);
+        await ui.button("Connect", dialog);
+        await ui.wait("document.activeElement?.getAttribute('role')==='alert'", "repeated validation error focused");
+        const second = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
+        assert.equal(second, first);
+        await ui.button("Cancel", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
+      },
+    ],
+    [
+      "SFTP one-character password gets method-specific copy and clears aria-invalid",
+      async (ui) => {
+        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
+        await disconnect(ui);
+        await ui.key("k", 4);
+        await form(ui, s, "sftp");
+        await ui.fill(field("Password"), "x");
+        await ui.button("Connect");
+        await ui.wait(
+          `document.body.innerText.includes('Unknown Host') || !!document.querySelector('[role=dialog] [role=alert]')`,
+          "trust or authentication failure",
+          20000,
+        );
+        if (await ui.read("document.body.innerText.includes('Unknown Host')")) {
+          await ui.button("Trust");
+          await ui.wait("!!document.querySelector('[role=dialog] [role=alert]')", "authentication failure", 20000);
+        }
+        const alert = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
+        assert.match(alert, /rejected the password/);
+        assert.match(alert, /Check the password, or choose another authentication method\./);
+        assert.equal(
+          await ui.read<string>(
+            `document.querySelector('[role=dialog] input[aria-label=Password]').getAttribute('aria-invalid')`,
+          ),
+          "true",
+        );
+        await ui.wait("document.activeElement?.getAttribute('role')==='alert'", "authentication error focused");
+        await ui.fill(field("Password"), "y");
+        await ui.wait(
+          `!document.querySelector('[role=dialog] input[aria-label=Password]').hasAttribute('aria-invalid')`,
+          "invalid password state cleared",
+        );
+        await ui.button("Cancel", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
+      },
+    ],
+    [
+      "SFTP rejected key auth leaves the optional passphrase unmarked",
+      async (ui) => {
+        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
+        await disconnect(ui);
+        await ui.key("k", 4);
+        await form(ui, s, "sftp", "key");
+        await ui.fill(field("Username"), "wrong-user");
+        await ui.button("Connect");
+        await ui.wait(
+          `document.body.innerText.includes('Unknown Host') || !!document.querySelector('[role=dialog] [role=alert]')`,
+          "trust or key rejection",
+          20000,
+        );
+        if (await ui.read("document.body.innerText.includes('Unknown Host')")) {
+          await ui.button("Trust");
+          await ui.wait("!!document.querySelector('[role=dialog] [role=alert]')", "key rejection", 20000);
+        }
+        const alert = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
+        assert.match(alert, /rejected the private key/);
+        assert.equal(
+          await ui.read<number>(`document.querySelectorAll('[role=dialog] input[aria-invalid=true]').length`),
+          0,
+          "a rejected key did not mark the optional passphrase invalid",
+        );
+        await ui.button("Cancel", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
       },
     ],
     [
@@ -594,6 +720,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await clear(ui);
         await ui.key("a", 4);
         await ui.key("F5");
+        await ui.button("Show items");
         await ui.button("Pause item-a.bin");
         await ui.wait(`!!(${button("Resume item-a.bin")})`);
         await until(
@@ -616,6 +743,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await clear(ui);
         await ui.key("a", 4);
         await ui.key("F5");
+        await ui.button("Show items");
         await ui.button("Cancel cancel-a.bin");
         await terminal(ui);
         assert.equal(await hash(join(more, "cancel-b.bin")), await hash(join(s.path(p), "cancel-b.bin")));
@@ -624,6 +752,87 @@ export function integrationCases(root: string, s: Servers): Case[] {
       },
     ]);
   }
+  cases.push([
+    "sftp: clipped transfer text opens by keyboard, including an item error",
+    async (ui) => {
+      await connect(ui, s, "sftp");
+      const denied = join(s.path("sftp"), "denied-items");
+      await mkdir(denied, { recursive: true });
+      await chmod(denied, 0o555);
+      const sourceDir = join(root, "clipped-items");
+      await mkdir(sourceDir, { recursive: true });
+      await writeFile(join(sourceDir, "denied-a.txt"), "a");
+      await writeFile(join(sourceDir, "denied-b.txt"), "b");
+      try {
+        await ui.go(join(s.remote("sftp"), "denied-items"), "right");
+        await ui.go(sourceDir);
+        await clear(ui);
+        await ui.key("a", 4);
+        await ui.key("F5");
+        await terminal(ui, "Failed");
+        await ui.button("Collapse transfers");
+        const progress = await ui.read<{ now: string | null; text: string | null }>(
+          `(() => { const e = document.querySelector('section[aria-label="Transfer queue"] [role=progressbar]'); return { now: e?.getAttribute('aria-valuenow') ?? null, text: e?.getAttribute('aria-valuetext') ?? null }; })()`,
+        );
+        assert.ok(progress.now !== null, "collapsed bar exposes aria-valuenow");
+        assert.ok(progress.text?.includes(`${progress.now}%`), "collapsed bar exposes the same percentage in aria-valuetext");
+        await ui.button("Expand transfers");
+        await ui.button("Show items");
+        await ui.wait(`!!document.querySelector('#transfer-panel-jobs [role=list] [role=listitem]')`, "failed item rows");
+        await ui.read(`document.querySelector('section[aria-label="Transfer queue"]').style.width = '140px'`);
+        const itemError = `(() => [...document.querySelectorAll('#transfer-panel-jobs [id^="transfer-items-"] [data-hover-text]')].find((e) => /permission denied/i.test(e.textContent ?? "")) ?? null)()`;
+        await ui.wait(
+          `(() => { const e = ${itemError}; return !!e && e.getAttribute('tabindex') === '0'; })()`,
+          "clipped item error is a focus stop",
+        );
+        const expectedError = await ui.read<string>(`(${itemError})?.textContent ?? ""`);
+        assert.ok(expectedError.length > 0, "item error text is present");
+        let focusedError = false;
+        for (let index = 0; index < 8; index += 1) {
+          await ui.key("Tab");
+          focusedError = await ui.read<boolean>(
+            `(() => { const e = document.activeElement; return !!e && !!e.closest('[id^="transfer-items-"]') && e.hasAttribute('data-hover-text') && /permission denied/i.test(e.textContent ?? ""); })()`,
+          );
+          if (focusedError) break;
+        }
+        assert.equal(focusedError, true, "Tab reaches the clipped item error");
+        await ui.wait(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some((e) => /permission denied/i.test(e.textContent ?? ""))`,
+          "tooltip opens on focus",
+        );
+        const tooltip = await ui.read<string>(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].find((e) => /permission denied/i.test(e.textContent ?? ""))?.textContent ?? ""`,
+        );
+        assert.equal(tooltip, expectedError);
+        const redundant = await ui.read<number>(
+          `[...document.querySelectorAll('#transfer-panel-jobs [id^="transfer-items-"] [data-hover-text]')].filter((e) => !e.hasAttribute('data-fulltext') && e.tabIndex >= 0).length`,
+        );
+        assert.equal(redundant, 0, "text that fits has no extra focus stop");
+        await ui.read(`document.querySelector('section[aria-label="Transfer queue"]').style.width = '420px'`);
+        await ui.wait(
+          `(() => { const e = ${itemError}; return !!e && e.scrollWidth <= e.clientWidth + 1; })()`,
+          "item error fits after widening",
+        );
+        assert.equal(
+          await ui.read<boolean>(`document.activeElement === ${itemError}`),
+          true,
+          "the clipped item error keeps focus after widening",
+        );
+        assert.equal(
+          await ui.read<number>(`(${itemError})?.tabIndex ?? -1`),
+          0,
+          "the focused item error keeps its tab stop after widening",
+        );
+        await ui.key("Tab");
+        await ui.wait(
+          `(() => { const e = ${itemError}; return !!e && !e.hasAttribute('data-fulltext') && e.tabIndex === -1; })()`,
+          "focus stop clears after leaving the fitted text",
+        );
+      } finally {
+        await chmod(denied, 0o777);
+      }
+    },
+  ]);
   cases.push([
     "SHA-256 read-back progress stays active before replacement",
     async (ui) => {
@@ -691,6 +900,39 @@ export function integrationCases(root: string, s: Servers): Case[] {
     },
   ]);
   cases.push([
+    "local pane header only offers Replace in the left pane",
+    async (ui) => {
+      // The previous case leaves the right pane connected; without a local
+      // pane the sidebar's Home control is disabled, so reset it first.
+      await disconnect(ui, "right");
+      await connect(ui, s, "sftp", "left");
+      await ui.button("Home", `document.querySelector('aside[aria-label="Locations and connections"]')`);
+      await ui.wait(`${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local pane");
+      assert.equal(
+        await ui.read(`!!${pane("right")}?.querySelector('[aria-label="Replace Local Pane with Remote…"]')`),
+        false,
+        "right local pane does not offer Replace",
+      );
+      assert.equal(
+        await ui.read(`!!${pane("left")}?.querySelector('[aria-label="Restore Local Pane"]')`),
+        true,
+        "left remote keeps Restore",
+      );
+
+      await ui.button("Restore Local Pane", pane("left"));
+      await ui.wait(`!${pane("left")}?.querySelector('[aria-label="Restore Local Pane"]')`, "left local restored");
+      assert.equal(
+        await ui.read(`!!${pane("left")}?.querySelector('[aria-label="Replace Local Pane with Remote…"]')`),
+        true,
+        "left local exposes Replace",
+      );
+      await ui.button("Replace Local Pane with Remote…", pane("left"));
+      await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "targeted connect dialog");
+      await ui.key("Escape");
+      await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
+    },
+  ]);
+  cases.push([
     "disconnect and local-pane restoration discard pending remote listings",
     async (ui) => {
       async function delayed(id: string): Promise<void> {
@@ -698,7 +940,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         try {
           await ui.click(grid(id));
           await ui.button("Refresh");
-          await ui.wait(`!!${pane(id)}?.querySelector('.animate-spin')`, "listing is pending");
+          await ui.wait(`${pane(id)}?.getAttribute('aria-busy')==='true'`, "listing is pending");
           if (id === "left") await ui.button("Restore Local Pane");
           else await ui.button("Disconnect", pane(id));
           await ui.wait(`!(${connected(id)})`, "remote backend removed");
@@ -723,6 +965,123 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await connect(ui, s, "sftp", "left");
       await delayed("left");
       assert.equal(await ui.read(connected()), true);
+    },
+  ]);
+
+  cases.push([
+    "Go to Folder targets the pane that opened it",
+    async (ui) => {
+      const gotoLocal = join(root, "goto-local");
+      await mkdir(gotoLocal, { recursive: true });
+      await mkdir(join(s.path("sftp"), "goto-target"), { recursive: true });
+      await connect(ui, s, "sftp", "right");
+      await ui.go(gotoLocal);
+      const leftBefore = await ui.read<string>(`${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`);
+      await ui.click(grid("left"));
+      const morePoint = await ui.read<{ x: number; y: number }>(
+        `(()=>{const r=document.querySelector('[data-pane="right"] button[aria-label=More]').getBoundingClientRect();return {x:window.screenX+r.x+r.width/2,y:window.screenY+r.y+r.height/2}})()`,
+      );
+      execFileSync("swift", ["test-server/ui/warp-pointer.swift", String(morePoint.x), String(morePoint.y)], {
+        stdio: "pipe",
+        timeout: 10000,
+      });
+      await pressFocused(ui, `document.querySelector('[data-pane="right"] button[aria-label=More]')`);
+      await delay(600);
+      const menu = execFileSync("swift", ["test-server/ui/pane-menu.swift", String(ui.child!.pid), "Go to Folder…"], {
+        encoding: "utf8",
+        timeout: 30000,
+      });
+      assert.match(menu, /Go to Folder/, "pane menu opened");
+      await ui.wait("!!document.querySelector('[role=dialog] input')", "go to folder from the right menu");
+      assert.equal(
+        await ui.read<string>("document.querySelector('[role=dialog] input').value"),
+        s.remote("sftp"),
+        "dialog seeds the right pane",
+      );
+      await ui.fill("document.querySelector('[role=dialog] input')", join(s.remote("sftp"), "goto-target"));
+      await ui.button("Go");
+      await ui.wait("!document.querySelector('[role=dialog]')", "go to folder closed");
+      await delay(500);
+      const rightAfter = await ui.read<string>(`${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`);
+      const leftAfter = await ui.read<string>(`${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`);
+      assert.ok(rightAfter.includes("goto-target"), "right pane navigated");
+      assert.equal(leftAfter, leftBefore, "left pane did not navigate");
+
+      await ui.click(grid("left"));
+      await ui.key("g", 12);
+      await ui.wait("!!document.querySelector('[role=dialog] input')", "shortcut go to folder");
+      assert.equal(
+        await ui.read<string>("document.querySelector('[role=dialog] input').value"),
+        gotoLocal,
+        "shortcut seeds the active pane",
+      );
+      await ui.key("Escape");
+      await ui.wait("!document.querySelector('[role=dialog]')", "shortcut dialog closed");
+      await disconnect(ui);
+    },
+  ]);
+  cases.push([
+    "favorite marker follows the originating favorite identity",
+    async (ui) => {
+      const port = String(s.ports.get("sftp"));
+      await ui.call("Runtime.evaluate", {
+        expression: `(async()=>{
+          const base={protocol:"sftp",host:"127.0.0.1",port:${port},username:"crane",authMethod:"password",colorLabel:"none"};
+          await window.crane.favorites.save({...base,name:"Marker Favorite"}, ${JSON.stringify(s.password)});
+          await window.crane.favorites.save({...base,port:${port}+1,name:"Wrong Port Favorite"}, ${JSON.stringify(s.password)});
+          await window.crane.favorites.save({...base,name:"Seeded Favorite"});
+          return true;
+        })()`,
+        awaitPromise: true,
+      });
+      await ui.call("Page.reload", { ignoreCache: true });
+      await ui.wait(`!!document.body && document.body.innerText.includes("Marker Favorite")`, "favorites reloaded", 20000);
+      const marked = (name: string): string =>
+        `(()=>{const b=${favorite(name)};return !!b&&b.innerHTML.includes('--success')})()`;
+      assert.equal(await ui.read(marked("Marker Favorite")), false);
+      assert.equal(await ui.read(marked("Wrong Port Favorite")), false);
+      assert.equal(await ui.read(marked("Seeded Favorite")), false);
+
+      await ui.click(favorite("Marker Favorite"));
+      await ui.wait(
+        `document.body.innerText.includes('Unknown Host') || ${marked("Marker Favorite")}`,
+        "favorite trust or connected",
+        25000,
+      );
+      if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
+      await ui.wait(marked("Marker Favorite"), "originating favorite marked");
+      assert.equal(await ui.read(marked("Wrong Port Favorite")), false, "wrong identity stays unmarked");
+      assert.equal(await ui.read(marked("Seeded Favorite")), false, "unconnected favorite stays unmarked");
+
+      await disconnect(ui);
+      assert.equal(await ui.read(marked("Marker Favorite")), false, "disconnect clears the marker");
+
+      await ui.click(favorite("Seeded Favorite"));
+      await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "seeded fallback dialog");
+      assert.equal(await ui.read<string>(`document.querySelector('input[aria-label="Port"]').value`), port);
+      await ui.fill(field("Password"), s.password);
+      await ui.button("Connect");
+      await ui.wait(
+        `document.body.innerText.includes('Unknown Host') || !!${pane("right")}?.querySelector('[aria-label=Disconnect]')`,
+        "seeded favorite connected",
+        25000,
+      );
+      if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
+      await ui.wait(marked("Seeded Favorite"), "seeded favorite marked");
+      assert.equal(await ui.read(marked("Marker Favorite")), false, "only the seeded favorite is marked");
+      await ui.wait("!document.querySelector('[role=dialog]')", "seeded dialog closed");
+
+      await ui.key("k", 4);
+      await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "standalone dialog");
+      await ui.fill(`document.querySelector('input[aria-label="Server"]')`, "127.0.0.1");
+      await ui.fill(`document.querySelector('input[aria-label="Port"]')`, port);
+      await ui.fill(field("Username"), "crane");
+      await ui.fill(field("Password"), s.password);
+      await ui.button("Connect");
+      await ui.wait(`!!${pane("right")}?.querySelector('[role=grid] [role=row]')`, "standalone connection", 25000);
+      await ui.wait("!document.querySelector('[role=dialog]')", "standalone dialog closed");
+      await ui.wait(`!(${marked("Seeded Favorite")})`, "replacement clears the favorite marker");
+      await disconnect(ui);
     },
   ]);
   return cases;

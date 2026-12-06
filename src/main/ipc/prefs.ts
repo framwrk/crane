@@ -1,7 +1,8 @@
+import { AppearanceChannels, PrefChannels, WindowChannels } from "@shared/ipc/ipc.constants";
 import { BrowserWindow, ipcMain } from "electron";
+import { applyNativeTheme, getAccentColor } from "../services/appearance";
 import { getPreferences, setPreferences } from "../services/prefs-store";
 import type { IpcResult } from "@shared/ipc/ipc.types";
-import { PrefChannels } from "@shared/ipc/ipc.constants";
 import type { Preferences } from "@shared/prefs/prefs.types";
 
 function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) => T | Promise<T>): void {
@@ -19,9 +20,15 @@ export function registerPrefHandlers(): void {
   handle(PrefChannels.get, () => getPreferences());
   handle(PrefChannels.set, (patch: Partial<Preferences>) => {
     const next = setPreferences(patch);
+    applyNativeTheme(next.appearance);
     for (const win of BrowserWindow.getAllWindows()) {
       win.webContents.send(PrefChannels.changed, next);
     }
     return next;
+  });
+  handle(AppearanceChannels.getAccentColor, () => getAccentColor());
+  ipcMain.handle(WindowChannels.isFocused, (event): IpcResult<boolean> => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return { ok: true, value: win?.isFocused() ?? true };
   });
 }

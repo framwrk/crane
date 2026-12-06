@@ -238,28 +238,32 @@ function App(): React.JSX.Element {
   }, []);
 
   return (
-    <div className="flex h-full select-none">
+    <div className="crane-window flex h-full select-none">
       <Sidebar />
-      <div className="relative flex w-full flex-col overflow-hidden">
-        <Toolbar />
-        <div className="flex min-h-0 flex-1">
-          <Pane paneId="left" />
-          {hasRightPane && (
-            <>
-              <div className="bg-border w-px shrink-0" />
-              <div className="bg-background relative flex min-w-0 flex-1 overflow-hidden">
-                {right.backend.kind !== "none" && <Pane paneId="right" />}
-                {heldAttempt && (
-                  <PendingPane
-                    attempt={heldAttempt}
-                    isActive={app.active === "right"}
-                    leaving={skeletonLeaving}
-                  />
-                )}
-              </div>
-            </>
-          )}
-          <Inspector />
+      <div className="relative flex w-full min-w-0 flex-col overflow-hidden">
+        <div className="crane-titlebar relative shrink-0 [-webkit-app-region:drag]">
+          <Toolbar />
+        </div>
+        <div className="flex min-h-0 flex-1 pr-2 pb-2">
+          <div className="crane-workspace bg-workspace flex min-w-0 flex-1 overflow-hidden rounded-[10px]">
+            <Pane paneId="left" />
+            {hasRightPane && (
+              <>
+                <div className="bg-border w-px shrink-0" />
+                <div className="bg-background relative flex min-w-0 flex-1 overflow-hidden">
+                  {right.backend.kind !== "none" && <Pane paneId="right" />}
+                  {heldAttempt && (
+                    <PendingPane
+                      attempt={heldAttempt}
+                      isActive={app.active === "right"}
+                      leaving={skeletonLeaving}
+                    />
+                  )}
+                </div>
+              </>
+            )}
+            <Inspector />
+          </div>
         </div>
         <TransferPanel />
         <ConnectDialog />

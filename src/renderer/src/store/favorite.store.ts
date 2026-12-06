@@ -17,6 +17,7 @@ import {
 } from "./pane.store";
 import { closeIfCancelled, dropIfCancelled, rememberLeftLocalPane } from "./sftp.store";
 import { expandHome } from "@shared/path/path.utils";
+import { isMissingSecretError } from "@shared/favorite/favorite.utils";
 
 export async function loadFavorites(): Promise<void> {
   try {
@@ -84,6 +85,7 @@ export async function connectFavorite(favoriteId: string, paneId: PaneId = "righ
       sessionId: result.sessionId,
       host: result.favorite.host,
       username: result.favorite.username,
+      favoriteId: favorite.id,
       status: "connected",
       ...(result.favorite.protocol === "s3"
         ? {
@@ -110,7 +112,7 @@ export async function connectFavorite(favoriteId: string, paneId: PaneId = "righ
     const e = err as Error & { code?: string };
     if (!isCurrentConnection(attemptId)) {
       // The user asked for this; nothing to report.
-    } else if (e.code === "ENOSECRET") {
+    } else if (isMissingSecretError(err)) {
       needsSecret = true;
     } else {
       pushToast(e.message);

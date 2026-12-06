@@ -1,33 +1,21 @@
-import {
-  AlertCircle,
-  ChevronDown,
-  Eye,
-  EyeOff,
-  Fingerprint,
-  Info,
-  KeyRound,
-  LoaderCircle,
-  LockKeyhole,
-  Server,
-  Settings2,
-  Star,
-  UserRound,
-} from "lucide-react";
+import { AlertCircle, ChevronRight, Eye, EyeOff, FileKey, Fingerprint, Info, KeyRound, Lock } from "lucide-react";
 import { COLOR_LABELS, LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { ColorLabel, Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import type { ConnectProfile, ConnectionProtocol } from "@shared/sftp/sftp.types";
-import { type PaneId, getState, pushToast, useAppState } from "@/store/pane.store";
+import { type PaneId, dismissConnectionToast, getState, pushToast, useAppState } from "@/store/pane.store";
 import { S3_PRESETS, findS3Preset, presetEndpoint } from "@shared/s3/s3-presets";
+import { SSH_AUTH_EXHAUSTED_CODE, SSH_AUTH_EXHAUSTED_MESSAGE } from "@shared/sftp/sftp-errors";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cancelConnection, connectRemote, isCancelledConnection } from "@/store/sftp.store";
 import { isSsh, isWebDav, verifiesTls } from "@shared/sftp/sftp.utils";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { s3ProviderChanged } from "./connect-form.utils";
 import { saveFavorite } from "@/store/favorite.store";
 
 const PROTOCOLS: Record<ConnectionProtocol, string> = {
@@ -106,11 +94,11 @@ function ProtocolSelect({
         aria-label="Connection protocol"
         className={cn(
           endpoint
-            ? "crane-endpoint-protocol dark:hover:bg-muted/40 h-7 min-w-0 gap-0.5 border-transparent bg-transparent px-1 py-0 font-mono text-[11px] shadow-none data-[size=sm]:h-7 dark:bg-transparent [&>svg]:size-3"
-            : "h-8 w-36 text-[13px] data-[size=sm]:h-8",
+            ? "hover:bg-fill-hover h-8 min-w-[76px] gap-0.5 rounded-none border-0 bg-transparent px-2.5 py-0 text-[13px] font-medium shadow-none focus-visible:ring-0 data-[size=sm]:h-8 [&>svg]:size-3"
+            : "h-7 w-36 text-[13px] data-[size=sm]:h-7",
         )}
       >
-        {endpoint ? <span className="text-muted-foreground">{protocol}://</span> : <SelectValue />}
+        {endpoint ? PROTOCOLS[protocol] : <SelectValue />}
       </SelectTrigger>
       <SelectContent
         align="start"
@@ -136,24 +124,27 @@ function Row({
   hint,
   children,
   layout = "aligned",
+  group = false,
   className,
 }: {
   label: string;
   hint?: string;
   children: React.ReactNode;
   layout?: "aligned" | "stacked";
+  group?: boolean;
   className?: string;
 }): React.JSX.Element {
-  return (
-    <label
-      className={cn(
-        layout === "stacked" ? "flex min-w-0 flex-col gap-1.5" : "grid grid-cols-[7.5rem_1fr] items-center gap-3",
-        className,
-      )}
-    >
+  const labelId = useId();
+  const classes = cn(
+    layout === "stacked" ? "flex min-w-0 flex-col gap-1.5" : "grid grid-cols-[7.5rem_1fr] items-center gap-3",
+    className,
+  );
+  const content = (
+    <>
       <span
+        id={group ? labelId : undefined}
         className={cn(
-          "text-muted-foreground flex items-center gap-1 text-[11px] font-medium",
+          "text-muted-foreground flex items-center gap-1 text-[11px] leading-[14px] font-medium",
           layout === "aligned" && "justify-end text-right",
         )}
       >
@@ -178,11 +169,29 @@ function Row({
         )}
       </span>
       {children}
-    </label>
+    </>
+  );
+  return group ? (
+    <div
+      role="group"
+      aria-labelledby={labelId}
+      className={classes}
+    >
+      {content}
+    </div>
+  ) : (
+    <label className={classes}>{content}</label>
   );
 }
 
-const inputCls = "h-8 text-[13px]";
+const inputCls = "h-7 text-[13px]";
+const optionSpan = "col-span-2 @max-[260px]:col-span-1";
+
+interface FormError {
+  title: string;
+  detail?: string;
+  field?: "password" | "passphrase";
+}
 
 /**
  * Server fields shared by the connection dialog and Edit Favorite.
@@ -248,15 +257,20 @@ export function ConnectForm({
   const [note, setNote] = useState(seed?.note ?? "");
   const [colorLabel, setColorLabel] = useState<ColorLabel>(seed?.colorLabel ?? "none");
   const [showOptions, setShowOptions] = useState(false);
-  const [showFavoriteDetails, setShowFavoriteDetails] = useState(false);
   const [keepalive, setKeepalive] = useState(String(defaultKeepaliveSeconds));
   const [compression, setCompression] = useState(false);
   const [tlsRejectUnauthorized, setTlsRejectUnauthorized] = useState(seed?.tlsRejectUnauthorized ?? true);
   const [concurrency, setConcurrency] = useState(String(defaultConcurrency));
   const [addToFavorites, setAddToFavorites] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError | null>(null);
+  const [errorFocusToken, setErrorFocusToken] = useState(0);
   const [failedProfileKey, setFailedProfileKey] = useState<string | null>(null);
+  const connecting = useAppState().connecting;
+  const connectionBlocked = !editing && connecting !== null && !busy;
+  const isPane = editing === null && !creating;
+  const favoriteNameRef = useRef<HTMLInputElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -264,16 +278,26 @@ export function ConnectForm({
       mounted.current = false;
     };
   }, []);
-  const connecting = useAppState().connecting;
-  const connectionBlocked = !editing && connecting !== null && !busy;
+  useEffect(() => {
+    if (errorFocusToken > 0) errorRef.current?.focus();
+  }, [errorFocusToken]);
 
-  const secretPlaceholder =
-    seed?.secretStored && !editing ? "Stored password" : editing?.secretStored ? "Leave blank to keep saved" : "";
-  const s3SecretPlaceholder = seedS3?.secretStored ? "Leave blank to keep saved" : "";
+  function showError(next: FormError): void {
+    setError(next);
+    setErrorFocusToken((token) => token + 1);
+  }
+  useEffect(() => {
+    if (isPane && addToFavorites) favoriteNameRef.current?.focus();
+  }, [addToFavorites, isPane]);
+
+  const savedSecretHintId = useId();
   const preset = findS3Preset(s3Preset);
   const s3RegionValue = preset ? s3Region.trim().toLowerCase() : s3Region.trim();
   // A stored secret belongs to the provider it was saved with.
-  const providerChanged = Boolean(editing) && (seedS3?.s3Preset ?? "") !== s3Preset;
+  const providerChanged = s3ProviderChanged(protocol, editing, seedS3?.s3Preset, s3Preset);
+  const hasSavedSecret = Boolean(editing?.secretStored && authMethod === editing.authMethod && !providerChanged);
+  const secretPlaceholder = hasSavedSecret ? "••••••••••••••" : "";
+  const s3SecretPlaceholder = hasSavedSecret && seedS3 ? "••••••••••••••" : "";
   const s3EndpointValue = preset ? (presetEndpoint(preset, s3RegionValue) ?? "") : s3Endpoint.trim();
   const s3RegionResolved = s3RegionValue || (s3EndpointValue ? "us-east-1" : "");
   const s3EndpointLabel = preset?.label ?? (s3EndpointValue ? (endpointHost(s3EndpointValue) ?? s3EndpointValue) : "AWS");
@@ -294,6 +318,35 @@ export function ConnectForm({
   function changeAuthMethod(nextMethod: "password" | "key" | "agent"): void {
     setShowSecret(false);
     setAuthMethod(nextMethod);
+    setError((previous) => (previous?.field ? { ...previous, field: undefined } : previous));
+  }
+
+  function describeError(err: unknown): FormError {
+    const message = err instanceof Error && err.message ? err.message : "Connection failed";
+    const code = (err as { code?: string } | null)?.code;
+    const address = protocol === "s3" ? s3Host() : `${server.trim() || "server"}:${port.trim() || "?"}`;
+    const credentialsRejected =
+      code === SSH_AUTH_EXHAUSTED_CODE ||
+      message === SSH_AUTH_EXHAUSTED_MESSAGE ||
+      message === "The connection isn't reachable";
+    if (credentialsRejected && isSsh(protocol)) {
+      const method = authMethod === "password" ? "password" : authMethod === "key" ? "private key" : "SSH agent";
+      const nextStep =
+        authMethod === "password"
+          ? "Check the password, or choose another authentication method."
+          : authMethod === "key"
+            ? "Check the key or passphrase, or choose another authentication method."
+            : "Check the SSH agent, or choose another authentication method.";
+      return {
+        title: "The connection isn't reachable with these credentials.",
+        detail: `${address} rejected the ${method} for “${username.trim() || "this user"}”. ${nextStep}`,
+        ...(authMethod === "password" ? { field: "password" as const } : {}),
+      };
+    }
+    return {
+      title: message,
+      detail: protocol === "s3" ? address : `${address}${username.trim() ? ` · ${username.trim()}` : ""}`,
+    };
   }
 
   function validate(): string | null {
@@ -429,32 +482,38 @@ export function ConnectForm({
   async function doConnect(): Promise<void> {
     const pending = getState().connecting;
     if (pending) {
-      setError(`Connecting to ${pending.label} — wait for it to finish`);
+      showError({ title: `Connecting to ${pending.label} — wait for it to finish` });
       return;
     }
     const invalid = validate();
     if (invalid) {
-      setError(invalid);
+      showError({ title: invalid });
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await connectRemote(buildProfile(), targetPane === "right" ? localPathField.trim() || undefined : undefined, targetPane);
+      const opening = connectRemote(
+        buildProfile(),
+        targetPane === "right" ? localPathField.trim() || undefined : undefined,
+        targetPane,
+      );
+      dismissConnectionToast();
+      await opening;
       if (addToFavorites) {
         const saved = await saveFavorite(favoriteInput(), enteredSecret());
         if (saved) pushToast(`Added “${saved.name}” to Favorites`, "info");
       }
     } catch (err) {
       setBusy(false);
-      if (!isCancelledConnection(err)) setError((err as Error).message);
+      if (!isCancelledConnection(err)) showError(describeError(err));
     }
   }
 
   async function doSaveFavorite(): Promise<void> {
     const invalid = validate();
     if (invalid) {
-      setError(invalid);
+      showError({ title: invalid });
       return;
     }
     const profileKey = creating ? JSON.stringify(buildProfile()) : null;
@@ -469,7 +528,7 @@ export function ConnectForm({
           if (!mounted.current) return;
           setBusy(false);
           setFailedProfileKey(profileKey);
-          setError((err as Error).message);
+          showError(describeError(err));
           return;
         }
         if (!mounted.current) return;
@@ -486,73 +545,220 @@ export function ConnectForm({
     } catch (err) {
       if (!mounted.current) return;
       setBusy(false);
-      setError((err as Error).message);
+      showError({ title: (err as Error).message });
     }
   }
 
-  const isPane = editing === null && !creating;
   const saveAnyway = creating && failedProfileKey !== null && failedProfileKey === JSON.stringify(buildProfile());
-  const fieldLayout = isPane ? "stacked" : "aligned";
+  const fieldLayout = "stacked" as const;
   const fieldInputCls = inputCls;
-  const authPicker = (
+  const authPicker = isSsh(protocol) ? (
     <div
-      className="crane-auth-picker flex h-8 rounded-full bg-black/[0.04] p-0.5 ring-1 ring-black/[0.04] ring-inset dark:bg-black/20 dark:ring-white/[0.05]"
+      className="bg-fill grid h-7 grid-cols-3 rounded-full p-0.5"
       role="group"
       aria-label="Authentication method"
     >
-      <Button
-        type="button"
-        size="xs"
-        variant="ghost"
-        className={cn(
-          "h-7 flex-1 rounded-full px-2 text-xs",
-          authMethod === "password"
-            ? "text-foreground bg-white shadow-[0_1px_2px_rgb(0_0_0/0.10)] ring-1 ring-black/[0.04] dark:bg-white/[0.13] dark:shadow-none dark:ring-white/[0.06]"
-            : "text-muted-foreground hover:text-foreground hover:bg-black/[0.03] dark:hover:bg-white/[0.05]",
-        )}
-        aria-pressed={authMethod === "password"}
-        onClick={() => changeAuthMethod("password")}
+      {(
+        [
+          ["password", "Password", KeyRound],
+          ["key", "Private Key", FileKey],
+          ["agent", "SSH Agent", Lock],
+        ] as const
+      ).map(([method, label, Icon]) => (
+        <button
+          key={method}
+          type="button"
+          className={cn(
+            "flex h-6 items-center justify-center gap-1.5 rounded-full text-[13px] font-medium transition-colors duration-[120ms]",
+            authMethod === method
+              ? "bg-raised text-foreground shadow-[0_0.5px_1px_rgb(0_0_0/0.2)] dark:bg-white/[0.12]"
+              : "text-text-secondary hover:text-foreground",
+          )}
+          aria-pressed={authMethod === method}
+          onClick={() => changeAuthMethod(method)}
+        >
+          <Icon className="size-3.5 shrink-0" />
+          <span className="truncate">{label}</span>
+        </button>
+      ))}
+    </div>
+  ) : null;
+
+  const endpointRow = (
+    <div
+      className="border-hairline-strong bg-fill focus-within:border-ring focus-within:ring-ring/55 flex h-8 items-center rounded-[8px] border-[0.5px] transition-[border-color,box-shadow] duration-[120ms] focus-within:ring-[3px]"
+      role="group"
+      aria-label="Server endpoint"
+    >
+      <ProtocolSelect
+        protocol={protocol}
+        onProtocolChange={changeProtocol}
+        endpoint
+      />
+      <span className="bg-hairline-strong h-4 w-px shrink-0" />
+      <label className="min-w-0 flex-1">
+        <span className="sr-only">Server</span>
+        <input
+          className="text-foreground placeholder:text-text-tertiary h-8 w-full min-w-0 bg-transparent px-2.5 text-[13px] outline-none"
+          aria-label="Server"
+          value={server}
+          onChange={(e) => setServer(e.target.value)}
+          placeholder="server.example.com"
+          spellCheck={false}
+          autoFocus={isPane && autoFocus && !seed}
+        />
+      </label>
+      <span className="bg-hairline-strong h-4 w-px shrink-0" />
+      <label className="flex min-w-[56px] items-center gap-0.5 pr-2.5 pl-2">
+        <span className="sr-only">Port</span>
+        <span className="text-text-tertiary font-mono text-[12px]">:</span>
+        <input
+          className="text-foreground h-8 w-11 min-w-0 bg-transparent text-right font-mono text-[12px] tabular-nums outline-none"
+          aria-label="Port"
+          value={port}
+          onChange={(e) => {
+            portTouched.current = true;
+            setPort(e.target.value);
+          }}
+          spellCheck={false}
+        />
+      </label>
+    </div>
+  );
+
+  const credentialsFields = (
+    <div className="crane-credentials-grid grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1">
+      <Row
+        label="Username"
+        layout="stacked"
       >
-        <LockKeyhole data-icon="inline-start" /> Password
-      </Button>
-      {isSsh(protocol) && (
-        <>
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            className={cn(
-              "h-7 flex-1 rounded-full px-2 text-xs",
-              authMethod === "key"
-                ? "text-foreground bg-white shadow-[0_1px_2px_rgb(0_0_0/0.10)] ring-1 ring-black/[0.04] dark:bg-white/[0.13] dark:shadow-none dark:ring-white/[0.06]"
-                : "text-muted-foreground hover:text-foreground hover:bg-black/[0.03] dark:hover:bg-white/[0.05]",
+        <Input
+          className={fieldInputCls}
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          spellCheck={false}
+          autoCapitalize="off"
+        />
+      </Row>
+      {authMethod === "agent" ? (
+        <Row
+          label="SSH Agent"
+          layout="stacked"
+        >
+          <div className="text-text-secondary flex h-7 items-center gap-1.5 text-[12px]">
+            <Fingerprint className="size-3.5 shrink-0" />
+            <span className="truncate">Uses SSH_AUTH_SOCK (1Password supported)</span>
+          </div>
+        </Row>
+      ) : (
+        <Row
+          label={authMethod === "password" ? "Password" : "Passphrase"}
+          layout="stacked"
+        >
+          <div className="relative">
+            <Input
+              className={cn(
+                fieldInputCls,
+                "aria-invalid:focus-visible:border-ring aria-invalid:focus-visible:ring-ring/55 aria-invalid:focus-visible:ring-offset-background pr-8 aria-invalid:border-transparent aria-invalid:shadow-[inset_0_0_0_1px_var(--danger)] aria-invalid:ring-0 aria-invalid:focus-visible:ring-[3px] aria-invalid:focus-visible:ring-offset-1",
+                hasSavedSecret && "placeholder:text-text",
+              )}
+              aria-label={authMethod === "password" ? "Password" : "Passphrase"}
+              aria-describedby={hasSavedSecret ? savedSecretHintId : undefined}
+              autoComplete={authMethod === "password" ? "current-password" : "off"}
+              type={showSecret ? "text" : "password"}
+              value={authMethod === "password" ? password : passphrase}
+              onChange={(e) => {
+                const field = authMethod === "password" ? "password" : "passphrase";
+                if (authMethod === "password") setPassword(e.target.value);
+                else setPassphrase(e.target.value);
+                if (error?.field === field) setError((previous) => (previous ? { ...previous, field: undefined } : previous));
+              }}
+              placeholder={authMethod === "key" ? secretPlaceholder || "Optional" : secretPlaceholder}
+              aria-invalid={error?.field === (authMethod === "password" ? "password" : "passphrase") ? true : undefined}
+              autoFocus={isPane && autoFocus && !!seed}
+            />
+            {hasSavedSecret && (
+              <span
+                id={savedSecretHintId}
+                className="sr-only"
+              >
+                {authMethod === "key"
+                  ? "A passphrase is saved. Leave blank to keep it, or type a new passphrase."
+                  : "A password is saved. Leave blank to keep it, or type a new password."}
+              </span>
             )}
-            aria-pressed={authMethod === "key"}
-            onClick={() => changeAuthMethod("key")}
-          >
-            <KeyRound data-icon="inline-start" />
-            <span>
-              <span className="crane-private-key-prefix">Private </span>Key
-            </span>
-          </Button>
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            className={cn(
-              "h-7 flex-1 rounded-full px-2 text-xs",
-              authMethod === "agent"
-                ? "text-foreground bg-white shadow-[0_1px_2px_rgb(0_0_0/0.10)] ring-1 ring-black/[0.04] dark:bg-white/[0.13] dark:shadow-none dark:ring-white/[0.06]"
-                : "text-muted-foreground hover:text-foreground hover:bg-black/[0.03] dark:hover:bg-white/[0.05]",
-            )}
-            aria-pressed={authMethod === "agent"}
-            onClick={() => changeAuthMethod("agent")}
-          >
-            <Fingerprint data-icon="inline-start" />
-            <span>SSH Agent</span>
-          </Button>
-        </>
+            <button
+              type="button"
+              className="text-text-secondary hover:text-foreground hover:bg-fill-hover focus-visible:ring-ring/60 absolute top-1/2 right-0.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-[5px] transition-colors duration-[120ms] outline-none focus-visible:ring-2"
+              aria-label={
+                showSecret
+                  ? `Hide ${authMethod === "key" ? "passphrase" : "password"}`
+                  : `Show ${authMethod === "key" ? "passphrase" : "password"}`
+              }
+              aria-pressed={showSecret}
+              onClick={() => setShowSecret((value) => !value)}
+            >
+              {showSecret ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+            </button>
+          </div>
+        </Row>
       )}
+    </div>
+  );
+
+  const keyRow = authMethod === "key" && (
+    <Row
+      label="Private key"
+      layout="stacked"
+    >
+      <div className="flex items-center gap-2">
+        <Input
+          className={fieldInputCls}
+          value={keyPath}
+          onChange={(e) => setKeyPath(e.target.value)}
+          placeholder="~/.ssh/id_ed25519"
+          spellCheck={false}
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="h-7 shrink-0"
+          onClick={() => {
+            void window.crane.ui.pickFile("Choose Private Key").then((p) => {
+              if (p) setKeyPath(p);
+            });
+          }}
+        >
+          Choose…
+        </Button>
+      </div>
+    </Row>
+  );
+
+  const swatchPicker = (
+    <div className="flex h-7 w-full items-center justify-between gap-1.5 px-0.5">
+      {COLOR_LABELS.map((value) => (
+        <button
+          key={value}
+          type="button"
+          aria-label={`Label ${value}`}
+          aria-pressed={colorLabel === value}
+          className={cn(
+            "focus-visible:ring-ring relative size-4 shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+            value === "none" ? "border-hairline-strong border-[0.5px] bg-transparent" : LABEL_COLOR_CLASSES[value],
+            colorLabel === value && "ring-ring ring-offset-background ring-2 ring-offset-2",
+          )}
+          onClick={() => setColorLabel(value)}
+        >
+          {value === "none" && (
+            <span
+              aria-hidden="true"
+              className="bg-text-tertiary/70 absolute top-1/2 left-1/2 h-px w-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45"
+            />
+          )}
+        </button>
+      ))}
     </div>
   );
 
@@ -752,13 +958,22 @@ export function ConnectForm({
         layout={fieldLayout}
       >
         <Input
-          className={fieldInputCls}
+          className={cn(fieldInputCls, hasSavedSecret && seedS3 && "placeholder:text-text")}
           type="password"
           value={secretAccessKey}
           onChange={(e) => setSecretAccessKey(e.target.value)}
           placeholder={s3SecretPlaceholder}
+          aria-describedby={hasSavedSecret && seedS3 ? savedSecretHintId : undefined}
           autoFocus={isPane && autoFocus && !!seed}
         />
+        {hasSavedSecret && seedS3 && (
+          <span
+            id={savedSecretHintId}
+            className="sr-only"
+          >
+            A secret access key is saved. Leave blank to keep it, or type a new secret access key.
+          </span>
+        )}
       </Row>
       {!preset && (
         <Row
@@ -787,8 +1002,28 @@ export function ConnectForm({
         else void doConnect();
       }}
     >
-      {isPane ? (
-        protocol === "s3" ? (
+      <fieldset
+        disabled={busy}
+        className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0 [&_*:disabled]:!opacity-100"
+      >
+        {!isPane && (
+          <Row
+            label="Name"
+            layout="stacked"
+          >
+            <Input
+              className={fieldInputCls}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={
+                protocol === "s3" ? `${s3Bucket || "bucket"} (${s3EndpointLabel})` : `${username || "user"}@${server || "host"}`
+              }
+              autoFocus={autoFocus && !isPane}
+            />
+          </Row>
+        )}
+
+        {protocol === "s3" ? (
           <>
             <Row
               label="Protocol"
@@ -803,561 +1038,283 @@ export function ConnectForm({
           </>
         ) : (
           <>
-            <div
-              className="crane-endpoint-control group border-input focus-within:border-primary focus-within:ring-primary/25 dark:bg-input/30 flex h-8 items-center rounded-lg border bg-white px-2.5 transition-[border-color,box-shadow] focus-within:ring-2"
-              role="group"
-              aria-label="Server endpoint"
-            >
-              <Server className="text-muted-foreground group-focus-within:text-primary mr-1.5 size-3.5 shrink-0 transition-colors" />
-              <ProtocolSelect
-                protocol={protocol}
-                onProtocolChange={changeProtocol}
-                endpoint
-              />
-              <input
-                className="text-foreground placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent px-1.5 text-[13px] outline-none"
-                aria-label="Server"
-                value={server}
-                onChange={(e) => setServer(e.target.value)}
-                placeholder="example.com"
-                spellCheck={false}
-                autoFocus={autoFocus && !seed}
-              />
-              <div className="border-border/80 flex h-4 shrink-0 items-center border-l pl-2">
-                <span className="text-muted-foreground font-mono text-[11px]">:</span>
-                <input
-                  className="text-foreground w-9 bg-transparent text-center font-mono text-[11px] tabular-nums outline-none"
-                  aria-label="Port"
-                  value={port}
-                  onChange={(e) => {
-                    portTouched.current = true;
-                    setPort(e.target.value);
-                  }}
-                  spellCheck={false}
-                />
-              </div>
-            </div>
-
-            {isSsh(protocol) && authPicker}
-
-            <div className="crane-credentials-grid grid grid-cols-2 gap-2.5">
-              <Row
-                label="Username"
-                layout="stacked"
-              >
-                <div className="relative">
-                  <UserRound className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
-                  <Input
-                    className={cn(fieldInputCls, "pl-8")}
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    spellCheck={false}
-                    autoCapitalize="off"
-                  />
-                </div>
-              </Row>
-              {authMethod === "agent" ? (
-                <Row
-                  label="SSH Agent"
-                  layout="stacked"
-                >
-                  <div className="text-muted-foreground flex h-9 items-center gap-2 text-xs">
-                    <Fingerprint className="size-3.5 shrink-0" />
-                    <span>Uses SSH_AUTH_SOCK, including 1Password</span>
-                  </div>
-                </Row>
-              ) : (
-                <Row
-                  label={authMethod === "password" ? "Password" : "Passphrase"}
-                  layout="stacked"
-                >
-                  <div className="relative">
-                    {authMethod === "password" ? (
-                      <LockKeyhole className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
-                    ) : (
-                      <KeyRound className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" />
-                    )}
-                    <Input
-                      className={cn(fieldInputCls, "pr-8 pl-8")}
-                      aria-label={authMethod === "password" ? "Password" : "Passphrase"}
-                      autoComplete={authMethod === "password" ? "current-password" : "off"}
-                      type={showSecret ? "text" : "password"}
-                      value={authMethod === "password" ? password : passphrase}
-                      onChange={(e) =>
-                        authMethod === "password" ? setPassword(e.target.value) : setPassphrase(e.target.value)
-                      }
-                      placeholder={authMethod === "key" ? secretPlaceholder || "Optional" : secretPlaceholder}
-                      autoFocus={autoFocus && !!seed}
-                    />
-                    <button
-                      type="button"
-                      className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/60 absolute top-1/2 right-0.5 size-7 -translate-y-1/2 rounded-[6px] transition-colors duration-[140ms] outline-none hover:bg-black/[0.05] focus-visible:ring-2 dark:hover:bg-white/[0.08]"
-                      aria-label={
-                        showSecret
-                          ? `Hide ${authMethod === "key" ? "passphrase" : "password"}`
-                          : `Show ${authMethod === "key" ? "passphrase" : "password"}`
-                      }
-                      aria-pressed={showSecret}
-                      onClick={() => setShowSecret((value) => !value)}
-                    >
-                      {showSecret ? <EyeOff className="mx-auto size-3.5" /> : <Eye className="mx-auto size-3.5" />}
-                    </button>
-                  </div>
-                </Row>
-              )}
-            </div>
-
+            {endpointRow}
+            {authPicker}
+            {credentialsFields}
             {protocol === "smb" && (
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1">
                 {smbShareRow}
                 {smbDomainRow}
               </div>
             )}
-
             {isWebDav(protocol) && webdavRootRow}
-
-            {authMethod === "key" && (
-              <Row
-                label="Private key"
-                layout="stacked"
-              >
-                <div className="flex items-center gap-2">
-                  <Input
-                    className={fieldInputCls}
-                    value={keyPath}
-                    onChange={(e) => setKeyPath(e.target.value)}
-                    placeholder="~/.ssh/id_ed25519"
-                    spellCheck={false}
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      void window.crane.ui.pickFile("Choose Private Key").then((p) => {
-                        if (p) setKeyPath(p);
-                      });
-                    }}
-                  >
-                    Choose…
-                  </Button>
-                </div>
-              </Row>
-            )}
+            {keyRow}
           </>
-        )
-      ) : (
-        <>
-          <Row label="Name">
-            <Input
-              className={inputCls}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder={
-                protocol === "s3" ? `${s3Bucket || "bucket"} (${s3EndpointLabel})` : `${username || "user"}@${server || "host"}`
-              }
-            />
-          </Row>
-          <Row label="Protocol">
-            <ProtocolSelect
-              protocol={protocol}
-              onProtocolChange={changeProtocol}
-            />
-          </Row>
-          {protocol === "s3" ? (
-            s3Fields
-          ) : (
-            <>
-              <Row label="Server">
-                <Input
-                  className={inputCls}
-                  value={server}
-                  onChange={(e) => setServer(e.target.value)}
-                  placeholder="example.com"
-                  spellCheck={false}
-                />
-              </Row>
-              <Row label="Port">
-                <Input
-                  className={cn(inputCls, "w-24")}
-                  value={port}
-                  onChange={(e) => {
-                    portTouched.current = true;
-                    setPort(e.target.value);
-                  }}
-                  spellCheck={false}
-                />
-              </Row>
-              {protocol === "smb" && (
-                <>
-                  {smbShareRow}
-                  {smbDomainRow}
-                </>
-              )}
-              {isWebDav(protocol) && webdavRootRow}
-              <Row label="Username">
-                <Input
-                  className={inputCls}
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoFocus={autoFocus}
-                />
-              </Row>
-              <Row label="Authenticate">{authPicker}</Row>
-              {authMethod === "password" ? (
-                <Row label="Password">
-                  <Input
-                    className={inputCls}
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={secretPlaceholder}
-                  />
-                </Row>
-              ) : authMethod === "agent" ? (
-                <Row label="SSH Agent">
-                  <span className="text-muted-foreground text-xs">Uses SSH_AUTH_SOCK, including 1Password</span>
-                </Row>
-              ) : (
-                <>
-                  <Row label="Key File">
-                    <div className="flex items-center gap-2">
-                      <Input
-                        className={inputCls}
-                        value={keyPath}
-                        onChange={(e) => setKeyPath(e.target.value)}
-                        placeholder="~/.ssh/id_ed25519"
-                        spellCheck={false}
-                      />
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        onClick={() => {
-                          void window.crane.ui.pickFile("Choose Private Key").then((p) => {
-                            if (p) setKeyPath(p);
-                          });
-                        }}
-                      >
-                        Choose…
-                      </Button>
-                    </div>
-                  </Row>
-                  <Row label="Passphrase">
-                    <Input
-                      className={inputCls}
-                      type="password"
-                      value={passphrase}
-                      onChange={(e) => setPassphrase(e.target.value)}
-                      placeholder={secretPlaceholder || "Optional"}
-                    />
-                  </Row>
-                </>
-              )}
-            </>
-          )}
-        </>
-      )}
+        )}
 
-      <div className={cn("grid gap-2", isPane && "crane-disclosure-grid grid-cols-2")}>
         <button
           type="button"
-          className="border-border/80 text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 flex h-8 items-center justify-between rounded-[8px] border bg-black/[0.03] px-2.5 text-left text-xs transition-colors duration-[140ms] outline-none hover:bg-black/[0.06] focus-visible:ring-2 dark:bg-white/[0.035] dark:hover:bg-white/[0.06]"
+          className="text-foreground hover:bg-fill-hover focus-visible:ring-ring/55 mt-1 -ml-2 flex h-7 w-fit items-center gap-1.5 rounded-[8px] px-2 text-left text-[13px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2"
           aria-label="Connection options"
           aria-expanded={showOptions}
           onClick={() => setShowOptions((value) => !value)}
         >
-          <span className="flex items-center gap-1.5">
-            <Settings2 className="size-3.5" />
-            <span className="text-foreground font-medium">Options</span>
-          </span>
-          <ChevronDown
-            className={cn("ease-onscreen size-3.5 transition-transform duration-[150ms]", showOptions && "rotate-180")}
+          <ChevronRight
+            className={cn(
+              "text-text-secondary ease-onscreen size-3 transition-transform duration-[150ms]",
+              showOptions && "rotate-90",
+            )}
           />
+          <span>Connection options</span>
         </button>
-        {isPane && (
-          <button
-            type="button"
-            className="border-border/80 text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 flex h-8 items-center justify-between rounded-[8px] border bg-black/[0.03] px-2.5 text-left text-xs transition-colors duration-[140ms] outline-none hover:bg-black/[0.06] focus-visible:ring-2 dark:bg-white/[0.035] dark:hover:bg-white/[0.06]"
-            aria-label="Favorite details"
-            aria-expanded={showFavoriteDetails}
-            onClick={() => setShowFavoriteDetails((value) => !value)}
-          >
-            <span className="flex items-center gap-1.5">
-              <Star className="size-3.5" />
-              <span className="text-foreground font-medium">Favorite</span>
-            </span>
-            <ChevronDown
-              className={cn(
-                "ease-onscreen size-3.5 transition-transform duration-[150ms]",
-                showFavoriteDetails && "rotate-180",
-              )}
-            />
-          </button>
-        )}
-      </div>
 
-      {showOptions && (
-        <div
-          className={cn(
-            "border-border/70 border-t pt-3",
-            isPane ? "crane-options-grid grid grid-cols-2 gap-3" : "flex flex-col gap-2.5",
-          )}
-        >
-          <Row
-            label={protocol === "s3" ? "Prefix" : "Remote Path"}
-            hint={
-              protocol === "s3"
-                ? "Optional key prefix to open as the pane's root. Leave blank to start at the bucket root."
-                : undefined
-            }
-            layout={fieldLayout}
-            className={cn(isPane && "crane-options-span col-span-2")}
-          >
-            <Input
-              className={fieldInputCls}
-              value={remotePathField}
-              onChange={(e) => setRemotePathField(e.target.value)}
-              placeholder={
+        {showOptions && (
+          <div className="crane-options-grid grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1">
+            <Row
+              label={protocol === "s3" ? "Prefix" : "Remote path"}
+              hint={
                 protocol === "s3"
-                  ? "Optional starting prefix"
-                  : protocol === "smb"
-                    ? "Optional, defaults to the share root"
-                    : isWebDav(protocol)
-                      ? "Optional, defaults to the server path"
-                      : "Optional, defaults to home"
+                  ? "Optional key prefix to open as the pane's root. Leave blank to start at the bucket root."
+                  : undefined
               }
-              spellCheck={false}
-            />
-          </Row>
-          {protocol === "s3" && !preset?.pathStyleOnly && (
-            <Row
-              label="Addressing"
-              hint="Path-style puts the bucket in the URL path instead of the hostname. Most custom endpoints need this; AWS S3 works either way."
-              layout={fieldLayout}
-              className={cn(isPane && "crane-options-span col-span-2")}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <Checkbox
-                  aria-label="Path-style addressing"
-                  checked={s3ForcePathStyle}
-                  onCheckedChange={(checked) => {
-                    pathStyleTouched.current = true;
-                    setS3ForcePathStyle(checked);
-                  }}
-                />
-                <span className="text-muted-foreground">Path-style addressing (needed by most custom endpoints)</span>
-              </div>
-            </Row>
-          )}
-          {!(isPane && targetPane === "left") && (
-            <Row
-              label="Local Path"
-              layout={fieldLayout}
-              className={cn(isPane && "crane-options-span col-span-2")}
+              layout="stacked"
             >
               <Input
                 className={fieldInputCls}
-                value={localPathField}
-                onChange={(e) => setLocalPathField(e.target.value)}
-                placeholder="Optional, opens in the left pane"
+                value={remotePathField}
+                onChange={(e) => setRemotePathField(e.target.value)}
+                placeholder={
+                  protocol === "s3"
+                    ? "Optional starting prefix"
+                    : protocol === "smb"
+                      ? "Optional, defaults to the share root"
+                      : isWebDav(protocol)
+                        ? "Optional, defaults to the server path"
+                        : "Optional, defaults to home"
+                }
                 spellCheck={false}
               />
             </Row>
-          )}
-          {isSsh(protocol) && (
+            {protocol === "s3" && !preset?.pathStyleOnly && (
+              <Row
+                label="Addressing"
+                hint="Path-style puts the bucket in the URL path instead of the hostname. Most custom endpoints need this; AWS S3 works either way."
+                layout="stacked"
+                className={optionSpan}
+              >
+                <div className="flex items-center gap-2 text-[13px]">
+                  <Checkbox
+                    aria-label="Path-style addressing"
+                    checked={s3ForcePathStyle}
+                    onCheckedChange={(checked) => {
+                      pathStyleTouched.current = true;
+                      setS3ForcePathStyle(checked);
+                    }}
+                  />
+                  <span className="text-text-secondary">Path-style addressing (needed by most custom endpoints)</span>
+                </div>
+              </Row>
+            )}
+            {!(isPane && targetPane === "left") && (
+              <Row
+                label="Local path"
+                layout="stacked"
+              >
+                <Input
+                  className={fieldInputCls}
+                  value={localPathField}
+                  onChange={(e) => setLocalPathField(e.target.value)}
+                  placeholder="Optional, opens in the left pane"
+                  spellCheck={false}
+                />
+              </Row>
+            )}
+            {isSsh(protocol) && (
+              <Row
+                label="Keepalive (seconds)"
+                layout="stacked"
+              >
+                <Input
+                  className={fieldInputCls}
+                  value={keepalive}
+                  onChange={(e) => setKeepalive(e.target.value)}
+                />
+              </Row>
+            )}
             <Row
-              label="Keepalive (s)"
-              layout={fieldLayout}
+              label="Concurrent transfers"
+              layout="stacked"
             >
               <Input
-                className={cn(fieldInputCls, !isPane && "w-24")}
-                value={keepalive}
-                onChange={(e) => setKeepalive(e.target.value)}
-              />
-            </Row>
-          )}
-          <Row
-            label="Concurrency"
-            layout={fieldLayout}
-            className={cn(isPane && !isSsh(protocol) && "crane-options-span col-span-2")}
-          >
-            <div className="flex items-center gap-2">
-              <Input
-                className={cn(fieldInputCls, !isPane && "w-24")}
+                className={fieldInputCls}
                 value={concurrency}
                 onChange={(e) => setConcurrency(e.target.value)}
               />
-              {!isPane && <span className="text-muted-foreground text-[11px]">parallel transfer channels (1–7)</span>}
-            </div>
-          </Row>
-          {isSsh(protocol) && (
-            <Row
-              label="Compression"
-              layout={fieldLayout}
-              className={cn(isPane && "crane-options-span col-span-2")}
-            >
-              <div className="flex items-center gap-2 text-xs">
-                <Checkbox
-                  aria-label="Enable SFTP compression"
+            </Row>
+            {isSsh(protocol) && (
+              <div className="col-span-2 flex h-7 items-center gap-2 @max-[260px]:col-span-1">
+                <Switch
+                  aria-label="Compress traffic"
                   checked={compression}
                   onCheckedChange={setCompression}
+                  className="bg-fill-pressed shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] data-checked:shadow-none"
                 />
-                <span className="text-muted-foreground">Helps on slow links, costs CPU on fast ones</span>
+                <span className="text-foreground text-[13px]">Compress traffic</span>
               </div>
-            </Row>
-          )}
-          {usesTls && (
-            <Row
-              label="TLS Security"
-              layout={fieldLayout}
-              className={cn(isPane && "crane-options-span col-span-2")}
-            >
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center gap-2 text-xs">
-                  <Checkbox
-                    aria-label="Verify TLS certificate"
-                    checked={tlsRejectUnauthorized}
-                    onCheckedChange={setTlsRejectUnauthorized}
-                  />
-                  <span className="text-foreground">Verify TLS certificate</span>
-                </div>
-                {!tlsRejectUnauthorized && (
-                  <p
-                    className="text-destructive text-[11px]"
-                    role="alert"
-                  >
-                    Untrusted certificates will be accepted. Use only with a server you trust.
-                  </p>
-                )}
-              </div>
-            </Row>
-          )}
-        </div>
-      )}
-
-      {(editing || showFavoriteDetails) && (
-        <div
-          className={cn(
-            "border-border/70 border-t pt-3",
-            isPane ? "crane-favorite-grid grid grid-cols-[1fr_auto] items-end gap-3" : "flex flex-col gap-2.5",
-          )}
-        >
-          <Row
-            label="Note"
-            layout={fieldLayout}
-          >
-            <Input
-              className={fieldInputCls}
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-            />
-          </Row>
-          <Row
-            label="Label"
-            layout={fieldLayout}
-          >
-            <div className="flex h-8 items-center gap-2">
-              {COLOR_LABELS.map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  aria-label={`Label ${value}`}
-                  aria-pressed={colorLabel === value}
-                  className={cn(
-                    "focus-visible:ring-ring size-4 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
-                    LABEL_COLOR_CLASSES[value],
-                    colorLabel === value && "ring-ring ring-offset-popover ring-2 ring-offset-1",
+            )}
+            {usesTls && (
+              <Row
+                label="TLS Security"
+                layout="stacked"
+                className={optionSpan}
+              >
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center gap-2 text-[13px]">
+                    <Checkbox
+                      aria-label="Verify TLS certificate"
+                      checked={tlsRejectUnauthorized}
+                      onCheckedChange={setTlsRejectUnauthorized}
+                    />
+                    <span className="text-foreground">Verify TLS certificate</span>
+                  </div>
+                  {!tlsRejectUnauthorized && (
+                    <p
+                      className="text-danger-text text-[11px]"
+                      role="alert"
+                    >
+                      Untrusted certificates will be accepted. Use only with a server you trust.
+                    </p>
                   )}
-                  onClick={() => setColorLabel(value)}
-                />
-              ))}
-            </div>
-          </Row>
-        </div>
-      )}
+                </div>
+              </Row>
+            )}
+          </div>
+        )}
+
+        {isPane && addToFavorites && (
+          <div
+            id="connect-favorite-details"
+            className="grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1"
+          >
+            <Row
+              label="Favorite name"
+              layout="stacked"
+            >
+              <Input
+                ref={favoriteNameRef}
+                className={fieldInputCls}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={`${username || "user"}@${server || "host"}`}
+              />
+            </Row>
+            <Row
+              label="Label"
+              layout="stacked"
+              group
+            >
+              {swatchPicker}
+            </Row>
+          </div>
+        )}
+
+        {!isPane && (
+          <div className="grid gap-3">
+            <Row
+              label="Note"
+              layout="stacked"
+            >
+              <Input
+                className={fieldInputCls}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Optional"
+              />
+            </Row>
+            <Row
+              label="Label"
+              layout="stacked"
+              group
+            >
+              {swatchPicker}
+            </Row>
+          </div>
+        )}
+      </fieldset>
 
       {error && (
         <div
-          className={cn(
-            "border-destructive/25 bg-destructive/10 text-destructive flex items-start gap-2 rounded-md border px-2.5 py-2 text-[12px] leading-snug",
-            !isPane && "border-0 bg-transparent px-0 py-0",
-          )}
+          ref={errorRef}
+          tabIndex={-1}
+          className="bg-destructive/10 flex items-start gap-2 rounded-[8px] px-2.5 py-2 text-[12px] leading-4 outline-none"
           role="alert"
         >
-          <AlertCircle className="mt-px size-3.5 shrink-0" />
-          <p>{error}</p>
+          <AlertCircle className="text-danger-text mt-px size-3.5 shrink-0" />
+          <div className="min-w-0">
+            <p className="text-foreground font-medium">{error.title}</p>
+            {error.detail && <p className="text-text-secondary mt-0.5 text-[11px] leading-4">{error.detail}</p>}
+          </div>
         </div>
       )}
 
-      <div className="border-border/70 mt-0.5 flex items-center justify-end gap-2 border-t pt-3">
+      <div className="mt-2 flex items-center gap-2">
         {isPane && (
           <div className="mr-auto flex items-center gap-2">
             <Switch
               id="connect-add-favorite"
-              aria-label="Add to Favorites"
-              aria-describedby="connect-add-favorite-hint"
+              aria-label="Save as Favorite"
+              aria-expanded={addToFavorites}
+              aria-controls="connect-favorite-details"
               checked={addToFavorites}
               disabled={busy}
               onCheckedChange={setAddToFavorites}
+              className="bg-fill-pressed shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] data-checked:shadow-none"
             />
-            <div className="flex flex-col">
-              <label
-                htmlFor="connect-add-favorite"
-                className="text-foreground text-xs font-medium"
-              >
-                Add to Favorites
-              </label>
-              <span
-                id="connect-add-favorite-hint"
-                className="text-muted-foreground text-[11px]"
-              >
-                After a successful connection
-              </span>
-            </div>
+            <label
+              htmlFor="connect-add-favorite"
+              className="text-foreground text-[13px] font-medium"
+            >
+              Save as Favorite
+            </label>
           </div>
         )}
-        {onClose && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-8 text-[13px]"
-            disabled={busy && !isPane}
-            onClick={isPane && busy ? cancelConnection : onClose}
-            title={isPane && busy ? "Stop connecting" : undefined}
-          >
-            Cancel
-          </Button>
-        )}
-        <Button
-          type="submit"
-          size="sm"
-          className={cn("h-8 text-[13px]", isPane && "min-w-[84px]")}
-          disabled={busy || connectionBlocked}
-          aria-busy={busy}
-          title={connectionBlocked ? "A connection is already opening" : undefined}
-        >
-          {(busy || connectionBlocked) && (
-            <LoaderCircle
-              className="animate-spin"
-              data-icon="inline-start"
-            />
+        <div className="ml-auto flex items-center gap-2">
+          {onClose && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 px-3 text-[13px]"
+              disabled={busy && !isPane}
+              onClick={isPane && busy ? cancelConnection : onClose}
+              title={isPane && busy ? "Stop connecting" : undefined}
+            >
+              {isPane && busy ? "Stop" : "Cancel"}
+            </Button>
           )}
-          {editing
-            ? busy
-              ? "Saving…"
-              : "Save"
-            : creating
-              ? saveAnyway
-                ? "Save Anyway"
+          <Button
+            type="submit"
+            size="sm"
+            className="h-7 min-w-[88px] text-[13px] disabled:opacity-100"
+            disabled={busy || connectionBlocked}
+            aria-busy={busy}
+            title={connectionBlocked ? "A connection is already opening" : undefined}
+          >
+            {editing
+              ? busy
+                ? "Saving…"
                 : "Save"
-              : busy || connectionBlocked
-                ? "Connecting…"
-                : "Connect"}
-        </Button>
+              : creating
+                ? saveAnyway
+                  ? "Save Anyway"
+                  : busy
+                    ? "Saving…"
+                    : "Save"
+                : busy || connectionBlocked
+                  ? "Connecting…"
+                  : "Connect"}
+          </Button>
+        </div>
       </div>
     </form>
   );

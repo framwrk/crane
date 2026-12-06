@@ -81,6 +81,17 @@ export const KeybindingChannels = {
 export const WindowChannels = {
   /** main → renderer: ⌘W pressed; the renderer disconnects the active remote pane or no-ops (never closes the window). */
   closeRequest: "window:closeRequest",
+  /** main → renderer: the window gained or lost key focus. */
+  focusChanged: "window:focusChanged",
+  /** renderer → main: current key-focus state, for the first paint. */
+  isFocused: "window:isFocused",
+} as const;
+
+export const AppearanceChannels = {
+  /** main → renderer: the macOS accent colour changed. */
+  accentColor: "appearance:accentColor",
+  /** renderer → main: current macOS accent colour (RRGGBBAA). */
+  getAccentColor: "appearance:getAccentColor",
 } as const;
 
 export const SettingsChannels = {

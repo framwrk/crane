@@ -33,6 +33,7 @@ import type { SessionStatusEvent } from "@shared/sftp/sftp.types";
 import { keepBothName } from "@shared/transfer/transfer.utils";
 import { pipeline } from "stream/promises";
 import { randomUUID } from "crypto";
+import { transferDirection } from "@shared/transfer/transfer.utils";
 
 /**
  * Backstop for the stream path, mirroring the endpoint's META_TIMEOUT_MS.
@@ -321,6 +322,7 @@ export class TransferQueue {
       id: job.id,
       verification: job.request.verification,
       state: job.state,
+      direction: transferDirection(job.request.from, job.request.to),
       autoPaused: job.autoPaused,
       label: job.label,
       startedAt: job.startedAt,

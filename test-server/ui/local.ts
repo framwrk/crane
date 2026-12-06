@@ -188,6 +188,157 @@ export function localCases(root: string): Case[] {
         assert.ok((await ui.read<number>(`${pane()}.querySelectorAll('[role=row]').length`)) < 100);
       },
     ],
+    [
+      "window chrome: empty favorites and breadcrumb refit after editing",
+      async (ui) => {
+        await ui.wait("document.body.innerText.includes('No favorites yet')", "empty favorites row");
+        const geometry = JSON.parse(
+          await ui.read<string>(
+            `(()=>{const a=document.querySelector('aside[aria-label="Locations and connections"]');const p=document.querySelector('[data-pane="left"]');return JSON.stringify({aside:a.getBoundingClientRect().width,pane:p.getBoundingClientRect().x})})()`,
+          ),
+        ) as { aside: number; pane: number };
+        assert.equal(Math.round(geometry.aside), 240, "sidebar is 240px wide");
+        assert.equal(Math.round(geometry.pane), 256, "workspace starts at 256px");
+        const empty = JSON.parse(
+          await ui.read<string>(
+            `(()=>{const b=[...document.querySelectorAll('aside button')].find((e)=>e.innerText.trim()==='Add…');return JSON.stringify({h:b.parentElement.getBoundingClientRect().height,connect:getComputedStyle(document.querySelector('aside button')).borderRadius})})()`,
+          ),
+        ) as { h: number; connect: string };
+        assert.equal(Math.round(empty.h), 28);
+        assert.equal(empty.connect, "8px");
+
+        await ui.read(
+          `(()=>{const b=[...document.querySelectorAll('aside button')].find((e)=>e.innerText.trim()==='Add…');b.focus();return document.activeElement===b})()`,
+        );
+        await ui.call("Input.dispatchKeyEvent", {
+          type: "keyDown",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          nativeVirtualKeyCode: 13,
+          text: "\r",
+          unmodifiedText: "\r",
+        });
+        await ui.call("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          nativeVirtualKeyCode: 13,
+        });
+        await ui.wait(
+          "!!document.querySelector('[role=dialog]') && document.body.innerText.includes('Add Favorite')",
+          "Add Favorite from empty row",
+        );
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "Add Favorite closed");
+
+        const segments = Array.from({ length: 24 }, (_, index) => `s${index}`);
+        const parent = "parent-folder";
+        const current = "current-folder";
+        const deep = join(root, "crumb", ...segments, parent, current);
+        await mkdir(deep, { recursive: true });
+        await writeFile(join(deep, "file.txt"), "crumb");
+        await ui.read("(()=>{window.resizeTo(820,600);return true})()");
+        await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px wide");
+        await ui.go(deep);
+
+        const crumbs = async (): Promise<{
+          navW: number;
+          navScroll: number;
+          more: string | null;
+          names: string[];
+          labels: { text: string; sw: number; cw: number }[];
+        }> =>
+          JSON.parse(
+            await ui.read<string>(
+              `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');const buttons=[...nav.querySelectorAll('button')];return JSON.stringify({navW:nav.clientWidth,navScroll:nav.scrollWidth,more:buttons.find((b)=>b.getAttribute('aria-label')?.startsWith('Show '))?.getAttribute('aria-label')||null,names:buttons.map((b)=>b.innerText.trim()),labels:buttons.map((b)=>{const s=b.querySelector('span');return {text:b.innerText.trim(),sw:s?.scrollWidth??0,cw:s?.clientWidth??0}})})})()`,
+            ),
+          ) as {
+            navW: number;
+            navScroll: number;
+            more: string | null;
+            names: string[];
+            labels: { text: string; sw: number; cw: number }[];
+          };
+        const hidden = (value: string | null): number => Number(value?.match(/^Show (\d+) hidden/)?.[1] || 0);
+        const fits = (state: { navW: number; navScroll: number }): boolean => state.navScroll <= state.navW + 1;
+        const labelFits = (state: { labels: { text: string; sw: number; cw: number }[] }, name: string): boolean => {
+          const label = state.labels.find((entry) => entry.text === name);
+          return !!label && label.sw <= label.cw + 1;
+        };
+
+        const narrow = await crumbs();
+        assert.ok(fits(narrow), "820px breadcrumb fits");
+        assert.ok(narrow.names.includes(parent), "820px keeps the parent");
+        assert.ok(narrow.names.includes(current), "820px keeps the current folder");
+        assert.ok(labelFits(narrow, parent), "820px parent label is readable");
+        assert.ok(labelFits(narrow, current), "820px current label is readable");
+        assert.ok(narrow.more, "820px shows an overflow button");
+
+        const wideWidth = Math.min(1280, await ui.read<number>("screen.availWidth"));
+        assert.ok(wideWidth >= 1000, `screen is wide enough for the wide breadcrumb case (${wideWidth}px)`);
+        await ui.read(`(()=>{window.resizeTo(${wideWidth},600);return true})()`);
+        await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), wideWidth, `window is ${wideWidth}px wide`);
+        const wide = await crumbs();
+        assert.ok(fits(wide), `${wideWidth}px breadcrumb fits`);
+        assert.ok(hidden(wide.more) < hidden(narrow.more), `${wideWidth}px hides fewer folders than 820px`);
+        assert.ok(labelFits(wide, parent), `${wideWidth}px parent label is readable`);
+        assert.ok(labelFits(wide, current), `${wideWidth}px current label is readable`);
+
+        await ui.read("(()=>{window.resizeTo(820,600);return true})()");
+        await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px wide again");
+        await ui.read(
+          `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');nav.parentElement.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()`,
+        );
+        await ui.wait(`!!document.querySelector('[data-pane="left"] input')`, "path editor");
+        await ui.read(`(()=>{window.resizeTo(${wideWidth},600);return true})()`);
+        await delay(300);
+        await ui.key("Escape");
+        await ui.wait(`!document.querySelector('[data-pane="left"] input')`, "escape closed the editor");
+        assert.equal(await ui.read<number>("window.innerWidth"), wideWidth, `window is ${wideWidth}px after escape`);
+        const afterEscapeWide = await crumbs();
+        assert.ok(fits(afterEscapeWide), `breadcrumb refits at ${wideWidth} after escape`);
+        assert.equal(hidden(afterEscapeWide.more), hidden(wide.more), "escape observes the wide row");
+        await ui.read("(()=>{window.resizeTo(820,600);return true})()");
+        await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px after escape");
+        const afterEscape = await crumbs();
+        assert.ok(fits(afterEscape), "breadcrumb refits after escape");
+        assert.equal(hidden(afterEscape.more), hidden(narrow.more), "escape observes the resized row");
+        assert.ok(labelFits(afterEscape, parent) && labelFits(afterEscape, current), "escape keeps labels readable");
+
+        await ui.read(
+          `(()=>{const nav=document.querySelector('[data-pane="left"] nav[aria-label=Path]');nav.parentElement.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return true})()`,
+        );
+        await ui.wait(`!!document.querySelector('[data-pane="left"] input')`, "path editor again");
+        await ui.read(`(()=>{window.resizeTo(${wideWidth},600);return true})()`);
+        await delay(300);
+        await ui.read("(()=>{document.querySelector('[data-pane=\"left\"] input').form.requestSubmit();return true})()");
+        await ui.wait(`!document.querySelector('[data-pane="left"] input')`, "same-path submit closed the editor");
+        assert.equal(await ui.read<number>("window.innerWidth"), wideWidth, `window is ${wideWidth}px after submit`);
+        const afterSubmitWide = await crumbs();
+        assert.ok(fits(afterSubmitWide), `breadcrumb refits at ${wideWidth} after same-path submit`);
+        assert.equal(hidden(afterSubmitWide.more), hidden(wide.more), "submit observes the wide row");
+        await ui.read("(()=>{window.resizeTo(820,600);return true})()");
+        await delay(400);
+        assert.equal(await ui.read<number>("window.innerWidth"), 820, "window is 820px after submit");
+        const afterSubmit = await crumbs();
+        assert.ok(fits(afterSubmit), "breadcrumb refits after same-path submit");
+        assert.equal(hidden(afterSubmit.more), hidden(narrow.more), "submit observes the resized row");
+        assert.ok(labelFits(afterSubmit, parent) && labelFits(afterSubmit, current), "submit keeps labels readable");
+      },
+    ],
+    [
+      "transfer live region mounts before the queue",
+      async (ui) => {
+        assert.equal(await ui.read<boolean>(`!!document.querySelector('[data-transfer-announcer][aria-live="polite"]')`), true);
+        assert.equal(await ui.read<number>(`document.querySelectorAll('section[aria-label="Transfer queue"]').length`), 0);
+      },
+    ],
   ];
 }
 
@@ -215,10 +366,10 @@ export function settingsCases(root: string): Case[] {
           "document.getElementById('pref-verify-copied-files').checked===true || document.getElementById('pref-verify-copied-files').getAttribute('aria-checked')==='true'",
         );
         await ui.button("Appearance");
-        await ui.click("document.getElementById('pref-appearance')");
-        await ui.click("[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim()==='Dark')");
-        await ui.click("document.getElementById('pref-row-density')");
-        await ui.click("[...document.querySelectorAll('[role=option]')].find(e=>e.innerText.trim()==='Comfortable')");
+        await ui.click("[...document.querySelectorAll('#pref-appearance [role=radio]')].find(e=>e.innerText.trim()==='Dark')");
+        await ui.click(
+          "[...document.querySelectorAll('#pref-row-density [role=radio]')].find(e=>e.innerText.trim()==='Comfortable')",
+        );
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')");
         await ui.close();
@@ -239,8 +390,16 @@ export function settingsCases(root: string): Case[] {
           true,
         );
         await ui.button("Appearance");
-        assert.match(await ui.read<string>("document.getElementById('pref-appearance').innerText"), /Dark/);
-        assert.match(await ui.read<string>("document.getElementById('pref-row-density').innerText"), /Comfortable/);
+        assert.equal(
+          await ui.read<string>("document.querySelector('#pref-appearance [role=radio][aria-checked=true]')?.innerText.trim()"),
+          "Dark",
+        );
+        assert.equal(
+          await ui.read<string>(
+            "document.querySelector('#pref-row-density [role=radio][aria-checked=true]')?.innerText.trim()",
+          ),
+          "Comfortable",
+        );
         await ui.key("Escape");
         await ui.go(dir);
         await ui.wait(`!!(${row(".hidden")})`);
@@ -312,6 +471,191 @@ export function settingsCases(root: string): Case[] {
         await ui.wait(`!document.querySelector('[title="Modified"]')`, "reset all cleared modified markers");
         assert.equal(await readFile(file, "utf8"), "{}\n");
         await rm(file, { force: true });
+      },
+    ],
+    [
+      "settings: radio focus, staged escape, history reset and about search",
+      async (ui) => {
+        const radioState = async (groupId: string): Promise<{ label: string; focused: boolean }> =>
+          JSON.parse(
+            await ui.read<string>(
+              `(()=>{const group=document.getElementById('${groupId}');const checked=group.querySelector('[role=radio][aria-checked=true]');return JSON.stringify({label:checked?.innerText.trim()??'',focused:document.activeElement===checked})})()`,
+            ),
+          ) as { label: string; focused: boolean };
+        const original = (
+          await ui.call("Runtime.evaluate", {
+            expression: "window.crane.prefs.get()",
+            awaitPromise: true,
+            returnByValue: true,
+          })
+        ).result?.value as { appearance: string; rowDensity: string; transferPanelSide: string } | undefined;
+        try {
+          if (await ui.read("document.querySelectorAll('[role=dialog]').length")) {
+            await ui.key("Escape");
+            await ui.wait("!document.querySelector('[role=dialog]')", "prior settings closed");
+          }
+          await ui.settings();
+
+          await ui.button("Appearance");
+          if (
+            !(await ui.read<boolean>(
+              `!!document.querySelector('#pref-appearance [role=radio][data-value="dark"][aria-checked=true]')`,
+            ))
+          ) {
+            await ui.click(
+              "[...document.querySelectorAll('#pref-appearance [role=radio]')].find(e=>e.innerText.trim()==='Dark')",
+            );
+          }
+          await ui.read(
+            `(()=>{const radio=document.querySelector('#pref-appearance [role=radio][data-value="dark"]');radio.focus();return document.activeElement===radio})()`,
+          );
+          await ui.key("ArrowLeft");
+          await delay(200);
+          assert.deepEqual(await radioState("pref-appearance"), { label: "Light", focused: true });
+          await ui.key("ArrowDown");
+          await delay(200);
+          assert.deepEqual(await radioState("pref-appearance"), { label: "Dark", focused: true });
+
+          if (
+            !(await ui.read<boolean>(
+              `!!document.querySelector('#pref-row-density [role=radio][data-value="comfortable"][aria-checked=true]')`,
+            ))
+          ) {
+            await ui.click(
+              "[...document.querySelectorAll('#pref-row-density [role=radio]')].find(e=>e.innerText.trim()==='Comfortable')",
+            );
+          }
+          await ui.read(
+            `(()=>{const radio=document.querySelector('#pref-row-density [role=radio][data-value="comfortable"]');radio.focus();return document.activeElement===radio})()`,
+          );
+          await ui.key("ArrowUp");
+          await delay(200);
+          assert.deepEqual(await radioState("pref-row-density"), { label: "Compact", focused: true });
+
+          await ui.button("Transfers");
+          if (
+            !(await ui.read<boolean>(
+              `!!document.querySelector('#pref-transfer-panel-side [role=radio][data-value="right"][aria-checked=true]')`,
+            ))
+          ) {
+            await ui.click(
+              "[...document.querySelectorAll('#pref-transfer-panel-side [role=radio]')].find(e=>e.innerText.trim()==='Bottom right')",
+            );
+          }
+          await ui.read(
+            `(()=>{const radio=document.querySelector('#pref-transfer-panel-side [role=radio][data-value="right"]');radio.focus();return document.activeElement===radio})()`,
+          );
+          await ui.key("ArrowLeft");
+          await delay(200);
+          assert.deepEqual(await radioState("pref-transfer-panel-side"), { label: "Bottom left", focused: true });
+
+          await ui.button("Favorites");
+          await ui.button("Add Favorite…", "document.querySelector('[role=dialog]')");
+          await ui.wait("document.body.innerText.includes('Add Favorite')", "nested favorite dialog");
+          await ui.key("Escape");
+          await ui.wait("document.querySelectorAll('[role=dialog]').length===1", "nested dialog closed first");
+          await ui.wait(
+            "document.activeElement?.closest('[role=dialog]')!==null",
+            "focus returns to Settings after the nested dialog",
+          );
+
+          await ui.button("Keybindings");
+          await ui.click(`[...document.querySelectorAll('[role=dialog] button[aria-label^="Shortcut "]')][0]`);
+          await ui.wait(`!!document.querySelector('[role=dialog] button[aria-label^="Recording a shortcut"]')`, "recording");
+          await ui.key("Escape");
+          await ui.wait(
+            `!document.querySelector('[role=dialog] button[aria-label^="Recording a shortcut"]')`,
+            "recording canceled",
+          );
+          assert.equal(await ui.read("document.querySelectorAll('[role=dialog]').length"), 1);
+          await ui.wait(
+            "document.activeElement?.closest('[role=dialog]')!==null",
+            "focus returns to Settings after recording is canceled",
+          );
+
+          await ui.call("Runtime.evaluate", {
+            expression: 'window.crane.keybindings.set("navigation.goUp", "cmd+alt+u")',
+            awaitPromise: true,
+          });
+          await delay(300);
+          await ui.button("Reset All to Defaults…");
+          await ui.wait("document.body.innerText.includes('Reset all keybindings to defaults?')", "reset confirmation");
+          await ui.key("Escape");
+          await ui.wait(
+            "!document.body.innerText.includes('Reset all keybindings to defaults?')",
+            "reset confirmation canceled",
+          );
+          await ui.wait(
+            "document.activeElement?.closest('[role=dialog]')!==null",
+            "focus returns to Settings after the reset confirm",
+          );
+          await ui.call("Runtime.evaluate", { expression: "window.crane.keybindings.resetAll()", awaitPromise: true });
+
+          await ui.button("General");
+          await ui.fill(`document.querySelector('input[aria-label="Search settings"]')`, "tra");
+          await ui.wait("!!document.getElementById('settings-search-result-transfers')", "settings search result");
+          await ui.click("document.querySelector('[role=dialog] h2')");
+          await ui.key("Escape");
+          await delay(200);
+          assert.equal(await ui.read<string>(`document.querySelector('input[aria-label="Search settings"]').value`), "");
+          assert.equal(await ui.read("document.querySelectorAll('[role=dialog]').length"), 1);
+          assert.equal(
+            await ui.read(`document.activeElement===document.querySelector('input[aria-label="Search settings"]')`),
+            true,
+          );
+          await ui.key("Escape");
+          await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after search cleared");
+
+          await ui.settings();
+          await ui.button("Appearance");
+          await ui.key("Escape");
+          await ui.wait("!document.querySelector('[role=dialog]')", "settings closed");
+          ui.native('keystroke "," using command down');
+          await ui.wait("!!document.querySelector('[role=dialog]')", "settings reopened without navigation");
+          assert.equal(
+            await ui.read<string>(`document.querySelector('[role=dialog] nav button[aria-current=page]')?.innerText.trim()`),
+            "Appearance",
+            "last page is the reset default",
+          );
+          assert.equal(
+            await ui.read<boolean>(`document.querySelector('[role=dialog] button[aria-label="Back"]').disabled`),
+            true,
+            "history resets on close",
+          );
+          assert.equal(
+            await ui.read<boolean>(`document.querySelector('[role=dialog] button[aria-label="Forward"]').disabled`),
+            true,
+            "no forward history after reopen",
+          );
+
+          await ui.fill(`document.querySelector('input[aria-label="Search settings"]')`, "about");
+          await delay(200);
+          assert.equal(
+            await ui.read<number>(
+              `[...document.querySelectorAll('[role=dialog] button')].filter((b)=>b.getAttribute('aria-label')==='About Crane'||b.innerText.trim()==='About Crane').length`,
+            ),
+            1,
+          );
+          await ui.key("Enter");
+          await delay(300);
+          assert.equal(
+            await ui.read<string>("document.querySelector('[role=dialog]').innerText.includes('GitHub Repository')"),
+            true,
+          );
+          assert.equal(
+            await ui.read<number>(`document.querySelectorAll('[role=dialog] button[aria-label="About Crane"]').length`),
+            1,
+          );
+          await ui.key("Escape");
+          await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after about");
+        } finally {
+          if (original) {
+            await ui.call("Runtime.evaluate", {
+              expression: `window.crane.prefs.set({appearance:${JSON.stringify(original.appearance)},rowDensity:${JSON.stringify(original.rowDensity)},transferPanelSide:${JSON.stringify(original.transferPanelSide)}})`,
+              awaitPromise: true,
+            });
+          }
+        }
       },
     ],
   ];

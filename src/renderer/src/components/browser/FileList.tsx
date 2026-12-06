@@ -268,7 +268,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
               aria-rowindex={row.index + 1}
               aria-selected={selected}
               className={cn(
-                "font-file absolute left-0 grid w-full grid-cols-1 items-center gap-4 px-3 text-[13px] outline-none @min-[240px]:grid-cols-[minmax(0,1fr)_5.5rem] @min-[440px]:grid-cols-[minmax(0,1fr)_5.5rem_12rem]",
+                "font-file absolute left-1.5 grid w-[calc(100%-0.75rem)] grid-cols-1 items-center gap-4 rounded-[5px] px-1.5 text-[13px] outline-none @min-[240px]:grid-cols-[minmax(0,1fr)_4rem] @min-[440px]:grid-cols-[minmax(0,1fr)_4rem_10.5rem]",
                 selected && (isActive ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"),
               )}
               style={{
@@ -306,12 +306,17 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
               >
                 {dirLike ? (
                   <Folder
-                    className={cn("size-4 shrink-0", selected && isActive ? "text-primary-foreground" : "text-primary")}
+                    data-folder-icon=""
+                    className={cn(
+                      "size-4 shrink-0",
+                      selected && isActive ? "text-primary-foreground" : "text-[var(--accent-icon)] opacity-90",
+                    )}
                     fill="currentColor"
                     strokeWidth={0}
                   />
                 ) : (
                   <FileIcon
+                    data-file-icon=""
                     className={cn(
                       "size-4 shrink-0",
                       selected && isActive ? "text-primary-foreground" : "text-muted-foreground",
@@ -330,8 +335,9 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
               </span>
               <span
                 role="gridcell"
+                data-row-meta=""
                 className={cn(
-                  "hidden text-right tabular-nums @min-[240px]:block",
+                  "hidden text-right text-[12px] tabular-nums @min-[240px]:block",
                   !selected && "text-muted-foreground",
                   selected && isActive && "text-primary-foreground/80",
                 )}
@@ -344,8 +350,9 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
               </span>
               <span
                 role="gridcell"
+                data-row-meta=""
                 className={cn(
-                  "hidden truncate text-right tabular-nums @min-[440px]:block",
+                  "hidden truncate text-right text-[12px] tabular-nums @min-[440px]:block",
                   !selected && "text-muted-foreground",
                   selected && isActive && "text-primary-foreground/80",
                 )}
