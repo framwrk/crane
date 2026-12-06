@@ -1,19 +1,28 @@
-import type { Appearance, Preferences, RowDensity, TransferPanelSide } from "@shared/prefs/prefs.types";
+import type { Appearance, Preferences, RowDensity } from "@shared/prefs/prefs.types";
 import {
   ArrowDown,
+  ArrowDownLeft,
+  ArrowDownRight,
   ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   ChevronsUpDown,
   Cog,
   Contrast,
+  CornerDownRight,
   Database,
+  FileArchive,
   FileBraces,
+  FileText,
+  Folder,
   FolderTree,
   Globe2,
   GripVertical,
+  HardDrive,
   Info,
   Keyboard,
   Lock,
@@ -22,6 +31,8 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Rows3,
+  Rows4,
   Search,
   Server,
   Settings2,
@@ -66,7 +77,7 @@ import { Input } from "@renderer/components/ui/input";
 import { LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { LucideIcon } from "lucide-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import { Switch } from "@renderer/components/ui/switch";
+import { Switch as SettingsSwitchPrimitive } from "@base-ui/react/switch";
 import appIcon from "@renderer/assets/crane-icon.png";
 import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
@@ -84,18 +95,33 @@ const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: "about", label: "About", icon: Info },
 ];
 
-const SETTINGS_NAV_GROUPS: { heading: string | null; tabs: TabId[] }[] = [
-  { heading: null, tabs: ["general", "appearance", "favorites", "transfers", "keybindings"] },
-  { heading: "Maintenance", tabs: ["updates", "advanced"] },
-  { heading: null, tabs: ["about"] },
+const SETTINGS_NAV_GROUPS: { label?: string; tabs: TabId[] }[] = [
+  { tabs: ["general", "appearance"] },
+  { tabs: ["favorites", "transfers"] },
+  { tabs: ["keybindings"] },
+  { label: "Maintenance", tabs: ["updates", "advanced"] },
 ];
-
 function navRow(active: boolean): string {
   return cn(
-    "flex h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset [&>svg]:text-sidebar-icon [&>svg]:shrink-0",
-    active
-      ? "bg-sidebar-row-selected text-sidebar-foreground [&>svg]:text-sidebar-foreground"
-      : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground hover:[&>svg]:text-sidebar-foreground",
+    "focus-visible:ring-ring/55 flex h-7 w-full items-center gap-2 rounded-[8px] px-1.5 text-left text-[13px] outline-none transition-colors duration-[120ms] focus-visible:ring-2",
+    active ? "bg-[var(--fill-selected-inactive)] text-foreground font-medium" : "text-foreground hover:bg-[var(--fill-hover)]",
+  );
+}
+
+function NavTile({ id, icon: Icon }: { id: TabId; icon: LucideIcon }): React.JSX.Element {
+  return (
+    <span
+      aria-hidden="true"
+      className="grid size-5 shrink-0 place-items-center rounded-[5px] text-white/90 shadow-[var(--settings-tile-edge)]"
+      style={{
+        background: `linear-gradient(180deg, var(--settings-tile-${id}-top), var(--settings-tile-${id}-bottom))`,
+      }}
+    >
+      <Icon
+        className="size-[13px]"
+        strokeWidth={1.75}
+      />
+    </span>
   );
 }
 
@@ -118,16 +144,6 @@ const APPEARANCES: Record<Appearance, string> = {
   dark: "Dark",
 };
 
-const TRANSFER_PANEL_SIDES: Record<TransferPanelSide, string> = {
-  left: "Bottom left",
-  right: "Bottom right",
-};
-
-const ROW_DENSITIES: Record<RowDensity, string> = {
-  compact: "Compact",
-  comfortable: "Comfortable",
-};
-
 const SORT_OPTIONS: Record<string, string> = {
   "name:asc": "Name, A–Z",
   "name:desc": "Name, Z–A",
@@ -146,30 +162,46 @@ const SPEED_WINDOW_OPTIONS: Record<string, string> = Object.fromEntries(
   SPEED_STATS_WINDOW_OPTIONS.map((seconds) => [String(seconds), `Last ${seconds} seconds`]),
 );
 
-function Section({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
+function Section({
+  title,
+  action,
+  footnote,
+  footnoteId,
+  children,
+}: {
+  title?: string;
+  action?: React.ReactNode;
+  footnote?: React.ReactNode;
+  footnoteId?: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
   return (
-    <section className="flex flex-col gap-2.5">
-      <h2 className="text-foreground min-h-7 px-3 text-base font-semibold sm:px-4">{title}</h2>
-      <div className="border-border/60 bg-card/40 text-foreground [&>*+*]:border-border/50 overflow-hidden rounded-xl border shadow-xs/5 [&>*+*]:border-t">
+    <section className="mt-6 first:mt-1">
+      {title !== undefined && title !== "" && (
+        <div className="mb-2 flex min-h-5 items-center justify-between pl-3">
+          <h2 className="text-foreground text-[13px] leading-4 font-semibold">{title}</h2>
+          {action}
+        </div>
+      )}
+      <div className="overflow-hidden rounded-[10px] bg-[var(--settings-card)] shadow-[var(--settings-card-edge)]">
         {children}
       </div>
+      {footnote && (
+        <p
+          id={footnoteId}
+          className="text-text-secondary flex items-start gap-2 px-3 py-2 text-[12px] leading-4 text-pretty"
+        >
+          <Info
+            className="mt-0.5 size-3 shrink-0"
+            strokeWidth={1.75}
+          />
+          <span>{footnote}</span>
+        </p>
+      )}
     </section>
   );
 }
 
-function Group({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <div>{children}</div>;
-}
-
-/**
- * T3's `SettingsRow`: the title leads with its one-line description below,
- * the control trails, and at the modal's fixed column width both sit on one
- * line with the text column capped to a comfortable measure. `indent` marks
- * a row as subordinate to the one above it, which also gets the hairline
- * that separates them. `htmlFor` turns the label into a real control label;
- * the switches and select are buttons underneath, so a wrapping <label>
- * would not associate.
- */
 function Row({
   label,
   description,
@@ -179,8 +211,8 @@ function Row({
   htmlFor,
   children,
 }: {
-  label: string;
-  description?: string;
+  label: React.ReactNode;
+  description?: React.ReactNode;
   descriptionId?: string;
   indent?: boolean;
   separated?: boolean;
@@ -188,29 +220,45 @@ function Row({
   children?: React.ReactNode;
 }): React.JSX.Element {
   const id = descriptionId ?? (htmlFor ? `${htmlFor}-desc` : undefined);
+  const two = description !== undefined;
   return (
-    <div className={cn("flex items-center gap-8 px-3 py-3 sm:px-4", (indent || separated) && "border-t", indent && "pl-7")}>
-      <div className="min-w-0 flex-1 space-y-1">
+    <div
+      className={cn("relative flex items-center gap-4 px-3", two ? "min-h-[52px] py-[9px]" : "min-h-10 py-2", indent && "pl-8")}
+    >
+      {separated && (
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-3 top-0 h-[0.5px] bg-[var(--hairline)]"
+        />
+      )}
+      <div className="min-w-0 flex-1">
+        {indent && (
+          <CornerDownRight
+            aria-hidden="true"
+            className="text-text-tertiary absolute top-[15px] left-3 size-3"
+            strokeWidth={1.75}
+          />
+        )}
         {htmlFor ? (
           <label
             htmlFor={htmlFor}
-            className="text-foreground block text-sm font-medium"
+            className="text-foreground block text-[13px] leading-[18px]"
           >
             {label}
           </label>
         ) : (
-          <span className="text-foreground block text-sm font-medium">{label}</span>
+          <span className="text-foreground block text-[13px] leading-[18px]">{label}</span>
         )}
-        {description && (
+        {description !== undefined && (
           <p
             id={id}
-            className="text-muted-foreground max-w-2xl text-xs leading-normal text-balance"
+            className="text-text-secondary mt-0.5 max-w-[400px] text-[12px] leading-4 text-pretty"
           >
             {description}
           </p>
         )}
       </div>
-      {children != null && <div className="flex min-w-0 shrink-0 items-center justify-end gap-2">{children}</div>}
+      {children != null && <div className="flex shrink-0 items-center justify-end gap-1.5">{children}</div>}
     </div>
   );
 }
@@ -230,18 +278,18 @@ function LinkRow({
     <button
       type="button"
       className={cn(
-        "hover:bg-foreground/4 focus-visible:outline-ring flex w-full items-center justify-between gap-8 px-3 py-3 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-4",
-        separated && "border-t",
+        "focus-visible:ring-ring/55 relative flex min-h-10 w-full items-center gap-4 px-3 py-2 text-left outline-none hover:bg-[var(--fill-hover)] focus-visible:ring-2 focus-visible:ring-inset",
+        separated && "before:absolute before:inset-x-3 before:top-0 before:h-[0.5px] before:bg-[var(--hairline)]",
       )}
       onClick={() => void window.crane.app.openExternal(href)}
     >
-      <span className="min-w-0 flex-1 space-y-1">
-        <span className="text-foreground block text-sm font-medium">{label}</span>
-        {description && <span className="text-muted-foreground block text-xs leading-normal">{description}</span>}
+      <span className="min-w-0 flex-1">
+        <span className="text-foreground block text-[13px] leading-[18px]">{label}</span>
+        {description && <span className="text-text-secondary mt-0.5 block text-[12px] leading-4">{description}</span>}
       </span>
       <ArrowUpRight
-        className="text-muted-foreground size-3.5 shrink-0 self-center"
-        strokeWidth={2}
+        className="text-text-tertiary size-3 shrink-0"
+        strokeWidth={1.75}
       />
     </button>
   );
@@ -259,9 +307,9 @@ function Stepper({
   subject: string;
 }): React.JSX.Element {
   const half =
-    "flex flex-1 w-4 items-center justify-center text-muted-foreground hover:text-foreground active:bg-foreground/10 disabled:pointer-events-none disabled:opacity-40";
+    "text-text-secondary hover:text-foreground flex flex-1 items-center justify-center disabled:pointer-events-none disabled:opacity-40";
   return (
-    <div className="flex h-6 flex-col overflow-hidden rounded-sm border">
+    <div className="flex h-6 w-3.5 flex-col overflow-hidden rounded-[5px] bg-[var(--fill)] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]">
       <button
         type="button"
         className={half}
@@ -270,11 +318,11 @@ function Stepper({
         aria-label={`Increase ${subject}`}
       >
         <ChevronUp
-          className="size-2.5"
+          className="size-2"
           strokeWidth={2.5}
         />
       </button>
-      <div className="bg-border h-px" />
+      <span className="h-[0.5px] bg-[var(--hairline-strong)]" />
       <button
         type="button"
         className={half}
@@ -283,7 +331,7 @@ function Stepper({
         aria-label={`Decrease ${subject}`}
       >
         <ChevronDown
-          className="size-2.5"
+          className="size-2"
           strokeWidth={2.5}
         />
       </button>
@@ -299,6 +347,7 @@ function NumberField({
   step = 1,
   subject,
   describedBy,
+  unit,
   onChange,
 }: {
   id: string;
@@ -308,6 +357,7 @@ function NumberField({
   step?: number;
   subject: string;
   describedBy?: string;
+  unit?: string;
   onChange: (value: number) => void;
 }): React.JSX.Element {
   const [text, setText] = useState(String(value));
@@ -322,8 +372,8 @@ function NumberField({
   }
 
   return (
-    <div className="flex items-center gap-1.5">
-      <Input
+    <div className="flex items-center gap-1">
+      <input
         id={id}
         inputMode="numeric"
         role="spinbutton"
@@ -331,7 +381,7 @@ function NumberField({
         aria-valuemin={min}
         aria-valuemax={max}
         aria-valuenow={value}
-        className="h-6 w-16 rounded-sm px-2 text-center text-[13px] tabular-nums"
+        className="text-foreground focus-visible:ring-ring/55 h-6 w-16 rounded-[6px] bg-[var(--fill)] px-2 text-center text-[13px] tabular-nums shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] outline-none focus-visible:ring-2"
         value={text}
         onChange={(e) => {
           setText(e.target.value);
@@ -346,6 +396,145 @@ function NumberField({
         canDecrement={value > min}
         canIncrement={value < max}
       />
+      {unit && <span className="text-text-secondary min-w-11 text-[12px]">{unit}</span>}
+    </div>
+  );
+}
+
+function SettingsSwitch(props: SettingsSwitchPrimitive.Root.Props): React.JSX.Element {
+  return (
+    <SettingsSwitchPrimitive.Root
+      data-slot="switch"
+      className={cn(
+        "data-checked:bg-primary focus-visible:ring-ring/55 focus-visible:ring-offset-background inline-flex h-5 w-8 shrink-0 items-center rounded-full bg-[var(--switch-off,rgba(120,120,128,0.32))] p-[2px] transition-colors duration-[160ms] outline-none focus-visible:ring-[3px] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none",
+        props.className,
+      )}
+      {...props}
+    >
+      <SettingsSwitchPrimitive.Thumb
+        data-slot="switch-thumb"
+        className="size-4 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.25)] transition-transform duration-[160ms] data-checked:translate-x-3 motion-reduce:transition-none"
+      />
+    </SettingsSwitchPrimitive.Root>
+  );
+}
+
+function SettingsSelect({
+  id,
+  items,
+  value,
+  onValueChange,
+  describedBy,
+  className,
+}: {
+  id: string;
+  items: Record<string, string>;
+  value: string;
+  onValueChange: (value: string) => void;
+  describedBy?: string;
+  className?: string;
+}): React.JSX.Element {
+  return (
+    <Select
+      items={items}
+      value={value}
+      onValueChange={(next) => {
+        if (next) onValueChange(next);
+      }}
+    >
+      <SelectTrigger
+        id={id}
+        aria-describedby={describedBy}
+        className={cn(
+          "h-7 gap-1.5 rounded-[6px] border-0 bg-transparent py-0 pr-1 pl-1.5 text-[13px] shadow-none hover:bg-[var(--fill-hover)] [&>svg]:hidden",
+          className,
+        )}
+      >
+        <SelectValue />
+        <span className="text-text-secondary grid size-[18px] shrink-0 place-items-center rounded-full bg-[var(--fill)]">
+          <ChevronsUpDown
+            className="size-2.5"
+            strokeWidth={2}
+          />
+        </span>
+      </SelectTrigger>
+      <SelectContent
+        align="start"
+        alignItemWithTrigger={false}
+        className="min-w-0 rounded-[8px] p-1"
+      >
+        {Object.entries(items).map(([itemValue, label]) => (
+          <SelectItem
+            key={itemValue}
+            value={itemValue}
+            className="h-6 rounded-[5px] py-0 text-[13px]"
+          >
+            {label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function Segmented<T extends string>({
+  id,
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: T;
+  options: { value: T; label: string; icon?: LucideIcon }[];
+  onChange: (value: T) => void;
+}): React.JSX.Element {
+  function move(delta: number): void {
+    const index = options.findIndex((option) => option.value === value);
+    const next = options[(index + delta + options.length) % options.length];
+    if (next) onChange(next.value);
+  }
+  return (
+    <div
+      role="radiogroup"
+      id={id}
+      aria-label={label}
+      className="flex h-7 items-center rounded-full bg-[var(--fill)] p-0.5"
+      onKeyDown={(event) => {
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault();
+          move(event.key === "ArrowLeft" ? -1 : 1);
+        }
+      }}
+    >
+      {options.map((option) => {
+        const checked = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked ? 0 : -1}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              "focus-visible:ring-ring/55 flex h-6 items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
+              checked
+                ? "text-foreground bg-[var(--thumb)] shadow-[0_0.5px_1px_rgba(0,0,0,0.2)]"
+                : "text-text-secondary hover:text-foreground",
+            )}
+          >
+            {option.icon && (
+              <option.icon
+                className="size-3.5"
+                strokeWidth={1.75}
+              />
+            )}
+            {option.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -356,18 +545,31 @@ function sortValue(prefs: Preferences): string {
 
 function GeneralPanel({ prefs, save }: { prefs: Preferences; save: (patch: Partial<Preferences>) => void }): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col">
       <Section title="File list">
         <Row
           label="Show hidden files"
           description="Also toggled with ⇧⌘. in the file browser."
           htmlFor="pref-show-hidden"
         >
-          <Switch
+          <SettingsSwitch
             id="pref-show-hidden"
             aria-describedby="pref-show-hidden-desc"
             checked={prefs.showHidden}
             onCheckedChange={(checked) => save({ showHidden: checked })}
+          />
+        </Row>
+        <Row
+          label="Folders first"
+          description="Keep folders above files regardless of the sort."
+          separated
+          htmlFor="pref-folders-first"
+        >
+          <SettingsSwitch
+            id="pref-folders-first"
+            aria-describedby="pref-folders-first-desc"
+            checked={prefs.foldersFirst}
+            onCheckedChange={(checked) => save({ foldersFirst: checked })}
           />
         </Row>
       </Section>
@@ -377,68 +579,31 @@ function GeneralPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
           description="A changed sort applies to both panes now."
           htmlFor="pref-sort"
         >
-          <Select
+          <SettingsSelect
+            id="pref-sort"
+            describedBy="pref-sort-desc"
             items={SORT_OPTIONS}
             value={sortValue(prefs)}
             onValueChange={(value) => {
-              if (!value) return;
               const [key, dir] = value.split(":");
               save({ defaultSortKey: key as SortKey, defaultSortDir: dir as SortDir });
             }}
-          >
-            <SelectTrigger
-              id="pref-sort"
-              aria-describedby="pref-sort-desc"
-              className="w-48 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-            >
-              <SelectValue />
-              <span className="text-muted-foreground flex">
-                <ChevronsUpDown
-                  className="size-3.5"
-                  strokeWidth={2}
-                />
-              </span>
-            </SelectTrigger>
-            <SelectContent
-              align="start"
-              alignItemWithTrigger={false}
-              className="min-w-0 p-1"
-            >
-              {Object.entries(SORT_OPTIONS).map(([value, label]) => (
-                <SelectItem
-                  key={value}
-                  value={value}
-                  className="py-0.5 text-[13px]"
-                >
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Row>
-        <Row
-          label="Folders first"
-          description="Keep folders above files regardless of the sort."
-          separated
-          htmlFor="pref-folders-first"
-        >
-          <Switch
-            id="pref-folders-first"
-            aria-describedby="pref-folders-first-desc"
-            checked={prefs.foldersFirst}
-            onCheckedChange={(checked) => save({ foldersFirst: checked })}
+            className="w-48"
           />
         </Row>
       </Section>
-      <Section title="Folder sizes">
+      <Section
+        title="Folder sizes"
+        footnote="Total each folder’s contents instead of showing “--”. Local folders only unless you include remote ones."
+        footnoteId="note-folder-sizes"
+      >
         <Row
           label="Calculate folder sizes"
-          description="Total each folder’s contents instead of showing “--”. Local folders only unless you include remote ones."
           htmlFor="pref-folder-sizes"
         >
-          <Switch
+          <SettingsSwitch
             id="pref-folder-sizes"
-            aria-describedby="pref-folder-sizes-desc"
+            aria-describedby="note-folder-sizes"
             checked={prefs.calculateFolderSizes}
             onCheckedChange={(checked) => save({ calculateFolderSizes: checked })}
           />
@@ -448,9 +613,10 @@ function GeneralPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
             label="Include remote folders"
             description="Sizing a remote tree over SSH is far slower than reading it off disk."
             indent
+            separated
             htmlFor="pref-remote-folder-sizes"
           >
-            <Switch
+            <SettingsSwitch
               id="pref-remote-folder-sizes"
               aria-describedby="pref-remote-folder-sizes-desc"
               checked={prefs.calculateRemoteFolderSizes}
@@ -459,50 +625,212 @@ function GeneralPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
           </Row>
         )}
       </Section>
-      <Section title="Previews">
+      <Section
+        title="Previews"
+        footnote="Larger files still show their metadata in the inspector; only the inline text or image body is skipped."
+        footnoteId="note-preview-max"
+      >
         <Row
           label="Preview files up to"
-          description="Larger files still show their metadata in the inspector; only the inline text or image body is skipped."
           htmlFor="pref-preview-max"
         >
-          <Select
+          <SettingsSelect
+            id="pref-preview-max"
+            describedBy="note-preview-max"
             items={PREVIEW_OPTIONS}
             value={String(prefs.previewMaxBytes)}
-            onValueChange={(value) => {
-              if (value) save({ previewMaxBytes: Number(value) });
-            }}
-          >
-            <SelectTrigger
-              id="pref-preview-max"
-              aria-describedby="pref-preview-max-desc"
-              className="w-28 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-            >
-              <SelectValue />
-              <span className="text-muted-foreground flex">
-                <ChevronsUpDown
-                  className="size-3.5"
-                  strokeWidth={2}
-                />
-              </span>
-            </SelectTrigger>
-            <SelectContent
-              align="start"
-              alignItemWithTrigger={false}
-              className="min-w-0 p-1"
-            >
-              {Object.entries(PREVIEW_OPTIONS).map(([value, label]) => (
-                <SelectItem
-                  key={value}
-                  value={value}
-                  className="py-0.5 text-[13px]"
-                >
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            onValueChange={(value) => save({ previewMaxBytes: Number(value) })}
+            className="w-24"
+          />
         </Row>
       </Section>
+    </div>
+  );
+}
+
+type MiniColors = { w: string; p: string; b: string; s: string };
+
+function MiniWindow({ colors, clipPath }: { colors: MiniColors; clipPath?: string }): React.JSX.Element {
+  return (
+    <div
+      className="absolute inset-0"
+      style={{ background: colors.w, clipPath }}
+    >
+      <div
+        className="absolute top-1 bottom-1 left-1 w-[22px] rounded-[4px]"
+        style={{ background: colors.s, boxShadow: `inset 0 0 0 0.5px ${colors.b}` }}
+      />
+      <div className="absolute top-1.5 left-1.5 flex gap-0.5">
+        <span className="size-[3px] rounded-full bg-[#FF5F57]" />
+        <span className="size-[3px] rounded-full bg-[#FEBC2E]" />
+        <span className="size-[3px] rounded-full bg-[#28C840]" />
+      </div>
+      <div
+        className="absolute top-3 bottom-1 left-[30px] w-[34px] rounded-[3px]"
+        style={{ background: colors.p }}
+      >
+        {[5, 12, 19].map((top) => (
+          <span
+            key={top}
+            className="absolute right-1 left-1 h-[3px] rounded-full"
+            style={{ top, background: colors.b }}
+          />
+        ))}
+      </div>
+      <div
+        className="absolute top-3 right-1 bottom-1 left-[66px] rounded-[3px]"
+        style={{ background: colors.p }}
+      >
+        <span
+          className="absolute top-[5px] right-1 left-1 h-[3px] rounded-full"
+          style={{ background: colors.b }}
+        />
+        <span className="absolute top-[12px] right-1 left-1 h-[5px] rounded-full bg-[#0A84FF]" />
+        <span
+          className="absolute top-[21px] right-1 left-1 h-[3px] rounded-full"
+          style={{ background: colors.b }}
+        />
+      </div>
+    </div>
+  );
+}
+
+const MINI_LIGHT: MiniColors = { w: "#ECECEF", p: "#FFFFFF", b: "rgba(0,0,0,.12)", s: "rgba(255,255,255,.7)" };
+const MINI_DARK: MiniColors = { w: "#0B0C0E", p: "#121316", b: "rgba(255,255,255,.14)", s: "rgba(255,255,255,.07)" };
+
+function AppearanceTiles({ value, onChange }: { value: Appearance; onChange: (value: Appearance) => void }): React.JSX.Element {
+  const tiles: { value: Appearance; label: string }[] = [
+    { value: "system", label: APPEARANCES.system },
+    { value: "light", label: APPEARANCES.light },
+    { value: "dark", label: APPEARANCES.dark },
+  ];
+  return (
+    <div className="flex items-center gap-3 px-3 pt-3.5 pb-1.5">
+      {tiles.map(({ label: tileLabel, value: tileValue }) => {
+        const checked = value === tileValue;
+        return (
+          <button
+            key={tileValue}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked ? 0 : -1}
+            onClick={() => onChange(tileValue)}
+            className="focus-visible:ring-ring/55 flex shrink-0 flex-col items-center gap-1.5 rounded-[12px] outline-none focus-visible:ring-2"
+          >
+            <span
+              className={cn(
+                "relative block h-[68px] w-[104px] overflow-hidden rounded-[10px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]",
+                checked
+                  ? "shadow-[0_0_0_2px_var(--settings-page),0_0_0_4px_var(--accent)] [html[data-window-inactive]_&]:shadow-[0_0_0_2px_var(--settings-page),0_0_0_4px_var(--text-tertiary)]"
+                  : "hover:shadow-[inset_0_0_0_0.5px_var(--hairline-strong),0_0_0_1px_var(--hairline-strong)]",
+              )}
+            >
+              <MiniWindow colors={MINI_LIGHT} />
+              {(tileValue === "dark" || tileValue === "system") && (
+                <MiniWindow
+                  colors={MINI_DARK}
+                  clipPath={tileValue === "system" ? "polygon(100% 0, 100% 100%, 0 100%)" : undefined}
+                />
+              )}
+            </span>
+            <span className={cn("text-[12px] leading-4", checked ? "text-foreground font-semibold" : "text-text-secondary")}>
+              {tileLabel}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const PREVIEW_ROWS = [
+  { name: "Projects", meta: "--", date: "Today at 9:41 AM", kind: "folder" as const },
+  { name: "notes.md", meta: "12 KB", date: "Today at 9:38 AM", kind: "text" as const },
+  { name: "backup.tar.gz", meta: "9.0 MB", date: "Yesterday at 6:02 PM", kind: "archive" as const },
+];
+
+function DensityPreview({ density }: { density: RowDensity }): React.JSX.Element {
+  const comfortable = density === "comfortable";
+  return (
+    <div
+      aria-hidden="true"
+      className="mx-3 mb-3.5 overflow-hidden rounded-[8px] bg-[var(--workspace)] shadow-[inset_0_0_0_0.5px_var(--hairline)]"
+    >
+      {PREVIEW_ROWS.map((row, index) => {
+        const Icon = row.kind === "folder" ? Folder : row.kind === "archive" ? FileArchive : FileText;
+        const selected = index === 1;
+        return (
+          <div
+            key={row.name}
+            className={cn(
+              "grid grid-cols-[minmax(0,1fr)_64px_128px] items-center gap-3 px-3 text-[12px] transition-[height] duration-[160ms] motion-reduce:transition-none",
+              comfortable ? "h-8" : "h-[26px]",
+              selected ? "bg-[var(--accent-selection)] text-white" : "text-foreground",
+            )}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Icon
+                className={cn(
+                  "size-4 shrink-0",
+                  row.kind === "folder" ? "text-primary fill-primary/90" : "text-text-secondary",
+                )}
+                strokeWidth={1.75}
+              />
+              <span className="truncate">{row.name}</span>
+            </span>
+            <span className={cn("text-right tabular-nums", !selected && "text-text-secondary")}>{row.meta}</span>
+            <span className={cn("text-right", !selected && "text-text-secondary")}>{row.date}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
+  const segments = ["Macintosh HD", "Users", "johnny", "Projects"];
+  return (
+    <div
+      aria-hidden="true"
+      className="mx-3 mb-3.5 flex min-h-8 flex-wrap items-center rounded-[8px] bg-[var(--workspace)] px-2 py-1 shadow-[inset_0_0_0_0.5px_var(--hairline)]"
+    >
+      {segments.map((segment, index) => (
+        <span
+          key={segment}
+          className="flex items-center gap-1"
+        >
+          {index > 0 &&
+            (icons ? (
+              <ChevronRight
+                className="text-text-tertiary size-2.5"
+                strokeWidth={1.75}
+              />
+            ) : (
+              <span className="text-text-tertiary px-0.5 text-[12px]">/</span>
+            ))}
+          <span
+            className={cn(
+              "flex items-center gap-1 text-[12px]",
+              index === segments.length - 1 ? "text-foreground" : "text-text-secondary",
+            )}
+          >
+            {icons &&
+              (index === 0 ? (
+                <HardDrive
+                  className="text-text-secondary size-3"
+                  strokeWidth={1.75}
+                />
+              ) : (
+                <Folder
+                  className="text-primary fill-primary/90 size-3"
+                  strokeWidth={1.75}
+                />
+              ))}
+            {segment}
+          </span>
+        </span>
+      ))}
     </div>
   );
 }
@@ -515,91 +843,60 @@ function AppearancePanel({
   save: (patch: Partial<Preferences>) => void;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
-      <Section title="Interface">
-        <Group>
-          <Row
-            label="Appearance"
-            description="System follows the macOS appearance setting."
-            htmlFor="pref-appearance"
-          >
-            <Select
-              items={APPEARANCES}
-              value={prefs.appearance}
-              onValueChange={(value) => save({ appearance: value as Appearance })}
-            >
-              <SelectTrigger
-                id="pref-appearance"
-                aria-describedby="pref-appearance-desc"
-                className="w-32 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-              >
-                <SelectValue />
-                <span className="text-muted-foreground flex">
-                  <ChevronsUpDown
-                    className="size-3.5"
-                    strokeWidth={2}
-                  />
-                </span>
-              </SelectTrigger>
-              <SelectContent
-                align="start"
-                alignItemWithTrigger={false}
-                className="min-w-0 p-1"
-              >
-                {Object.entries(APPEARANCES).map(([value, label]) => (
-                  <SelectItem
-                    key={value}
-                    value={value}
-                    className="py-0.5 text-[13px]"
-                  >
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
-          <Row
+    <div className="flex flex-col">
+      <Section title="Appearance">
+        <div
+          role="radiogroup"
+          id="pref-appearance"
+          aria-label="Appearance"
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const order: Appearance[] = ["system", "light", "dark"];
+            const index = order.indexOf(prefs.appearance);
+            const next = order[(index + (event.key === "ArrowLeft" ? -1 : 1) + order.length) % order.length];
+            save({ appearance: next });
+          }}
+        >
+          <AppearanceTiles
+            value={prefs.appearance}
+            onChange={(appearance) => save({ appearance })}
+          />
+        </div>
+        <p className="text-text-secondary px-3 pb-3 text-[12px] leading-4">System follows the macOS appearance setting.</p>
+        <Row
+          label="Row density"
+          description="Compact matches Finder’s default density; comfortable adds breathing room to every row."
+          separated
+          htmlFor="pref-row-density"
+        >
+          <Segmented
+            id="pref-row-density"
             label="Row density"
-            description="Compact matches Finder’s default density; comfortable adds breathing room to every row."
-            separated
-            htmlFor="pref-row-density"
-          >
-            <Select
-              items={ROW_DENSITIES}
-              value={prefs.rowDensity}
-              onValueChange={(value) => save({ rowDensity: value as RowDensity })}
-            >
-              <SelectTrigger
-                id="pref-row-density"
-                aria-describedby="pref-row-density-desc"
-                className="w-32 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-              >
-                <SelectValue />
-                <span className="text-muted-foreground flex">
-                  <ChevronsUpDown
-                    className="size-3.5"
-                    strokeWidth={2}
-                  />
-                </span>
-              </SelectTrigger>
-              <SelectContent
-                align="start"
-                alignItemWithTrigger={false}
-                className="min-w-0 p-1"
-              >
-                {Object.entries(ROW_DENSITIES).map(([value, label]) => (
-                  <SelectItem
-                    key={value}
-                    value={value}
-                    className="py-0.5 text-[13px]"
-                  >
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
-        </Group>
+            value={prefs.rowDensity}
+            options={[
+              { value: "compact", label: "Compact", icon: Rows4 },
+              { value: "comfortable", label: "Comfortable", icon: Rows3 },
+            ]}
+            onChange={(rowDensity) => save({ rowDensity })}
+          />
+        </Row>
+        <DensityPreview density={prefs.rowDensity} />
+      </Section>
+      <Section title="Path bar">
+        <Row
+          label="Show folder icons in path"
+          description="Adds a folder glyph before each folder and separates folders with ›."
+          htmlFor="pref-path-folder-icons"
+        >
+          <SettingsSwitch
+            id="pref-path-folder-icons"
+            aria-describedby="pref-path-folder-icons-desc"
+            checked={prefs.showFolderIconsInPath}
+            onCheckedChange={(checked) => save({ showFolderIconsInPath: checked })}
+          />
+        </Row>
+        <PathPreview icons={prefs.showFolderIconsInPath} />
       </Section>
     </div>
   );
@@ -951,17 +1248,17 @@ function FavoritesPanel(): React.JSX.Element {
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-text-secondary px-1 text-[12px] leading-4">
+    <div className="flex flex-col">
+      <p className="text-text-secondary px-3 pt-1 pb-3 text-[12px] leading-4">
         Saved connections appear in the sidebar. Drag to reorder.
       </p>
 
       {favorites.length > 0 && (
-        <div className="flex items-center gap-2">
+        <div className="mb-1 flex items-center gap-2 px-3">
           <div className="relative w-[220px]">
             <Search className="text-text-tertiary pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2" />
             <Input
-              className="h-7 rounded-full pl-8 text-[12px]"
+              className="h-7 rounded-full bg-[var(--fill)] pl-8 text-[13px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]"
               aria-label="Filter favorites"
               placeholder="Filter favorites"
               value={filter}
@@ -971,7 +1268,7 @@ function FavoritesPanel(): React.JSX.Element {
           <Button
             size="sm"
             variant="outline"
-            className="ml-auto h-7"
+            className="ml-auto h-7 rounded-[8px] px-3"
             onClick={addFavorite}
           >
             <Plus />
@@ -980,10 +1277,9 @@ function FavoritesPanel(): React.JSX.Element {
         </div>
       )}
 
-      <div className="flex flex-col gap-2.5">
-        <h3 className="text-foreground min-h-5 px-1 text-[13px] leading-4 font-semibold">Saved connections</h3>
+      <Section title="Saved connections">
         {favorites.length === 0 ? (
-          <div className="bg-settings-card flex flex-col items-center rounded-[10px] px-8 py-8 text-center shadow-[var(--settings-card-edge)]">
+          <div className="flex flex-col items-center px-8 py-8 text-center">
             <Star
               className="text-text-tertiary size-7"
               strokeWidth={1.25}
@@ -995,7 +1291,7 @@ function FavoritesPanel(): React.JSX.Element {
             <Button
               size="sm"
               variant="outline"
-              className="mt-4 h-7"
+              className="mt-4 h-7 rounded-[8px] px-3"
               onClick={addFavorite}
             >
               Add Favorite…
@@ -1004,7 +1300,7 @@ function FavoritesPanel(): React.JSX.Element {
         ) : (
           <div
             role="list"
-            className="bg-settings-card overflow-hidden rounded-[10px] shadow-[var(--settings-card-edge)]"
+            className="overflow-hidden"
           >
             {visible.length === 0 ? (
               <p className="text-text-secondary px-3 py-6 text-center text-[12px]">No favorites match “{filter.trim()}”.</p>
@@ -1040,7 +1336,7 @@ function FavoritesPanel(): React.JSX.Element {
             )}
           </div>
         )}
-      </div>
+      </Section>
     </div>
   );
 }
@@ -1048,258 +1344,263 @@ function FavoritesPanel(): React.JSX.Element {
 function TransfersPanel({
   prefs,
   save,
-  concurrencyText,
-  onConcurrencyChange,
-  setConcurrencyText,
-  stepConcurrency,
 }: {
   prefs: Preferences;
   save: (patch: Partial<Preferences>) => void;
-  concurrencyText: string;
-  onConcurrencyChange: (value: string) => void;
-  setConcurrencyText: (value: string) => void;
-  stepConcurrency: (delta: number) => void;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col">
       <Section title="Connections">
-        <Group>
-          <Row
-            label="Default concurrency"
-            description="The number of parallel transfer channels; seeds the field in the connection dialog."
-            htmlFor="pref-concurrency"
-          >
-            <div className="flex items-center gap-1.5">
-              <Input
-                id="pref-concurrency"
-                inputMode="numeric"
-                role="spinbutton"
-                aria-describedby="pref-concurrency-desc"
-                aria-valuemin={MIN_CONCURRENCY}
-                aria-valuemax={MAX_CONCURRENCY}
-                aria-valuenow={prefs.defaultConcurrency}
-                className="h-6 w-12 rounded-sm px-2 text-center text-[13px] tabular-nums"
-                value={concurrencyText}
-                onChange={(e) => onConcurrencyChange(e.target.value)}
-                onBlur={() => setConcurrencyText(String(prefs.defaultConcurrency))}
-              />
-              <Stepper
-                subject="default concurrency"
-                onStep={stepConcurrency}
-                canDecrement={prefs.defaultConcurrency > MIN_CONCURRENCY}
-                canIncrement={prefs.defaultConcurrency < MAX_CONCURRENCY}
-              />
-            </div>
-          </Row>
-          <Row
-            label="Default keepalive"
-            description="Keeps idle sessions alive; 0 disables it. Seeds the connection dialog's field."
-            separated
-            htmlFor="pref-keepalive"
-          >
-            <NumberField
-              id="pref-keepalive"
-              value={prefs.defaultKeepaliveSeconds}
-              min={MIN_KEEPALIVE_SECONDS}
-              max={MAX_KEEPALIVE_SECONDS}
-              step={5}
-              subject="default keepalive"
-              describedBy="pref-keepalive-desc"
-              onChange={(value) => save({ defaultKeepaliveSeconds: value })}
-            />
-          </Row>
-          <Row
-            label="Reconnect automatically"
-            description="Retries dropped sessions with backoff. Off leaves a dropped pane disconnected until you reconnect."
-            separated
-            htmlFor="pref-auto-reconnect"
-          >
-            <Switch
-              id="pref-auto-reconnect"
-              aria-describedby="pref-auto-reconnect-desc"
-              checked={prefs.autoReconnect}
-              onCheckedChange={(checked) => save({ autoReconnect: checked })}
-            />
-          </Row>
-        </Group>
+        <Row
+          label="Default concurrency"
+          description="The number of parallel transfer channels; seeds the field in the connection dialog."
+          htmlFor="pref-concurrency"
+        >
+          <NumberField
+            id="pref-concurrency"
+            value={prefs.defaultConcurrency}
+            min={MIN_CONCURRENCY}
+            max={MAX_CONCURRENCY}
+            subject="default concurrency"
+            describedBy="pref-concurrency-desc"
+            onChange={(value) => save({ defaultConcurrency: value })}
+          />
+        </Row>
+        <Row
+          label="Default keepalive"
+          description="Keeps idle sessions alive; 0 disables it. Seeds the connection dialog’s field."
+          separated
+          htmlFor="pref-keepalive"
+        >
+          <NumberField
+            id="pref-keepalive"
+            value={prefs.defaultKeepaliveSeconds}
+            min={MIN_KEEPALIVE_SECONDS}
+            max={MAX_KEEPALIVE_SECONDS}
+            step={5}
+            subject="default keepalive"
+            describedBy="pref-keepalive-desc"
+            unit="seconds"
+            onChange={(value) => save({ defaultKeepaliveSeconds: value })}
+          />
+        </Row>
+        <Row
+          label="Reconnect automatically"
+          description="Retries dropped sessions with backoff. Off leaves a dropped pane disconnected until you reconnect."
+          separated
+          htmlFor="pref-auto-reconnect"
+        >
+          <SettingsSwitch
+            id="pref-auto-reconnect"
+            aria-describedby="pref-auto-reconnect-desc"
+            checked={prefs.autoReconnect}
+            onCheckedChange={(checked) => save({ autoReconnect: checked })}
+          />
+        </Row>
       </Section>
-      <Section title="Reliability">
-        <Group>
-          <Row
-            label="Verify copied files with SHA-256"
-            description="Rereads both source and staged copy before replacement. Adds disk and network traffic and requires read permission. Applies to new transfers."
-            htmlFor="pref-verify-copied-files"
-          >
-            <Switch
-              id="pref-verify-copied-files"
-              aria-describedby="pref-verify-copied-files-desc"
-              checked={prefs.verifyCopiedFiles}
-              onCheckedChange={(checked) => save({ verifyCopiedFiles: checked })}
-            />
-          </Row>
-          <Row
-            label="Stall timeout"
-            separated
-            description="A transfer with no progress for this long is abandoned and retried."
-            htmlFor="pref-transfer-timeout"
-          >
-            <div className="flex items-center gap-1.5">
-              <NumberField
-                id="pref-transfer-timeout"
-                value={prefs.transferTimeoutSeconds}
-                min={MIN_TRANSFER_TIMEOUT_SECONDS}
-                max={MAX_TRANSFER_TIMEOUT_SECONDS}
-                step={5}
-                subject="stall timeout"
-                describedBy="pref-transfer-timeout-desc"
-                onChange={(value) => save({ transferTimeoutSeconds: value })}
-              />
-              <span className="text-muted-foreground text-[11px]">seconds</span>
-            </div>
-          </Row>
-          <Row
-            label="Retries per file"
-            description="How many times a stalled or failed transfer is retried when the channel is at fault."
-            separated
-            htmlFor="pref-transfer-retries"
-          >
-            <NumberField
-              id="pref-transfer-retries"
-              value={prefs.transferMaxRetries}
-              min={MIN_TRANSFER_RETRIES}
-              max={MAX_TRANSFER_RETRIES}
-              subject="retries per file"
-              describedBy="pref-transfer-retries-desc"
-              onChange={(value) => save({ transferMaxRetries: value })}
-            />
-          </Row>
-        </Group>
-      </Section>
-      <Section title="Speed statistics">
-        <Group>
-          <Row
-            label="Speed window"
-            description="Sets the trailing window for the average and median speeds in the transfer panel."
-            htmlFor="pref-speed-window"
-          >
-            <Select
-              items={SPEED_WINDOW_OPTIONS}
-              value={String(prefs.speedStatsWindowSeconds)}
-              onValueChange={(value) => {
-                if (value) save({ speedStatsWindowSeconds: Number(value) });
-              }}
-            >
-              <SelectTrigger
-                id="pref-speed-window"
-                aria-describedby="pref-speed-window-desc"
-                className="w-36 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-              >
-                <SelectValue />
-                <span className="text-muted-foreground flex">
-                  <ChevronsUpDown
-                    className="size-3.5"
-                    strokeWidth={2}
-                  />
-                </span>
-              </SelectTrigger>
-              <SelectContent
-                align="start"
-                alignItemWithTrigger={false}
-                className="min-w-0 p-1"
-              >
-                {Object.entries(SPEED_WINDOW_OPTIONS).map(([value, label]) => (
-                  <SelectItem
-                    key={value}
-                    value={value}
-                    className="py-0.5 text-[13px]"
-                  >
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
-        </Group>
+      <Section
+        title="Reliability"
+        footnote="Rereads both source and staged copy before replacement. Adds disk and network traffic and requires read permission. Applies to new transfers."
+        footnoteId="note-verify-copied-files"
+      >
+        <Row
+          label="Verify copied files with SHA-256"
+          htmlFor="pref-verify-copied-files"
+        >
+          <SettingsSwitch
+            id="pref-verify-copied-files"
+            aria-describedby="note-verify-copied-files"
+            checked={prefs.verifyCopiedFiles}
+            onCheckedChange={(checked) => save({ verifyCopiedFiles: checked })}
+          />
+        </Row>
+        <Row
+          label="Stall timeout"
+          description="A transfer with no progress for this long is abandoned and retried."
+          separated
+          htmlFor="pref-transfer-timeout"
+        >
+          <NumberField
+            id="pref-transfer-timeout"
+            value={prefs.transferTimeoutSeconds}
+            min={MIN_TRANSFER_TIMEOUT_SECONDS}
+            max={MAX_TRANSFER_TIMEOUT_SECONDS}
+            step={5}
+            subject="stall timeout"
+            describedBy="pref-transfer-timeout-desc"
+            unit="seconds"
+            onChange={(value) => save({ transferTimeoutSeconds: value })}
+          />
+        </Row>
+        <Row
+          label="Retries per file"
+          description="How many times a stalled or failed transfer is retried when the channel is at fault."
+          separated
+          htmlFor="pref-transfer-retries"
+        >
+          <NumberField
+            id="pref-transfer-retries"
+            value={prefs.transferMaxRetries}
+            min={MIN_TRANSFER_RETRIES}
+            max={MAX_TRANSFER_RETRIES}
+            subject="retries per file"
+            describedBy="pref-transfer-retries-desc"
+            onChange={(value) => save({ transferMaxRetries: value })}
+          />
+        </Row>
       </Section>
       <Section title="Transfer panel">
-        <Group>
-          <Row
-            label="Position"
-            description="Which bottom corner of the workspace the transfer panel floats in."
-            htmlFor="pref-transfer-panel-side"
-          >
-            <Select
-              items={TRANSFER_PANEL_SIDES}
-              value={prefs.transferPanelSide}
-              onValueChange={(value) => save({ transferPanelSide: value as TransferPanelSide })}
-            >
-              <SelectTrigger
-                id="pref-transfer-panel-side"
-                aria-describedby="pref-transfer-panel-side-desc"
-                className="w-36 rounded-sm py-0 pr-1.5 text-[13px] data-[size=default]:h-6 [&>svg]:hidden"
-              >
-                <SelectValue />
-                <span className="text-muted-foreground flex">
-                  <ChevronsUpDown
-                    className="size-3.5"
-                    strokeWidth={2}
-                  />
-                </span>
-              </SelectTrigger>
-              <SelectContent
-                align="start"
-                alignItemWithTrigger={false}
-                className="min-w-0 p-1"
-              >
-                {Object.entries(TRANSFER_PANEL_SIDES).map(([value, label]) => (
-                  <SelectItem
-                    key={value}
-                    value={value}
-                    className="py-0.5 text-[13px]"
-                  >
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Row>
-        </Group>
+        <Row
+          label="Position"
+          description="Which bottom corner of the workspace the transfer panel floats in."
+          htmlFor="pref-transfer-panel-side"
+        >
+          <Segmented
+            id="pref-transfer-panel-side"
+            label="Transfer panel position"
+            value={prefs.transferPanelSide}
+            options={[
+              { value: "left", label: "Bottom left", icon: ArrowDownLeft },
+              { value: "right", label: "Bottom right", icon: ArrowDownRight },
+            ]}
+            onChange={(side) => save({ transferPanelSide: side })}
+          />
+        </Row>
+        <Row
+          label="Speed window"
+          description="Sets the trailing window for the average and median speeds in the transfer panel."
+          separated
+          htmlFor="pref-speed-window"
+        >
+          <SettingsSelect
+            id="pref-speed-window"
+            describedBy="pref-speed-window-desc"
+            items={SPEED_WINDOW_OPTIONS}
+            value={String(prefs.speedStatsWindowSeconds)}
+            onValueChange={(value) => save({ speedStatsWindowSeconds: Number(value) })}
+            className="w-36"
+          />
+        </Row>
       </Section>
     </div>
   );
 }
 
-function UpdatesPanel({ prefs, save }: { prefs: Preferences; save: (patch: Partial<Preferences>) => void }): React.JSX.Element {
+function UpdatesPanel({
+  prefs,
+  save,
+  appInfo,
+  updateNote,
+  updateAction,
+  updateCheck,
+  checkNow,
+  startUpdate,
+  updateBusy,
+  downloadState,
+}: {
+  prefs: Preferences;
+  save: (patch: Partial<Preferences>) => void;
+  appInfo: AppInfo | null;
+  updateNote: string;
+  updateAction: string;
+  updateCheck: UpdateCheck;
+  checkNow: () => Promise<void>;
+  startUpdate: (info: UpdateInfo) => void;
+  updateBusy: boolean;
+  downloadState: UpdateDownloadState | null;
+}): React.JSX.Element {
+  const progress =
+    downloadState?.status === "downloading" && downloadState.totalBytes > 0
+      ? Math.min(100, Math.round((downloadState.receivedBytes / downloadState.totalBytes) * 100))
+      : null;
+  const available = updateCheck.status === "available";
   return (
-    <div className="flex flex-col gap-6">
-      <Section title="Update checks">
-        <Group>
-          <Row
-            label="Check for updates automatically"
-            description="Crane checks GitHub Releases on launch and once a day."
-            htmlFor="pref-auto-update"
+    <div className="flex flex-col">
+      <Section
+        title=""
+        // Hero sits directly under the title row, without a visible heading.
+      >
+        <div className="relative flex items-center gap-3 px-3 py-3.5">
+          <img
+            src={appIcon}
+            alt=""
+            className="size-10 shrink-0 rounded-[10px]"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="text-foreground text-[13px] leading-[18px] font-semibold">Crane {appInfo?.version ?? ""}</p>
+            <p
+              id="note-update-check"
+              className={cn(
+                "mt-0.5 text-[12px] leading-4",
+                available ? "text-primary" : updateCheck.status === "failed" ? "text-danger-text" : "text-text-secondary",
+              )}
+            >
+              {updateNote}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant={available ? "default" : "outline"}
+            className="h-7 shrink-0 rounded-[8px] px-3"
+            aria-describedby="note-update-check"
+            disabled={updateCheck.status === "checking" || updateBusy}
+            onClick={() => {
+              if (updateCheck.status !== "available") {
+                void checkNow();
+              } else if (updateCheck.info.dmgUrl === null) {
+                void window.crane.app.openExternal(updateCheck.info.url);
+              } else {
+                startUpdate(updateCheck.info);
+              }
+            }}
           >
-            <Switch
-              id="pref-auto-update"
-              aria-describedby="pref-auto-update-desc"
-              checked={prefs.automaticallyCheckForUpdates}
-              onCheckedChange={(checked) => save({ automaticallyCheckForUpdates: checked })}
-            />
-          </Row>
-          <Row
-            label="Include prerelease versions"
-            description="Prereleases are releases GitHub flags as prerelease; version numbers stay MAJOR.MINOR.PATCH."
-            separated
-            htmlFor="pref-prerelease"
-          >
-            <Switch
-              id="pref-prerelease"
-              aria-describedby="pref-prerelease-desc"
-              checked={prefs.receivePrereleaseUpdates}
-              onCheckedChange={(checked) => save({ receivePrereleaseUpdates: checked })}
-            />
-          </Row>
-        </Group>
+            {updateAction}
+          </Button>
+          {progress !== null && (
+            <div
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress}
+              className="absolute right-3 bottom-1.5 left-3 h-[3px] overflow-hidden rounded-full bg-[var(--fill-selected-inactive)]"
+            >
+              <span
+                className="bg-primary block h-full rounded-full transition-[width] duration-300"
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+          )}
+        </div>
+      </Section>
+      <Section
+        title="Update checks"
+        footnote="Prereleases are releases GitHub flags as prerelease; version numbers stay MAJOR.MINOR.PATCH."
+        footnoteId="note-prerelease"
+      >
+        <Row
+          label="Check for updates automatically"
+          description="Crane checks GitHub Releases on launch and once a day."
+          htmlFor="pref-auto-update"
+        >
+          <SettingsSwitch
+            id="pref-auto-update"
+            aria-describedby="pref-auto-update-desc"
+            checked={prefs.automaticallyCheckForUpdates}
+            onCheckedChange={(checked) => save({ automaticallyCheckForUpdates: checked })}
+          />
+        </Row>
+        <Row
+          label="Include prerelease versions"
+          separated
+          htmlFor="pref-prerelease"
+        >
+          <SettingsSwitch
+            id="pref-prerelease"
+            aria-describedby="note-prerelease"
+            checked={prefs.receivePrereleaseUpdates}
+            onCheckedChange={(checked) => save({ receivePrereleaseUpdates: checked })}
+          />
+        </Row>
       </Section>
     </div>
   );
@@ -1321,106 +1622,101 @@ function AdvancedPanel({
   copyDbPath: () => void;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
-      <Section title="External editor">
-        <Group>
-          <Row
-            label="Upload delay"
-            description="Applies to files opened with an external editor; lets the writer settle before Crane uploads."
-            htmlFor="pref-editor-debounce"
-          >
-            <div className="flex items-center gap-1.5">
-              <NumberField
-                id="pref-editor-debounce"
-                value={prefs.editorSaveDebounceMs}
-                min={MIN_EDITOR_SAVE_DEBOUNCE_MS}
-                max={MAX_EDITOR_SAVE_DEBOUNCE_MS}
-                step={100}
-                subject="upload delay"
-                describedBy="pref-editor-debounce-desc"
-                onChange={(value) => save({ editorSaveDebounceMs: value })}
-              />
-              <span className="text-muted-foreground text-[11px]">ms</span>
-            </div>
-          </Row>
-          <Row
-            label="Change polling"
-            description="How often Crane checks external-editor files for changes."
-            separated
-            htmlFor="pref-editor-poll"
-          >
-            <div className="flex items-center gap-1.5">
-              <NumberField
-                id="pref-editor-poll"
-                value={prefs.editorPollIntervalMs}
-                min={MIN_EDITOR_POLL_INTERVAL_MS}
-                max={MAX_EDITOR_POLL_INTERVAL_MS}
-                step={100}
-                subject="change polling"
-                describedBy="pref-editor-poll-desc"
-                onChange={(value) => save({ editorPollIntervalMs: value })}
-              />
-              <span className="text-muted-foreground text-[11px]">ms</span>
-            </div>
-          </Row>
-          <Row
-            label="Upload timeout"
-            description="How long an external-editor upload may run before it is abandoned."
-            separated
-            htmlFor="pref-editor-timeout"
-          >
-            <div className="flex items-center gap-1.5">
-              <NumberField
-                id="pref-editor-timeout"
-                value={prefs.editorUploadTimeoutMs}
-                min={MIN_EDITOR_UPLOAD_TIMEOUT_MS}
-                max={MAX_EDITOR_UPLOAD_TIMEOUT_MS}
-                step={5000}
-                subject="upload timeout"
-                describedBy="pref-editor-timeout-desc"
-                onChange={(value) => save({ editorUploadTimeoutMs: value })}
-              />
-              <span className="text-muted-foreground text-[11px]">ms</span>
-            </div>
-          </Row>
-        </Group>
+    <div className="flex flex-col">
+      <Section
+        title="External editor"
+        footnote="Applies to files opened with an external editor."
+      >
+        <Row
+          label="Upload delay"
+          description="Lets the writer settle before Crane uploads."
+          htmlFor="pref-editor-debounce"
+        >
+          <NumberField
+            id="pref-editor-debounce"
+            value={prefs.editorSaveDebounceMs}
+            min={MIN_EDITOR_SAVE_DEBOUNCE_MS}
+            max={MAX_EDITOR_SAVE_DEBOUNCE_MS}
+            step={100}
+            subject="upload delay"
+            describedBy="pref-editor-debounce-desc"
+            unit="ms"
+            onChange={(value) => save({ editorSaveDebounceMs: value })}
+          />
+        </Row>
+        <Row
+          label="Change polling"
+          description="How often Crane checks external-editor files for changes."
+          separated
+          htmlFor="pref-editor-poll"
+        >
+          <NumberField
+            id="pref-editor-poll"
+            value={prefs.editorPollIntervalMs}
+            min={MIN_EDITOR_POLL_INTERVAL_MS}
+            max={MAX_EDITOR_POLL_INTERVAL_MS}
+            step={100}
+            subject="change polling"
+            describedBy="pref-editor-poll-desc"
+            unit="ms"
+            onChange={(value) => save({ editorPollIntervalMs: value })}
+          />
+        </Row>
+        <Row
+          label="Upload timeout"
+          description="How long an external-editor upload may run before it is abandoned."
+          separated
+          htmlFor="pref-editor-timeout"
+        >
+          <NumberField
+            id="pref-editor-timeout"
+            value={prefs.editorUploadTimeoutMs}
+            min={MIN_EDITOR_UPLOAD_TIMEOUT_MS}
+            max={MAX_EDITOR_UPLOAD_TIMEOUT_MS}
+            step={5000}
+            subject="upload timeout"
+            describedBy="pref-editor-timeout-desc"
+            unit="ms"
+            onChange={(value) => save({ editorUploadTimeoutMs: value })}
+          />
+        </Row>
       </Section>
-      <Section title="Storage">
-        <Group>
-          <Row
-            label="Database path"
-            description="Favorites, known host keys, and a diagnostic transfer history log live in this SQLite file — any SQLite client can open it. Quit Crane before writing to it."
+      <Section
+        title="Storage"
+        footnote="Favorites, known host keys, and a diagnostic transfer history log live in this SQLite file — any SQLite client can open it. Quit Crane before writing to it."
+      >
+        <Row
+          label="Database path"
+          description={
+            <span
+              title={dbPath ?? undefined}
+              className="text-text-secondary block max-w-[220px] min-w-0 truncate font-mono text-[11px] select-text"
+            >
+              {dbPath ?? (dbPathFailed ? "Unavailable" : "…")}
+            </span>
+          }
+        >
+          <Button
+            size="xs"
+            variant="outline"
+            className="h-7 rounded-[8px] px-3"
+            disabled={dbPath === null}
+            onClick={copyDbPath}
           >
-            <div className="flex min-w-0 gap-2">
-              {/* CSS truncation keeps the full text in the accessibility tree;
-                  the title is only the visual tooltip. */}
-              <span
-                title={dbPath ?? undefined}
-                className="text-muted-foreground max-w-40 min-w-0 truncate font-mono text-[11px] select-text"
-              >
-                {dbPath ?? (dbPathFailed ? "Unavailable" : "")}
-              </span>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={dbPath === null}
-                onClick={copyDbPath}
-              >
-                {copied ? "Copied" : "Copy"}
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={dbPath === null}
-                onClick={() => {
-                  if (dbPath !== null) void window.crane.fs.reveal(dbPath);
-                }}
-              >
-                Reveal
-              </Button>
-            </div>
-          </Row>
-        </Group>
+            {copied ? "Copied" : "Copy"}
+          </Button>
+          <Button
+            size="xs"
+            variant="outline"
+            className="h-7 rounded-[8px] px-3"
+            disabled={dbPath === null}
+            onClick={() => {
+              if (dbPath !== null) void window.crane.fs.reveal(dbPath);
+            }}
+          >
+            Reveal
+          </Button>
+        </Row>
       </Section>
     </div>
   );
@@ -1428,169 +1724,123 @@ function AdvancedPanel({
 
 function AboutPanel({
   appInfo,
-  updateNote,
-  updateAction,
-  updateCheck,
-  checkNow,
-  startUpdate,
-  updateBusy,
   copiedInfo,
   copyVersionInfo,
 }: {
   appInfo: AppInfo | null;
-  updateNote: string;
-  updateAction: string;
-  updateCheck: UpdateCheck;
-  checkNow: () => Promise<void>;
-  startUpdate: (info: UpdateInfo) => void;
-  updateBusy: boolean;
   copiedInfo: boolean;
   copyVersionInfo: () => void;
 }): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col items-center gap-1.5 pb-1 text-center">
+    <div className="flex flex-col">
+      <div className="flex flex-col items-center pb-6 text-center">
         <img
           src={appIcon}
           alt=""
-          className="size-16 rounded-[18px] shadow-sm"
+          className="size-16 rounded-[15px] shadow-[0_4px_12px_rgba(0,0,0,0.18)]"
         />
-        <div className="mt-1 flex items-baseline gap-2">
-          <span className="text-[17px] font-semibold">Crane</span>
-          {appInfo && <span className="text-muted-foreground text-[11px] tabular-nums">{appInfo.version}</span>}
-        </div>
-        <p className="text-muted-foreground max-w-xs text-[11px] leading-snug">
+        <p className="text-foreground mt-2.5 text-[15px] leading-5 font-semibold">Crane</p>
+        {appInfo && <p className="text-text-secondary mt-0.5 text-[12px] tabular-nums">Version {appInfo.version}</p>}
+        <p className="text-text-secondary mt-1 max-w-[300px] text-[12px] leading-4 text-balance">
           A free and open-source macOS SFTP, FTP, and FTPS file manager.
         </p>
       </div>
 
       <Section title="Links">
-        <Group>
-          <LinkRow
-            label="GitHub Repository"
-            description="The source code and its history."
-            href={REPO_URL}
-          />
-          <LinkRow
-            label="Release Notes"
-            description="What’s new in every version."
-            href={RELEASES_URL}
-            separated
-          />
-          <LinkRow
-            label="Report an Issue…"
-            description="File bugs and feature requests."
-            href={ISSUES_URL}
-            separated
-          />
-        </Group>
+        <LinkRow
+          label="GitHub Repository"
+          description="The source code and its history."
+          href={REPO_URL}
+        />
+        <LinkRow
+          label="Release Notes"
+          description="What’s new in every version."
+          href={RELEASES_URL}
+          separated
+        />
+        <LinkRow
+          label="Report an Issue…"
+          description="File bugs and feature requests."
+          href={ISSUES_URL}
+          separated
+        />
       </Section>
 
-      <Section title="Update check">
-        <Group>
-          <Row
-            label="Check for updates"
-            description={updateNote}
-            descriptionId="note-update-check"
-          >
-            <Button
-              size="xs"
-              variant="outline"
-              aria-describedby="note-update-check"
-              disabled={updateCheck.status === "checking" || updateBusy}
-              onClick={() => {
-                if (updateCheck.status !== "available") {
-                  void checkNow();
-                } else if (updateCheck.info.dmgUrl === null) {
-                  void window.crane.app.openExternal(updateCheck.info.url);
-                } else {
-                  startUpdate(updateCheck.info);
-                }
-              }}
-            >
-              {updateAction}
-            </Button>
-          </Row>
-        </Group>
-      </Section>
-
-      <Section title="Privacy">
-        <Group>
-          <Row
-            label="Data collection"
-            description="Crane has no accounts and collects no telemetry. The only outbound request is the GitHub Releases update check."
-          >
-            <span className="text-muted-foreground text-[12px]">None</span>
-          </Row>
-        </Group>
+      <Section
+        title="Privacy"
+        footnote="Crane has no accounts and collects no telemetry. The only outbound request is the GitHub Releases update check."
+      >
+        <Row label="Data collection">
+          <span className="text-text-secondary text-[13px]">None</span>
+        </Row>
       </Section>
 
       <Section title="Diagnostics">
-        <Group>
-          <Row
-            label="Log file"
-            description="Reveal the app log; it is scrubbed of credentials."
-            descriptionId="note-log-file-desc"
+        <Row
+          label="Log file"
+          description="Reveal the app log; it is scrubbed of credentials."
+          descriptionId="note-log-file-desc"
+        >
+          <Button
+            size="xs"
+            variant="outline"
+            className="h-7 rounded-[8px] px-3"
+            aria-describedby="note-log-file-desc"
+            onClick={() => void window.crane.app.revealLog()}
           >
-            <Button
-              size="xs"
-              variant="outline"
-              aria-describedby="note-log-file-desc"
-              onClick={() => void window.crane.app.revealLog()}
-            >
-              Reveal in Finder
-            </Button>
-          </Row>
-          <Row
-            label="Version info"
-            description="Copies Crane, Electron, macOS, and architecture for a bug report."
-            separated
-            descriptionId="note-version-info-desc"
+            Reveal in Finder
+          </Button>
+        </Row>
+        <Row
+          label="Version info"
+          description="Copies Crane, Electron, macOS, and architecture for a bug report."
+          separated
+          descriptionId="note-version-info-desc"
+        >
+          <Button
+            size="xs"
+            variant="outline"
+            className="h-7 rounded-[8px] px-3"
+            aria-describedby="note-version-info-desc"
+            disabled={appInfo === null}
+            onClick={copyVersionInfo}
           >
-            <Button
-              size="xs"
-              variant="outline"
-              aria-describedby="note-version-info-desc"
-              disabled={appInfo === null}
-              onClick={copyVersionInfo}
-            >
-              {copiedInfo ? "Copied" : "Copy"}
-            </Button>
-          </Row>
-        </Group>
+            {copiedInfo ? "Copied" : "Copy"}
+          </Button>
+        </Row>
       </Section>
 
       <Section title="License">
-        <Group>
-          <Row
-            label="License"
-            description="Crane is free and open source under the Apache License 2.0."
+        <Row label="License">
+          <Button
+            size="xs"
+            variant="outline"
+            className="h-7 rounded-[8px] px-3"
+            onClick={() => void window.crane.app.openExternal(LICENSE_URL)}
           >
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() => void window.crane.app.openExternal(LICENSE_URL)}
-            >
-              Apache 2.0
-            </Button>
-          </Row>
-          <Row
-            label="Copyright"
-            description="© 2026 Framwrk."
-            separated
-          />
-          <Row
-            label="Built with"
-            description="Electron · React · Base UI · ssh2 · basic-ftp"
-            separated
-          />
-          <LinkRow
-            label="Framwrk on GitHub"
-            description="The developer behind Crane."
-            href={AUTHOR_URL}
-            separated
-          />
-        </Group>
+            Apache 2.0
+          </Button>
+        </Row>
+        <Row
+          label="Copyright"
+          separated
+        >
+          <span className="text-text-secondary text-[13px]">© 2026 Framwrk.</span>
+        </Row>
+        <Row
+          label="Built with"
+          separated
+        >
+          <span className="text-text-secondary max-w-[260px] text-right text-[12px] leading-4">
+            Electron · React · Base UI · ssh2 · basic-ftp
+          </span>
+        </Row>
+        <LinkRow
+          label="Framwrk on GitHub"
+          description="The developer behind Crane."
+          href={AUTHOR_URL}
+          separated
+        />
       </Section>
     </div>
   );
@@ -1770,36 +2020,34 @@ function KeybindingsPanel(): React.JSX.Element {
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <Section title="Keybindings">
-        <div className="flex items-center gap-2 px-3 py-2.5 sm:px-4">
-          <div className="relative min-w-0 flex-1">
-            <Search className="text-muted-foreground pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search keybindings"
-              aria-label="Search keybindings"
-              spellCheck={false}
-              className="h-7 rounded-sm ps-7 text-[13px]"
-            />
-          </div>
-          <Button
-            size="icon-xs"
-            variant="outline"
-            aria-label="Open keybindings.json"
-            title="Open keybindings.json"
-            onClick={openFile}
-          >
-            <FileBraces />
-          </Button>
+    <div className="flex flex-col">
+      <div className="mb-3 flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Search className="text-text-tertiary pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2" />
+          <Input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search keybindings"
+            aria-label="Search keybindings"
+            spellCheck={false}
+            className="h-7 rounded-full bg-[var(--fill)] pl-8 text-[13px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]"
+          />
         </div>
-      </Section>
+        <button
+          type="button"
+          aria-label="Open keybindings.json"
+          title="Open keybindings.json"
+          onClick={openFile}
+          className="text-text-secondary hover:text-foreground focus-visible:ring-ring/55 grid size-7 shrink-0 place-items-center rounded-[8px] bg-[var(--fill)] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] outline-none focus-visible:ring-2"
+        >
+          <FileBraces className="size-4" />
+        </button>
+      </div>
 
       {(bindings.syntaxError !== null || bindings.issues.length > 0) && (
-        <div className="border-destructive/30 bg-destructive/5 flex flex-col gap-2 rounded-xl border px-3 py-2.5 sm:px-4">
-          <p className="text-destructive text-sm font-medium">keybindings.json has problems</p>
-          <div className="text-destructive/90 space-y-1 font-mono text-[11px] leading-normal">
+        <div className="bg-destructive/8 mb-3 flex flex-col gap-2 rounded-[10px] px-3 py-2.5">
+          <p className="text-danger-text text-[13px] font-semibold">keybindings.json has problems</p>
+          <div className="text-text-secondary space-y-1 font-mono text-[11px] leading-4">
             {bindings.syntaxError !== null && <p>{bindings.syntaxError}</p>}
             {bindings.issues.map((issue, index) => (
               <p key={`${issue.code}-${index}`}>{issue.message}</p>
@@ -1838,8 +2086,14 @@ function KeybindingsPanel(): React.JSX.Element {
                     if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
                     cancelRecorder();
                   }}
-                  className={cn("group/row flex items-center gap-8 px-3 py-3 sm:px-4", rowIndex > 0 && "border-t")}
+                  className="group/row relative flex min-h-10 items-center gap-4 px-3 py-2"
                 >
+                  {rowIndex > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-3 top-0 h-[0.5px] bg-[var(--hairline)]"
+                    />
+                  )}
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-1.5">
                       <span className="text-foreground truncate text-sm font-medium">{command.title}</span>
@@ -1950,8 +2204,14 @@ function KeybindingsPanel(): React.JSX.Element {
             {locked.map((lockedRow, index) => (
               <div
                 key={lockedRow.title}
-                className={cn("flex items-center gap-8 px-3 py-3 sm:px-4", commands.length + index > 0 && "border-t")}
+                className="relative flex min-h-10 items-center gap-4 px-3 py-2"
               >
+                {commands.length + index > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-3 top-0 h-[0.5px] bg-[var(--hairline)]"
+                  />
+                )}
                 <div className="min-w-0 flex-1">
                   <span className="text-foreground truncate text-sm font-medium">{lockedRow.title}</span>
                 </div>
@@ -1973,58 +2233,70 @@ function KeybindingsPanel(): React.JSX.Element {
         ))
       )}
 
-      <div className="border-border/60 bg-card/40 rounded-xl border px-3 py-3 shadow-xs/5 sm:px-4">
-        {confirmResetAll ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="text-foreground min-w-0 flex-1 text-sm font-medium">Reset all keybindings to defaults?</p>
-            <div className="ms-auto flex shrink-0 items-center gap-1">
+      <Section title="Reset">
+        <div className="px-3 py-2.5">
+          {confirmResetAll ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-foreground min-w-0 flex-1 text-sm font-medium">Reset all keybindings to defaults?</p>
+              <div className="ms-auto flex shrink-0 items-center gap-1">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setConfirmResetAll(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  size="xs"
+                  variant="destructive"
+                  onClick={resetAll}
+                >
+                  Reset
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-foreground text-sm font-medium">Reset all keybindings</p>
+                <p className="text-muted-foreground text-xs leading-normal">
+                  {customized ? "Restore every shortcut to its default." : "All shortcuts are at their defaults."}
+                </p>
+              </div>
               <Button
                 size="xs"
-                variant="ghost"
-                onClick={() => setConfirmResetAll(false)}
+                variant="outline"
+                disabled={!customized}
+                onClick={() => setConfirmResetAll(true)}
               >
-                Cancel
-              </Button>
-              <Button
-                size="xs"
-                variant="destructive"
-                onClick={resetAll}
-              >
-                Reset
+                Reset All to Defaults…
               </Button>
             </div>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-foreground text-sm font-medium">Reset all keybindings</p>
-              <p className="text-muted-foreground text-xs leading-normal">
-                {customized ? "Restore every shortcut to its default." : "All shortcuts are at their defaults."}
-              </p>
-            </div>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={!customized}
-              onClick={() => setConfirmResetAll(true)}
-            >
-              Reset All to Defaults…
-            </Button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
+      </Section>
     </div>
   );
 }
 
-function SettingsSidebarNav({ tab, onSelect }: { tab: TabId; onSelect: (tab: TabId) => void }): React.JSX.Element {
+function SettingsSidebarNav({
+  tab,
+  onSelect,
+  appInfo,
+  updateAvailable,
+}: {
+  tab: TabId;
+  onSelect: (tab: TabId) => void;
+  appInfo: AppInfo | null;
+  updateAvailable: boolean;
+}): React.JSX.Element {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [activeResultIndex, setActiveResultIndex] = useState(0);
 
   const trimmed = query.trim().toLowerCase();
   const searching = trimmed.length > 0;
-  const results = searching ? TABS.filter((t) => t.label.toLowerCase().includes(trimmed)) : [];
+  const results = searching ? TABS.filter((t) => t.id !== "about" && t.label.toLowerCase().includes(trimmed)) : [];
   const maxResultIndex = Math.max(results.length - 1, 0);
   if (activeResultIndex > maxResultIndex) {
     setActiveResultIndex(maxResultIndex);
@@ -2067,8 +2339,6 @@ function SettingsSidebarNav({ tab, onSelect }: { tab: TabId; onSelect: (tab: Tab
   function onSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
     if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape" && searching) {
-      // Only clearing the query should happen here; letting the event bubble
-      // would close the whole modal (Base UI's Escape handler is above us).
       event.preventDefault();
       event.stopPropagation();
       clearSearch();
@@ -2094,73 +2364,96 @@ function SettingsSidebarNav({ tab, onSelect }: { tab: TabId; onSelect: (tab: Tab
 
   return (
     <nav
-      aria-label="Settings sections"
-      className="bg-sidebar flex w-60 shrink-0 flex-col border-e"
+      aria-label="Settings"
+      className="flex w-[220px] shrink-0 flex-col bg-[var(--settings-sidebar)] p-[10px] shadow-[inset_-0.5px_0_0_var(--hairline)]"
     >
-      <div className="flex flex-col gap-2 overflow-y-auto p-2">
-        <div className="group hover:bg-sidebar-row-hover hover:text-sidebar-foreground text-sidebar-muted-foreground flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm font-medium">
-          <Search
-            className="text-sidebar-muted-foreground/80 size-4 shrink-0"
-            strokeWidth={2}
-          />
-          <input
-            ref={searchInputRef}
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setActiveResultIndex(0);
+      <div className="flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-[var(--fill)] pr-1 pl-2.5 shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]">
+        <Search
+          className="text-text-tertiary size-3.5 shrink-0"
+          strokeWidth={1.75}
+        />
+        <input
+          ref={searchInputRef}
+          type="text"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActiveResultIndex(0);
+          }}
+          onKeyDown={onSearchKeyDown}
+          placeholder="Search"
+          aria-label="Search settings"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={searching && results.length > 0}
+          aria-controls={searching && results.length > 0 ? "settings-search-results" : undefined}
+          aria-activedescendant={
+            searching && results[activeResultIndex] ? `settings-search-result-${results[activeResultIndex].id}` : undefined
+          }
+          spellCheck={false}
+          className="text-foreground placeholder:text-text-tertiary min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+        />
+        {searching ? (
+          <button
+            type="button"
+            aria-label="Clear settings search"
+            className="text-text-secondary hover:text-foreground focus-visible:ring-ring/55 grid size-[22px] shrink-0 place-items-center rounded-full outline-none hover:bg-[var(--fill-hover)] focus-visible:ring-2"
+            onClick={() => {
+              clearSearch();
+              searchInputRef.current?.focus();
             }}
-            onKeyDown={onSearchKeyDown}
-            placeholder="Search"
-            aria-label="Search settings"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={searching && results.length > 0}
-            aria-controls={searching && results.length > 0 ? "settings-search-results" : undefined}
-            aria-activedescendant={
-              searching && results[activeResultIndex] ? `settings-search-result-${results[activeResultIndex].id}` : undefined
-            }
-            spellCheck={false}
-            className="text-sidebar-foreground placeholder:text-sidebar-muted-foreground min-w-0 flex-1 bg-transparent text-sm font-medium outline-none"
-          />
-          {searching ? (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              className="shrink-0"
-              aria-label="Clear settings search"
-              onClick={() => {
-                clearSearch();
-                searchInputRef.current?.focus();
-              }}
-            >
-              <XIcon className="size-3" />
-            </Button>
-          ) : (
-            <kbd
-              aria-hidden="true"
-              className="text-muted-foreground bg-foreground/[0.07] pointer-events-none inline-flex h-5 min-w-5 shrink-0 items-center justify-center gap-1 rounded px-1 font-sans text-xs font-medium select-none"
-            >
-              /
-            </kbd>
-          )}
-        </div>
+          >
+            <XIcon className="size-3" />
+          </button>
+        ) : (
+          <kbd
+            aria-hidden="true"
+            className="text-text-secondary inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-[5px] bg-[var(--fill)] px-1 text-[11px] select-none"
+          >
+            /
+          </kbd>
+        )}
+      </div>
+
+      <button
+        type="button"
+        aria-label="About Crane"
+        aria-current={tab === "about" ? "page" : undefined}
+        onClick={() => onSelect("about")}
+        className={cn(
+          "focus-visible:ring-ring/55 mt-3 flex h-11 w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left transition-colors duration-[120ms] outline-none focus-visible:ring-2",
+          tab === "about" ? "bg-[var(--fill-selected-inactive)]" : "hover:bg-[var(--fill-hover)]",
+        )}
+      >
+        <img
+          src={appIcon}
+          alt=""
+          className="size-7 shrink-0 rounded-[7px]"
+        />
+        <span className="min-w-0">
+          <span className="text-foreground block truncate text-[13px] leading-[18px] font-semibold">Crane</span>
+          <span
+            className={cn("block truncate text-[12px] leading-4", updateAvailable ? "text-primary" : "text-text-secondary")}
+          >
+            {updateAvailable ? "Update available" : `Version ${appInfo?.version ?? ""}`}
+          </span>
+        </span>
+      </button>
+
+      <div className="mt-3 flex flex-col gap-3 overflow-y-auto">
         {searching && results.length === 0 ? (
           <p
             role="status"
-            className="text-sidebar-muted-foreground px-2 py-6 text-center text-xs"
+            className="text-text-secondary px-2 pt-6 text-center text-[12px] leading-4"
           >
             No settings found
           </p>
-        ) : null}
-        {searching ? (
+        ) : searching ? (
           <div
-            id={results.length > 0 ? "settings-search-results" : undefined}
-            role={results.length > 0 ? "listbox" : undefined}
-            aria-label={results.length > 0 ? "Settings search results" : undefined}
-            className="flex flex-col gap-1"
+            id="settings-search-results"
+            role="listbox"
+            aria-label="Settings search results"
+            className="flex flex-col gap-px"
           >
             {results.map((t, index) => (
               <button
@@ -2175,53 +2468,42 @@ function SettingsSidebarNav({ tab, onSelect }: { tab: TabId; onSelect: (tab: Tab
                 onMouseMove={() => setActiveResultIndex(index)}
                 onClick={() => chooseResult(t)}
               >
-                <t.icon
-                  className="size-4 shrink-0"
-                  strokeWidth={1.75}
+                <NavTile
+                  id={t.id}
+                  icon={t.icon}
                 />
                 {t.label}
               </button>
             ))}
           </div>
         ) : (
-          <div className="flex flex-col gap-4">
-            {SETTINGS_NAV_GROUPS.map((group, index) => (
-              <div
-                key={index}
-                role="group"
-                aria-label={group.heading ?? undefined}
-                className="flex flex-col gap-1"
-              >
-                {group.heading ? (
-                  // The group carries this label; a heading is not a valid list child.
-                  <h3
-                    aria-hidden="true"
-                    className="text-sidebar-muted-foreground/80 px-2 text-xs font-medium"
+          SETTINGS_NAV_GROUPS.map((group, index) => (
+            <div
+              key={index}
+              role="group"
+              aria-label={group.label}
+              className="flex flex-col gap-px"
+            >
+              {group.tabs.map((id) => {
+                const entry = TABS.find((t) => t.id === id)!;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-current={tab === id ? "page" : undefined}
+                    className={navRow(tab === id)}
+                    onClick={() => onSelect(id)}
                   >
-                    {group.heading}
-                  </h3>
-                ) : null}
-                {group.tabs.map((id) => {
-                  const entry = TABS.find((t) => t.id === id)!;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      aria-current={tab === id ? "page" : undefined}
-                      className={navRow(tab === id)}
-                      onClick={() => onSelect(id)}
-                    >
-                      <entry.icon
-                        className="size-4 shrink-0"
-                        strokeWidth={1.75}
-                      />
-                      {entry.label}
-                    </button>
-                  );
-                })}
-              </div>
-            ))}
-          </div>
+                    <NavTile
+                      id={id}
+                      icon={entry.icon}
+                    />
+                    {entry.label}
+                  </button>
+                );
+              })}
+            </div>
+          ))
         )}
       </div>
     </nav>
@@ -2230,14 +2512,15 @@ function SettingsSidebarNav({ tab, onSelect }: { tab: TabId; onSelect: (tab: Tab
 
 /**
  * Settings as an in-app modal over the file browser (no separate window): the
- * app behind is dimmed and blurred, and its shortcuts idle while a dialog owns
- * the interaction.
+ * app behind is dimmed, and its shortcuts idle while a dialog owns the
+ * interaction.
  */
 export function SettingsDialog(): React.JSX.Element {
   const { settingsOpen } = useAppState();
   const [tab, setTab] = useState<TabId>("general");
+  const [history, setHistory] = useState<TabId[]>(["general"]);
+  const [historyIndex, setHistoryIndex] = useState(0);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
-  const [concurrencyText, setConcurrencyText] = useState("");
   const [dbPath, setDbPath] = useState<string | null>(null);
   const [dbPathFailed, setDbPathFailed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -2245,13 +2528,14 @@ export function SettingsDialog(): React.JSX.Element {
   const [updateCheck, setUpdateCheck] = useState<UpdateCheck>({ status: "idle" });
   const [updateDownload, setUpdateDownload] = useState<UpdateDownloadState | null>(null);
   const [copiedInfo, setCopiedInfo] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const backdropPressRef = useRef(false);
 
   useEffect(() => {
     function adopt(next: Preferences): void {
       setPrefs(next);
-      setConcurrencyText(String(next.defaultConcurrency));
     }
     void window.crane.prefs.get().then(adopt);
     void window.crane.app
@@ -2270,9 +2554,46 @@ export function SettingsDialog(): React.JSX.Element {
     };
   }, []);
 
+  useEffect(() => {
+    if (!settingsOpen) return;
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [settingsOpen, tab]);
+
+  function selectTab(next: TabId): void {
+    if (next === tab) return;
+    setTab(next);
+    setHistory((current) => {
+      const trimmedHistory = current.slice(0, historyIndex + 1);
+      if (trimmedHistory[trimmedHistory.length - 1] === next) return current;
+      const updated = [...trimmedHistory, next];
+      setHistoryIndex(updated.length - 1);
+      return updated;
+    });
+  }
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    function onHistoryKey(event: KeyboardEvent): void {
+      if (!event.metaKey || event.altKey || event.shiftKey) return;
+      if (event.key !== "[" && event.key !== "]") return;
+      event.preventDefault();
+      if (event.key === "[") {
+        if (historyIndex <= 0) return;
+        const next = historyIndex - 1;
+        setHistoryIndex(next);
+        setTab(history[next]);
+      } else {
+        if (historyIndex >= history.length - 1) return;
+        const next = historyIndex + 1;
+        setHistoryIndex(next);
+        setTab(history[next]);
+      }
+    }
+    window.addEventListener("keydown", onHistoryKey);
+    return () => window.removeEventListener("keydown", onHistoryKey);
+  }, [history, historyIndex, settingsOpen]);
+
   function requestSettingsClose(): void {
-    // Closing unmounts a focused field without a blur, so commit-on-blur rows
-    // would drop what was typed. Blur first so they commit.
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && popupRef.current?.contains(focused)) focused.blur();
     setSettingsOpen(false);
@@ -2280,12 +2601,6 @@ export function SettingsDialog(): React.JSX.Element {
 
   function save(patch: Partial<Preferences>): void {
     void window.crane.prefs.set(patch).then(setPrefs);
-  }
-
-  function onConcurrencyChange(value: string): void {
-    setConcurrencyText(value);
-    const n = Number.parseInt(value, 10);
-    if (Number.isInteger(n) && n >= MIN_CONCURRENCY && n <= MAX_CONCURRENCY) save({ defaultConcurrency: n });
   }
 
   function copyDbPath(): void {
@@ -2327,13 +2642,6 @@ export function SettingsDialog(): React.JSX.Element {
       setCopiedInfo(true);
       setTimeout(() => setCopiedInfo(false), 1500);
     });
-  }
-
-  function stepConcurrency(delta: number): void {
-    if (prefs === null) return;
-    const next = Math.min(MAX_CONCURRENCY, Math.max(MIN_CONCURRENCY, prefs.defaultConcurrency + delta));
-    setConcurrencyText(String(next));
-    save({ defaultConcurrency: next });
   }
 
   const downloadState =
@@ -2385,13 +2693,11 @@ export function SettingsDialog(): React.JSX.Element {
         if (!open) requestSettingsClose();
       }}
     >
-      {/* Nested inside the Settings root so Base UI treats it as a child dialog:
-          Escape, focus trapping, and stacking all defer from Settings to it. */}
       <FavoriteDialog />
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Backdrop className="dialog-backdrop ease-entrance fixed inset-0 z-50 transition-all duration-200 data-ending-style:opacity-0 data-ending-style:duration-[160ms] data-starting-style:opacity-0" />
+        <DialogPrimitive.Backdrop className="ease-entrance fixed inset-0 z-50 bg-[var(--backdrop)] transition-opacity duration-200 data-ending-style:opacity-0 data-ending-style:duration-[160ms] data-starting-style:opacity-0" />
         <DialogPrimitive.Viewport
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 lg:p-10"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
           onPointerDown={(event) => {
             backdropPressRef.current = event.target === event.currentTarget;
           }}
@@ -2405,89 +2711,116 @@ export function SettingsDialog(): React.JSX.Element {
             initialFocus={popupRef}
             finalFocus={false}
             aria-label="Settings"
-            className="bg-background text-foreground ease-entrance relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden transition-[opacity,scale] duration-200 outline-none [-webkit-app-region:no-drag] data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-ending-style:duration-[160ms] data-starting-style:scale-[0.985] data-starting-style:opacity-0 sm:max-h-[44rem] sm:max-w-[60rem] sm:rounded-2xl sm:border sm:shadow-2xl/40"
+            className="text-foreground ease-entrance relative flex h-[min(620px,calc(100vh-48px))] min-h-0 w-[min(860px,calc(100vw-48px))] min-w-0 flex-col overflow-hidden rounded-[18px] bg-[var(--settings-page)] shadow-[var(--shadow-dialog)] transition-[opacity,scale] duration-200 outline-none [-webkit-app-region:no-drag] data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-ending-style:duration-[160ms] data-starting-style:scale-[0.985] data-starting-style:opacity-0"
           >
-            <header className="flex h-12 shrink-0 items-center border-b ps-5 pe-2">
-              <div className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium">
-                <span className="text-muted-foreground shrink-0">Settings</span>
-                <span
-                  aria-hidden="true"
-                  className="text-muted-foreground/60 shrink-0"
-                >
-                  /
-                </span>
-                <span className="truncate">{TABS.find((t) => t.id === tab)!.label}</span>
-              </div>
-              <DialogPrimitive.Close
-                aria-label="Close (Esc)"
-                render={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    className="ms-auto"
-                  />
-                }
-              >
-                <XIcon />
-              </DialogPrimitive.Close>
-            </header>
             <div className="flex min-h-0 flex-1">
               <SettingsSidebarNav
                 tab={tab}
-                onSelect={setTab}
+                onSelect={selectTab}
+                appInfo={appInfo}
+                updateAvailable={updateCheck.status === "available"}
               />
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <div className="mx-auto w-full max-w-2xl px-5 py-5">
-                  {tab === "keybindings" ? (
-                    <KeybindingsPanel />
-                  ) : prefs === null ? null : tab === "general" ? (
-                    <GeneralPanel
-                      prefs={prefs}
-                      save={save}
-                    />
-                  ) : tab === "appearance" ? (
-                    <AppearancePanel
-                      prefs={prefs}
-                      save={save}
-                    />
-                  ) : tab === "favorites" ? (
-                    <FavoritesPanel />
-                  ) : tab === "transfers" ? (
-                    <TransfersPanel
-                      prefs={prefs}
-                      save={save}
-                      concurrencyText={concurrencyText}
-                      onConcurrencyChange={onConcurrencyChange}
-                      setConcurrencyText={setConcurrencyText}
-                      stepConcurrency={stepConcurrency}
-                    />
-                  ) : tab === "updates" ? (
-                    <UpdatesPanel
-                      prefs={prefs}
-                      save={save}
-                    />
-                  ) : tab === "advanced" ? (
-                    <AdvancedPanel
-                      prefs={prefs}
-                      save={save}
-                      dbPath={dbPath}
-                      dbPathFailed={dbPathFailed}
-                      copied={copied}
-                      copyDbPath={copyDbPath}
-                    />
-                  ) : tab === "about" ? (
-                    <AboutPanel
-                      appInfo={appInfo}
-                      updateNote={updateNote}
-                      updateAction={updateAction}
-                      updateCheck={updateCheck}
-                      checkNow={checkNow}
-                      startUpdate={startUpdate}
-                      updateBusy={updateBusy}
-                      copiedInfo={copiedInfo}
-                      copyVersionInfo={copyVersionInfo}
-                    />
-                  ) : null}
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div
+                  className={cn(
+                    "flex h-[52px] shrink-0 items-center gap-3 px-4",
+                    scrolled && "shadow-[inset_0_-0.5px_0_var(--hairline-strong)]",
+                  )}
+                >
+                  <div className="flex h-7 items-center rounded-full bg-[var(--fill)] shadow-[inset_0_0_0_0.5px_var(--hairline)]">
+                    <button
+                      type="button"
+                      aria-label="Back"
+                      disabled={historyIndex <= 0}
+                      onClick={() => {
+                        if (historyIndex <= 0) return;
+                        const next = historyIndex - 1;
+                        setHistoryIndex(next);
+                        setTab(history[next]);
+                      }}
+                      className="text-text-secondary hover:text-foreground focus-visible:ring-ring/55 flex h-6 w-7 items-center justify-center rounded-l-full outline-none focus-visible:ring-2 disabled:opacity-35"
+                    >
+                      <ChevronLeft
+                        className="size-4"
+                        strokeWidth={1.5}
+                      />
+                    </button>
+                    <span className="h-3.5 w-[0.5px] bg-[var(--hairline-strong)]" />
+                    <button
+                      type="button"
+                      aria-label="Forward"
+                      disabled={historyIndex >= history.length - 1}
+                      onClick={() => {
+                        if (historyIndex >= history.length - 1) return;
+                        const next = historyIndex + 1;
+                        setHistoryIndex(next);
+                        setTab(history[next]);
+                      }}
+                      className="text-text-secondary hover:text-foreground focus-visible:ring-ring/55 flex h-6 w-7 items-center justify-center rounded-r-full outline-none focus-visible:ring-2 disabled:opacity-35"
+                    >
+                      <ChevronRight
+                        className="size-4"
+                        strokeWidth={1.5}
+                      />
+                    </button>
+                  </div>
+                  <span className="text-foreground text-[15px] font-semibold">{TABS.find((t) => t.id === tab)!.label}</span>
+                </div>
+                <div
+                  ref={scrollRef}
+                  className="min-h-0 flex-1 overflow-y-auto"
+                  onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
+                >
+                  <div className="mx-auto w-full max-w-[560px] px-5 pb-6">
+                    {tab === "keybindings" ? (
+                      <KeybindingsPanel />
+                    ) : prefs === null ? null : tab === "general" ? (
+                      <GeneralPanel
+                        prefs={prefs}
+                        save={save}
+                      />
+                    ) : tab === "appearance" ? (
+                      <AppearancePanel
+                        prefs={prefs}
+                        save={save}
+                      />
+                    ) : tab === "favorites" ? (
+                      <FavoritesPanel />
+                    ) : tab === "transfers" ? (
+                      <TransfersPanel
+                        prefs={prefs}
+                        save={save}
+                      />
+                    ) : tab === "updates" ? (
+                      <UpdatesPanel
+                        prefs={prefs}
+                        save={save}
+                        appInfo={appInfo}
+                        updateNote={updateNote}
+                        updateAction={updateAction}
+                        updateCheck={updateCheck}
+                        checkNow={checkNow}
+                        startUpdate={startUpdate}
+                        updateBusy={updateBusy}
+                        downloadState={downloadState}
+                      />
+                    ) : tab === "advanced" ? (
+                      <AdvancedPanel
+                        prefs={prefs}
+                        save={save}
+                        dbPath={dbPath}
+                        dbPathFailed={dbPathFailed}
+                        copied={copied}
+                        copyDbPath={copyDbPath}
+                      />
+                    ) : tab === "about" ? (
+                      <AboutPanel
+                        appInfo={appInfo}
+                        copiedInfo={copiedInfo}
+                        copyVersionInfo={copyVersionInfo}
+                      />
+                    ) : null}
+                  </div>
                 </div>
               </div>
             </div>
