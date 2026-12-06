@@ -474,6 +474,181 @@ export function settingsCases(root: string): Case[] {
       },
     ],
     [
+      "settings: liquid glass preview and window share one mapping",
+      async (ui) => {
+        type GlassState = {
+          name: string;
+          strength?: number;
+          color?: number;
+          enabled?: boolean;
+          rt?: boolean;
+          inactive?: boolean;
+        };
+        type GlassSurfaces = {
+          theme: string;
+          glass: string;
+          rt: boolean;
+          inactive: boolean;
+          winTint: string;
+          previewTint: string;
+          winSidebar: string;
+          previewSidebar: string;
+          winSecondaryToken: string;
+          previewSecondaryToken: string;
+          winSecondaryColor: string;
+          previewSecondaryColor: string;
+          winMute: string;
+          previewMute: string;
+          previewMuteDisplay: string;
+          previewFilter: string;
+          previewCardOpacity: string;
+          previewCardFilter: string;
+          sliderDisabled: string;
+          sliderTabIndex: number;
+          switchDisabled: boolean;
+        };
+        const states: GlassState[] = [
+          { name: "default", strength: 50, color: 0 },
+          { name: "high", strength: 100, color: 100 },
+          { name: "solid", strength: 0, color: 50 },
+          { name: "clear", strength: 100, color: 0 },
+          { name: "off", enabled: false },
+          { name: "reduce-transparency", rt: true },
+          { name: "inactive", inactive: true },
+        ];
+        const original = (
+          await ui.call("Runtime.evaluate", {
+            expression: "window.crane.prefs.get()",
+            awaitPromise: true,
+            returnByValue: true,
+          })
+        ).result?.value as
+          | {
+              appearance: string;
+              glassEnabled: boolean;
+              glassStrength: number;
+              glassColor: number;
+            }
+          | undefined;
+        const setPrefs = async (patch: Record<string, unknown>): Promise<void> => {
+          await ui.call("Runtime.evaluate", {
+            expression: `window.crane.prefs.set(${JSON.stringify(patch)})`,
+            awaitPromise: true,
+          });
+          await delay(250);
+        };
+        const setReducedTransparency = async (on: boolean): Promise<void> => {
+          await ui.call("Emulation.setEmulatedMedia", {
+            features: on ? [{ name: "prefers-reduced-transparency", value: "reduce" }] : [],
+          });
+          await ui.wait(
+            `matchMedia('(prefers-reduced-transparency: reduce)').matches===${on}`,
+            `reduced transparency ${on ? "on" : "off"}`,
+          );
+        };
+        const surfaces = async (): Promise<GlassSurfaces> =>
+          JSON.parse(
+            await ui.read<string>(
+              `(()=>{const root=document.documentElement;const s=(el)=>getComputedStyle(el);const win=document.querySelector('.crane-window');const side=document.querySelector('.crane-sidebar');const mat=document.querySelector('.glass-preview-material');const tint=document.querySelector('.glass-preview-tint');const mute=document.querySelector('.glass-preview-mute');const pside=document.querySelector('.glass-preview-sidebar');const card=document.querySelector('.glass-preview-backdrop').parentElement;const slider=document.getElementById('pref-liquid-glass-strength');const sw=document.getElementById('pref-liquid-glass');return JSON.stringify({theme:root.classList.contains('dark')?'dark':'light',glass:root.dataset.glass,rt:root.hasAttribute('data-rt'),inactive:root.hasAttribute('data-window-inactive'),winTint:s(win).backgroundColor,previewTint:s(tint).backgroundColor,winSidebar:s(side).backgroundColor,previewSidebar:s(pside).backgroundColor,winSecondaryToken:s(side).getPropertyValue('--text-secondary').trim(),previewSecondaryToken:s(pside).getPropertyValue('--text-secondary').trim(),winSecondaryColor:s(side.querySelector('h2')).color,previewSecondaryColor:s(pside.querySelector('.text-text-secondary')).color,winMute:s(document.querySelector('.glass-mute')).backgroundColor,previewMute:s(mute).backgroundColor,previewMuteDisplay:s(mute).display,previewFilter:s(mat).backdropFilter,previewCardOpacity:s(card).opacity,previewCardFilter:s(card).filter,sliderDisabled:slider.getAttribute('aria-disabled'),sliderTabIndex:slider.tabIndex,switchDisabled:!!sw.disabled})})()`,
+            ),
+          ) as GlassSurfaces;
+        try {
+          if (await ui.read("document.querySelectorAll('[role=dialog]').length")) {
+            await ui.key("Escape");
+            await ui.wait("!document.querySelector('[role=dialog]')", "prior settings closed");
+          }
+          await setPrefs({ appearance: "dark", glassEnabled: true, glassStrength: 50, glassColor: 0 });
+          await ui.settings();
+          await ui.button("Appearance");
+          await ui.wait("!!document.querySelector('.glass-preview-material')", "glass preview");
+          const geometry = async (): Promise<{
+            cardW: number;
+            left: number;
+            right: number;
+            centered: boolean;
+            bgSize: string;
+          }> =>
+            JSON.parse(
+              await ui.read<string>(
+                `(()=>{const card=document.querySelector('.glass-preview-backdrop').parentElement;const win=document.querySelector('.glass-preview-window');const bg=getComputedStyle(document.querySelector('.glass-preview-backdrop'));const c=card.getBoundingClientRect();const w=win.getBoundingClientRect();return JSON.stringify({cardW:c.width,left:w.left-c.left,right:c.right-w.right,centered:Math.abs((w.left-c.left)-(c.right-w.right))<=1,bgSize:bg.backgroundSize})})()`,
+              ),
+            ) as { cardW: number; left: number; right: number; centered: boolean; bgSize: string };
+          await ui.read("(()=>{window.resizeTo(1280,800);return true})()");
+          await delay(400);
+          const wide = await geometry();
+          assert.equal(Math.round(wide.cardW), 536, "preview card at the 860px dialog");
+          assert.equal(wide.centered, true, "mini window centered at 536");
+          assert.equal(wide.bgSize, "536px 156px", "backdrop drawn at its natural size");
+          await ui.read("(()=>{window.resizeTo(820,800);return true})()");
+          await delay(500);
+          const narrow = await geometry();
+          assert.equal(Math.round(narrow.cardW), 448, "preview card at the minimum window");
+          assert.equal(narrow.centered, true, "mini window centered at 448");
+          assert.equal(narrow.bgSize, "536px 156px", "backdrop centre-crops, never stretches");
+          await ui.read("(()=>{window.resizeTo(1280,800);return true})()");
+          await delay(400);
+          for (const theme of ["dark", "light"] as const) {
+            await setPrefs({ appearance: theme });
+            await ui.wait(`document.documentElement.classList.contains('dark')===${theme === "dark"}`, `${theme} appearance`);
+            for (const state of states) {
+              await setPrefs({
+                glassEnabled: state.enabled ?? true,
+                glassStrength: state.strength ?? 50,
+                glassColor: state.color ?? 0,
+              });
+              await setReducedTransparency(state.rt === true);
+              if (state.inactive) {
+                await ui.read("document.documentElement.setAttribute('data-window-inactive','')");
+              } else {
+                await ui.read("document.documentElement.removeAttribute('data-window-inactive')");
+              }
+              await delay(150);
+              const s = await surfaces();
+              const label = `${theme}/${state.name}`;
+              const opaque = state.enabled === false || state.rt === true;
+              assert.equal(s.theme, theme, `${label} theme`);
+              assert.equal(s.glass, opaque ? "off" : "on", `${label} glass state`);
+              assert.equal(s.rt, state.rt === true, `${label} reduced-transparency state`);
+              assert.equal(s.inactive, state.inactive === true, `${label} inactive state`);
+              assert.equal(s.previewCardOpacity, "1", `${label} preview is not dimmed`);
+              assert.equal(s.previewCardFilter, "none", `${label} preview is not filtered`);
+              assert.equal(s.sliderDisabled, opaque ? "true" : "false", `${label} slider disabled state`);
+              assert.equal(s.sliderTabIndex, opaque ? -1 : 0, `${label} slider tab stop`);
+              assert.equal(s.switchDisabled, state.rt === true, `${label} switch disabled state`);
+              assert.equal(s.winSecondaryToken, s.previewSecondaryToken, `${label} secondary token`);
+              assert.equal(s.winSecondaryColor, s.previewSecondaryColor, `${label} secondary color`);
+              if (state.inactive) {
+                assert.equal(s.previewFilter, "none", `${label} inactive material filter`);
+                assert.equal(s.previewMuteDisplay, "none", `${label} inactive mute layer`);
+                assert.notEqual(s.previewTint, s.winTint, `${label} inactive flat tint`);
+                assert.notEqual(s.previewSidebar, s.winSidebar, `${label} inactive opaque sidebar`);
+                continue;
+              }
+              assert.equal(s.previewTint, s.winTint, `${label} chrome tint`);
+              assert.equal(s.previewSidebar, s.winSidebar, `${label} sidebar tint`);
+              assert.equal(s.previewMute, s.winMute, `${label} mute tint`);
+              if (opaque) {
+                assert.equal(s.previewFilter, "none", `${label} opaque material filter`);
+                assert.equal(s.previewMuteDisplay, "none", `${label} opaque mute layer`);
+              } else {
+                const saturate =
+                  theme === "dark" ? ((state.color ?? 0) > 0 ? "2.4" : "2.2") : (state.color ?? 0) > 0 ? "1.9" : "1.7";
+                assert.ok(s.previewFilter.includes(`blur(24px) saturate(${saturate})`), `${label} material filter`);
+              }
+            }
+          }
+        } finally {
+          await ui.read("document.documentElement.removeAttribute('data-window-inactive')");
+          await setReducedTransparency(false);
+          if (original) await setPrefs(original);
+          if (await ui.read("document.querySelectorAll('[role=dialog]').length")) {
+            await ui.key("Escape");
+            await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after the glass check");
+          }
+        }
+      },
+    ],
+    [
       "settings: radio focus, staged escape, history reset and about search",
       async (ui) => {
         const radioState = async (groupId: string): Promise<{ label: string; focused: boolean }> =>

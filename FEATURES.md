@@ -653,7 +653,8 @@ panes, dialogs, and transfer panel stay solid. **Strength** runs from 0 (most so
 transparent); 50 is the default and matches the standard look. **Color** is off at 0; at 1–100 the
 window uses a more colorful native material with a shrinking mute layer. The card previews the
 result live, and both settings save when you release the slider. With Liquid Glass off, Crane uses
-opaque backgrounds and keeps the slider values. When macOS **Reduce Transparency** is on, the whole
+opaque backgrounds and keeps the slider values; the preview shows the same opaque surfaces rather
+than dimming. When macOS **Reduce Transparency** is on, the whole
 group is disabled and a note explains that Crane is using solid backgrounds. Glass shows only while
 Crane is the active window. Light glass uses a darker secondary text token so labels stay readable.
 

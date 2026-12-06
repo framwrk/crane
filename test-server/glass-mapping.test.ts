@@ -56,4 +56,43 @@ describe("liquid glass mapping", () => {
     expect(glassMapping({ theme: "light", reduceTransparency: true }).mode).toBe("opaque");
     expect(glassMapping({ theme: "dark", active: false }).mode).toBe("inactive");
   });
+
+  test("every window and preview combination resolves through one mapping", () => {
+    const combos = [
+      { strength: 50, color: 0 },
+      { strength: 100, color: 100 },
+      { strength: 0, color: 50 },
+      { strength: 100, color: 0 },
+      { enabled: false },
+      { reduceTransparency: true },
+      { active: false },
+    ] as const;
+    for (const theme of ["dark", "light"] as const) {
+      for (const combo of combos) {
+        const mapping = glassMapping({ theme, ...combo });
+        const color = "color" in combo ? combo.color : 0;
+        expect(mapping.mode).toBe(
+          "enabled" in combo || "reduceTransparency" in combo ? "opaque" : "active" in combo ? "inactive" : "glass",
+        );
+        expect(mapping.material).toBe(color > 0 ? "menu" : "sidebar");
+        expect(mapping.tint >= mapping.floor - 1e-9).toBe(true);
+        expect(mapping.tint <= 0.9 + 1e-9).toBe(true);
+        expect(mapping.recipe).toEqual(
+          mapping.material === "sidebar"
+            ? {
+                blur: 24,
+                saturate: theme === "dark" ? 2.2 : 1.7,
+                base: theme === "dark" ? [44, 44, 44, 0.816] : [231, 231, 231, 0.898],
+                gray: theme === "dark" ? 58 : 227,
+              }
+            : {
+                blur: 24,
+                saturate: theme === "dark" ? 2.4 : 1.9,
+                base: theme === "dark" ? [45, 45, 45, 0.718] : [232, 232, 232, 0.765],
+                gray: theme === "dark" ? 66 : 213,
+              },
+        );
+      }
+    }
+  });
 });

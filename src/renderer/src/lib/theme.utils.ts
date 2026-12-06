@@ -37,6 +37,7 @@ function applyGlass(): void {
     material: committedMaterial,
     enabled: glassEnabled,
     reduceTransparency,
+    active: !document.documentElement.hasAttribute("data-window-inactive"),
   });
   const root = document.documentElement;
   root.dataset.glass = glassEnabled && !reduceTransparency ? "on" : "off";
@@ -47,7 +48,7 @@ function applyGlass(): void {
     `rgba(${mapping.recipe.base[0]},${mapping.recipe.base[1]},${mapping.recipe.base[2]},${mapping.recipe.base[3]})`,
   );
   if (mapping.mode === "opaque") {
-    root.style.setProperty("--chrome-tint", "var(--window)");
+    root.style.setProperty("--chrome-tint", "var(--chrome-opaque)");
     root.style.setProperty("--sidebar-glass", "var(--sidebar-opaque)");
     root.style.setProperty("--sidebar-tint", "var(--sidebar-opaque)");
     root.style.setProperty("--glass-mute", "transparent");
@@ -78,6 +79,7 @@ function applyAccent(value: string): void {
 
 function applyWindowFocus(focused: boolean): void {
   document.documentElement.toggleAttribute("data-window-inactive", !focused);
+  applyGlass();
 }
 
 /**

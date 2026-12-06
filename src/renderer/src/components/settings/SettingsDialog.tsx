@@ -1141,73 +1141,71 @@ function GlassSlider({
   );
 }
 
-function GlassPreview({ enabled, reduceTransparency }: { enabled: boolean; reduceTransparency: boolean }): React.JSX.Element {
-  const solid = !enabled || reduceTransparency;
-  const materialStyle = solid
-    ? { background: "var(--window)" }
-    : {
-        backdropFilter: "var(--glass-material-filter)",
-        background:
-          "linear-gradient(var(--glass-mute), var(--glass-mute)), linear-gradient(var(--chrome-tint), var(--chrome-tint)), linear-gradient(var(--glass-material-base), var(--glass-material-base))",
-      };
+function GlassPreview(): React.JSX.Element {
+  const rows = [
+    { name: "assets", icon: Folder },
+    { name: "config", icon: Folder },
+    { name: "README.md", icon: FileText },
+    { name: "backup.tar.gz", icon: FileArchive },
+  ];
   return (
     <div
       aria-hidden="true"
-      className={cn(
-        "relative mx-3 mb-1 h-[156px] overflow-hidden rounded-[10px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]",
-        solid && "opacity-45 grayscale",
-      )}
+      className="relative isolate mx-3 mb-1 h-[156px] overflow-hidden rounded-[10px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]"
     >
-      <div
-        className="absolute inset-0"
-        style={{
-          background:
-            "radial-gradient(36% 70% at 12% 78%, #FF2D55 0%, transparent 72%), radial-gradient(34% 62% at 30% 18%, #FFCC00 0%, transparent 70%), radial-gradient(40% 72% at 55% 68%, #34C759 0%, transparent 70%), radial-gradient(38% 68% at 78% 18%, #0A84FF 0%, transparent 72%), radial-gradient(40% 70% at 92% 74%, #AF52DE 0%, transparent 70%), linear-gradient(118deg, #FF9500, #5AC8FA)",
-        }}
-      />
+      <div className="glass-preview-backdrop" />
       <div className="glass-preview-window absolute top-[18px] left-1/2 h-[160px] w-[380px] -translate-x-1/2 overflow-hidden rounded-[9px] shadow-[0_0_0_0.5px_rgba(0,0,0,0.35),0_8px_24px_rgba(0,0,0,0.35)]">
-        <div
-          className="glass-preview-material absolute inset-0"
-          style={materialStyle}
-        />
-        <div
-          className="glass-preview-sidebar absolute top-[5px] bottom-[5px] left-[5px] w-[122px] rounded-[7px] px-1.5 py-[7px] text-[9px] leading-3 text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline)]"
-          style={{ background: solid ? "var(--sidebar-opaque)" : "var(--sidebar-tint)" }}
-        >
+        <div className="glass-preview-material">
+          <div className="glass-preview-tint" />
+          <div className="glass-preview-mute" />
+        </div>
+        <div className="glass-preview-sidebar absolute top-[5px] bottom-[5px] left-[5px] w-[122px] rounded-[7px] px-1.5 py-[7px] text-[9px] leading-3 text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline)]">
           <div className="mb-1.5 ml-0.5 flex gap-1">
             <span className="size-[7px] rounded-full bg-[#FF5F57]" />
             <span className="size-[7px] rounded-full bg-[#FEBC2E]" />
             <span className="size-[7px] rounded-full bg-[#28C840]" />
           </div>
           <div className="mb-1.5 flex h-[17px] items-center gap-1 rounded-[5px] bg-[var(--fill)] px-1.5 text-[var(--text-secondary)]">
+            <Server className="size-[9px] shrink-0" />
             Connect to Server
           </div>
+          <div className="text-text-secondary mt-1.5 mb-0.5 px-1 text-[8px] font-semibold">Devices</div>
+          <div className="flex h-4 items-center gap-1 rounded-[4px] px-1">
+            <HardDrive className="size-[9px] shrink-0 text-[var(--text-secondary)]" />
+            <span className="truncate">Macintosh HD</span>
+          </div>
           <div className="text-text-secondary mt-1.5 mb-0.5 px-1 text-[8px] font-semibold">Favorites</div>
-          {["Production", "Staging", "Media"].map((item, index) => (
+          {["Staging — web-01", "Production site"].map((item, index) => (
             <div
               key={item}
               className={cn(
                 "flex h-4 items-center gap-1 rounded-[4px] px-1",
-                index === 0 && "bg-[var(--fill-selected-inactive)]",
+                index === 1 && "bg-[var(--fill-selected-inactive)]",
               )}
             >
-              <span className="size-[9px] rounded-[2px] bg-[var(--fill)] shadow-[inset_0_0_0_0.5px_var(--hairline)]" />
+              <Server className="size-[9px] shrink-0 text-[var(--text-secondary)]" />
               <span className="truncate">{item}</span>
             </div>
           ))}
         </div>
         <div className="glass-preview-toolbar absolute top-0 right-0 left-[134px] flex h-7 items-center gap-1.5 px-2 text-[10px]">
           <span className="text-[var(--text-secondary)]">‹ ›</span>
-          <span className="font-medium text-[var(--text)]">public — files.example.com</span>
+          <span className="truncate">
+            <span className="font-medium text-[var(--text)]">public</span>
+            <span className="text-[var(--text-secondary)]"> — files.example.com</span>
+          </span>
         </div>
         <div className="absolute top-7 right-[5px] bottom-[5px] left-[134px] rounded-[7px] bg-[var(--workspace)] px-1.5 py-[5px] text-[9px] text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]">
-          {["assets", "index.html", "README.md", "release.zip"].map((row, index) => (
+          {rows.map(({ name, icon: Icon }, index) => (
             <div
-              key={row}
-              className={cn("flex h-4 items-center gap-1.5 px-1", index === 1 && "bg-[var(--accent-selection)] text-white")}
+              key={name}
+              className={cn("flex h-4 items-center gap-1.5 px-1", index === 0 && "bg-[var(--accent-selection)] text-white")}
             >
-              <span className="text-[var(--accent)]">▰</span>
-              <span className="truncate">{row}</span>
+              <Icon
+                className={cn("size-[9px] shrink-0", index === 0 ? "text-white" : "text-[var(--accent)]")}
+                strokeWidth={1.5}
+              />
+              <span className="truncate">{name}</span>
             </div>
           ))}
         </div>
@@ -1295,10 +1293,7 @@ function AppearancePanel({
             onCheckedChange={(checked) => save({ glassEnabled: checked })}
           />
         </Row>
-        <GlassPreview
-          enabled={prefs.glassEnabled}
-          reduceTransparency={reducedTransparency}
-        />
+        <GlassPreview />
         <div className="px-3 pb-2">
           <GlassSlider
             label="Strength"
@@ -3361,7 +3356,7 @@ export function SettingsDialog(): React.JSX.Element {
                     className="min-h-0 flex-1 overflow-y-auto"
                     onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
                   >
-                    <div className="mx-auto w-full max-w-[560px] px-5 pb-6">
+                    <div className="mx-auto w-full max-w-[640px] px-10 pb-6">
                       {tab === "keybindings" ? (
                         <KeybindingsPanel />
                       ) : prefs === null ? null : tab === "general" ? (
