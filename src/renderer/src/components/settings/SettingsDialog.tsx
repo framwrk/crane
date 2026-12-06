@@ -54,7 +54,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { SortDir, SortKey } from "@shared/fs/fs.types";
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
 import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
-import { formatBytes, formatModified } from "@renderer/lib/format.utils";
 import { pushToast, setAddingFavorite, setEditingFavorite, setSettingsOpen, useAppState } from "@/store/pane.store";
 import { removeFavorite, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
 import { setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
@@ -70,6 +69,7 @@ import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { Switch } from "@renderer/components/ui/switch";
 import appIcon from "@renderer/assets/crane-icon.png";
 import { cn } from "@renderer/lib/utils";
+import { formatBytes } from "@renderer/lib/format.utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
 
@@ -626,6 +626,18 @@ function favoriteEndpoint(favorite: Favorite): string {
   return `${favorite.username}@${favorite.host}:${favorite.port}`;
 }
 
+function favoriteLastUsed(timestamp: number): string {
+  const date = new Date(timestamp);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 86_400_000;
+  if (timestamp >= startOfToday) {
+    return `today ${date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+  }
+  if (timestamp >= startOfYesterday) return "yesterday";
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
 const FAVORITE_ICONS: Record<Favorite["protocol"], LucideIcon> = {
   sftp: Server,
   scp: Server,
@@ -763,7 +775,7 @@ function FavoriteRow({
             {favorite.lastUsedAt !== undefined && (
               <>
                 <span className="text-text-tertiary shrink-0">·</span>
-                <span className="truncate">Last used {formatModified(favorite.lastUsedAt)}</span>
+                <span className="shrink-0">Last used {favoriteLastUsed(favorite.lastUsedAt)}</span>
               </>
             )}
           </p>
@@ -847,7 +859,7 @@ function FavoriteRow({
           <Button
             size="xs"
             variant="ghost"
-            className="text-text-secondary hover:text-foreground"
+            className="text-text-secondary hover:text-foreground group-hover/row:border-hairline-strong group-hover/row:bg-raised border-[0.5px]"
             disabled={connecting}
             aria-label={`Connect to ${favorite.name}`}
             onClick={onConnect}

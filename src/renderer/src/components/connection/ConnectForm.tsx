@@ -1,4 +1,4 @@
-import { AlertCircle, ChevronRight, Eye, EyeOff, Fingerprint, Info, KeyRound, LockKeyhole } from "lucide-react";
+import { AlertCircle, ChevronRight, Eye, EyeOff, FileKey, Fingerprint, Info, KeyRound, Lock } from "lucide-react";
 import { COLOR_LABELS, LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { ColorLabel, Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import type { ConnectProfile, ConnectionProtocol } from "@shared/sftp/sftp.types";
@@ -170,6 +170,12 @@ function Row({
 
 const inputCls = "h-7 text-[13px]";
 
+interface FormError {
+  title: string;
+  detail?: string;
+  field?: "password";
+}
+
 /**
  * Server fields shared by the connection dialog and Edit Favorite.
  * `editing` switches it from connecting to saving; `prefill` only seeds it.
@@ -240,7 +246,7 @@ export function ConnectForm({
   const [concurrency, setConcurrency] = useState(String(defaultConcurrency));
   const [addToFavorites, setAddToFavorites] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<FormError | null>(null);
   const [failedProfileKey, setFailedProfileKey] = useState<string | null>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -252,9 +258,8 @@ export function ConnectForm({
   const connecting = useAppState().connecting;
   const connectionBlocked = !editing && connecting !== null && !busy;
 
-  const secretPlaceholder =
-    seed?.secretStored && !editing ? "Stored password" : editing?.secretStored ? "Leave blank to keep saved" : "";
-  const s3SecretPlaceholder = seedS3?.secretStored ? "Leave blank to keep saved" : "";
+  const secretPlaceholder = seed?.secretStored ? "Saved" : "";
+  const s3SecretPlaceholder = seedS3?.secretStored ? "Saved" : "";
   const preset = findS3Preset(s3Preset);
   const s3RegionValue = preset ? s3Region.trim().toLowerCase() : s3Region.trim();
   // A stored secret belongs to the provider it was saved with.
@@ -279,6 +284,23 @@ export function ConnectForm({
   function changeAuthMethod(nextMethod: "password" | "key" | "agent"): void {
     setShowSecret(false);
     setAuthMethod(nextMethod);
+  }
+
+  function describeError(err: unknown): FormError {
+    const message = err instanceof Error && err.message ? err.message : "Connection failed";
+    const address = protocol === "s3" ? s3Host() : `${server.trim() || "server"}:${port.trim() || "?"}`;
+    if (message === "The connection isn't reachable") {
+      const method = authMethod === "password" ? "password" : authMethod === "key" ? "private key" : "SSH agent";
+      return {
+        title: "The connection isn't reachable with these credentials.",
+        detail: `${address} rejected the ${method} for “${username.trim() || "this user"}”.`,
+        ...(authMethod === "password" ? { field: "password" as const } : {}),
+      };
+    }
+    return {
+      title: message,
+      detail: `${address}${username.trim() ? ` · ${username.trim()}` : ""}`,
+    };
   }
 
   function validate(): string | null {
@@ -414,12 +436,12 @@ export function ConnectForm({
   async function doConnect(): Promise<void> {
     const pending = getState().connecting;
     if (pending) {
-      setError(`Connecting to ${pending.label} — wait for it to finish`);
+      setError({ title: `Connecting to ${pending.label} — wait for it to finish` });
       return;
     }
     const invalid = validate();
     if (invalid) {
-      setError(invalid);
+      setError({ title: invalid });
       return;
     }
     setBusy(true);
@@ -432,14 +454,14 @@ export function ConnectForm({
       }
     } catch (err) {
       setBusy(false);
-      if (!isCancelledConnection(err)) setError((err as Error).message);
+      if (!isCancelledConnection(err)) setError(describeError(err));
     }
   }
 
   async function doSaveFavorite(): Promise<void> {
     const invalid = validate();
     if (invalid) {
-      setError(invalid);
+      setError({ title: invalid });
       return;
     }
     const profileKey = creating ? JSON.stringify(buildProfile()) : null;
@@ -454,7 +476,7 @@ export function ConnectForm({
           if (!mounted.current) return;
           setBusy(false);
           setFailedProfileKey(profileKey);
-          setError((err as Error).message);
+          setError(describeError(err));
           return;
         }
         if (!mounted.current) return;
@@ -471,7 +493,7 @@ export function ConnectForm({
     } catch (err) {
       if (!mounted.current) return;
       setBusy(false);
-      setError((err as Error).message);
+      setError({ title: (err as Error).message });
     }
   }
 
@@ -481,15 +503,15 @@ export function ConnectForm({
   const fieldInputCls = inputCls;
   const authPicker = isSsh(protocol) ? (
     <div
-      className="bg-fill ring-hairline-strong grid h-7 grid-cols-3 rounded-full p-0.5 ring-1 ring-inset"
+      className="bg-fill grid h-7 grid-cols-3 rounded-full p-0.5"
       role="group"
       aria-label="Authentication method"
     >
       {(
         [
-          ["password", "Password", LockKeyhole],
-          ["key", "Private Key", KeyRound],
-          ["agent", "SSH Agent", Fingerprint],
+          ["password", "Password", KeyRound],
+          ["key", "Private Key", FileKey],
+          ["agent", "SSH Agent", Lock],
         ] as const
       ).map(([method, label, Icon]) => (
         <button
@@ -591,6 +613,7 @@ export function ConnectForm({
               value={authMethod === "password" ? password : passphrase}
               onChange={(e) => (authMethod === "password" ? setPassword(e.target.value) : setPassphrase(e.target.value))}
               placeholder={authMethod === "key" ? secretPlaceholder || "Optional" : secretPlaceholder}
+              aria-invalid={error?.field === "password"}
               autoFocus={isPane && autoFocus && !!seed}
             />
             <button
@@ -651,12 +674,19 @@ export function ConnectForm({
           aria-label={`Label ${value}`}
           aria-pressed={colorLabel === value}
           className={cn(
-            "focus-visible:ring-ring size-4 shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
-            LABEL_COLOR_CLASSES[value],
+            "focus-visible:ring-ring relative size-4 shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+            value === "none" ? "border-hairline-strong border-[0.5px] bg-transparent" : LABEL_COLOR_CLASSES[value],
             colorLabel === value && "ring-ring ring-offset-background ring-2 ring-offset-2",
           )}
           onClick={() => setColorLabel(value)}
-        />
+        >
+          {value === "none" && (
+            <span
+              aria-hidden="true"
+              className="bg-text-tertiary/70 absolute top-1/2 left-1/2 h-px w-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45"
+            />
+          )}
+        </button>
       ))}
     </div>
   );
@@ -942,50 +972,6 @@ export function ConnectForm({
           </>
         )}
 
-        {isPane && addToFavorites && (
-          <div className="grid gap-3">
-            <Row
-              label="Favorite name"
-              layout="stacked"
-            >
-              <Input
-                className={fieldInputCls}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={`${username || "user"}@${server || "host"}`}
-              />
-            </Row>
-            <Row
-              label="Label"
-              layout="stacked"
-            >
-              {swatchPicker}
-            </Row>
-          </div>
-        )}
-
-        {!isPane && (
-          <div className="grid gap-3">
-            <Row
-              label="Note"
-              layout="stacked"
-            >
-              <Input
-                className={fieldInputCls}
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Optional"
-              />
-            </Row>
-            <Row
-              label="Label"
-              layout="stacked"
-            >
-              {swatchPicker}
-            </Row>
-          </div>
-        )}
-
         <button
           type="button"
           className="text-foreground hover:bg-fill-hover focus-visible:ring-ring/55 -ml-2 flex h-7 w-fit items-center gap-1.5 rounded-[8px] px-2 text-left text-[13px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2"
@@ -1131,6 +1117,50 @@ export function ConnectForm({
             )}
           </div>
         )}
+
+        {isPane && addToFavorites && (
+          <div className="grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1">
+            <Row
+              label="Favorite name"
+              layout="stacked"
+            >
+              <Input
+                className={fieldInputCls}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={`${username || "user"}@${server || "host"}`}
+              />
+            </Row>
+            <Row
+              label="Label"
+              layout="stacked"
+            >
+              {swatchPicker}
+            </Row>
+          </div>
+        )}
+
+        {!isPane && (
+          <div className="grid gap-3">
+            <Row
+              label="Note"
+              layout="stacked"
+            >
+              <Input
+                className={fieldInputCls}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Optional"
+              />
+            </Row>
+            <Row
+              label="Label"
+              layout="stacked"
+            >
+              {swatchPicker}
+            </Row>
+          </div>
+        )}
       </fieldset>
 
       {error && (
@@ -1139,7 +1169,10 @@ export function ConnectForm({
           role="alert"
         >
           <AlertCircle className="mt-px size-3.5 shrink-0" />
-          <p>{error}</p>
+          <div className="min-w-0">
+            <p className="font-medium">{error.title}</p>
+            {error.detail && <p className="mt-0.5 text-[11px] leading-4 opacity-90">{error.detail}</p>}
+          </div>
         </div>
       )}
 

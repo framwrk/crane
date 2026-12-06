@@ -43,7 +43,7 @@ export function FavoriteDialog(): React.JSX.Element {
             {editing ? "Edit Favorite" : "Add Favorite"}
           </DialogTitle>
           <p className="text-text-secondary text-[12px] leading-4">
-            {editing ? "Update this saved connection." : "Crane tests the connection before saving it."}
+            {editing ? "SFTP, SCP, FTP, FTPS, SMB, WebDAV or S3" : "Crane tests the connection before saving it."}
           </p>
         </DialogHeader>
         {/* Content unmounts when closed, so per-open state seeds correctly. */}
