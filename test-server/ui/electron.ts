@@ -233,12 +233,40 @@ export class ElectronUI {
     await this.call("Input.insertText", { text });
     await this.wait(`(${expression})?.value===${JSON.stringify(text)}`, "input accepted text");
   }
+  /**
+   * A hidden (minimized or occluded) window pauses the dialog's exit
+   * animation, so the closed dialog can stay mounted with no way to finish.
+   * Restore the window before waiting on dialog removal.
+   */
+  private async ensureVisible(): Promise<void> {
+    if ((await this.read("document.visibilityState")) !== "hidden") return;
+    execFileSync(
+      "osascript",
+      [
+        "-e",
+        `tell application "System Events"\ntell (first process whose unix id is ${this.child!.pid})\nset value of attribute "AXMinimized" of window 1 to false\nset frontmost to true\nend tell\nend tell`,
+      ],
+      { stdio: "pipe", timeout: 10000 },
+    );
+    await this.wait("document.visibilityState==='visible'", "window visible", 5000);
+  }
+
   async go(path: string, id = "left"): Promise<void> {
+    await this.ensureVisible();
     await this.click(grid(id));
     await this.key("g", 12);
     await this.fill(dialogInput, path);
     await this.button("Go");
-    await this.wait("!document.querySelector('[role=dialog]')", "Go to Folder closed");
+    try {
+      await this.wait("!document.querySelector('[role=dialog]')", "Go to Folder closed", 2500);
+    } catch (error) {
+      await this.ensureVisible();
+      try {
+        await this.wait("!document.querySelector('[role=dialog]')", "Go to Folder closed", 5000);
+      } catch {
+        throw error;
+      }
+    }
     await this.wait(`!!${grid(id)} && ${pane(id)}?.getAttribute('aria-busy')!=='true'`, "directory loaded");
   }
   async select(name: string, id = "left", modifiers = 0): Promise<void> {
