@@ -238,14 +238,14 @@ function App(): React.JSX.Element {
   }, []);
 
   return (
-    <div className="flex h-full bg-transparent select-none">
+    <div className="crane-window flex h-full select-none">
       <Sidebar />
       <div className="relative flex w-full min-w-0 flex-col overflow-hidden">
         <div className="crane-titlebar relative shrink-0 [-webkit-app-region:drag]">
           <Toolbar />
         </div>
         <div className="flex min-h-0 flex-1 pr-2 pb-2">
-          <div className="bg-workspace flex min-w-0 flex-1 overflow-hidden rounded-[10px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]">
+          <div className="crane-workspace bg-workspace flex min-w-0 flex-1 overflow-hidden rounded-[10px]">
             <Pane paneId="left" />
             {hasRightPane && (
               <>

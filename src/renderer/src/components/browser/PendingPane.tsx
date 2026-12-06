@@ -84,7 +84,7 @@ export function PendingPane({
       </div>
 
       <div
-        className="text-muted-foreground grid grid-cols-[minmax(0,1fr)_5.5rem_12rem] gap-4 border-b px-3 py-1 text-xs font-medium"
+        className="text-muted-foreground grid grid-cols-[minmax(0,1fr)_4rem_10.5rem] gap-4 border-b px-3 py-1 text-xs font-medium"
         aria-hidden="true"
       >
         <span className="px-1">Name</span>
@@ -100,7 +100,7 @@ export function PendingPane({
         {Array.from({ length: rowCount }, (_, index) => (
           <div
             key={index}
-            className="font-file grid grid-cols-[minmax(0,1fr)_5.5rem_12rem] items-center gap-4 px-3"
+            className="font-file grid grid-cols-[minmax(0,1fr)_4rem_10.5rem] items-center gap-4 px-3"
             style={{ height: rowHeight }}
           >
             <span className="flex min-w-0 items-center gap-2">

@@ -79,7 +79,12 @@ export function Toolbar(): React.JSX.Element {
           disabled={terminalView || pane.historyIndex >= pane.history.length - 1}
         />
       </ToolButtonGroup>
-      <div className="flex-1 truncate text-[13px] font-semibold">{folderTitle}</div>
+      <div
+        data-toolbar-title=""
+        className="flex-1 truncate text-[13px] font-semibold"
+      >
+        {folderTitle}
+      </div>
       <ToolButtonGroup>
         <ToolButton
           icon={leftIsLocal ? Server : HardDrive}
