@@ -1125,7 +1125,7 @@ function GlassSlider({
   return (
     <div
       className={cn(
-        "grid h-[34px] grid-cols-[56px_18px_1fr_18px] items-center gap-2",
+        "grid h-[34px] grid-cols-[56px_18px_1fr_18px] items-center gap-2 select-none",
         disabled && "pointer-events-none opacity-40",
       )}
     >

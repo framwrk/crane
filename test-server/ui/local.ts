@@ -923,6 +923,27 @@ export function settingsCases(root: string): Case[] {
           await doubleClickAt(unrelatedRect.x + 13 + (unrelatedRect.w - 26) * 0.8, unrelatedRect.y + unrelatedRect.h / 2);
           await colorPref(80);
           assert.equal((await slider(color)).value, 80, "unrelated knob click does not carry into an off-knob double-click");
+
+          await setPrefs({ glassColor: 0 });
+          await colorPref(0);
+          await ui.read("window.getSelection()?.removeAllRanges()");
+          const dragEnd = unrelatedRect.x + 13 + (unrelatedRect.w - 26) * 0.6;
+          await pointer(
+            "mousePressed",
+            unrelatedRect.x + 13 + (unrelatedRect.w - 26) * 0.25,
+            unrelatedRect.y + unrelatedRect.h / 2,
+          );
+          await pointer("mouseMoved", dragEnd, unrelatedRect.y + unrelatedRect.h / 2);
+          await pointer("mouseReleased", dragEnd, unrelatedRect.y + unrelatedRect.h / 2);
+          await colorPref(60);
+          await doubleClickAt(dragEnd, unrelatedRect.y + unrelatedRect.h / 2);
+          await colorPref(0);
+          assert.equal((await slider(color)).value, 0, "knob double-click after a drag resets");
+          assert.equal(
+            await ui.read<string>("window.getSelection()?.toString()??''"),
+            "",
+            "slider double-click leaves no text selection",
+          );
         } finally {
           await ui.call("Emulation.setEmulatedMedia", { features: [] });
           if (original) await setPrefs(original);
