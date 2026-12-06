@@ -65,6 +65,14 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@renderer/components/ui/select";
 import type { SortDir, SortKey } from "@shared/fs/fs.types";
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
+import {
+  acknowledgeGlassPreferences,
+  beginGlassSave,
+  clearGlassSaveDrafts,
+  createGlassSaveState,
+  setGlassDraftValue,
+  settleGlassSave,
+} from "@shared/appearance/glass-save.utils";
 import { commitGlassDraft, setGlassDraft } from "@/lib/theme.utils";
 import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
@@ -1336,11 +1344,7 @@ function AppearancePanel({
   const systemDark = useSystemDark();
   const [draftStrength, setDraftStrength] = useState<number | null>(null);
   const [draftColor, setDraftColor] = useState<number | null>(null);
-  const strengthDraftRef = useRef<number | null>(null);
-  const colorDraftRef = useRef<number | null>(null);
-  const strengthRevision = useRef(0);
-  const colorRevision = useRef(0);
-  const acknowledged = useRef({ strength: prefs.glassStrength, color: prefs.glassColor });
+  const saves = useRef(createGlassSaveState({ strength: prefs.glassStrength, color: prefs.glassColor }));
   const mounted = useRef(true);
   const glassDisabled = !prefs.glassEnabled || reducedTransparency;
   const strength = glassDisabled ? prefs.glassStrength : (draftStrength ?? prefs.glassStrength);
@@ -1363,15 +1367,12 @@ function AppearancePanel({
   }, []);
 
   useEffect(() => {
-    acknowledged.current = { strength: prefs.glassStrength, color: prefs.glassColor };
+    acknowledgeGlassPreferences(saves.current, { strength: prefs.glassStrength, color: prefs.glassColor });
   }, [prefs.glassStrength, prefs.glassColor]);
 
   useEffect(() => {
     if (!glassDisabled) return;
-    strengthRevision.current += 1;
-    colorRevision.current += 1;
-    strengthDraftRef.current = null;
-    colorDraftRef.current = null;
+    clearGlassSaveDrafts(saves.current);
     // Disabling the group must drop an in-progress draft and ignore any save
     // that resolves afterwards. This is a one-shot external reset, not a loop.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -1380,58 +1381,50 @@ function AppearancePanel({
   }, [glassDisabled]);
 
   function changeStrength(value: number): void {
-    strengthRevision.current += 1;
-    strengthDraftRef.current = value;
+    setGlassDraftValue(saves.current, "strength", value);
     setDraftStrength(value);
     setGlassDraft({ strength: value });
   }
 
   function commitStrength(value: number): void {
-    strengthRevision.current += 1;
-    strengthDraftRef.current = value;
     setDraftStrength(value);
-    const revision = strengthRevision.current;
+    const revision = beginGlassSave(saves.current, "strength", value);
     void save({ glassStrength: value })
       .then(() => {
-        acknowledged.current.strength = value;
-        if (!mounted.current || strengthRevision.current !== revision || strengthDraftRef.current !== value) return;
-        strengthDraftRef.current = null;
+        const result = settleGlassSave(saves.current, "strength", revision, value, "success");
+        if (!mounted.current || !result.clearDraft) return;
         setDraftStrength(null);
         commitGlassDraft({ strength: value });
       })
       .catch(() => {
-        if (!mounted.current || strengthRevision.current !== revision || strengthDraftRef.current !== value) return;
-        strengthDraftRef.current = null;
+        const result = settleGlassSave(saves.current, "strength", revision, value, "failure");
+        if (!mounted.current || !result.clearDraft || result.rollback === null) return;
         setDraftStrength(null);
-        commitGlassDraft({ strength: acknowledged.current.strength });
+        commitGlassDraft({ strength: result.rollback });
       });
   }
 
   function changeColor(value: number): void {
-    colorRevision.current += 1;
-    colorDraftRef.current = value;
+    setGlassDraftValue(saves.current, "color", value);
     setDraftColor(value);
     setGlassDraft({ color: value });
   }
 
   function commitColor(value: number): void {
-    colorRevision.current += 1;
-    colorDraftRef.current = value;
     setDraftColor(value);
-    const revision = colorRevision.current;
+    const revision = beginGlassSave(saves.current, "color", value);
     void save({ glassColor: value })
       .then(() => {
-        acknowledged.current.color = value;
-        if (!mounted.current || colorRevision.current !== revision || colorDraftRef.current !== value) return;
-        colorDraftRef.current = null;
+        const result = settleGlassSave(saves.current, "color", revision, value, "success");
+        if (!mounted.current || !result.clearDraft) return;
         setDraftColor(null);
         commitGlassDraft({ color: value });
       })
       .catch(() => {
-        if (!mounted.current || colorRevision.current !== revision || colorDraftRef.current !== value) return;
-        colorDraftRef.current = null;
+        const result = settleGlassSave(saves.current, "color", revision, value, "failure");
+        if (!mounted.current || !result.clearDraft || result.rollback === null) return;
         setDraftColor(null);
-        commitGlassDraft({ color: acknowledged.current.color });
+        commitGlassDraft({ color: result.rollback });
       });
   }
 

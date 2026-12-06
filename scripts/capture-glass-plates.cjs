@@ -31,7 +31,6 @@ const TINTS = { dark: "rgba(14,15,18,0.66)", light: "rgba(236,236,239,0.62)" };
 const EXPECTED_GRAY = { dark: { sidebar: 58, menu: 66 }, light: { sidebar: 227, menu: 213 } };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-fs.mkdirSync(OUT, { recursive: true });
 fs.mkdirSync(STAGE, { recursive: true });
 
 let pageId = 0;
@@ -247,6 +246,7 @@ app.whenReady().then(async () => {
     app.exit(1);
     return;
   }
+  fs.mkdirSync(OUT, { recursive: true });
   for (const file of ["dark-sidebar.png", "dark-menu.png", "light-sidebar.png", "light-menu.png", "meta.json"]) {
     fs.copyFileSync(path.join(STAGE, file), path.join(OUT, file));
   }
