@@ -902,8 +902,11 @@ export function integrationCases(root: string, s: Servers): Case[] {
   cases.push([
     "local pane header only offers Replace in the left pane",
     async (ui) => {
+      // The previous case leaves the right pane connected; without a local
+      // pane the sidebar's Home control is disabled, so reset it first.
+      await disconnect(ui, "right");
       await connect(ui, s, "sftp", "left");
-      await ui.button("Home");
+      await ui.button("Home", `document.querySelector('aside[aria-label="Locations and connections"]')`);
       await ui.wait(`${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local pane");
       assert.equal(
         await ui.read(`!!${pane("right")}?.querySelector('[aria-label="Replace Local Pane with Remote…"]')`),
@@ -1032,7 +1035,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         awaitPromise: true,
       });
       await ui.call("Page.reload", { ignoreCache: true });
-      await ui.wait(`!!${pane("right")} && document.body.innerText.includes("Marker Favorite")`, "favorites reloaded", 20000);
+      await ui.wait(`!!document.body && document.body.innerText.includes("Marker Favorite")`, "favorites reloaded", 20000);
       const marked = (name: string): string =>
         `(()=>{const b=${favorite(name)};return !!b&&b.innerHTML.includes('--success')})()`;
       assert.equal(await ui.read(marked("Marker Favorite")), false);
@@ -1066,6 +1069,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
       await ui.wait(marked("Seeded Favorite"), "seeded favorite marked");
       assert.equal(await ui.read(marked("Marker Favorite")), false, "only the seeded favorite is marked");
+      await ui.wait("!document.querySelector('[role=dialog]')", "seeded dialog closed");
 
       await ui.key("k", 4);
       await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "standalone dialog");
