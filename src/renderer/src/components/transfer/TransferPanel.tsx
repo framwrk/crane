@@ -132,7 +132,7 @@ function DirectionGlyph({
       <CheckCircle2
         aria-hidden
         strokeWidth={1.5}
-        className={cn(compact ? "size-3.5" : "size-4", "text-success-text shrink-0")}
+        className={cn(compact ? "size-3.5" : "size-4", "text-success-text shrink-0", dimmed && "opacity-70")}
       />
     );
   const Icon = job.direction === "download" ? ArrowDown : job.direction === "upload" ? ArrowUp : ArrowRight;
