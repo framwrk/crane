@@ -314,5 +314,12 @@ export function settingsCases(root: string): Case[] {
         await rm(file, { force: true });
       },
     ],
+    [
+      "transfer live region mounts before the queue",
+      async (ui) => {
+        assert.equal(await ui.read<boolean>(`!!document.querySelector('[data-transfer-announcer][aria-live="polite"]')`), true);
+        assert.equal(await ui.read<number>(`document.querySelectorAll('section[aria-label="Transfer queue"]').length`), 0);
+      },
+    ],
   ];
 }
