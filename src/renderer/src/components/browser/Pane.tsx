@@ -188,9 +188,8 @@ function useBreadcrumbFit(
   useLayoutEffect(() => {
     const nav = ref.current;
     if (!nav || editing) return;
-    const fit = (): void => {
+    const fit = (available: number): void => {
       const measured = widths.current;
-      const available = nav.clientWidth;
       if (measured.length === 0 || available === 0) return;
       const max = Math.max(0, segments.length - 4);
       const sum = (from: number, to: number): number => measured.slice(from, to).reduce((total, width) => total + width, 0);
@@ -207,7 +206,7 @@ function useBreadcrumbFit(
       setHidden(next);
       setCompact(next === max && totalAtMax > available);
     };
-    const observer = new ResizeObserver(fit);
+    const observer = new ResizeObserver((entries) => fit(entries[0]?.contentRect.width ?? 0));
     observer.observe(nav);
     return () => observer.disconnect();
   }, [segments, showIcons, editing]);
