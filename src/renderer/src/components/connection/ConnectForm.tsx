@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { s3ProviderChanged } from "./connect-form.utils";
 import { saveFavorite } from "@/store/favorite.store";
 
 const PROTOCOLS: Record<ConnectionProtocol, string> = {
@@ -293,7 +294,7 @@ export function ConnectForm({
   const preset = findS3Preset(s3Preset);
   const s3RegionValue = preset ? s3Region.trim().toLowerCase() : s3Region.trim();
   // A stored secret belongs to the provider it was saved with.
-  const providerChanged = Boolean(editing) && (seedS3?.s3Preset ?? "") !== s3Preset;
+  const providerChanged = s3ProviderChanged(protocol, editing, seedS3?.s3Preset, s3Preset);
   const hasSavedSecret = Boolean(editing?.secretStored && authMethod === editing.authMethod && !providerChanged);
   const secretPlaceholder = hasSavedSecret ? "••••••••••••••" : "";
   const s3SecretPlaceholder = hasSavedSecret && seedS3 ? "••••••••••••••" : "";
