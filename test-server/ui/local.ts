@@ -728,6 +728,10 @@ export function settingsCases(root: string): Case[] {
           await ui.button("Favorites");
           await ui.button("Add Favorite…", "document.querySelector('[role=dialog]')");
           await ui.wait("document.body.innerText.includes('Add Favorite')", "nested favorite dialog");
+          await ui.wait(
+            "(()=>{const ds=[...document.querySelectorAll('[role=dialog]')];return ds.length===2 && document.activeElement?.closest('[role=dialog]')===ds[ds.length-1]})()",
+            "nested favorite dialog has focus",
+          );
           await ui.key("Escape");
           await ui.wait("document.querySelectorAll('[role=dialog]').length===1", "nested dialog closed first");
           await ui.wait(
