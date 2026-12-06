@@ -48,8 +48,9 @@ export function contrastRatio(a: string, b: string): number {
 
 /**
  * Derive the selected-content fill from an accent. Starts at 82% (the design
- * direction's mix) and darkens in small steps until white text reaches 6:1.
- * Yellow and orange therefore clamp much further than blue or purple.
+ * direction's mix) and darkens in small steps until white text passes WCAG AA
+ * (4.5:1); non-blue accents keep extra headroom. Yellow and orange therefore
+ * clamp much further than blue or purple.
  */
 export function accentSelectionFor(input: string, theme: "dark" | "light" = "dark", minimumContrast = 6): string {
   const accent = normalizeAccent(input) ?? FALLBACK_ACCENT;
