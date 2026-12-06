@@ -133,7 +133,7 @@
   --window: #ececef;
   --workspace: #ffffff;
   --raised: #ffffff;
-  --sidebar-glass: rgba(246, 246, 248, 0.72);
+  --sidebar-glass: rgba(246, 246, 248, 0.26);
   --sidebar-opaque: #f3f3f5;
   --chrome-tint: rgba(236, 236, 239, 0.62);
   --toolbar-tint: var(--chrome-tint);
@@ -246,7 +246,7 @@
   --window: #0b0c0e;
   --workspace: #121316;
   --raised: #1c1d21;
-  --sidebar-glass: rgba(30, 31, 36, 0.72);
+  --sidebar-glass: rgba(30, 31, 36, 0.2);
   --sidebar-opaque: #1a1b1f;
   --chrome-tint: rgba(14, 15, 18, 0.66);
   --toolbar-tint: var(--chrome-tint);
