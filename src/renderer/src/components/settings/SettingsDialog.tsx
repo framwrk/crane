@@ -41,7 +41,7 @@ import {
   XIcon,
 } from "lucide-react";
 import type { CommandId, KeybindingCommand } from "@shared/keybindings/keybinding.types";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { KEYBINDING_COMMANDS, KEYBINDING_GROUPS, LOCKED_KEYBINDINGS } from "@shared/keybindings/keybinding.constants";
 import {
   MAX_CONCURRENCY,
@@ -65,9 +65,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import type { SortDir, SortKey } from "@shared/fs/fs.types";
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
 import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
+import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
 import { pushToast, setAddingFavorite, setEditingFavorite, setSettingsOpen, useAppState } from "@/store/pane.store";
 import { removeFavorite, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
-import { setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
 import type { AppInfo } from "@shared/app/app.types";
 import { Button } from "@renderer/components/ui/button";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
@@ -83,6 +83,28 @@ import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
+
+type EscapeHandler = () => boolean;
+const SettingsEscapeContext = createContext<{ current: EscapeHandler[] } | null>(null);
+
+/** Registers an inline layer that consumes Escape before search or close. */
+function useSettingsEscape(active: boolean, handler: EscapeHandler): void {
+  const layers = useContext(SettingsEscapeContext);
+  const latest = useRef(handler);
+  useEffect(() => {
+    latest.current = handler;
+  }, [handler]);
+  useEffect(() => {
+    if (!active || !layers) return;
+    const registry = layers.current;
+    const entry = (): boolean => latest.current();
+    registry.push(entry);
+    return () => {
+      const index = registry.lastIndexOf(entry);
+      if (index >= 0) registry.splice(index, 1);
+    };
+  }, [active, layers]);
+}
 
 const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
   { id: "general", label: "General", icon: Settings2 },
@@ -209,6 +231,7 @@ function Row({
   indent,
   separated,
   htmlFor,
+  labelId,
   children,
 }: {
   label: React.ReactNode;
@@ -217,6 +240,7 @@ function Row({
   indent?: boolean;
   separated?: boolean;
   htmlFor?: string;
+  labelId?: string;
   children?: React.ReactNode;
 }): React.JSX.Element {
   const id = descriptionId ?? (htmlFor ? `${htmlFor}-desc` : undefined);
@@ -247,7 +271,12 @@ function Row({
             {label}
           </label>
         ) : (
-          <span className="text-foreground block text-[13px] leading-[18px]">{label}</span>
+          <span
+            id={labelId}
+            className="text-foreground block text-[13px] leading-[18px]"
+          >
+            {label}
+          </span>
         )}
         {description !== undefined && (
           <p
@@ -401,13 +430,22 @@ function NumberField({
   );
 }
 
-function SettingsSwitch(props: SettingsSwitchPrimitive.Root.Props): React.JSX.Element {
+function focusCheckedRadio(id: string, value: string): void {
+  requestAnimationFrame(() => {
+    const target =
+      document.querySelector<HTMLElement>(`#${CSS.escape(id)} [role="radio"][data-value="${CSS.escape(value)}"]`) ??
+      document.querySelector<HTMLElement>(`#${CSS.escape(id)} [role="radio"][aria-checked="true"]`);
+    target?.focus();
+  });
+}
+
+function SettingsSwitch({ className, ...props }: SettingsSwitchPrimitive.Root.Props): React.JSX.Element {
   return (
     <SettingsSwitchPrimitive.Root
       data-slot="switch"
       className={cn(
         "data-checked:bg-primary focus-visible:ring-ring/55 focus-visible:ring-offset-background inline-flex h-5 w-8 shrink-0 items-center rounded-full bg-[var(--switch-off,rgba(120,120,128,0.32))] p-[2px] transition-colors duration-[160ms] outline-none focus-visible:ring-[3px] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none",
-        props.className,
+        className,
       )}
       {...props}
     >
@@ -480,12 +518,14 @@ function SettingsSelect({
 function Segmented<T extends string>({
   id,
   label,
+  labelledBy,
   value,
   options,
   onChange,
 }: {
   id: string;
   label: string;
+  labelledBy?: string;
   value: T;
   options: { value: T; label: string; icon?: LucideIcon }[];
   onChange: (value: T) => void;
@@ -493,18 +533,22 @@ function Segmented<T extends string>({
   function move(delta: number): void {
     const index = options.findIndex((option) => option.value === value);
     const next = options[(index + delta + options.length) % options.length];
-    if (next) onChange(next.value);
+    if (next) {
+      onChange(next.value);
+      focusCheckedRadio(id, next.value);
+    }
   }
   return (
     <div
       role="radiogroup"
       id={id}
-      aria-label={label}
+      aria-label={labelledBy ? undefined : label}
+      aria-labelledby={labelledBy}
       className="flex h-7 items-center rounded-full bg-[var(--fill)] p-0.5"
       onKeyDown={(event) => {
-        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        if (event.key === "ArrowLeft" || event.key === "ArrowUp" || event.key === "ArrowRight" || event.key === "ArrowDown") {
           event.preventDefault();
-          move(event.key === "ArrowLeft" ? -1 : 1);
+          move(event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1);
         }
       }}
     >
@@ -515,6 +559,7 @@ function Segmented<T extends string>({
             key={option.value}
             type="button"
             role="radio"
+            data-value={option.value}
             aria-checked={checked}
             tabIndex={checked ? 0 : -1}
             onClick={() => onChange(option.value)}
@@ -713,6 +758,7 @@ function AppearanceTiles({ value, onChange }: { value: Appearance; onChange: (va
             key={tileValue}
             type="button"
             role="radio"
+            data-value={tileValue}
             aria-checked={checked}
             tabIndex={checked ? 0 : -1}
             onClick={() => onChange(tileValue)}
@@ -850,12 +896,15 @@ function AppearancePanel({
           id="pref-appearance"
           aria-label="Appearance"
           onKeyDown={(event) => {
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowUp" && event.key !== "ArrowRight" && event.key !== "ArrowDown")
+              return;
             event.preventDefault();
             const order: Appearance[] = ["system", "light", "dark"];
             const index = order.indexOf(prefs.appearance);
-            const next = order[(index + (event.key === "ArrowLeft" ? -1 : 1) + order.length) % order.length];
+            const delta = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+            const next = order[(index + delta + order.length) % order.length];
             save({ appearance: next });
+            focusCheckedRadio("pref-appearance", next);
           }}
         >
           <AppearanceTiles
@@ -866,13 +915,14 @@ function AppearancePanel({
         <p className="text-text-secondary px-3 pb-3 text-[12px] leading-4">System follows the macOS appearance setting.</p>
         <Row
           label="Row density"
+          labelId="pref-row-density-label"
           description="Compact matches Finder’s default density; comfortable adds breathing room to every row."
           separated
-          htmlFor="pref-row-density"
         >
           <Segmented
             id="pref-row-density"
             label="Row density"
+            labelledBy="pref-row-density-label"
             value={prefs.rowDensity}
             options={[
               { value: "compact", label: "Compact", icon: Rows4 },
@@ -1185,12 +1235,24 @@ function FavoriteRow({
   );
 }
 
-function FavoritesPanel(): React.JSX.Element {
+function FavoritesPanel({ onClose }: { onClose: () => void }): React.JSX.Element {
   const { favorites, connecting } = useAppState();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+
+  useSettingsEscape(confirmingId !== null, () => {
+    const id = confirmingId;
+    setConfirmingId(null);
+    setTimeout(() => {
+      (
+        document.querySelector<HTMLElement>(`[data-favorite-id="${id}"]`) ??
+        document.querySelector<HTMLInputElement>('[role=dialog] input[aria-label="Search settings"]')
+      )?.focus();
+    }, 50);
+    return true;
+  });
 
   const query = filter.trim().toLowerCase();
   const reorderDisabled = query.length > 0;
@@ -1209,7 +1271,7 @@ function FavoritesPanel(): React.JSX.Element {
   }
 
   function connectFavorite(favorite: Favorite): void {
-    setSettingsOpen(false);
+    onClose();
     void requestFavoriteConnection(favorite.id);
   }
 
@@ -1532,7 +1594,11 @@ function UpdatesPanel({
               id="note-update-check"
               className={cn(
                 "mt-0.5 text-[12px] leading-4",
-                available ? "text-primary" : updateCheck.status === "failed" ? "text-danger-text" : "text-text-secondary",
+                available
+                  ? "text-[var(--accent)]"
+                  : updateCheck.status === "failed"
+                    ? "text-danger-text"
+                    : "text-text-secondary",
               )}
             >
               {updateNote}
@@ -1565,7 +1631,7 @@ function UpdatesPanel({
               className="absolute right-3 bottom-1.5 left-3 h-[3px] overflow-hidden rounded-full bg-[var(--fill-selected-inactive)]"
             >
               <span
-                className="bg-primary block h-full rounded-full transition-[width] duration-300"
+                className="block h-full rounded-full bg-[var(--accent)] transition-[width] duration-300"
                 style={{ width: `${progress}%` }}
               />
             </div>
@@ -1688,12 +1754,17 @@ function AdvancedPanel({
         <Row
           label="Database path"
           description={
-            <span
-              title={dbPath ?? undefined}
-              className="text-text-secondary block max-w-[220px] min-w-0 truncate font-mono text-[11px] select-text"
-            >
-              {dbPath ?? (dbPathFailed ? "Unavailable" : "…")}
-            </span>
+            dbPath ? (
+              <span
+                title={dbPath}
+                className="text-text-secondary flex max-w-[220px] min-w-0 font-mono text-[11px] select-text"
+              >
+                <span className="truncate">{dbPath.slice(0, dbPath.lastIndexOf("/") + 1)}</span>
+                <span className="shrink-0">{dbPath.slice(dbPath.lastIndexOf("/") + 1)}</span>
+              </span>
+            ) : (
+              <span className="text-text-secondary font-mono text-[11px]">{dbPathFailed ? "Unavailable" : "…"}</span>
+            )
           }
         >
           <Button
@@ -1893,6 +1964,17 @@ function KeybindingsPanel(): React.JSX.Element {
   const recorderRowRef = useRef<HTMLDivElement | null>(null);
   const recordingActive = recorder !== null;
 
+  useSettingsEscape(confirmResetAll, () => {
+    setConfirmResetAll(false);
+    requestAnimationFrame(() => {
+      const button = [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")].find(
+        (candidate) => candidate.innerText.trim() === "Reset All to Defaults…",
+      );
+      button?.focus();
+    });
+    return true;
+  });
+
   const cancelRecorder = useCallback(() => {
     setRecorder(null);
     setPreview(null);
@@ -1917,6 +1999,9 @@ function KeybindingsPanel(): React.JSX.Element {
       event.stopPropagation();
       if (event.code === "Escape") {
         cancelRecorder();
+        requestAnimationFrame(() => {
+          document.querySelector<HTMLInputElement>('[role=dialog] input[aria-label="Search keybindings"]')?.focus();
+        });
         return;
       }
       const key = eventToKey(event);
@@ -2242,6 +2327,7 @@ function KeybindingsPanel(): React.JSX.Element {
                 <Button
                   size="xs"
                   variant="ghost"
+                  autoFocus
                   onClick={() => setConfirmResetAll(false)}
                 >
                   Cancel
@@ -2284,26 +2370,30 @@ function SettingsSidebarNav({
   onSelect,
   appInfo,
   updateAvailable,
+  query,
+  onQueryChange,
+  searchInputRef,
 }: {
   tab: TabId;
   onSelect: (tab: TabId) => void;
   appInfo: AppInfo | null;
   updateAvailable: boolean;
+  query: string;
+  onQueryChange: (value: string) => void;
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
 }): React.JSX.Element {
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
   const [activeResultIndex, setActiveResultIndex] = useState(0);
 
   const trimmed = query.trim().toLowerCase();
   const searching = trimmed.length > 0;
-  const results = searching ? TABS.filter((t) => t.id !== "about" && t.label.toLowerCase().includes(trimmed)) : [];
+  const results = searching ? TABS.filter((t) => t.label.toLowerCase().includes(trimmed)) : [];
   const maxResultIndex = Math.max(results.length - 1, 0);
   if (activeResultIndex > maxResultIndex) {
     setActiveResultIndex(maxResultIndex);
   }
 
   function clearSearch(): void {
-    setQuery("");
+    onQueryChange("");
     setActiveResultIndex(0);
   }
 
@@ -2334,7 +2424,7 @@ function SettingsSidebarNav({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [searchInputRef]);
 
   function onSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
     if (event.nativeEvent.isComposing) return;
@@ -2377,7 +2467,7 @@ function SettingsSidebarNav({
           type="text"
           value={query}
           onChange={(e) => {
-            setQuery(e.target.value);
+            onQueryChange(e.target.value);
             setActiveResultIndex(0);
           }}
           onKeyDown={onSearchKeyDown}
@@ -2391,7 +2481,7 @@ function SettingsSidebarNav({
             searching && results[activeResultIndex] ? `settings-search-result-${results[activeResultIndex].id}` : undefined
           }
           spellCheck={false}
-          className="text-foreground placeholder:text-text-tertiary min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+          className="text-foreground placeholder:text-[color:color-mix(in_srgb,var(--text-secondary)_75%,var(--text))] min-w-0 flex-1 bg-transparent text-[13px] outline-none"
         />
         {searching ? (
           <button
@@ -2415,30 +2505,35 @@ function SettingsSidebarNav({
         )}
       </div>
 
-      <button
-        type="button"
-        aria-label="About Crane"
-        aria-current={tab === "about" ? "page" : undefined}
-        onClick={() => onSelect("about")}
-        className={cn(
-          "focus-visible:ring-ring/55 mt-3 flex h-11 w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left transition-colors duration-[120ms] outline-none focus-visible:ring-2",
-          tab === "about" ? "bg-[var(--fill-selected-inactive)]" : "hover:bg-[var(--fill-hover)]",
-        )}
-      >
-        <img
-          src={appIcon}
-          alt=""
-          className="size-7 shrink-0 rounded-[7px]"
-        />
-        <span className="min-w-0">
-          <span className="text-foreground block truncate text-[13px] leading-[18px] font-semibold">Crane</span>
-          <span
-            className={cn("block truncate text-[12px] leading-4", updateAvailable ? "text-primary" : "text-text-secondary")}
-          >
-            {updateAvailable ? "Update available" : `Version ${appInfo?.version ?? ""}`}
+      {!searching && (
+        <button
+          type="button"
+          aria-label="About Crane"
+          aria-current={tab === "about" ? "page" : undefined}
+          onClick={() => onSelect("about")}
+          className={cn(
+            "focus-visible:ring-ring/55 mt-3 flex h-11 w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left transition-colors duration-[120ms] outline-none focus-visible:ring-2",
+            tab === "about" ? "bg-[var(--fill-selected-inactive)]" : "hover:bg-[var(--fill-hover)]",
+          )}
+        >
+          <img
+            src={appIcon}
+            alt=""
+            className="size-7 shrink-0 rounded-[7px]"
+          />
+          <span className="min-w-0">
+            <span className="text-foreground block truncate text-[13px] leading-[18px] font-semibold">Crane</span>
+            <span
+              className={cn(
+                "block truncate text-[12px] leading-4",
+                updateAvailable ? "text-[var(--accent)]" : "text-text-secondary",
+              )}
+            >
+              {updateAvailable ? "Update available" : `Version ${appInfo?.version ?? ""}`}
+            </span>
           </span>
-        </span>
-      </button>
+        </button>
+      )}
 
       <div className="mt-3 flex flex-col gap-3 overflow-y-auto">
         {searching && results.length === 0 ? (
@@ -2468,11 +2563,19 @@ function SettingsSidebarNav({
                 onMouseMove={() => setActiveResultIndex(index)}
                 onClick={() => chooseResult(t)}
               >
-                <NavTile
-                  id={t.id}
-                  icon={t.icon}
-                />
-                {t.label}
+                {t.id === "about" ? (
+                  <img
+                    src={appIcon}
+                    alt=""
+                    className="size-5 shrink-0 rounded-[5px]"
+                  />
+                ) : (
+                  <NavTile
+                    id={t.id}
+                    icon={t.icon}
+                  />
+                )}
+                {t.id === "about" ? "About Crane" : t.label}
               </button>
             ))}
           </div>
@@ -2516,8 +2619,9 @@ function SettingsSidebarNav({
  * interaction.
  */
 export function SettingsDialog(): React.JSX.Element {
-  const { settingsOpen } = useAppState();
+  const { settingsOpen, editingFavorite, addingFavorite } = useAppState();
   const [tab, setTab] = useState<TabId>("general");
+  const [searchQuery, setSearchQuery] = useState("");
   const [history, setHistory] = useState<TabId[]>(["general"]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const [prefs, setPrefs] = useState<Preferences | null>(null);
@@ -2531,7 +2635,9 @@ export function SettingsDialog(): React.JSX.Element {
   const [scrolled, setScrolled] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const backdropPressRef = useRef(false);
+  const escapeLayers = useRef<EscapeHandler[]>([]);
 
   useEffect(() => {
     function adopt(next: Preferences): void {
@@ -2558,6 +2664,16 @@ export function SettingsDialog(): React.JSX.Element {
     if (!settingsOpen) return;
     scrollRef.current?.scrollTo({ top: 0 });
   }, [settingsOpen, tab]);
+  const nestedWasOpen = useRef(false);
+  useEffect(() => {
+    const nestedOpen = editingFavorite !== null || addingFavorite;
+    if (nestedWasOpen.current && !nestedOpen) {
+      setTimeout(() => {
+        if (!popupRef.current?.contains(document.activeElement)) searchInputRef.current?.focus();
+      }, 50);
+    }
+    nestedWasOpen.current = nestedOpen;
+  }, [editingFavorite, addingFavorite]);
 
   function selectTab(next: TabId): void {
     if (next === tab) return;
@@ -2596,7 +2712,34 @@ export function SettingsDialog(): React.JSX.Element {
   function requestSettingsClose(): void {
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && popupRef.current?.contains(focused)) focused.blur();
+    setHistory([tab]);
+    setHistoryIndex(0);
+    setSearchQuery("");
     setSettingsOpen(false);
+  }
+
+  /**
+   * Escape clears one layer at a time. Nested dialogs and the shortcut
+   * recorder handle their own layer; inline confirms register below search.
+   */
+  function handleEscapeCapture(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.key !== "Escape") return;
+    if (editingFavorite !== null || addingFavorite) return;
+    if (isKeybindingRecorderOpen()) return;
+    for (let index = escapeLayers.current.length - 1; index >= 0; index--) {
+      const handler = escapeLayers.current[index];
+      if (handler?.()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
+    if (searchQuery.trim().length > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      setSearchQuery("");
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
   }
 
   function save(patch: Partial<Preferences>): void {
@@ -2711,119 +2854,125 @@ export function SettingsDialog(): React.JSX.Element {
             initialFocus={popupRef}
             finalFocus={false}
             aria-label="Settings"
+            onKeyDownCapture={handleEscapeCapture}
             className="text-foreground ease-entrance relative flex h-[min(620px,calc(100vh-48px))] min-h-0 w-[min(860px,calc(100vw-48px))] min-w-0 flex-col overflow-hidden rounded-[18px] bg-[var(--settings-page)] shadow-[var(--shadow-dialog)] transition-[opacity,scale] duration-200 outline-none [-webkit-app-region:no-drag] data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-ending-style:duration-[160ms] data-starting-style:scale-[0.985] data-starting-style:opacity-0"
           >
-            <div className="flex min-h-0 flex-1">
-              <SettingsSidebarNav
-                tab={tab}
-                onSelect={selectTab}
-                appInfo={appInfo}
-                updateAvailable={updateCheck.status === "available"}
-              />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <div
-                  className={cn(
-                    "flex h-[52px] shrink-0 items-center gap-3 px-4",
-                    scrolled && "shadow-[inset_0_-0.5px_0_var(--hairline-strong)]",
-                  )}
-                >
-                  <div className="flex h-7 items-center rounded-full bg-[var(--fill)] shadow-[inset_0_0_0_0.5px_var(--hairline)]">
-                    <button
-                      type="button"
-                      aria-label="Back"
-                      disabled={historyIndex <= 0}
-                      onClick={() => {
-                        if (historyIndex <= 0) return;
-                        const next = historyIndex - 1;
-                        setHistoryIndex(next);
-                        setTab(history[next]);
-                      }}
-                      className="text-text-secondary hover:text-foreground focus-visible:ring-ring/55 flex h-6 w-7 items-center justify-center rounded-l-full outline-none focus-visible:ring-2 disabled:opacity-35"
-                    >
-                      <ChevronLeft
-                        className="size-4"
-                        strokeWidth={1.5}
-                      />
-                    </button>
-                    <span className="h-3.5 w-[0.5px] bg-[var(--hairline-strong)]" />
-                    <button
-                      type="button"
-                      aria-label="Forward"
-                      disabled={historyIndex >= history.length - 1}
-                      onClick={() => {
-                        if (historyIndex >= history.length - 1) return;
-                        const next = historyIndex + 1;
-                        setHistoryIndex(next);
-                        setTab(history[next]);
-                      }}
-                      className="text-text-secondary hover:text-foreground focus-visible:ring-ring/55 flex h-6 w-7 items-center justify-center rounded-r-full outline-none focus-visible:ring-2 disabled:opacity-35"
-                    >
-                      <ChevronRight
-                        className="size-4"
-                        strokeWidth={1.5}
-                      />
-                    </button>
+            <SettingsEscapeContext.Provider value={escapeLayers}>
+              <div className="flex min-h-0 flex-1">
+                <SettingsSidebarNav
+                  tab={tab}
+                  onSelect={selectTab}
+                  appInfo={appInfo}
+                  updateAvailable={updateCheck.status === "available"}
+                  query={searchQuery}
+                  onQueryChange={setSearchQuery}
+                  searchInputRef={searchInputRef}
+                />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div
+                    className={cn(
+                      "flex h-[52px] shrink-0 items-center gap-3 px-4",
+                      scrolled && "shadow-[inset_0_-0.5px_0_var(--hairline-strong)]",
+                    )}
+                  >
+                    <div className="flex h-7 items-center rounded-full bg-[var(--fill)] shadow-[inset_0_0_0_0.5px_var(--hairline)]">
+                      <button
+                        type="button"
+                        aria-label="Back"
+                        disabled={historyIndex <= 0}
+                        onClick={() => {
+                          if (historyIndex <= 0) return;
+                          const next = historyIndex - 1;
+                          setHistoryIndex(next);
+                          setTab(history[next]);
+                        }}
+                        className="text-text-secondary hover:text-foreground focus-visible:ring-ring/55 flex h-6 w-7 items-center justify-center rounded-l-full outline-none focus-visible:ring-2 disabled:opacity-35"
+                      >
+                        <ChevronLeft
+                          className="size-4"
+                          strokeWidth={1.5}
+                        />
+                      </button>
+                      <span className="h-3.5 w-[0.5px] bg-[var(--hairline-strong)]" />
+                      <button
+                        type="button"
+                        aria-label="Forward"
+                        disabled={historyIndex >= history.length - 1}
+                        onClick={() => {
+                          if (historyIndex >= history.length - 1) return;
+                          const next = historyIndex + 1;
+                          setHistoryIndex(next);
+                          setTab(history[next]);
+                        }}
+                        className="text-text-secondary hover:text-foreground focus-visible:ring-ring/55 flex h-6 w-7 items-center justify-center rounded-r-full outline-none focus-visible:ring-2 disabled:opacity-35"
+                      >
+                        <ChevronRight
+                          className="size-4"
+                          strokeWidth={1.5}
+                        />
+                      </button>
+                    </div>
+                    <span className="text-foreground text-[15px] font-semibold">{TABS.find((t) => t.id === tab)!.label}</span>
                   </div>
-                  <span className="text-foreground text-[15px] font-semibold">{TABS.find((t) => t.id === tab)!.label}</span>
-                </div>
-                <div
-                  ref={scrollRef}
-                  className="min-h-0 flex-1 overflow-y-auto"
-                  onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
-                >
-                  <div className="mx-auto w-full max-w-[560px] px-5 pb-6">
-                    {tab === "keybindings" ? (
-                      <KeybindingsPanel />
-                    ) : prefs === null ? null : tab === "general" ? (
-                      <GeneralPanel
-                        prefs={prefs}
-                        save={save}
-                      />
-                    ) : tab === "appearance" ? (
-                      <AppearancePanel
-                        prefs={prefs}
-                        save={save}
-                      />
-                    ) : tab === "favorites" ? (
-                      <FavoritesPanel />
-                    ) : tab === "transfers" ? (
-                      <TransfersPanel
-                        prefs={prefs}
-                        save={save}
-                      />
-                    ) : tab === "updates" ? (
-                      <UpdatesPanel
-                        prefs={prefs}
-                        save={save}
-                        appInfo={appInfo}
-                        updateNote={updateNote}
-                        updateAction={updateAction}
-                        updateCheck={updateCheck}
-                        checkNow={checkNow}
-                        startUpdate={startUpdate}
-                        updateBusy={updateBusy}
-                        downloadState={downloadState}
-                      />
-                    ) : tab === "advanced" ? (
-                      <AdvancedPanel
-                        prefs={prefs}
-                        save={save}
-                        dbPath={dbPath}
-                        dbPathFailed={dbPathFailed}
-                        copied={copied}
-                        copyDbPath={copyDbPath}
-                      />
-                    ) : tab === "about" ? (
-                      <AboutPanel
-                        appInfo={appInfo}
-                        copiedInfo={copiedInfo}
-                        copyVersionInfo={copyVersionInfo}
-                      />
-                    ) : null}
+                  <div
+                    ref={scrollRef}
+                    className="min-h-0 flex-1 overflow-y-auto"
+                    onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
+                  >
+                    <div className="mx-auto w-full max-w-[560px] px-5 pb-6">
+                      {tab === "keybindings" ? (
+                        <KeybindingsPanel />
+                      ) : prefs === null ? null : tab === "general" ? (
+                        <GeneralPanel
+                          prefs={prefs}
+                          save={save}
+                        />
+                      ) : tab === "appearance" ? (
+                        <AppearancePanel
+                          prefs={prefs}
+                          save={save}
+                        />
+                      ) : tab === "favorites" ? (
+                        <FavoritesPanel onClose={requestSettingsClose} />
+                      ) : tab === "transfers" ? (
+                        <TransfersPanel
+                          prefs={prefs}
+                          save={save}
+                        />
+                      ) : tab === "updates" ? (
+                        <UpdatesPanel
+                          prefs={prefs}
+                          save={save}
+                          appInfo={appInfo}
+                          updateNote={updateNote}
+                          updateAction={updateAction}
+                          updateCheck={updateCheck}
+                          checkNow={checkNow}
+                          startUpdate={startUpdate}
+                          updateBusy={updateBusy}
+                          downloadState={downloadState}
+                        />
+                      ) : tab === "advanced" ? (
+                        <AdvancedPanel
+                          prefs={prefs}
+                          save={save}
+                          dbPath={dbPath}
+                          dbPathFailed={dbPathFailed}
+                          copied={copied}
+                          copyDbPath={copyDbPath}
+                        />
+                      ) : tab === "about" ? (
+                        <AboutPanel
+                          appInfo={appInfo}
+                          copiedInfo={copiedInfo}
+                          copyVersionInfo={copyVersionInfo}
+                        />
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
+            </SettingsEscapeContext.Provider>
           </DialogPrimitive.Popup>
         </DialogPrimitive.Viewport>
       </DialogPrimitive.Portal>
