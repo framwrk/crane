@@ -1,7 +1,6 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { closeQuickConnect, useAppState } from "@/store/pane.store";
 import { ConnectForm } from "./ConnectForm";
-import { EthernetPort } from "lucide-react";
 
 /**
  * Opens over the workspace from Connect to Server, Command-K, or a favorite
@@ -18,17 +17,12 @@ export function ConnectDialog(): React.JSX.Element {
         if (!open) closeQuickConnect();
       }}
     >
-      <DialogContent className="max-h-[85vh] gap-4 overflow-y-auto p-4 sm:max-w-lg">
-        <DialogHeader className="pr-10">
-          <div className="flex items-center gap-2.5">
-            <div className="bg-primary/10 text-primary ring-primary/15 flex size-8 shrink-0 items-center justify-center rounded-[9px] ring-1">
-              <EthernetPort className="size-4" />
-            </div>
-            <div className="min-w-0">
-              <DialogTitle className="text-[13px] font-semibold tracking-[-0.01em]">Connect to a server</DialogTitle>
-              <DialogDescription className="mt-0.5 text-[11px]">FTP, FTPS, SFTP, SCP, S3, SMB, or WebDAV</DialogDescription>
-            </div>
-          </div>
+      <DialogContent className="max-h-[85vh] gap-4 overflow-y-auto p-5 sm:max-w-[480px]">
+        <DialogHeader className="gap-0.5 pr-8">
+          <DialogTitle className="text-[15px] font-semibold tracking-[-0.01em]">Connect to Server</DialogTitle>
+          <DialogDescription className="text-text-secondary text-[12px] leading-4">
+            SFTP, SCP, FTP, FTPS, SMB, WebDAV or S3
+          </DialogDescription>
         </DialogHeader>
         <ConnectForm
           key={prefill?.id ?? "new"}

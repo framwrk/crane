@@ -37,9 +37,14 @@ export function FavoriteDialog(): React.JSX.Element {
           )}
         />
       </DialogPrimitive.Portal>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{editing ? "Edit Favorite" : "Add Favorite"}</DialogTitle>
+      <DialogContent className="max-h-[85vh] gap-4 overflow-y-auto p-5 sm:max-w-[480px]">
+        <DialogHeader className="gap-0.5 pr-8">
+          <DialogTitle className="text-[15px] font-semibold tracking-[-0.01em]">
+            {editing ? "Edit Favorite" : "Add Favorite"}
+          </DialogTitle>
+          <p className="text-text-secondary text-[12px] leading-4">
+            {editing ? "Update this saved connection." : "Crane tests the connection before saving it."}
+          </p>
         </DialogHeader>
         {/* Content unmounts when closed, so per-open state seeds correctly. */}
         {open && (

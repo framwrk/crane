@@ -9,10 +9,13 @@ import {
   ChevronsUpDown,
   Cog,
   Contrast,
+  Database,
   FileBraces,
+  FolderTree,
+  Globe2,
+  GripVertical,
   Info,
   Keyboard,
-  LoaderCircle,
   Lock,
   MoreHorizontal,
   Pencil,
@@ -623,71 +626,156 @@ function favoriteEndpoint(favorite: Favorite): string {
   return `${favorite.username}@${favorite.host}:${favorite.port}`;
 }
 
+const FAVORITE_ICONS: Record<Favorite["protocol"], LucideIcon> = {
+  sftp: Server,
+  scp: Server,
+  ftp: ArrowUpDown,
+  ftps: ArrowUpDown,
+  "ftps-implicit": ArrowUpDown,
+  smb: FolderTree,
+  s3: Database,
+  webdav: Globe2,
+  webdavs: Globe2,
+};
+
 function FavoriteRow({
   favorite,
   index,
   total,
   connecting,
   confirming,
+  dragging,
+  dropBefore,
+  dropAfter,
   onConnect,
   onEdit,
   onMove,
   onAskDelete,
   onCancelDelete,
   onDelete,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
 }: {
   favorite: Favorite;
   index: number;
   total: number;
   connecting: boolean;
   confirming: boolean;
+  dragging: boolean;
+  dropBefore: boolean;
+  dropAfter: boolean;
   onConnect: () => void;
   onEdit: () => void;
   onMove: (delta: number) => void;
   onAskDelete: () => void;
   onCancelDelete: () => void;
   onDelete: () => void;
+  onDragStart: () => void;
+  onDragOver: (position: "before" | "after") => void;
+  onDrop: () => void;
+  onDragEnd: () => void;
 }): React.JSX.Element {
+  const Icon = FAVORITE_ICONS[favorite.protocol];
+
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5 sm:px-4">
-      <Server className="text-muted-foreground size-4 shrink-0" />
-      <div className="min-w-0 flex-1 space-y-0.5">
-        <div className="flex items-center gap-1.5">
-          <span className="text-foreground truncate text-sm font-medium">{favorite.name}</span>
+    <div
+      role="listitem"
+      tabIndex={0}
+      draggable={!confirming}
+      aria-label={`${favorite.name}, ${PROTOCOL_LABELS[favorite.protocol]} ${favoriteEndpoint(favorite)}`}
+      className={cn(
+        "group/row relative flex h-12 items-center gap-1 px-3 transition-colors duration-[120ms] outline-none",
+        "focus-visible:ring-ring/55 focus-visible:ring-2 focus-visible:ring-inset",
+        dragging ? "opacity-50" : "hover:bg-fill-selected-inactive",
+        dropBefore &&
+          "before:bg-accent before:absolute before:inset-x-2 before:top-0 before:z-10 before:h-0.5 before:rounded-full",
+        dropAfter && "after:bg-accent after:absolute after:inset-x-2 after:bottom-0 after:z-10 after:h-0.5 after:rounded-full",
+      )}
+      onDoubleClick={(event) => {
+        if ((event.target as HTMLElement).closest("button")) return;
+        onEdit();
+      }}
+      onKeyDown={(event) => {
+        if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        event.preventDefault();
+        onMove(event.key === "ArrowUp" ? -1 : 1);
+      }}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", favorite.id);
+        onDragStart();
+      }}
+      onDragOver={(event) => {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const rect = event.currentTarget.getBoundingClientRect();
+        onDragOver(event.clientY < rect.top + rect.height / 2 ? "before" : "after");
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        onDrop();
+      }}
+      onDragEnd={onDragEnd}
+    >
+      {index > 0 && (
+        <span
+          aria-hidden="true"
+          className="bg-hairline pointer-events-none absolute top-0 right-0 left-11 h-px"
+        />
+      )}
+      <span
+        aria-hidden="true"
+        className="text-text-tertiary grid w-3 shrink-0 place-items-center opacity-0 transition-opacity duration-[120ms] group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+      >
+        <GripVertical className="size-3.5" />
+      </span>
+      <span className="text-text-secondary grid size-7 shrink-0 place-items-center">
+        <Icon
+          className="size-4"
+          strokeWidth={1.5}
+        />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="text-foreground truncate text-[13px] leading-[18px] font-medium">{favorite.name}</span>
           {favorite.colorLabel !== "none" && (
             <span
               role="img"
               aria-label={`Label ${favorite.colorLabel}`}
               className={cn(
-                "size-2.5 shrink-0 rounded-full shadow-[inset_0_0_0_1px_rgba(0,0,0,0.18)]",
+                "size-2 shrink-0 rounded-full shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.2)]",
                 LABEL_COLOR_CLASSES[favorite.colorLabel],
               )}
             />
           )}
         </div>
         {confirming ? (
-          <p className="text-destructive text-xs leading-normal">
-            Delete this favorite{favorite.secretStored ? " and its saved credentials" : ""}? This can’t be undone.
+          <p className="text-danger-text truncate text-[12px] leading-4">
+            Delete this favorite{favorite.secretStored ? " and its saved credentials" : ""}?
           </p>
         ) : (
-          <>
-            <p className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
-              <span className="bg-foreground/[0.06] shrink-0 rounded px-1 py-px text-[10px] font-medium">
-                {PROTOCOL_LABELS[favorite.protocol]}
-              </span>
-              <span className="truncate font-mono text-[11px]">{favoriteEndpoint(favorite)}</span>
-            </p>
+          <p className="text-text-secondary flex min-w-0 items-center gap-1.5 text-[12px] leading-4">
+            <span className="shrink-0">{PROTOCOL_LABELS[favorite.protocol]}</span>
+            <span className="text-text-tertiary shrink-0">·</span>
+            <span className="truncate font-mono text-[11px]">{favoriteEndpoint(favorite)}</span>
             {favorite.lastUsedAt !== undefined && (
-              <p className="text-muted-foreground text-[11px]">Last used {formatModified(favorite.lastUsedAt)}</p>
+              <>
+                <span className="text-text-tertiary shrink-0">·</span>
+                <span className="truncate">Last used {formatModified(favorite.lastUsedAt)}</span>
+              </>
             )}
-          </>
+          </p>
         )}
       </div>
+
       {confirming ? (
         <div className="flex shrink-0 items-center gap-1">
           <Button
             size="xs"
             variant="ghost"
+            autoFocus
             onClick={onCancelDelete}
           >
             Cancel
@@ -701,50 +789,70 @@ function FavoriteRow({
           </Button>
         </div>
       ) : (
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
+          <div className="flex items-center gap-0.5 opacity-0 transition-opacity duration-[120ms] group-focus-within/row:opacity-100 group-hover/row:opacity-100">
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Edit ${favorite.name}`}
+              onClick={onEdit}
+            >
+              <Pencil />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={`Delete ${favorite.name}`}
+              onClick={onAskDelete}
+            >
+              <Trash2 />
+            </Button>
+            <MenuPrimitive.Root>
+              <MenuPrimitive.Trigger
+                type="button"
+                aria-label={`More actions for ${favorite.name}`}
+                className="text-text-secondary hover:bg-fill-hover hover:text-foreground focus-visible:ring-ring/55 flex size-[22px] items-center justify-center rounded-[5px] transition-colors duration-[120ms] outline-none focus-visible:ring-2"
+              >
+                <MoreHorizontal className="size-3.5" />
+              </MenuPrimitive.Trigger>
+              <MenuPrimitive.Portal>
+                <MenuPrimitive.Positioner
+                  side="bottom"
+                  align="end"
+                  sideOffset={4}
+                  className="z-50"
+                >
+                  <MenuPrimitive.Popup className="bg-popover text-popover-foreground border-border/70 w-40 rounded-[10px] border p-1 shadow-2xl">
+                    <MenuPrimitive.Item
+                      disabled={index === 0}
+                      onClick={() => onMove(-1)}
+                      className="data-[highlighted]:bg-fill-hover flex cursor-default items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[13px] outline-none select-none data-disabled:opacity-40"
+                    >
+                      <ArrowUp className="size-3.5" />
+                      Move Up
+                    </MenuPrimitive.Item>
+                    <MenuPrimitive.Item
+                      disabled={index === total - 1}
+                      onClick={() => onMove(1)}
+                      className="data-[highlighted]:bg-fill-hover flex cursor-default items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[13px] outline-none select-none data-disabled:opacity-40"
+                    >
+                      <ArrowDown className="size-3.5" />
+                      Move Down
+                    </MenuPrimitive.Item>
+                  </MenuPrimitive.Popup>
+                </MenuPrimitive.Positioner>
+              </MenuPrimitive.Portal>
+            </MenuPrimitive.Root>
+          </div>
           <Button
             size="xs"
-            variant="outline"
+            variant="ghost"
+            className="text-text-secondary hover:text-foreground"
             disabled={connecting}
             aria-label={`Connect to ${favorite.name}`}
             onClick={onConnect}
           >
-            {connecting && <LoaderCircle className="animate-spin" />}
             {connecting ? "Connecting…" : "Connect"}
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`Edit ${favorite.name}`}
-            onClick={onEdit}
-          >
-            <Pencil />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`Move ${favorite.name} up`}
-            disabled={index === 0}
-            onClick={() => onMove(-1)}
-          >
-            <ArrowUp />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`Move ${favorite.name} down`}
-            disabled={index === total - 1}
-            onClick={() => onMove(1)}
-          >
-            <ArrowDown />
-          </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label={`Delete ${favorite.name}`}
-            onClick={onAskDelete}
-          >
-            <Trash2 />
           </Button>
         </div>
       )}
@@ -755,6 +863,20 @@ function FavoriteRow({
 function FavoritesPanel(): React.JSX.Element {
   const { favorites, connecting } = useAppState();
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dropIndex, setDropIndex] = useState<number | null>(null);
+
+  const query = filter.trim().toLowerCase();
+  const visible = favorites
+    .map((favorite, index) => ({ favorite, index }))
+    .filter(({ favorite }) => {
+      if (!query) return true;
+      return (
+        [favorite.name, favorite.host, favorite.username].some((value) => value.toLowerCase().includes(query)) ||
+        PROTOCOL_LABELS[favorite.protocol].toLowerCase().startsWith(query)
+      );
+    });
 
   function addFavorite(): void {
     setAddingFavorite(true);
@@ -778,27 +900,70 @@ function FavoritesPanel(): React.JSX.Element {
     void reorderFavorites(ids);
   }
 
+  function commitDrop(boundary: number): void {
+    const from = dragIndex;
+    setDragIndex(null);
+    setDropIndex(null);
+    if (from === null) return;
+    const insertAt = from < boundary ? boundary - 1 : boundary;
+    if (insertAt === from) return;
+    const ids = favorites.map((f) => f.id);
+    const [moved] = ids.splice(from, 1);
+    ids.splice(insertAt, 0, moved);
+    void reorderFavorites(ids);
+  }
+
   function deleteFavorite(favorite: Favorite): void {
     void removeFavorite(favorite.id).then(() => setConfirmingId(null));
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <Section title="Saved connections">
-        {favorites.length === 0 ? (
-          <div className="flex flex-col items-center gap-1.5 px-4 py-10 text-center">
-            <Star
-              className="text-muted-foreground size-6"
-              strokeWidth={1.5}
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-0.5">
+        <h2 className="text-foreground text-[15px] leading-5 font-semibold tracking-[-0.01em]">Favorites</h2>
+        <p className="text-text-secondary text-[12px] leading-4">Saved connections appear in the sidebar. Drag to reorder.</p>
+      </div>
+
+      {favorites.length > 0 && (
+        <div className="flex items-center gap-2">
+          <div className="relative w-[220px]">
+            <Search className="text-text-tertiary pointer-events-none absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2" />
+            <Input
+              className="h-7 rounded-full pl-8 text-[12px]"
+              aria-label="Filter favorites"
+              placeholder="Filter favorites"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
             />
-            <p className="text-foreground mt-1 text-sm font-medium">No saved connections</p>
-            <p className="text-muted-foreground max-w-sm text-xs leading-normal text-balance">
-              Add a server here and Crane tests the connection before saving it.
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto h-7"
+            onClick={addFavorite}
+          >
+            <Plus />
+            Add Favorite…
+          </Button>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2.5">
+        <h3 className="text-text-secondary min-h-5 px-1 text-[11px] leading-4 font-semibold">Saved connections</h3>
+        {favorites.length === 0 ? (
+          <div className="border-hairline-strong flex flex-col items-center gap-1.5 rounded-[10px] border-[0.5px] px-4 py-10 text-center">
+            <Star
+              className="text-text-tertiary size-7"
+              strokeWidth={1.35}
+            />
+            <p className="text-foreground mt-1 text-[15px] leading-5 font-semibold">No favorites yet</p>
+            <p className="text-text-secondary max-w-sm text-[12px] leading-4 text-balance">
+              Save servers you connect to often. Crane tests the connection before saving.
             </p>
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
-              className="mt-2"
+              className="mt-2 h-7"
               onClick={addFavorite}
             >
               <Plus />
@@ -806,34 +971,43 @@ function FavoritesPanel(): React.JSX.Element {
             </Button>
           </div>
         ) : (
-          <>
-            {favorites.map((favorite, index) => (
-              <FavoriteRow
-                key={favorite.id}
-                favorite={favorite}
-                index={index}
-                total={favorites.length}
-                connecting={connecting?.favoriteId === favorite.id}
-                confirming={confirmingId === favorite.id}
-                onConnect={() => connectFavorite(favorite)}
-                onEdit={() => editFavorite(favorite)}
-                onMove={(delta) => moveFavorite(index, delta)}
-                onAskDelete={() => setConfirmingId(favorite.id)}
-                onCancelDelete={() => setConfirmingId(null)}
-                onDelete={() => deleteFavorite(favorite)}
-              />
-            ))}
-            <button
-              type="button"
-              className="text-primary hover:bg-foreground/4 focus-visible:outline-ring flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm font-medium outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-4"
-              onClick={addFavorite}
-            >
-              <Plus className="size-4" />
-              Add Favorite…
-            </button>
-          </>
+          <div
+            role="list"
+            className="border-hairline-strong bg-fill-hover overflow-hidden rounded-[10px] border-[0.5px]"
+          >
+            {visible.length === 0 ? (
+              <p className="text-text-secondary px-3 py-6 text-center text-[12px]">No favorites match “{filter.trim()}”.</p>
+            ) : (
+              visible.map(({ favorite, index }) => (
+                <FavoriteRow
+                  key={favorite.id}
+                  favorite={favorite}
+                  index={index}
+                  total={favorites.length}
+                  connecting={connecting?.favoriteId === favorite.id}
+                  confirming={confirmingId === favorite.id}
+                  dragging={dragIndex === index}
+                  dropBefore={dropIndex === index && dragIndex !== null}
+                  dropAfter={dropIndex === index + 1 && dragIndex !== null}
+                  onConnect={() => connectFavorite(favorite)}
+                  onEdit={() => editFavorite(favorite)}
+                  onMove={(delta) => moveFavorite(index, delta)}
+                  onAskDelete={() => setConfirmingId(favorite.id)}
+                  onCancelDelete={() => setConfirmingId(null)}
+                  onDelete={() => deleteFavorite(favorite)}
+                  onDragStart={() => setDragIndex(index)}
+                  onDragOver={(position) => setDropIndex(position === "before" ? index : index + 1)}
+                  onDrop={() => commitDrop(dropIndex ?? index)}
+                  onDragEnd={() => {
+                    setDragIndex(null);
+                    setDropIndex(null);
+                  }}
+                />
+              ))
+            )}
+          </div>
         )}
-      </Section>
+      </div>
     </div>
   );
 }
