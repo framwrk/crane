@@ -45,7 +45,7 @@ function themeFromTokens(): ITheme {
 }
 
 function terminalFontFamily(): string {
-  return getComputedStyle(document.documentElement).getPropertyValue("--font-file").trim() || "monospace";
+  return getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
 }
 
 export function TerminalView({
