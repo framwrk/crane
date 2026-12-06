@@ -170,7 +170,8 @@ export class S3Endpoint implements TransferEndpoint {
       const abort = (): void => {
         output.destroy(new Error("Transfer interrupted"));
       };
-      body.once("error", (err) => {
+      body.on("error", (err) => {
+        if (output.destroyed) return;
         const normalized = normalizeS3Error(err);
         this.sessions.noteS3Failure(this.sessionId, normalized);
         output.destroy(publicS3Error(normalized));

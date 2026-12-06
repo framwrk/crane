@@ -1,9 +1,10 @@
-import { PassThrough, Readable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { S3Endpoint, type S3UploadFactory } from "../src/main/services/s3/s3-endpoint";
 import { expect, test } from "bun:test";
 import { S3_PUBLIC_MESSAGES } from "../src/main/services/s3/s3-client";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { locationFor } from "../src/main/services/s3/s3-path";
+import { pipeline } from "node:stream/promises";
 
 const ACCESS_KEY = "AKIA-SYNTHETIC-ACCESS-ID";
 const SECRET = "synthetic-secret-access-key";
@@ -27,6 +28,7 @@ class FakeClient {
   failWhen?: (name: string, input: Record<string, unknown>) => Error | undefined;
   bodyError?: Error;
   bodyHold = false;
+  bodyChunks?: Buffer[];
   lastBody?: Readable;
   lastSendOptions?: { abortSignal?: AbortSignal };
 
@@ -74,6 +76,22 @@ class FakeClient {
           const stream = new PassThrough();
           this.lastBody = stream;
           stream.write(Buffer.from("partial"));
+          return { Body: stream } as T;
+        }
+        if (this.bodyChunks) {
+          const chunks = this.bodyChunks;
+          const stream = new PassThrough();
+          this.lastBody = stream;
+          let index = 0;
+          const push = (): void => {
+            if (index >= chunks.length) {
+              stream.end();
+              return;
+            }
+            stream.write(chunks[index++]);
+            setTimeout(push, 5);
+          };
+          setTimeout(push, 0);
           return { Body: stream } as T;
         }
         const match = /^bytes=(\d+)-(\d+)$/.exec(String(input.Range));
@@ -217,6 +235,26 @@ test("maps a missing object to ENOENT and reports the failure", async () => {
   const { endpoint, failures } = setup();
   await expect(endpoint.createReadStream("/missing.bin")).rejects.toMatchObject({ code: "ENOENT" });
   expect(failures.map((err) => err.code)).toEqual(["ENOENT"]);
+});
+
+test("destination failure does not report an S3 session failure", async () => {
+  const { client, endpoint, failures } = setup();
+  client.objects.set("file.bin", Buffer.from("x"));
+  client.bodyChunks = [Buffer.from("one"), Buffer.from("two"), Buffer.from("three")];
+  const stream = await endpoint.createReadStream("/file.bin");
+  let writes = 0;
+  const destination = new Writable({
+    write(_chunk, _encoding, callback) {
+      writes++;
+      if (writes === 2) callback(Object.assign(new Error("destination reset"), { code: "ECONNRESET" }));
+      else callback();
+    },
+  });
+  const error = (await pipeline(stream, destination).catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+  expect(error.code).toBe("ECONNRESET");
+  await tick();
+  expect(failures).toEqual([]);
+  expect(client.lastBody?.destroyed).toBe(true);
 });
 
 test("sanitizes a body error before the consumer attaches", async () => {
