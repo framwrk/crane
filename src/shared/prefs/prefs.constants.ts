@@ -38,7 +38,7 @@ export const PREVIEW_SIZE_OPTIONS = [256 * 1024, 1024 * 1024, 4 * 1024 * 1024, 8
 
 /** File-list row heights per density, in pixels. */
 export const ROW_HEIGHTS: Record<RowDensity, number> = {
-  compact: 26,
+  compact: 28,
   comfortable: 32,
 };
 
