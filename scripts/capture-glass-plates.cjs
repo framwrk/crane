@@ -167,10 +167,16 @@ async function capture(theme, material) {
   });
   const croppedFile = path.join(TMP, `plate-${theme}-${material}.png`);
   fs.writeFileSync(croppedFile, cropped.toPNG());
+  const sourceProfile = execFileSync("sips", ["-g", "profile", croppedFile], { encoding: "utf8" });
+  const sourceName = sourceProfile.match(/profile:\s*(.+)/)?.[1]?.trim() ?? "unknown";
   const plate = path.join(OUT, `${theme}-${material}.png`);
-  execFileSync("sips", ["-m", SRGB_PROFILE, "--optimizeColorForSharing", croppedFile, "--out", plate]);
+  // A real P3 screen capture needs a colour conversion. If the pixels were
+  // already sRGB and only the tag is wrong, keep the values and re-tag instead.
+  const sourceIsSrgb = /^sRGB/i.test(sourceName);
+  const conversion = sourceIsSrgb ? [] : ["-m", SRGB_PROFILE];
+  execFileSync("sips", [...conversion, "--optimizeColorForSharing", croppedFile, "--out", plate]);
   const profile = execFileSync("sips", ["-g", "profile", plate], { encoding: "utf8" });
-  if (!profile.includes("sRGB")) throw new Error(`${plate} is not sRGB`);
+  if (!/profile:\s*sRGB/i.test(profile)) throw new Error(`${plate} is not sRGB`);
   native.destroy();
   await sleep(250);
 
@@ -197,6 +203,8 @@ async function capture(theme, material) {
   const gray = await measureGray(theme, material);
   return {
     plate: path.relative(ROOT, plate),
+    sourceProfile: sourceName,
+    profile: profile.match(/profile:\s*(.+)/)?.[1]?.trim() ?? "unknown",
     gray,
     grayExpected: EXPECTED_GRAY[theme][material],
     grayDelta: gray - EXPECTED_GRAY[theme][material],

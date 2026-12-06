@@ -34,13 +34,19 @@ bun run capture:glass-plates
 ```
 
 The script opens its own card and vibrancy windows at 100,200 (536 × 156 pt),
-captures the material, crops it to the visible 760 × 276 px region, converts it to
-sRGB, measures the material gray over a mid-gray backdrop, and compares the plate
-in a preview-like card against a live native capture. It stages the set under the
-detected `macos-<major>` folder, writes `meta.json`, and exits non-zero if the
-tinted error is outside the ~1/255 acceptance target.
+captures the material, crops it to the visible 760 × 276 px region, measures the
+material gray over a mid-gray backdrop, and compares the plate in a preview-like
+card against a live native capture. It stages the set under the detected
+`macos-<major>` folder, writes `meta.json`, and exits non-zero if the tinted error
+is outside the ~1/255 acceptance target.
 
-Last capture: macOS 27.2.1, 760 × 276 px @2x, sRGB.
+`screencapture` writes the display profile; on this Mac that is Display P3, so the
+source crop is a P3-gamut image, not merely an sRGB image with a P3 tag. The script
+checks the embedded source profile and converts real P3 sources to sRGB. If a future
+capture is already sRGB with a wrong tag, it keeps the pixel values and re-tags
+rather than converting. `meta.json` records both `sourceProfile` and `profile`.
+
+Last capture: macOS 27.2.1, 760 × 276 px @2x, Display P3 source converted to sRGB.
 
 | Plate           | Mean error, untinted | Mean error, tinted | Worst pixel | Material gray      |
 | --------------- | -------------------- | ------------------ | ----------- | ------------------ |
