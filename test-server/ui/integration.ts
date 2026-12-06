@@ -1,4 +1,4 @@
-import { type ElectronUI, button, field, grid, pane, until } from "./electron";
+import { type ElectronUI, button, delay, field, grid, pane, until } from "./electron";
 import { type Protocol, type Servers, protocols } from "./servers";
 import { appendFile, chmod, mkdir, open, readFile, readdir, stat, truncate, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
@@ -33,6 +33,27 @@ async function tree(path: string): Promise<Record<string, string>> {
   await walk(path, "");
   return result;
 }
+
+async function pressFocused(ui: ElectronUI, expression: string): Promise<void> {
+  await ui.read(`(()=>{const e=${expression};e.focus();return document.activeElement===e})()`);
+  await ui.call("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+    text: "\r",
+    unmodifiedText: "\r",
+  });
+  await ui.call("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+  });
+}
+
 async function disconnect(ui: ElectronUI, id = "right"): Promise<void> {
   if (await ui.read(connected(id))) await ui.button(id === "left" ? "Restore Local Pane" : "Disconnect", pane(id));
   await ui.wait(`!(${connected(id)})`, "pane disconnected");
@@ -758,6 +779,121 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await connect(ui, s, "sftp", "left");
       await delayed("left");
       assert.equal(await ui.read(connected()), true);
+    },
+  ]);
+
+  cases.push([
+    "Go to Folder targets the pane that opened it",
+    async (ui) => {
+      const gotoLocal = join(root, "goto-local");
+      await mkdir(gotoLocal, { recursive: true });
+      await mkdir(join(s.path("sftp"), "goto-target"), { recursive: true });
+      await connect(ui, s, "sftp", "right");
+      await ui.go(gotoLocal);
+      const leftBefore = await ui.read<string>(
+        `${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`,
+      );
+      await ui.click(grid("left"));
+      await pressFocused(ui, `document.querySelector('[data-pane="right"] button[aria-label=More]')`);
+      await delay(600);
+      const menu = execFileSync(
+        "swift",
+        ["test-server/ui/pane-menu.swift", String(ui.child!.pid), "Go to Folder…"],
+        { encoding: "utf8", timeout: 30000 },
+      );
+      assert.match(menu, /Go to Folder/, "pane menu opened");
+      await ui.wait("!!document.querySelector('[role=dialog] input')", "go to folder from the right menu");
+      assert.equal(
+        await ui.read<string>("document.querySelector('[role=dialog] input').value"),
+        s.remote("sftp"),
+        "dialog seeds the right pane",
+      );
+      await ui.fill("document.querySelector('[role=dialog] input')", join(s.remote("sftp"), "goto-target"));
+      await ui.button("Go");
+      await ui.wait("!document.querySelector('[role=dialog]')", "go to folder closed");
+      await delay(500);
+      const rightAfter = await ui.read<string>(
+        `${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`,
+      );
+      const leftAfter = await ui.read<string>(
+        `${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`,
+      );
+      assert.ok(rightAfter.includes("goto-target"), "right pane navigated");
+      assert.equal(leftAfter, leftBefore, "left pane did not navigate");
+
+      await ui.click(grid("left"));
+      await ui.key("g", 12);
+      await ui.wait("!!document.querySelector('[role=dialog] input')", "shortcut go to folder");
+      assert.equal(
+        await ui.read<string>("document.querySelector('[role=dialog] input').value"),
+        gotoLocal,
+        "shortcut seeds the active pane",
+      );
+      await ui.key("Escape");
+      await ui.wait("!document.querySelector('[role=dialog]')", "shortcut dialog closed");
+      await disconnect(ui);
+    },
+  ]);
+  cases.push([
+    "favorite marker follows the originating favorite identity",
+    async (ui) => {
+      const port = String(s.ports.get("sftp"));
+      await ui.call("Runtime.evaluate", {
+        expression: `(async()=>{
+          const base={protocol:"sftp",host:"127.0.0.1",port:${port},username:"crane",authMethod:"password",colorLabel:"none"};
+          await window.crane.favorites.save({...base,name:"Marker Favorite"}, ${JSON.stringify(s.password)});
+          await window.crane.favorites.save({...base,port:${port}+1,name:"Wrong Port Favorite"}, ${JSON.stringify(s.password)});
+          await window.crane.favorites.save({...base,name:"Seeded Favorite"});
+          return true;
+        })()`,
+        awaitPromise: true,
+      });
+      await ui.call("Page.reload", { ignoreCache: true });
+      await ui.wait(`!!${pane("right")} && document.body.innerText.includes("Marker Favorite")`, "favorites reloaded", 20000);
+      const marked = (name: string): string => `(()=>{const b=${favorite(name)};return !!b&&b.innerHTML.includes('--success')})()`;
+      assert.equal(await ui.read(marked("Marker Favorite")), false);
+      assert.equal(await ui.read(marked("Wrong Port Favorite")), false);
+      assert.equal(await ui.read(marked("Seeded Favorite")), false);
+
+      await ui.click(favorite("Marker Favorite"));
+      await ui.wait(
+        `document.body.innerText.includes('Unknown Host') || ${marked("Marker Favorite")}`,
+        "favorite trust or connected",
+        25000,
+      );
+      if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
+      await ui.wait(marked("Marker Favorite"), "originating favorite marked");
+      assert.equal(await ui.read(marked("Wrong Port Favorite")), false, "wrong identity stays unmarked");
+      assert.equal(await ui.read(marked("Seeded Favorite")), false, "unconnected favorite stays unmarked");
+
+      await disconnect(ui);
+      assert.equal(await ui.read(marked("Marker Favorite")), false, "disconnect clears the marker");
+
+      await ui.click(favorite("Seeded Favorite"));
+      await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "seeded fallback dialog");
+      assert.equal(await ui.read<string>(`document.querySelector('input[aria-label="Port"]').value`), port);
+      await ui.fill(field("Password"), s.password);
+      await ui.button("Connect");
+      await ui.wait(
+        `document.body.innerText.includes('Unknown Host') || !!${pane("right")}?.querySelector('[aria-label=Disconnect]')`,
+        "seeded favorite connected",
+        25000,
+      );
+      if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
+      await ui.wait(marked("Seeded Favorite"), "seeded favorite marked");
+      assert.equal(await ui.read(marked("Marker Favorite")), false, "only the seeded favorite is marked");
+
+      await ui.key("k", 4);
+      await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "standalone dialog");
+      await ui.fill(`document.querySelector('input[aria-label="Server"]')`, "127.0.0.1");
+      await ui.fill(`document.querySelector('input[aria-label="Port"]')`, port);
+      await ui.fill(field("Username"), "crane");
+      await ui.fill(field("Password"), s.password);
+      await ui.button("Connect");
+      await ui.wait(`!!${pane("right")}?.querySelector('[role=grid] [role=row]')`, "standalone connection", 25000);
+      await ui.wait("!document.querySelector('[role=dialog]')", "standalone dialog closed");
+      await ui.wait(`!(${marked("Seeded Favorite")})`, "replacement clears the favorite marker");
+      await disconnect(ui);
     },
   ]);
   return cases;
