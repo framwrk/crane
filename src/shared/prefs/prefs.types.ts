@@ -33,6 +33,12 @@ export interface Preferences {
   foldersFirst: boolean;
   /** Draw folder glyphs and chevrons in the pane path row instead of slashes. */
   showFolderIconsInPath: boolean;
+  /** Native glass material behind the sidebar and toolbar. */
+  glassEnabled: boolean;
+  /** 0 = most solid, 50 = the original glass, 100 = most transparent (floored for contrast). */
+  glassStrength: number;
+  /** 0 = sidebar material; 1-100 = menu material with a shrinking neutral mute. */
+  glassColor: number;
   rowDensity: RowDensity;
   /**
    * Largest file the inspector will preview inline. Bigger files still show

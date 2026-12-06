@@ -91,3 +91,5 @@ also pass `--config.electronDist=node_modules/electron/dist`.
   1.0.0 are marked as GitHub prereleases.
 - `bash scripts/preview-release-notes.sh X.Y.Z` previews GitHub-generated notes with an authenticated
   `gh` CLI. It reads remote history and does not publish anything.
+- On a new macOS major, re-run `bun run capture:glass-plates` and follow
+  [`docs/glass-plates.md`](glass-plates.md) before tagging.

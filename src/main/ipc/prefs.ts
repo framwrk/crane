@@ -1,6 +1,6 @@
 import { AppearanceChannels, PrefChannels, WindowChannels } from "@shared/ipc/ipc.constants";
 import { BrowserWindow, ipcMain } from "electron";
-import { applyNativeTheme, getAccentColor } from "../services/appearance";
+import { applyNativeTheme, applyWindowMaterial, getAccentColor } from "../services/appearance";
 import { getPreferences, setPreferences } from "../services/prefs-store";
 import type { IpcResult } from "@shared/ipc/ipc.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
@@ -22,6 +22,7 @@ export function registerPrefHandlers(): void {
     const next = setPreferences(patch);
     applyNativeTheme(next.appearance);
     for (const win of BrowserWindow.getAllWindows()) {
+      applyWindowMaterial(win, next);
       win.webContents.send(PrefChannels.changed, next);
     }
     return next;

@@ -238,7 +238,11 @@ function App(): React.JSX.Element {
   }, []);
 
   return (
-    <div className="crane-window flex h-full select-none">
+    <div className="crane-window relative flex h-full select-none">
+      <div
+        aria-hidden="true"
+        className="glass-mute pointer-events-none absolute inset-0 z-0"
+      />
       <Sidebar />
       <div className="relative flex w-full min-w-0 flex-col overflow-hidden">
         <div className="crane-titlebar relative shrink-0 [-webkit-app-region:drag]">

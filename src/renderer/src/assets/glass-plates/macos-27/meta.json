@@ -1,0 +1,78 @@
+{
+  "macOS": "27.2.1",
+  "capturedAt": "2026-12-06T18:42:25.467Z",
+  "imageSize": [
+    760,
+    276
+  ],
+  "plates": {
+    "dark": {
+      "sidebar": {
+        "plate": "src/renderer/src/assets/glass-plates/macos-27/dark-sidebar.png",
+        "sourceProfile": "Display P3 Gamut with sRGB Transfer",
+        "profile": "sRGB IEC61966-2.1",
+        "gray": 58,
+        "grayExpected": 58,
+        "grayDelta": 0,
+        "untinted": {
+          "mae": 0.12,
+          "worst": 1
+        },
+        "tinted": {
+          "mae": 0.49,
+          "worst": 1
+        }
+      },
+      "menu": {
+        "plate": "src/renderer/src/assets/glass-plates/macos-27/dark-menu.png",
+        "sourceProfile": "Display P3 Gamut with sRGB Transfer",
+        "profile": "sRGB IEC61966-2.1",
+        "gray": 66,
+        "grayExpected": 66,
+        "grayDelta": 0,
+        "untinted": {
+          "mae": 0.17,
+          "worst": 1
+        },
+        "tinted": {
+          "mae": 0.44,
+          "worst": 1
+        }
+      }
+    },
+    "light": {
+      "sidebar": {
+        "plate": "src/renderer/src/assets/glass-plates/macos-27/light-sidebar.png",
+        "sourceProfile": "Display P3 Gamut with sRGB Transfer",
+        "profile": "sRGB IEC61966-2.1",
+        "gray": 227,
+        "grayExpected": 227,
+        "grayDelta": 0,
+        "untinted": {
+          "mae": 0.26,
+          "worst": 1
+        },
+        "tinted": {
+          "mae": 0.4,
+          "worst": 1
+        }
+      },
+      "menu": {
+        "plate": "src/renderer/src/assets/glass-plates/macos-27/light-menu.png",
+        "sourceProfile": "Display P3 Gamut with sRGB Transfer",
+        "profile": "sRGB IEC61966-2.1",
+        "gray": 213,
+        "grayExpected": 213,
+        "grayDelta": 0,
+        "untinted": {
+          "mae": 0.28,
+          "worst": 1
+        },
+        "tinted": {
+          "mae": 0.53,
+          "worst": 1
+        }
+      }
+    }
+  }
+}

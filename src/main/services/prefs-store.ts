@@ -19,6 +19,7 @@ import {
   MIN_TRANSFER_RETRIES,
   MIN_TRANSFER_TIMEOUT_SECONDS,
 } from "@shared/prefs/prefs.constants";
+import { clampGlassColor, clampGlassStrength } from "@shared/prefs/prefs.utils";
 import type { Preferences } from "@shared/prefs/prefs.types";
 import { getDb } from "./database";
 
@@ -41,6 +42,9 @@ function coerce(stored: Record<string, unknown>): Preferences {
     defaultSortDir,
     foldersFirst,
     showFolderIconsInPath,
+    glassEnabled,
+    glassStrength,
+    glassColor,
     rowDensity,
     previewMaxBytes,
     defaultKeepaliveSeconds,
@@ -68,6 +72,9 @@ function coerce(stored: Record<string, unknown>): Preferences {
     defaultSortDir: defaultSortDir === "desc" ? "desc" : DEFAULT_PREFERENCES.defaultSortDir,
     foldersFirst: bool(foldersFirst, DEFAULT_PREFERENCES.foldersFirst),
     showFolderIconsInPath: bool(showFolderIconsInPath, DEFAULT_PREFERENCES.showFolderIconsInPath),
+    glassEnabled: bool(glassEnabled, DEFAULT_PREFERENCES.glassEnabled),
+    glassStrength: clampGlassStrength(glassStrength),
+    glassColor: clampGlassColor(glassColor),
     rowDensity: rowDensity === "comfortable" ? "comfortable" : DEFAULT_PREFERENCES.rowDensity,
     previewMaxBytes: bounded(
       previewMaxBytes,

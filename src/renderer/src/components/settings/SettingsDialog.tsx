@@ -41,7 +41,8 @@ import {
   XIcon,
 } from "lucide-react";
 import type { CommandId, KeybindingCommand } from "@shared/keybindings/keybinding.types";
-import { Fragment, createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { GlassMaterial, GlassTheme } from "@shared/appearance/glass.utils";
 import { KEYBINDING_COMMANDS, KEYBINDING_GROUPS, LOCKED_KEYBINDINGS } from "@shared/keybindings/keybinding.constants";
 import {
   MAX_CONCURRENCY,
@@ -64,6 +65,15 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@renderer/components/ui/select";
 import type { SortDir, SortKey } from "@shared/fs/fs.types";
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
+import {
+  acknowledgeGlassPreferences,
+  beginGlassSave,
+  clearGlassSaveDrafts,
+  createGlassSaveState,
+  setGlassDraftValue,
+  settleGlassSave,
+} from "@shared/appearance/glass-save.utils";
+import { commitGlassDraft, setGlassDraft } from "@/lib/theme.utils";
 import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
 import { pushToast, setAddingFavorite, setEditingFavorite, setSettingsOpen, useAppState } from "@/store/pane.store";
@@ -81,6 +91,8 @@ import { Switch as SettingsSwitchPrimitive } from "@base-ui/react/switch";
 import appIcon from "@renderer/assets/crane-icon.png";
 import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
+import { glassMapping } from "@shared/appearance/glass.utils";
+import { glassPlateFor } from "@/lib/glass-plates";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
 
@@ -444,7 +456,7 @@ function SettingsSwitch({ className, ...props }: SettingsSwitchPrimitive.Root.Pr
     <SettingsSwitchPrimitive.Root
       data-slot="switch"
       className={cn(
-        "data-checked:bg-primary focus-visible:ring-ring/55 focus-visible:ring-offset-background inline-flex h-5 w-8 shrink-0 items-center rounded-full bg-[var(--switch-off,rgba(120,120,128,0.32))] p-[2px] transition-colors duration-[160ms] outline-none focus-visible:ring-[3px] focus-visible:ring-offset-1 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none",
+        "data-checked:bg-primary focus-visible:ring-ring/55 focus-visible:ring-offset-background inline-flex h-5 w-8 shrink-0 items-center rounded-full bg-[var(--switch-off,rgba(120,120,128,0.32))] p-[2px] transition-colors duration-[160ms] outline-none focus-visible:ring-[3px] focus-visible:ring-offset-1 data-disabled:cursor-not-allowed data-disabled:opacity-50 motion-reduce:transition-none",
         className,
       )}
       {...props}
@@ -885,13 +897,537 @@ function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
   );
 }
 
+function useReducedTransparency(): boolean {
+  const [reduced, setReduced] = useState(() => window.matchMedia("(prefers-reduced-transparency: reduce)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-transparency: reduce)");
+    const onChange = (): void => setReduced(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return reduced;
+}
+
+function useSystemDark(): boolean {
+  const [dark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (): void => setDark(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return dark;
+}
+
+function SolidCap(): React.JSX.Element {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 14 14"
+      className="size-3.5"
+    >
+      <rect
+        x="2"
+        y="2"
+        width="10"
+        height="10"
+        rx="3"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function GlassCap(): React.JSX.Element {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 14 14"
+      className="size-3.5"
+    >
+      <rect
+        x="2"
+        y="2"
+        width="10"
+        height="10"
+        rx="3"
+        fill="var(--fill)"
+        stroke="currentColor"
+        strokeWidth="1"
+      />
+      <path
+        d="M4.5 9 6.5 7"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeLinecap="round"
+        opacity="0.65"
+      />
+      <path
+        d="M6.5 10 9 7.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1"
+        strokeLinecap="round"
+        opacity="0.4"
+      />
+    </svg>
+  );
+}
+
+function ColorCaps({ filled }: { filled: boolean }): React.JSX.Element {
+  const centers = [
+    [7, 4.6],
+    [4.5, 9.2],
+    [9.5, 9.2],
+  ] as const;
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 14 14"
+      className="size-3.5"
+    >
+      {centers.map(([cx, cy], index) => (
+        <circle
+          key={`${cx}-${cy}`}
+          cx={cx}
+          cy={cy}
+          r="3.2"
+          fill={filled ? ["#FF453A", "#FFD60A", "#0A84FF"][index] : "none"}
+          fillOpacity={filled ? 0.85 : 0}
+          stroke={filled ? "none" : "currentColor"}
+          strokeWidth="1"
+        />
+      ))}
+    </svg>
+  );
+}
+
+function GlassCapButton({ side, label }: { side: "left" | "right"; label: string }): React.JSX.Element {
+  return (
+    <span
+      aria-hidden="true"
+      title={label}
+      className="text-text-secondary grid size-[18px] place-items-center"
+    >
+      {side === "left" ? <SolidCap /> : <GlassCap />}
+    </span>
+  );
+}
+
+function ColorCapButton({ side, label }: { side: "left" | "right"; label: string }): React.JSX.Element {
+  return (
+    <span
+      aria-hidden="true"
+      title={label}
+      className="text-text-secondary grid size-[18px] place-items-center"
+    >
+      <ColorCaps filled={side === "right"} />
+    </span>
+  );
+}
+
+function GlassSlider({
+  label,
+  id,
+  value,
+  savedValue,
+  defaultValue,
+  ticks,
+  disabled,
+  valueText,
+  leftCap,
+  rightCap,
+  onInput,
+  onCommit,
+}: {
+  label: string;
+  id: string;
+  value: number;
+  savedValue: number;
+  defaultValue: number;
+  ticks: number[];
+  disabled: boolean;
+  valueText: (value: number) => string;
+  leftCap: React.ReactNode;
+  rightCap: React.ReactNode;
+  onInput: (value: number) => void;
+  onCommit: (value: number) => void;
+}): React.JSX.Element {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const dragging = useRef(false);
+  const valueRef = useRef(value);
+  const savedRef = useRef(savedValue);
+  const lastCommitted = useRef(savedValue);
+  const knobPress = useRef(false);
+  const pointerId = useRef<number | null>(null);
+  useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
+  useEffect(() => {
+    savedRef.current = savedValue;
+  }, [savedValue]);
+  useEffect(() => {
+    if (!disabled) return;
+    dragging.current = false;
+    const track = trackRef.current;
+    const id = pointerId.current;
+    if (track && id !== null && track.hasPointerCapture(id)) track.releasePointerCapture(id);
+    pointerId.current = null;
+    if (track && document.activeElement === track) track.blur();
+  }, [disabled]);
+
+  function valueAt(clientX: number): number {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect) return value;
+    const usable = rect.width - 26;
+    const raw = usable > 0 ? ((clientX - rect.left - 13) / usable) * 100 : value;
+    const clamped = Math.max(0, Math.min(100, Math.round(raw)));
+    const snapped = ticks.find((tick) => Math.abs(tick - clamped) <= 3);
+    return snapped ?? clamped;
+  }
+
+  function update(clientX: number): void {
+    const next = valueAt(clientX);
+    if (next === valueRef.current) return;
+    valueRef.current = next;
+    onInput(next);
+  }
+
+  function commit(): void {
+    if (!dragging.current) return;
+    dragging.current = false;
+    pointerId.current = null;
+    lastCommitted.current = valueRef.current;
+    onCommit(valueRef.current);
+  }
+
+  function reset(): void {
+    valueRef.current = defaultValue;
+    lastCommitted.current = defaultValue;
+    onInput(defaultValue);
+    onCommit(defaultValue);
+  }
+
+  function pointerOverKnob(clientX: number): boolean {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect) return false;
+    const knobX = rect.left + 13 + (rect.width - 26) * (valueRef.current / 100);
+    return Math.abs(clientX - knobX) <= 13;
+  }
+
+  function resetIfOnKnob(event: React.MouseEvent<HTMLDivElement>): void {
+    if (!knobPress.current) return;
+    event.stopPropagation();
+    reset();
+  }
+
+  return (
+    <div
+      className={cn(
+        "grid h-[34px] grid-cols-[56px_18px_1fr_18px] items-center gap-2 select-none",
+        disabled && "pointer-events-none opacity-40",
+      )}
+    >
+      <span className="text-text text-[13px]">{label}</span>
+      {leftCap}
+      <div
+        ref={trackRef}
+        role="slider"
+        id={id}
+        tabIndex={disabled ? -1 : 0}
+        aria-label={`Liquid Glass ${label.toLowerCase()}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={value}
+        aria-valuetext={valueText(value)}
+        aria-disabled={disabled}
+        className="group relative h-5 outline-none"
+        onPointerDown={(event) => {
+          if (disabled) return;
+          pointerId.current = event.pointerId;
+          event.currentTarget.focus();
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onMouseDown={(event) => {
+          if (disabled || event.detail >= 2) return;
+          knobPress.current = pointerOverKnob(event.clientX);
+          dragging.current = true;
+          update(event.clientX);
+        }}
+        onPointerMove={(event) => {
+          if (disabled) return;
+          if (dragging.current) update(event.clientX);
+        }}
+        onPointerUp={() => {
+          if (disabled) return;
+          pointerId.current = null;
+          commit();
+        }}
+        onPointerCancel={() => {
+          if (disabled) return;
+          pointerId.current = null;
+          commit();
+        }}
+        onDoubleClick={resetIfOnKnob}
+        onBlur={() => {
+          if (disabled) return;
+          dragging.current = false;
+          if (valueRef.current !== savedRef.current && valueRef.current !== lastCommitted.current) {
+            lastCommitted.current = valueRef.current;
+            onCommit(valueRef.current);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (disabled) return;
+          let next = valueRef.current;
+          if (event.key === "ArrowLeft" || event.key === "ArrowDown") next -= 5;
+          else if (event.key === "ArrowRight" || event.key === "ArrowUp") next += 5;
+          else if (event.key === "PageDown") next -= 25;
+          else if (event.key === "PageUp") next += 25;
+          else if (event.key === "Home") next = 0;
+          else if (event.key === "End") next = 100;
+          else return;
+          event.preventDefault();
+          next = Math.max(0, Math.min(100, next));
+          valueRef.current = next;
+          onInput(next);
+        }}
+        onKeyUp={(event) => {
+          if (disabled) return;
+          if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) {
+            lastCommitted.current = valueRef.current;
+            onCommit(valueRef.current);
+          }
+        }}
+      >
+        <span className="absolute inset-x-[13px] top-[8px] h-1 rounded-full bg-[var(--fill-pressed)] shadow-[inset_0_0_0_0.5px_var(--hairline)]" />
+        {ticks.map((tick) => (
+          <span
+            key={tick}
+            aria-hidden="true"
+            className={cn(
+              "bg-text-tertiary absolute top-[21px] size-[3px] -translate-x-1/2 rounded-full",
+              tick === defaultValue && "bg-text-secondary top-[20.5px] size-1",
+            )}
+            style={{ left: `calc(13px + (100% - 26px) * ${tick / 100})` }}
+          />
+        ))}
+        <span
+          className="absolute top-px h-[18px] w-[26px] -translate-x-1/2 rounded-full bg-white shadow-[0_0_0_0.5px_rgba(0,0,0,0.18),0_1px_3px_rgba(0,0,0,0.3)] group-focus-visible:shadow-[0_0_0_0.5px_rgba(0,0,0,0.18),0_1px_3px_rgba(0,0,0,0.3),0_0_0_3px_color-mix(in_srgb,var(--accent)_55%,transparent)]"
+          style={{ left: `calc(13px + (100% - 26px) * ${value / 100})` }}
+        />
+      </div>
+      {rightCap}
+    </div>
+  );
+}
+
+function GlassPreview({
+  theme,
+  material,
+  systemVersion,
+}: {
+  theme: GlassTheme;
+  material: GlassMaterial;
+  systemVersion: string | null;
+}): React.JSX.Element {
+  const plate = glassPlateFor(systemVersion, theme, material);
+  const [previousPlate, setPreviousPlate] = useState<string | null>(null);
+  const lastPlate = useRef({ plate, theme, material });
+  useLayoutEffect(() => {
+    const previous = lastPlate.current;
+    if (previous.plate !== plate) {
+      setPreviousPlate(previous.theme === theme && previous.material !== material ? previous.plate : null);
+    }
+    lastPlate.current = { plate, theme, material };
+  }, [plate, theme, material]);
+  useEffect(() => {
+    if (!previousPlate) return;
+    const timer = setTimeout(() => setPreviousPlate(null), 170);
+    return () => clearTimeout(timer);
+  }, [previousPlate]);
+
+  const rows = [
+    { name: "assets", icon: Folder, filled: true },
+    { name: "config", icon: Folder, filled: true },
+    { name: "README.md", icon: FileText, filled: false },
+    { name: "backup.tar.gz", icon: FileArchive, filled: false },
+  ];
+  return (
+    <div
+      aria-hidden="true"
+      className="relative isolate mx-3 mb-1 h-[156px] overflow-hidden rounded-[10px] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]"
+    >
+      <div className="glass-preview-backdrop" />
+      <div className="glass-preview-window absolute top-[18px] left-1/2 h-[160px] w-[380px] -translate-x-1/2 overflow-hidden rounded-[9px] shadow-[0_0_0_0.5px_rgba(0,0,0,0.35),0_8px_24px_rgba(0,0,0,0.35)]">
+        <div
+          className="glass-preview-plate"
+          style={{ backgroundImage: `url("${plate}")` }}
+        />
+        {previousPlate && (
+          <div
+            key={previousPlate}
+            className="glass-preview-plate glass-preview-plate-fade"
+            style={{ backgroundImage: `url("${previousPlate}")` }}
+          />
+        )}
+        <div className="glass-preview-inactive-base" />
+        <div className="glass-preview-tint" />
+        <div className="glass-preview-mute" />
+        <div className="glass-preview-sidebar absolute top-[5px] bottom-[5px] left-[5px] w-[122px] rounded-[7px] px-1.5 py-[7px] text-[9px] leading-3 text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline)]">
+          <div className="mb-1.5 ml-0.5 flex gap-1">
+            <span className="size-[7px] rounded-full bg-[#FF5F57]" />
+            <span className="size-[7px] rounded-full bg-[#FEBC2E]" />
+            <span className="size-[7px] rounded-full bg-[#28C840]" />
+          </div>
+          <div className="mb-1.5 flex h-[17px] items-center gap-1 rounded-[5px] bg-[var(--fill)] px-1.5 text-[var(--text-secondary)]">
+            <Server className="size-[9px] shrink-0" />
+            Connect to Server
+          </div>
+          <div className="text-text-secondary mt-1.5 mb-0.5 px-1 text-[8px] font-semibold">Devices</div>
+          <div className="flex h-4 items-center gap-1 rounded-[4px] px-1">
+            <HardDrive className="size-[9px] shrink-0 text-[var(--text-secondary)]" />
+            <span className="truncate">Macintosh HD</span>
+          </div>
+          <div className="text-text-secondary mt-1.5 mb-0.5 px-1 text-[8px] font-semibold">Favorites</div>
+          {["Staging — web-01", "Production site"].map((item, index) => (
+            <div
+              key={item}
+              className={cn(
+                "flex h-4 items-center gap-1 rounded-[4px] px-1",
+                index === 1 && "bg-[var(--fill-selected-inactive)]",
+              )}
+            >
+              <Server className="size-[9px] shrink-0 text-[var(--text-secondary)]" />
+              <span className="truncate">{item}</span>
+            </div>
+          ))}
+        </div>
+        <div className="glass-preview-toolbar absolute top-0 right-0 left-[134px] flex h-7 items-center gap-1.5 px-2 text-[10px]">
+          <span className="text-[var(--text-secondary)]">‹ ›</span>
+          <span className="truncate">
+            <span className="font-medium text-[var(--text)]">public</span>
+            <span className="text-[var(--text-secondary)]"> — files.example.com</span>
+          </span>
+        </div>
+        <div className="absolute top-7 right-[5px] bottom-[5px] left-[134px] rounded-[7px] bg-[var(--workspace)] px-1.5 py-[5px] text-[9px] text-[var(--text)] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)]">
+          {rows.map(({ name, icon: Icon, filled }) => (
+            <div
+              key={name}
+              className="flex h-4 items-center gap-1.5 px-1"
+            >
+              <Icon
+                className="size-[9px] shrink-0 text-[var(--accent)]"
+                fill={filled ? "currentColor" : "none"}
+                strokeWidth={1.5}
+              />
+              <span className="truncate">{name}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AppearancePanel({
   prefs,
   save,
+  systemVersion,
 }: {
   prefs: Preferences;
-  save: (patch: Partial<Preferences>) => void;
+  save: (patch: Partial<Preferences>) => Promise<Preferences>;
+  systemVersion: string | null;
 }): React.JSX.Element {
+  const reducedTransparency = useReducedTransparency();
+  const systemDark = useSystemDark();
+  const [draftStrength, setDraftStrength] = useState<number | null>(null);
+  const [draftColor, setDraftColor] = useState<number | null>(null);
+  const saves = useRef(createGlassSaveState({ strength: prefs.glassStrength, color: prefs.glassColor }));
+  const mounted = useRef(true);
+  const glassDisabled = !prefs.glassEnabled || reducedTransparency;
+  const strength = glassDisabled ? prefs.glassStrength : (draftStrength ?? prefs.glassStrength);
+  const color = glassDisabled ? prefs.glassColor : (draftColor ?? prefs.glassColor);
+  const theme: GlassTheme = prefs.appearance === "dark" || (prefs.appearance === "system" && systemDark) ? "dark" : "light";
+  const material: GlassMaterial = glassMapping({
+    theme,
+    strength: prefs.glassStrength,
+    color: prefs.glassColor,
+    enabled: prefs.glassEnabled,
+    reduceTransparency: reducedTransparency,
+  }).material;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      setGlassDraft(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    acknowledgeGlassPreferences(saves.current, { strength: prefs.glassStrength, color: prefs.glassColor });
+  }, [prefs.glassStrength, prefs.glassColor]);
+
+  useEffect(() => {
+    if (!glassDisabled) return;
+    clearGlassSaveDrafts(saves.current);
+    // Disabling the group must drop an in-progress draft and ignore any save
+    // that resolves afterwards. This is a one-shot external reset, not a loop.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDraftStrength(null);
+    setDraftColor(null);
+  }, [glassDisabled]);
+
+  function changeStrength(value: number): void {
+    setGlassDraftValue(saves.current, "strength", value);
+    setDraftStrength(value);
+    setGlassDraft({ strength: value });
+  }
+
+  function commitStrength(value: number): void {
+    setDraftStrength(value);
+    const revision = beginGlassSave(saves.current, "strength", value);
+    void save({ glassStrength: value })
+      .then(() => {
+        const result = settleGlassSave(saves.current, "strength", revision, value, "success");
+        if (!mounted.current || !result.clearDraft) return;
+        setDraftStrength(null);
+        commitGlassDraft({ strength: value });
+      })
+      .catch(() => {
+        const result = settleGlassSave(saves.current, "strength", revision, value, "failure");
+        if (!mounted.current || !result.clearDraft || result.rollback === null) return;
+        setDraftStrength(null);
+        commitGlassDraft({ strength: result.rollback });
+      });
+  }
+
+  function changeColor(value: number): void {
+    setGlassDraftValue(saves.current, "color", value);
+    setDraftColor(value);
+    setGlassDraft({ color: value });
+  }
+
+  function commitColor(value: number): void {
+    setDraftColor(value);
+    const revision = beginGlassSave(saves.current, "color", value);
+    void save({ glassColor: value })
+      .then(() => {
+        const result = settleGlassSave(saves.current, "color", revision, value, "success");
+        if (!mounted.current || !result.clearDraft) return;
+        setDraftColor(null);
+        commitGlassDraft({ color: value });
+      })
+      .catch(() => {
+        const result = settleGlassSave(saves.current, "color", revision, value, "failure");
+        if (!mounted.current || !result.clearDraft || result.rollback === null) return;
+        setDraftColor(null);
+        commitGlassDraft({ color: result.rollback });
+      });
+  }
+
   return (
     <div className="flex flex-col">
       <Section title="Appearance">
@@ -936,6 +1472,91 @@ function AppearancePanel({
           />
         </Row>
         <DensityPreview density={prefs.rowDensity} />
+      </Section>
+      <Section
+        title="Window"
+        footnote="Glass shows while Crane is the front window. Panes, dialogs and the transfer panel stay solid."
+      >
+        <Row
+          label="Liquid Glass"
+          description="Lets the desktop show through the sidebar and toolbar."
+          htmlFor="pref-liquid-glass"
+        >
+          <SettingsSwitch
+            id="pref-liquid-glass"
+            aria-describedby="pref-liquid-glass-desc"
+            checked={prefs.glassEnabled}
+            disabled={reducedTransparency}
+            onCheckedChange={(checked) => save({ glassEnabled: checked })}
+          />
+        </Row>
+        <GlassPreview
+          theme={theme}
+          material={material}
+          systemVersion={systemVersion}
+        />
+        <div className="px-3 pb-2">
+          <GlassSlider
+            label="Strength"
+            id="pref-liquid-glass-strength"
+            value={strength}
+            savedValue={prefs.glassStrength}
+            defaultValue={50}
+            ticks={[0, 25, 50, 75, 100]}
+            disabled={glassDisabled}
+            valueText={(value) => (value === 50 ? "Default" : value < 50 ? `More solid, ${value}%` : `More glass, ${value}%`)}
+            leftCap={
+              <GlassCapButton
+                side="left"
+                label="More solid"
+              />
+            }
+            rightCap={
+              <GlassCapButton
+                side="right"
+                label="More glass"
+              />
+            }
+            onInput={changeStrength}
+            onCommit={commitStrength}
+          />
+          <GlassSlider
+            label="Color"
+            id="pref-liquid-glass-color"
+            value={color}
+            savedValue={prefs.glassColor}
+            defaultValue={0}
+            ticks={[0, 50, 100]}
+            disabled={glassDisabled}
+            valueText={(value) => (value === 0 ? "Default" : `More color, ${value}%`)}
+            leftCap={
+              <ColorCapButton
+                side="left"
+                label="Less color"
+              />
+            }
+            rightCap={
+              <ColorCapButton
+                side="right"
+                label="More color"
+              />
+            }
+            onInput={changeColor}
+            onCommit={commitColor}
+          />
+        </div>
+        {reducedTransparency && (
+          <div className="mx-3 mb-3 flex items-start gap-2 rounded-[8px] bg-[var(--fill)] px-2.5 py-2 text-[12px] leading-4">
+            <Info
+              className="mt-0.5 size-3 shrink-0"
+              strokeWidth={1.75}
+            />
+            <p className="text-text-secondary">
+              <span className="text-text font-medium">Reduce transparency</span> is on in System Settings › Accessibility ›
+              Display, so Crane uses solid backgrounds.
+            </p>
+          </div>
+        )}
       </Section>
       <Section title="Path bar">
         <Row
@@ -2746,8 +3367,11 @@ export function SettingsDialog(): React.JSX.Element {
     }
   }
 
-  function save(patch: Partial<Preferences>): void {
-    void window.crane.prefs.set(patch).then(setPrefs);
+  function save(patch: Partial<Preferences>): Promise<Preferences> {
+    return window.crane.prefs.set(patch).then((next) => {
+      setPrefs(next);
+      return next;
+    });
   }
 
   function copyDbPath(): void {
@@ -2923,7 +3547,7 @@ export function SettingsDialog(): React.JSX.Element {
                     className="min-h-0 flex-1 overflow-y-auto"
                     onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
                   >
-                    <div className="mx-auto w-full max-w-[560px] px-5 pb-6">
+                    <div className="mx-auto w-full max-w-[640px] px-10 pb-6">
                       {tab === "keybindings" ? (
                         <KeybindingsPanel />
                       ) : prefs === null ? null : tab === "general" ? (
@@ -2935,6 +3559,7 @@ export function SettingsDialog(): React.JSX.Element {
                         <AppearancePanel
                           prefs={prefs}
                           save={save}
+                          systemVersion={appInfo?.systemVersion ?? null}
                         />
                       ) : tab === "favorites" ? (
                         <FavoritesPanel onClose={requestSettingsClose} />
