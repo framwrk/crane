@@ -21,22 +21,34 @@ describe("normalizeAccent", () => {
 });
 
 describe("accentSelectionFor", () => {
-  test("keeps white text readable for every macOS accent", () => {
+  test("uses the design selection blue for the system blue in each theme", () => {
+    expect(accentSelectionFor("#0A84FF", "dark")).toBe("#0058D0");
+    expect(accentSelectionFor("#0A84FF", "light")).toBe("#0064E1");
+    expect(accentSelectionFor("#007AFF", "dark")).toBe("#0058D0");
+    expect(accentSelectionFor("#007AFF", "light")).toBe("#0064E1");
+  });
+
+  test("keeps white text at WCAG AA for every macOS accent in both themes", () => {
     for (const accent of SYSTEM_ACCENTS) {
-      const selection = accentSelectionFor(accent);
-      expect(contrastRatio("#FFFFFF", selection)).toBeGreaterThanOrEqual(4.5);
+      for (const theme of ["dark", "light"] as const) {
+        const selection = accentSelectionFor(accent, theme);
+        expect(contrastRatio("#FFFFFF", selection)).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 
-  test("clamps bright accents until white text passes", () => {
-    for (const accent of ["#0A84FF", "#FF9500", "#FFCC00"]) {
-      const selection = accentSelectionFor(accent);
-      expect(relativeLuminance(selection)).toBeLessThan(relativeLuminance(accent));
-      expect(contrastRatio("#FFFFFF", selection)).toBeGreaterThanOrEqual(4.5);
+  test("clamps bright non-blue accents with extra headroom", () => {
+    for (const accent of ["#FF9500", "#FFCC00"]) {
+      for (const theme of ["dark", "light"] as const) {
+        const selection = accentSelectionFor(accent, theme);
+        expect(relativeLuminance(selection)).toBeLessThan(relativeLuminance(accent));
+        expect(contrastRatio("#FFFFFF", selection)).toBeGreaterThanOrEqual(6);
+      }
     }
   });
 
   test("falls back to system blue for invalid input", () => {
-    expect(accentSelectionFor("not-a-colour")).toBe(accentSelectionFor("#0A84FF"));
+    expect(accentSelectionFor("not-a-colour", "dark")).toBe(accentSelectionFor("#0A84FF", "dark"));
+    expect(accentSelectionFor("not-a-colour", "light")).toBe(accentSelectionFor("#0A84FF", "light"));
   });
 });

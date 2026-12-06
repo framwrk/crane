@@ -268,7 +268,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
               aria-rowindex={row.index + 1}
               aria-selected={selected}
               className={cn(
-                "font-file absolute left-0 grid w-full grid-cols-1 items-center gap-4 px-3 text-[13px] outline-none @min-[240px]:grid-cols-[minmax(0,1fr)_5.5rem] @min-[440px]:grid-cols-[minmax(0,1fr)_5.5rem_12rem]",
+                "font-file absolute left-1.5 grid w-[calc(100%-0.75rem)] grid-cols-1 items-center gap-4 rounded-[5px] px-1.5 text-[13px] outline-none @min-[240px]:grid-cols-[minmax(0,1fr)_5.5rem] @min-[440px]:grid-cols-[minmax(0,1fr)_5.5rem_12rem]",
                 selected && (isActive ? "bg-primary text-primary-foreground" : "bg-muted text-foreground"),
               )}
               style={{

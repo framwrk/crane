@@ -27,5 +27,8 @@ export function registerPrefHandlers(): void {
     return next;
   });
   handle(AppearanceChannels.getAccentColor, () => getAccentColor());
-  handle(WindowChannels.isFocused, () => BrowserWindow.getAllWindows()[0]?.isFocused() ?? true);
+  ipcMain.handle(WindowChannels.isFocused, (event): IpcResult<boolean> => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    return { ok: true, value: win?.isFocused() ?? true };
+  });
 }

@@ -3,6 +3,8 @@
  * at readable contrast, so the accent is mixed toward black until it passes.
  */
 const FALLBACK_ACCENT = "#0A84FF";
+const BLUE_ACCENTS = new Set(["#0A84FF", "#007AFF"]);
+const BLUE_SELECTION = { dark: "#0058D0", light: "#0064E1" } as const;
 
 export const SYSTEM_ACCENTS = [
   "#0A84FF", // blue
@@ -46,11 +48,13 @@ export function contrastRatio(a: string, b: string): number {
 
 /**
  * Derive the selected-content fill from an accent. Starts at 82% (the design
- * direction's mix) and darkens in small steps until white text reaches 6:1.
- * Yellow and orange therefore clamp much further than blue or purple.
+ * direction's mix) and darkens in small steps until white text passes WCAG AA
+ * (4.5:1); non-blue accents keep extra headroom. Yellow and orange therefore
+ * clamp much further than blue or purple.
  */
-export function accentSelectionFor(input: string, minimumContrast = 6): string {
+export function accentSelectionFor(input: string, theme: "dark" | "light" = "dark", minimumContrast = 6): string {
   const accent = normalizeAccent(input) ?? FALLBACK_ACCENT;
+  if (BLUE_ACCENTS.has(accent)) return BLUE_SELECTION[theme];
   const [r, g, b] = channels(accent);
   let factor = 0.82;
   let selection = toHex([r * factor, g * factor, b * factor]);

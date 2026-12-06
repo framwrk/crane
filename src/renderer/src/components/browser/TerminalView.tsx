@@ -44,6 +44,16 @@ function themeFromTokens(): ITheme {
   };
 }
 
+function sameTheme(a: ITheme, b: ITheme): boolean {
+  return (
+    a.background === b.background &&
+    a.foreground === b.foreground &&
+    a.cursor === b.cursor &&
+    a.cursorAccent === b.cursorAccent &&
+    a.selectionBackground === b.selectionBackground
+  );
+}
+
 function terminalFontFamily(): string {
   return getComputedStyle(document.documentElement).getPropertyValue("--font-mono").trim() || "monospace";
 }
@@ -74,12 +84,13 @@ export function TerminalView({
     const container = containerRef.current;
     if (!container) return;
 
+    const initialTheme = themeFromTokens();
     const term = new Terminal({
       fontFamily: terminalFontFamily(),
       fontSize: 12,
       cursorBlink: false,
       scrollback: 5000,
-      theme: themeFromTokens(),
+      theme: initialTheme,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -107,8 +118,12 @@ export function TerminalView({
     const sink = (data: Uint8Array): void => term.write(data);
     registerTerminalSink(terminalId, sink);
 
+    let appliedTheme = initialTheme;
     const themeObserver = new MutationObserver(() => {
-      term.options.theme = themeFromTokens();
+      const next = themeFromTokens();
+      if (sameTheme(appliedTheme, next)) return;
+      appliedTheme = next;
+      term.options.theme = next;
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,
