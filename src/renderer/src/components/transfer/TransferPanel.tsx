@@ -1022,6 +1022,7 @@ export function TransferPanel(): React.JSX.Element {
       className="sr-only"
       role="status"
       aria-live="polite"
+      data-transfer-announcer=""
     >
       {announcement}
     </p>

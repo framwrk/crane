@@ -95,8 +95,22 @@ async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", au
 }
 async function clear(ui: ElectronUI): Promise<void> {
   if (await ui.read(`!!(${button("Expand transfers")})`)) await ui.button("Expand transfers");
-  if (await ui.read(`!!(${button("Clear")})`)) await ui.button("Clear");
-  await ui.wait("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length===0", "empty queue");
+  const clearButton = `!!(${button("Clear")})`;
+  const emptyQueue = "document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length===0";
+  if (await ui.read(clearButton)) {
+    await ui.button("Clear");
+    try {
+      await ui.wait(`!(${clearButton})`, "Clear button disappears", 3000);
+    } catch {
+      // Full-suite load can drop the click. The button remaining means the
+      // finished jobs are still present, so retry the action once.
+      if (!(await ui.read(emptyQueue)) && (await ui.read(clearButton))) {
+        await ui.button("Clear");
+        await ui.wait(`!(${clearButton})`, "Clear button disappears after retry", 3000);
+      }
+    }
+  }
+  await ui.wait(emptyQueue, "empty queue");
 }
 async function copy(ui: ElectronUI, name: string, id = "left"): Promise<void> {
   await clear(ui);
@@ -770,6 +784,8 @@ export function integrationCases(root: string, s: Servers): Case[] {
           `(() => { const e = ${itemError}; return !!e && e.getAttribute('tabindex') === '0'; })()`,
           "clipped item error is a focus stop",
         );
+        const expectedError = await ui.read<string>(`(${itemError})?.textContent ?? ""`);
+        assert.ok(expectedError.length > 0, "item error text is present");
         let focusedError = false;
         for (let index = 0; index < 8; index += 1) {
           await ui.key("Tab");
@@ -781,7 +797,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         assert.equal(focusedError, true, "Tab reaches the clipped item error");
         await ui.wait(`!!document.querySelector('[data-slot="tooltip-content"]')`, "tooltip opens on focus");
         const tooltip = await ui.read<string>(`document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? ""`);
-        assert.match(tooltip, /permission denied/i);
+        assert.equal(tooltip, expectedError);
         const redundant = await ui.read<number>(
           `[...document.querySelectorAll('#transfer-panel-jobs [data-hover-text]')].filter((e) => !e.hasAttribute('data-fulltext') && e.tabIndex >= 0).length`,
         );
