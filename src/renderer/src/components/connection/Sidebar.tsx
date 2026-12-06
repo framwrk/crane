@@ -234,13 +234,7 @@ export function Sidebar(): React.JSX.Element {
   function isFavoriteConnected(favorite: Favorite): boolean {
     return (["left", "right"] as const).some((id) => {
       const backend = app.panes[id].backend;
-      return (
-        backend.kind === "sftp" &&
-        backend.status === "connected" &&
-        backend.protocol === favorite.protocol &&
-        backend.host === favorite.host &&
-        backend.username === favorite.username
-      );
+      return backend.kind === "sftp" && backend.status === "connected" && backend.favoriteId === favorite.id;
     });
   }
 

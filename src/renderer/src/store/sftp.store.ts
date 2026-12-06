@@ -15,6 +15,7 @@ import {
 } from "./pane.store";
 import type { ConnectProfile } from "@shared/sftp/sftp.types";
 import { expandHome } from "@shared/path/path.utils";
+import { favoriteMatchesProfile } from "@shared/favorite/favorite.utils";
 
 let eventsBound = false;
 let leftLocalCwd: string | null = null;
@@ -50,6 +51,12 @@ export function initSftpEvents(): void {
  * pane opts in for remote-to-remote work.
  */
 export async function connectRemote(profile: ConnectProfile, localPath?: string, paneId: PaneId = "right"): Promise<void> {
+  // A favorite opened from the missing-secret fallback stays marked when the
+  // submitted identity is unchanged. Capture the seed before the async connect
+  // because closing the dialog clears it.
+  const seeded = getState().quickConnectPrefill;
+  const seededFavoriteId =
+    seeded && getState().quickConnectPane === paneId && favoriteMatchesProfile(seeded, profile) ? seeded.id : undefined;
   const label = profile.s3?.bucket ?? `${profile.username}@${profile.host}`;
   const attemptId = beginConnection({ paneId, label, host: profile.host });
   if (!attemptId) {
@@ -78,6 +85,7 @@ export async function connectRemote(profile: ConnectProfile, localPath?: string,
       sessionId: result.sessionId,
       host: profile.host,
       username: profile.username,
+      ...(seededFavoriteId ? { favoriteId: seededFavoriteId } : {}),
       status: "connected",
       ...(profile.s3
         ? {

@@ -30,7 +30,6 @@ import { Button } from "@/components/ui/button";
 import { FileList } from "./FileList";
 import type { SortKey } from "@shared/fs/fs.types";
 import { TerminalView } from "./TerminalView";
-import type { VolumeInfo } from "@shared/fs/fs.types";
 import { cn } from "@/lib/utils";
 import { displayParts } from "@shared/keybindings/keybinding.utils";
 import { formatBytes } from "@/lib/format.utils";
@@ -38,6 +37,7 @@ import { isSsh } from "@shared/sftp/sftp.utils";
 import { toggleTerminal } from "@/store/terminal.store";
 import { useKeybindings } from "@/store/keybinding.store";
 import { visibleEntries } from "@/lib/entry.utils";
+import { volumeNameFor } from "@/lib/volume.utils";
 
 function endpointHost(endpoint: string): string {
   try {
@@ -45,13 +45,6 @@ function endpointHost(endpoint: string): string {
   } catch {
     return endpoint;
   }
-}
-
-function volumeNameFor(cwd: string, volumes: VolumeInfo[]): string {
-  const match = volumes
-    .filter((v) => v.path === "/" || cwd === v.path || cwd.startsWith(`${v.path}/`))
-    .sort((a, b) => b.path.length - a.path.length)[0];
-  return match?.name ?? "Macintosh HD";
 }
 
 function EjectIcon({ className }: { className?: string }): React.JSX.Element {
@@ -577,7 +570,10 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                     { id: "close", label: isLeft ? "Restore Local Pane" : "Disconnect" },
                   ]);
                   if (choice === "refresh") refresh(paneId);
-                  if (choice === "goto") setGoToOpen(true);
+                  if (choice === "goto") {
+                    setActive(paneId);
+                    setGoToOpen(true);
+                  }
                   if (choice === "copy") void navigator.clipboard.writeText(pane.cwd);
                   if (choice === "close") void disconnectPane(paneId);
                 })();
@@ -597,7 +593,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
           backend={pane.backend}
           isActive={isActive}
           showIcons={showFolderIcons}
-          rootLabel={local ? volumeName : "/"}
+          rootLabel={local ? volumeNameFor("/", app.volumes) : "/"}
         />
       </div>
 
