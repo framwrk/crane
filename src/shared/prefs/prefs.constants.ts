@@ -51,6 +51,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   defaultSortKey: "name",
   defaultSortDir: "asc",
   foldersFirst: true,
+  showFolderIconsInPath: false,
   rowDensity: "compact",
   previewMaxBytes: 1024 * 1024,
   defaultKeepaliveSeconds: 15,

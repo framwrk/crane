@@ -1,21 +1,34 @@
 import {
+  ArrowUpDown,
   CircleArrowDown,
+  Database,
   Dock,
   File,
   Film,
+  FolderTree,
+  Globe,
   HardDrive,
   Home,
   Image,
-  LoaderCircle,
   Music,
   Plug,
+  Plus,
   Server,
   Usb,
   X,
 } from "lucide-react";
-import { ejectVolume, localPaneId, openLocal, openQuickConnect, setEditingFavorite, useAppState } from "@/store/pane.store";
+import {
+  ejectVolume,
+  localPaneId,
+  openLocal,
+  openQuickConnect,
+  setAddingFavorite,
+  setEditingFavorite,
+  useAppState,
+} from "@/store/pane.store";
 import { favoriteContextMenu, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
 import { useRef, useState } from "react";
+import type { ConnectionProtocol } from "@shared/sftp/sftp.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import { LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { VolumeInfo } from "@shared/fs/fs.types";
@@ -24,8 +37,29 @@ import { cn } from "@/lib/utils";
 import { displayParts } from "@shared/keybindings/keybinding.utils";
 import { useKeybindings } from "@/store/keybinding.store";
 
-function SectionTitle({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <h2 className="text-muted-foreground px-2 pb-1 text-[11px] font-medium tracking-[0.01em]">{children}</h2>;
+const PROTOCOL_ICONS: Record<ConnectionProtocol, React.ComponentType<{ className?: string }>> = {
+  sftp: Server,
+  scp: Server,
+  smb: FolderTree,
+  s3: Database,
+  webdav: Globe,
+  webdavs: Globe,
+  ftp: ArrowUpDown,
+  ftps: ArrowUpDown,
+  "ftps-implicit": ArrowUpDown,
+};
+
+const ROW_CLASSES =
+  "group flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] outline-none transition-colors duration-[120ms]";
+const FOCUS_CLASSES = "focus-visible:ring-ring/55 focus-visible:ring-2 focus-visible:ring-inset";
+
+function SectionTitle({ children, action }: { children: React.ReactNode; action?: React.ReactNode }): React.JSX.Element {
+  return (
+    <div className="group/section mb-1 flex h-4 items-center px-2">
+      <h2 className="text-muted-foreground flex-1 text-[11px] font-semibold">{children}</h2>
+      {action}
+    </div>
+  );
 }
 
 function SidebarItem({
@@ -51,21 +85,16 @@ function SidebarItem({
       disabled={disabled}
       aria-current={isCurrent ? "location" : undefined}
       className={cn(
-        "group flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-left text-[13px] outline-none",
-        "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground",
-        "focus-visible:ring-primary/55 focus-visible:ring-2 focus-visible:ring-inset",
-        "transition-[background-color,color,box-shadow] duration-[140ms] disabled:pointer-events-none disabled:opacity-40",
-        isCurrent && "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_0_0_0_1px_var(--sidebar-border)]",
+        ROW_CLASSES,
+        FOCUS_CLASSES,
+        "text-foreground hover:bg-accent",
+        "disabled:pointer-events-none disabled:opacity-40",
+        isCurrent && "bg-muted text-foreground font-medium",
       )}
       onClick={() => openLocal(path)}
       onContextMenu={onContextMenu}
     >
-      <Icon
-        className={cn(
-          "text-muted-foreground group-hover:text-sidebar-foreground size-4 shrink-0 transition-colors duration-[140ms]",
-          isCurrent && "text-primary group-hover:text-primary",
-        )}
-      />
+      <Icon className={cn("text-muted-foreground size-4 shrink-0", isCurrent && "text-primary")} />
       <span className="truncate">{label}</span>
     </button>
   );
@@ -108,6 +137,7 @@ function FavoriteItem({
   onDragEnd,
   dragTarget,
   connecting,
+  connected,
   disabled,
 }: {
   favorite: Favorite;
@@ -117,8 +147,11 @@ function FavoriteItem({
   onDragEnd: () => void;
   dragTarget: boolean;
   connecting: boolean;
+  connected: boolean;
   disabled: boolean;
 }): React.JSX.Element {
+  const ProtocolIcon = PROTOCOL_ICONS[favorite.protocol];
+
   return (
     <button
       type="button"
@@ -131,14 +164,13 @@ function FavoriteItem({
       onDrop={onDrop}
       onDragEnd={onDragEnd}
       className={cn(
-        "group relative flex h-8 w-full cursor-default items-center gap-2 rounded-[6px] px-2 text-left text-[13px] outline-none",
-        "text-sidebar-foreground/85 hover:bg-sidebar-accent/70 hover:text-sidebar-foreground",
-        "focus-visible:ring-primary/55 focus-visible:ring-2 focus-visible:ring-inset",
-        "transition-[background-color,color,box-shadow] duration-[140ms]",
+        ROW_CLASSES,
+        FOCUS_CLASSES,
+        "text-foreground hover:bg-accent relative cursor-default",
         dragTarget && "crane-sidebar-drop-target",
-        connecting && "bg-sidebar-accent/60",
-        disabled && !connecting && "cursor-not-allowed",
-        disabled && !connecting && "opacity-55",
+        connecting && "bg-muted",
+        connected && "font-medium",
+        disabled && !connecting && "cursor-not-allowed opacity-55",
       )}
       onClick={() => (connecting ? cancelConnection() : void requestFavoriteConnection(favorite.id))}
       onContextMenu={(e) => {
@@ -149,32 +181,33 @@ function FavoriteItem({
       }}
       title={
         connecting
-          ? `Connecting to ${favorite.name}… Click to cancel`
+          ? `Cancel connecting to ${favorite.name}`
           : disabled
             ? "A connection is already opening"
             : favoriteTooltip(favorite)
       }
     >
       {connecting ? (
-        <>
-          <LoaderCircle
-            aria-hidden="true"
-            className="text-primary size-4 shrink-0 animate-spin group-hover:hidden"
-          />
-          <X
-            aria-hidden="true"
-            className="text-sidebar-foreground hidden size-4 shrink-0 group-hover:block"
-          />
-        </>
+        <span className="text-primary flex size-4 shrink-0 items-center justify-center font-mono text-[13px] leading-none group-hover:hidden">
+          ···
+        </span>
       ) : (
-        <Server className="text-muted-foreground group-hover:text-sidebar-foreground size-4 shrink-0 transition-colors duration-[140ms]" />
+        <ProtocolIcon className="text-muted-foreground size-4 shrink-0" />
       )}
+      {connecting && <X className="text-foreground hidden size-4 shrink-0 group-hover:block" />}
       <span className="truncate">{favorite.name}</span>
+      {connected && (
+        <span
+          aria-hidden="true"
+          className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--success,#30D158)]"
+        />
+      )}
       {favorite.colorLabel !== "none" && (
         <span
           aria-hidden="true"
           className={cn(
-            "ml-auto size-2.5 shrink-0 rounded-full shadow-[inset_0_0_0_1px_rgba(0,0,0,0.18)]",
+            "size-2 shrink-0 rounded-full shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.25)]",
+            !connected && "ml-auto",
             LABEL_COLOR_CLASSES[favorite.colorLabel],
           )}
         />
@@ -198,6 +231,19 @@ export function Sidebar(): React.JSX.Element {
   const dragIndex = useRef<number | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
 
+  function isFavoriteConnected(favorite: Favorite): boolean {
+    return (["left", "right"] as const).some((id) => {
+      const backend = app.panes[id].backend;
+      return (
+        backend.kind === "sftp" &&
+        backend.status === "connected" &&
+        backend.protocol === favorite.protocol &&
+        backend.host === favorite.host &&
+        backend.username === favorite.username
+      );
+    });
+  }
+
   function cycleSidebarFocus(nav: HTMLElement, back: boolean): void {
     const items = Array.from(nav.querySelectorAll<HTMLElement>("button:not([disabled])"));
     if (items.length === 0) return;
@@ -220,10 +266,11 @@ export function Sidebar(): React.JSX.Element {
   return (
     <aside
       aria-label="Locations and connections"
-      className="crane-sidebar m-2 flex w-64 shrink-0 flex-col overflow-hidden rounded-[14px] pt-9"
+      className="crane-sidebar m-2 flex w-60 shrink-0 flex-col overflow-hidden rounded-[14px]"
     >
+      <div className="h-11 shrink-0 [-webkit-app-region:drag]" />
       <nav
-        className="crane-sidebar-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-2"
+        className="crane-sidebar-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2.5 pb-2.5"
         onKeyDown={(e) => {
           if (e.key !== "Tab" || e.target === e.currentTarget) return;
           e.preventDefault();
@@ -235,10 +282,10 @@ export function Sidebar(): React.JSX.Element {
           type="button"
           disabled={connecting !== null}
           className={cn(
-            "group text-sidebar-foreground flex h-8 w-full items-center gap-2 rounded-full px-2.5 text-left text-[13px] outline-none",
-            "bg-background/30 hover:bg-background/45 focus-visible:ring-primary/55 focus-visible:ring-2 focus-visible:ring-inset",
-            "transition-[background-color,box-shadow] duration-[140ms]",
-            "disabled:hover:bg-background/30 disabled:cursor-not-allowed disabled:opacity-50",
+            "text-foreground flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px] font-medium outline-none",
+            "bg-[var(--fill)] shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] hover:bg-[var(--fill-pressed)]",
+            FOCUS_CLASSES,
+            "transition-colors duration-[120ms] disabled:cursor-not-allowed disabled:opacity-50",
           )}
           onClick={() => openQuickConnect()}
           title={
@@ -249,12 +296,12 @@ export function Sidebar(): React.JSX.Element {
                 : "Connect to Server"
           }
         >
-          <Plug className="text-muted-foreground group-hover:text-sidebar-foreground size-4 shrink-0 transition-colors duration-[140ms]" />
-          <span className="truncate font-medium">Connect to Server</span>
+          <Plug className="text-muted-foreground size-4 shrink-0" />
+          <span className="truncate">Connect to Server</span>
           {connectHint && (
             <kbd
               aria-hidden="true"
-              className="text-muted-foreground/75 ml-auto font-mono text-[10px] leading-none"
+              className="text-muted-foreground/70 ml-auto text-[11px] leading-none"
             >
               {connectHint}
             </kbd>
@@ -265,7 +312,7 @@ export function Sidebar(): React.JSX.Element {
           <div id="sidebar-devices-title">
             <SectionTitle>Devices</SectionTitle>
           </div>
-          <div className="space-y-0.5">
+          <div className="flex flex-col gap-px">
             {app.volumes.map((v) => (
               <SidebarItem
                 key={v.path}
@@ -291,7 +338,7 @@ export function Sidebar(): React.JSX.Element {
             <div id="sidebar-folders-title">
               <SectionTitle>Folders</SectionTitle>
             </div>
-            <div className="space-y-0.5">
+            <div className="flex flex-col gap-px">
               <SidebarItem
                 icon={Home}
                 label="Home"
@@ -346,9 +393,25 @@ export function Sidebar(): React.JSX.Element {
             }}
           >
             <div id="sidebar-favorites-title">
-              <SectionTitle>Favorites</SectionTitle>
+              <SectionTitle
+                action={
+                  <button
+                    type="button"
+                    aria-label="Add Favorite…"
+                    title="Add Favorite…"
+                    onClick={() => setAddingFavorite(true)}
+                    className={cn(
+                      "text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/55 grid size-[22px] place-items-center rounded-[5px] opacity-0 transition-opacity duration-[120ms] outline-none group-hover/section:opacity-100 focus-visible:opacity-100 focus-visible:ring-2",
+                    )}
+                  >
+                    <Plus className="size-3.5" />
+                  </button>
+                }
+              >
+                Favorites
+              </SectionTitle>
             </div>
-            <div className="space-y-0.5">
+            <div className="flex flex-col gap-px">
               {app.favorites.map((favorite, i) => (
                 <FavoriteItem
                   key={favorite.id}
@@ -367,6 +430,7 @@ export function Sidebar(): React.JSX.Element {
                   }}
                   dragTarget={dropIndex === i}
                   connecting={connecting?.favoriteId === favorite.id}
+                  connected={isFavoriteConnected(favorite)}
                   disabled={connecting !== null}
                 />
               ))}
