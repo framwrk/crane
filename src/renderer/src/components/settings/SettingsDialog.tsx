@@ -82,6 +82,7 @@ import { Switch as SettingsSwitchPrimitive } from "@base-ui/react/switch";
 import appIcon from "@renderer/assets/crane-icon.png";
 import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
+import { glassMapping } from "@shared/appearance/glass.utils";
 import { glassPlateFor } from "@/lib/glass-plates";
 import { setGlassDraft } from "@/lib/theme.utils";
 
@@ -1276,7 +1277,13 @@ function AppearancePanel({
   const strength = draftStrength ?? prefs.glassStrength;
   const color = draftColor ?? prefs.glassColor;
   const theme: GlassTheme = prefs.appearance === "dark" || (prefs.appearance === "system" && systemDark) ? "dark" : "light";
-  const material: GlassMaterial = prefs.glassColor > 0 ? "menu" : "sidebar";
+  const material: GlassMaterial = glassMapping({
+    theme,
+    strength: prefs.glassStrength,
+    color: prefs.glassColor,
+    enabled: prefs.glassEnabled,
+    reduceTransparency: reducedTransparency,
+  }).material;
 
   useEffect(() => () => setGlassDraft(null), []);
 
