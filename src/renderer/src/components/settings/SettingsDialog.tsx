@@ -1365,12 +1365,19 @@ function AppearancePanel({
     strengthDraftRef.current = value;
     setDraftStrength(value);
     const revision = strengthRevision.current;
-    void save({ glassStrength: value }).then(() => {
-      if (!mounted.current || strengthRevision.current !== revision || strengthDraftRef.current !== value) return;
-      strengthDraftRef.current = null;
-      setDraftStrength(null);
-      commitGlassDraft({ strength: value });
-    });
+    void save({ glassStrength: value })
+      .then(() => {
+        if (!mounted.current || strengthRevision.current !== revision || strengthDraftRef.current !== value) return;
+        strengthDraftRef.current = null;
+        setDraftStrength(null);
+        commitGlassDraft({ strength: value });
+      })
+      .catch(() => {
+        if (!mounted.current || strengthRevision.current !== revision || strengthDraftRef.current !== value) return;
+        strengthDraftRef.current = null;
+        setDraftStrength(null);
+        commitGlassDraft({ strength: prefs.glassStrength });
+      });
   }
 
   function changeColor(value: number): void {
@@ -1385,12 +1392,19 @@ function AppearancePanel({
     colorDraftRef.current = value;
     setDraftColor(value);
     const revision = colorRevision.current;
-    void save({ glassColor: value }).then(() => {
-      if (!mounted.current || colorRevision.current !== revision || colorDraftRef.current !== value) return;
-      colorDraftRef.current = null;
-      setDraftColor(null);
-      commitGlassDraft({ color: value });
-    });
+    void save({ glassColor: value })
+      .then(() => {
+        if (!mounted.current || colorRevision.current !== revision || colorDraftRef.current !== value) return;
+        colorDraftRef.current = null;
+        setDraftColor(null);
+        commitGlassDraft({ color: value });
+      })
+      .catch(() => {
+        if (!mounted.current || colorRevision.current !== revision || colorDraftRef.current !== value) return;
+        colorDraftRef.current = null;
+        setDraftColor(null);
+        commitGlassDraft({ color: prefs.glassColor });
+      });
   }
 
   return (
