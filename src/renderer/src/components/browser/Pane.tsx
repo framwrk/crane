@@ -335,9 +335,9 @@ function PathRow({
             >
               {separator &&
                 (showIcons ? (
-                  <ChevronRight className="text-muted-foreground/60 mx-px size-2.5 shrink-0" />
+                  <ChevronRight className="text-muted-foreground/60 mx-[3px] size-2.5 shrink-0" />
                 ) : (
-                  <span className="text-muted-foreground/60 px-px">/</span>
+                  <span className="text-muted-foreground/60 px-[3px]">/</span>
                 ))}
               {item.kind === "more" ? (
                 <button
