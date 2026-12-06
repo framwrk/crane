@@ -145,6 +145,29 @@ async function collect(stream: Readable): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+const runActions: [string, (endpoint: S3Endpoint) => Promise<unknown>][] = [
+  ["statOrNull", (endpoint) => endpoint.statOrNull("/file.bin")],
+  ["fileVersion", (endpoint) => endpoint.fileVersion("/file.bin")],
+  ["listNames", (endpoint) => endpoint.listNames("/")],
+  ["listEntries", (endpoint) => endpoint.listEntries("/")],
+  ["mkdirp", (endpoint) => endpoint.mkdirp("/folder")],
+  ["renameReplacing", (endpoint) => endpoint.renameReplacing("/old.bin", "/new.bin")],
+  ["removeFile", (endpoint) => endpoint.removeFile("/file.bin")],
+];
+
+for (const [name, action] of runActions) {
+  test(`S3Endpoint.${name} redacts provider text`, async () => {
+    const { client, endpoint } = setup();
+    client.failWhen = () => providerError();
+    const error = (await action(endpoint).catch((err: NodeJS.ErrnoException) => err)) as NodeJS.ErrnoException;
+    expect(error.code).toBe("EACCES");
+    expect(error.message).toBe(S3_PUBLIC_MESSAGES.EACCES);
+    expect(error.message).not.toContain(ACCESS_KEY);
+    expect(error.message).not.toContain(SECRET);
+    expect(error.message).not.toContain(TOKEN);
+  });
+}
+
 test("S3Endpoint reports that it cannot resume ranges", () => {
   const { endpoint } = setup();
   expect(endpoint.supportsRanges).toBe(false);
