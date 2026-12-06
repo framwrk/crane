@@ -1,4 +1,8 @@
-import { collapsedTransferProgress, transferPercentOf } from "../src/renderer/src/lib/transfer-summary.utils";
+import {
+  collapsedTransferProgress,
+  formatTransferSizePair,
+  transferPercentOf,
+} from "../src/renderer/src/lib/transfer-summary.utils";
 import { describe, expect, test } from "bun:test";
 
 const base = {
@@ -73,5 +77,13 @@ describe("transferPercentOf", () => {
     expect(transferPercentOf(100, 100)).toBe(100);
     expect(transferPercentOf(101, 100)).toBe(100);
     expect(transferPercentOf(0, 0)).toBe(0);
+  });
+});
+
+describe("formatTransferSizePair", () => {
+  test("drops the repeated unit and keeps a zero-value readable", () => {
+    expect(formatTransferSizePair(126_000_000, 300_000_000)).toBe("126 of 300 MB");
+    expect(formatTransferSizePair(0, 300_000_000)).toBe("0 of 300 MB");
+    expect(formatTransferSizePair(1_500, 2_000_000)).toBe("1.50 KB of 2.00 MB");
   });
 });

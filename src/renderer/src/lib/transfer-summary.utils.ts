@@ -20,6 +20,18 @@ export function transferPercentOf(done: number, total: number): number {
   return total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
 }
 
+/** "126 of 300 MB" when both values share a unit, otherwise both units. */
+export function formatTransferSizePair(done: number, total: number): string {
+  if (total <= 0) return formatTransferSize(done);
+  const totalText = formatTransferSize(total);
+  if (done <= 0) return `0 of ${totalText}`;
+  const doneText = formatTransferSize(done);
+  const doneUnit = doneText.slice(doneText.lastIndexOf(" ") + 1);
+  const totalUnit = totalText.slice(totalText.lastIndexOf(" ") + 1);
+  if (doneUnit !== totalUnit) return `${doneText} of ${totalText}`;
+  return `${doneText.slice(0, doneText.length - doneUnit.length - 1)} of ${totalText}`;
+}
+
 export interface CollapsedTransferProgressInput {
   activeCount: number;
   activeItems: number;

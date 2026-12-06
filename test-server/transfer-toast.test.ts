@@ -31,8 +31,9 @@ function failedJob(id: string): TransferJobSnapshot {
   };
 }
 
-test("failed transfers announce from exactly one live region", async () => {
+test("failed transfers announce from exactly one live region, including before the initial snapshot", async () => {
   let update: ((snapshot: TransferJobSnapshot) => void) | undefined;
+  let finishSnapshots: (() => void) | undefined;
   const previousWindow = globalThis.window;
   (globalThis as { window?: unknown }).window = {
     crane: {
@@ -42,7 +43,10 @@ test("failed transfers announce from exactly one live region", async () => {
           return () => {};
         },
         onConflict: () => () => {},
-        snapshots: async () => [],
+        snapshots: () =>
+          new Promise((resolve) => {
+            finishSnapshots = () => resolve([]);
+          }),
       },
     },
   };
@@ -52,10 +56,14 @@ test("failed transfers announce from exactly one live region", async () => {
     transfer.initTransferEvents();
     expect(update).toBeDefined();
 
-    update?.(failedJob("no-dialog"));
+    update?.(failedJob("before-snapshot"));
     const panelMessage = transfer.getTransferAnnouncement();
     expect(panelMessage).toBe("Transfer failed: Permission denied");
     expect(pane.getState().toasts).toHaveLength(0);
+    expect(transfer.getTransferJobs()).toHaveLength(1);
+
+    finishSnapshots?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(transfer.getTransferJobs()).toHaveLength(1);
 
     pane.setSettingsOpen(true);
