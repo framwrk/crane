@@ -49,8 +49,8 @@ async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"):
     await ui.fill(field("Private key"), s.key);
   } else await ui.button("SSH Agent");
   await ui.button("Connection options");
-  await ui.fill(field("Remote Path"), s.remote(p));
-  await ui.fill(field("Concurrency"), "2");
+  await ui.fill(field("Remote path"), s.remote(p));
+  await ui.fill(field("Concurrent transfers"), "2");
 }
 async function finishConnect(ui: ElectronUI, id = "right"): Promise<void> {
   await ui.wait(`${connected(id)} && !document.querySelector('[role=dialog]')`, "connection complete", 25000);
@@ -251,6 +251,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         }
         const alert = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
         assert.match(alert, /rejected the password/);
+        assert.match(alert, /Check the password, or choose another authentication method\./);
         assert.equal(
           await ui.read<string>(
             `document.querySelector('[role=dialog] input[aria-label=Password]').getAttribute('aria-invalid')`,

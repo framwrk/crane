@@ -1,7 +1,9 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { setAddingFavorite, setEditingFavorite, useAppState } from "@/store/pane.store";
+import { Button } from "@/components/ui/button";
 import { ConnectForm } from "./ConnectForm";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { XIcon } from "lucide-react";
 import { cn } from "@renderer/lib/utils";
 
 /** Editing a saved favorite, and creating one from Settings → Favorites. */
@@ -37,9 +39,24 @@ export function FavoriteDialog(): React.JSX.Element {
           )}
         />
       </DialogPrimitive.Portal>
-      <DialogContent className="max-h-[85vh] gap-4 overflow-y-auto p-5 sm:max-w-[480px]">
+      <DialogContent
+        showCloseButton={false}
+        className="max-h-[85vh] gap-4 overflow-y-auto p-5 sm:max-w-[480px]"
+      >
+        <DialogPrimitive.Close
+          aria-label="Close"
+          render={
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="absolute top-[18px] right-4"
+            />
+          }
+        >
+          <XIcon className="size-3.5" />
+        </DialogPrimitive.Close>
         <DialogHeader className="gap-0.5 pr-8">
-          <DialogTitle className="text-[15px] font-semibold tracking-[-0.01em]">
+          <DialogTitle className="text-[15px] leading-5 font-semibold tracking-[-0.01em]">
             {editing ? "Edit Favorite" : "Add Favorite"}
           </DialogTitle>
           <DialogDescription className="text-text-secondary text-[12px] leading-4">

@@ -2,7 +2,7 @@ import { AlertCircle, ChevronRight, Eye, EyeOff, FileKey, Fingerprint, Info, Key
 import { COLOR_LABELS, LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { ColorLabel, Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import type { ConnectProfile, ConnectionProtocol } from "@shared/sftp/sftp.types";
-import { type PaneId, getState, pushToast, useAppState } from "@/store/pane.store";
+import { type PaneId, dismissConnectionToast, getState, pushToast, useAppState } from "@/store/pane.store";
 import { S3_PRESETS, findS3Preset, presetEndpoint } from "@shared/s3/s3-presets";
 import { SSH_AUTH_EXHAUSTED_CODE, SSH_AUTH_EXHAUSTED_MESSAGE } from "@shared/sftp/sftp-errors";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -143,7 +143,7 @@ function Row({
       <span
         id={group ? labelId : undefined}
         className={cn(
-          "text-muted-foreground flex items-center gap-1 text-[11px] font-medium",
+          "text-muted-foreground flex items-center gap-1 text-[11px] leading-[14px] font-medium",
           layout === "aligned" && "justify-end text-right",
         )}
       >
@@ -289,8 +289,10 @@ export function ConnectForm({
     if (isPane && addToFavorites) favoriteNameRef.current?.focus();
   }, [addToFavorites, isPane]);
 
-  const secretPlaceholder = seed?.secretStored ? "Saved" : "";
-  const s3SecretPlaceholder = seedS3?.secretStored ? "Saved" : "";
+  const savedSecretHintId = useId();
+  const hasSavedSecret = Boolean(editing?.secretStored);
+  const secretPlaceholder = hasSavedSecret ? "••••••••••••••" : "";
+  const s3SecretPlaceholder = hasSavedSecret && seedS3 ? "••••••••••••••" : "";
   const preset = findS3Preset(s3Preset);
   const s3RegionValue = preset ? s3Region.trim().toLowerCase() : s3Region.trim();
   // A stored secret belongs to the provider it was saved with.
@@ -328,9 +330,15 @@ export function ConnectForm({
       message === "The connection isn't reachable";
     if (credentialsRejected && isSsh(protocol)) {
       const method = authMethod === "password" ? "password" : authMethod === "key" ? "private key" : "SSH agent";
+      const nextStep =
+        authMethod === "password"
+          ? "Check the password, or choose another authentication method."
+          : authMethod === "key"
+            ? "Check the key or passphrase, or choose another authentication method."
+            : "Check the SSH agent, or choose another authentication method.";
       return {
         title: "The connection isn't reachable with these credentials.",
-        detail: `${address} rejected the ${method} for “${username.trim() || "this user"}”.`,
+        detail: `${address} rejected the ${method} for “${username.trim() || "this user"}”. ${nextStep}`,
         ...(authMethod === "password" ? { field: "password" as const } : {}),
       };
     }
@@ -484,7 +492,13 @@ export function ConnectForm({
     setBusy(true);
     setError(null);
     try {
-      await connectRemote(buildProfile(), targetPane === "right" ? localPathField.trim() || undefined : undefined, targetPane);
+      const opening = connectRemote(
+        buildProfile(),
+        targetPane === "right" ? localPathField.trim() || undefined : undefined,
+        targetPane,
+      );
+      dismissConnectionToast();
+      await opening;
       if (addToFavorites) {
         const saved = await saveFavorite(favoriteInput(), enteredSecret());
         if (saved) pushToast(`Added “${saved.name}” to Favorites`, "info");
@@ -642,8 +656,13 @@ export function ConnectForm({
         >
           <div className="relative">
             <Input
-              className={cn(fieldInputCls, "pr-8")}
+              className={cn(
+                fieldInputCls,
+                "pr-8 aria-invalid:border-transparent aria-invalid:shadow-[inset_0_0_0_1px_var(--danger)] aria-invalid:ring-0 aria-invalid:focus-visible:border-transparent aria-invalid:focus-visible:ring-0",
+                hasSavedSecret && "placeholder:text-text",
+              )}
               aria-label={authMethod === "password" ? "Password" : "Passphrase"}
+              aria-describedby={hasSavedSecret ? savedSecretHintId : undefined}
               autoComplete={authMethod === "password" ? "current-password" : "off"}
               type={showSecret ? "text" : "password"}
               value={authMethod === "password" ? password : passphrase}
@@ -657,6 +676,16 @@ export function ConnectForm({
               aria-invalid={error?.field === (authMethod === "password" ? "password" : "passphrase") ? true : undefined}
               autoFocus={isPane && autoFocus && !!seed}
             />
+            {hasSavedSecret && (
+              <span
+                id={savedSecretHintId}
+                className="sr-only"
+              >
+                {authMethod === "key"
+                  ? "A passphrase is saved. Leave blank to keep it, or type a new passphrase."
+                  : "A password is saved. Leave blank to keep it, or type a new password."}
+              </span>
+            )}
             <button
               type="button"
               className="text-text-secondary hover:text-foreground hover:bg-fill-hover focus-visible:ring-ring/60 absolute top-1/2 right-0.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-[5px] transition-colors duration-[120ms] outline-none focus-visible:ring-2"
@@ -928,13 +957,22 @@ export function ConnectForm({
         layout={fieldLayout}
       >
         <Input
-          className={fieldInputCls}
+          className={cn(fieldInputCls, hasSavedSecret && seedS3 && "placeholder:text-text")}
           type="password"
           value={secretAccessKey}
           onChange={(e) => setSecretAccessKey(e.target.value)}
           placeholder={s3SecretPlaceholder}
+          aria-describedby={hasSavedSecret && seedS3 ? savedSecretHintId : undefined}
           autoFocus={isPane && autoFocus && !!seed}
         />
+        {hasSavedSecret && seedS3 && (
+          <span
+            id={savedSecretHintId}
+            className="sr-only"
+          >
+            A secret access key is saved. Leave blank to keep it, or type a new secret access key.
+          </span>
+        )}
       </Row>
       {!preset && (
         <Row
@@ -965,7 +1003,7 @@ export function ConnectForm({
     >
       <fieldset
         disabled={busy}
-        className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0 disabled:opacity-60"
+        className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0 [&_*:disabled]:!opacity-100"
       >
         {!isPane && (
           <Row
@@ -1015,7 +1053,7 @@ export function ConnectForm({
 
         <button
           type="button"
-          className="text-foreground hover:bg-fill-hover focus-visible:ring-ring/55 -ml-2 flex h-7 w-fit items-center gap-1.5 rounded-[8px] px-2 text-left text-[13px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2"
+          className="text-foreground hover:bg-fill-hover focus-visible:ring-ring/55 mt-1 -ml-2 flex h-7 w-fit items-center gap-1.5 rounded-[8px] px-2 text-left text-[13px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2"
           aria-label="Connection options"
           aria-expanded={showOptions}
           onClick={() => setShowOptions((value) => !value)}
@@ -1032,14 +1070,13 @@ export function ConnectForm({
         {showOptions && (
           <div className="crane-options-grid grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1">
             <Row
-              label={protocol === "s3" ? "Prefix" : "Remote Path"}
+              label={protocol === "s3" ? "Prefix" : "Remote path"}
               hint={
                 protocol === "s3"
                   ? "Optional key prefix to open as the pane's root. Leave blank to start at the bucket root."
                   : undefined
               }
               layout="stacked"
-              className={optionSpan}
             >
               <Input
                 className={fieldInputCls}
@@ -1079,9 +1116,8 @@ export function ConnectForm({
             )}
             {!(isPane && targetPane === "left") && (
               <Row
-                label="Local Path"
+                label="Local path"
                 layout="stacked"
-                className={optionSpan}
               >
                 <Input
                   className={fieldInputCls}
@@ -1094,7 +1130,7 @@ export function ConnectForm({
             )}
             {isSsh(protocol) && (
               <Row
-                label="Keepalive (s)"
+                label="Keepalive (seconds)"
                 layout="stacked"
               >
                 <Input
@@ -1105,7 +1141,7 @@ export function ConnectForm({
               </Row>
             )}
             <Row
-              label="Concurrency"
+              label="Concurrent transfers"
               layout="stacked"
             >
               <Input
@@ -1115,20 +1151,15 @@ export function ConnectForm({
               />
             </Row>
             {isSsh(protocol) && (
-              <Row
-                label="Compression"
-                layout="stacked"
-                className={optionSpan}
-              >
-                <div className="flex items-center gap-2 text-[13px]">
-                  <Checkbox
-                    aria-label="Enable SFTP compression"
-                    checked={compression}
-                    onCheckedChange={setCompression}
-                  />
-                  <span className="text-text-secondary">Helps on slow links, costs CPU on fast ones</span>
-                </div>
-              </Row>
+              <div className="col-span-2 flex h-7 items-center gap-2 @max-[260px]:col-span-1">
+                <Switch
+                  aria-label="Compress traffic"
+                  checked={compression}
+                  onCheckedChange={setCompression}
+                  className="bg-fill-pressed shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] data-checked:shadow-none"
+                />
+                <span className="text-foreground text-[13px]">Compress traffic</span>
+              </div>
             )}
             {usesTls && (
               <Row
@@ -1214,18 +1245,18 @@ export function ConnectForm({
         <div
           ref={errorRef}
           tabIndex={-1}
-          className="border-destructive/20 bg-destructive/10 text-danger-text flex items-start gap-2 rounded-[8px] border px-2.5 py-2 text-[12px] leading-4 outline-none"
+          className="bg-destructive/10 flex items-start gap-2 rounded-[8px] px-2.5 py-2 text-[12px] leading-4 outline-none"
           role="alert"
         >
-          <AlertCircle className="mt-px size-3.5 shrink-0" />
+          <AlertCircle className="text-danger-text mt-px size-3.5 shrink-0" />
           <div className="min-w-0">
-            <p className="font-medium">{error.title}</p>
-            {error.detail && <p className="mt-0.5 text-[11px] leading-4 opacity-90">{error.detail}</p>}
+            <p className="text-foreground font-medium">{error.title}</p>
+            {error.detail && <p className="text-text-secondary mt-0.5 text-[11px] leading-4">{error.detail}</p>}
           </div>
         </div>
       )}
 
-      <div className="flex items-center gap-2 pt-1">
+      <div className="mt-2 flex items-center gap-2">
         {isPane && (
           <div className="mr-auto flex items-center gap-2">
             <Switch
@@ -1236,6 +1267,7 @@ export function ConnectForm({
               checked={addToFavorites}
               disabled={busy}
               onCheckedChange={setAddToFavorites}
+              className="bg-fill-pressed shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] data-checked:shadow-none"
             />
             <label
               htmlFor="connect-add-favorite"
@@ -1251,7 +1283,7 @@ export function ConnectForm({
               type="button"
               variant="outline"
               size="sm"
-              className="h-7 text-[13px]"
+              className="h-7 px-3 text-[13px]"
               disabled={busy && !isPane}
               onClick={isPane && busy ? cancelConnection : onClose}
               title={isPane && busy ? "Stop connecting" : undefined}
@@ -1262,7 +1294,7 @@ export function ConnectForm({
           <Button
             type="submit"
             size="sm"
-            className="h-7 min-w-[88px] text-[13px]"
+            className="h-7 min-w-[88px] text-[13px] disabled:opacity-100"
             disabled={busy || connectionBlocked}
             aria-busy={busy}
             title={connectionBlocked ? "A connection is already opening" : undefined}

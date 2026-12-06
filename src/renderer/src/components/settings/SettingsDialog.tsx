@@ -707,7 +707,7 @@ function FavoriteRow({
       data-favorite-id={favorite.id}
       aria-label={`${favorite.name}, ${PROTOCOL_LABELS[favorite.protocol]} ${favoriteEndpoint(favorite)}`}
       className={cn(
-        "group/row relative flex h-12 items-center gap-1 px-3 transition-colors duration-[120ms] outline-none",
+        "group/row relative flex h-12 items-center gap-1 pr-3 pl-1 transition-colors duration-[120ms] outline-none",
         "focus-visible:ring-ring/55 focus-visible:ring-2 focus-visible:ring-inset",
         dragging ? "opacity-50" : "hover:bg-fill-selected-inactive",
         dropBefore &&
@@ -748,7 +748,7 @@ function FavoriteRow({
       {!first && (
         <span
           aria-hidden="true"
-          className="bg-hairline pointer-events-none absolute top-0 right-0 left-11 h-px"
+          className="bg-hairline-strong pointer-events-none absolute top-0 right-3 left-[52px] h-[0.5px]"
         />
       )}
       <span
@@ -766,7 +766,7 @@ function FavoriteRow({
           strokeWidth={1.5}
         />
       </span>
-      <div className="min-w-0 flex-1">
+      <div className="ml-1 min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="text-foreground truncate text-[13px] leading-[18px] font-medium">{favorite.name}</span>
           {favorite.colorLabel !== "none" && (
@@ -781,9 +781,7 @@ function FavoriteRow({
           )}
         </div>
         {confirming ? (
-          <p className="text-danger-text truncate text-[12px] leading-4">
-            Delete this favorite{favorite.secretStored ? " and its saved credentials" : ""}?
-          </p>
+          <p className="text-danger-text truncate text-[12px] leading-4">Delete this favorite and its saved credentials?</p>
         ) : (
           <p className="text-text-secondary flex min-w-0 items-center gap-1.5 text-[12px] leading-4">
             <span className="shrink-0">{PROTOCOL_LABELS[favorite.protocol]}</span>
@@ -811,7 +809,8 @@ function FavoriteRow({
           </Button>
           <Button
             size="xs"
-            variant="destructive"
+            variant="ghost"
+            className="text-danger-text bg-destructive/[0.12] hover:bg-destructive/[0.15]"
             onClick={onDelete}
           >
             Delete
@@ -876,7 +875,7 @@ function FavoriteRow({
           <Button
             size="xs"
             variant="ghost"
-            className="text-text-secondary hover:text-foreground group-hover/row:border-hairline-strong group-hover/row:bg-raised border-[0.5px]"
+            className="text-text-secondary hover:text-foreground group-hover/row:border-hairline-strong group-hover/row:bg-raised border-[0.5px] text-[12px]"
             disabled={connecting}
             aria-label={`Connect to ${favorite.name}`}
             onClick={onConnect}
@@ -953,10 +952,9 @@ function FavoritesPanel(): React.JSX.Element {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-0.5">
-        <h2 className="text-foreground text-[15px] leading-5 font-semibold tracking-[-0.01em]">Favorites</h2>
-        <p className="text-text-secondary text-[12px] leading-4">Saved connections appear in the sidebar. Drag to reorder.</p>
-      </div>
+      <p className="text-text-secondary px-1 text-[12px] leading-4">
+        Saved connections appear in the sidebar. Drag to reorder.
+      </p>
 
       {favorites.length > 0 && (
         <div className="flex items-center gap-2">
@@ -983,31 +981,30 @@ function FavoritesPanel(): React.JSX.Element {
       )}
 
       <div className="flex flex-col gap-2.5">
-        <h3 className="text-text-secondary min-h-5 px-1 text-[11px] leading-4 font-semibold">Saved connections</h3>
+        <h3 className="text-foreground min-h-5 px-1 text-[13px] leading-4 font-semibold">Saved connections</h3>
         {favorites.length === 0 ? (
-          <div className="border-hairline-strong flex flex-col items-center gap-1.5 rounded-[10px] border-[0.5px] px-4 py-10 text-center">
+          <div className="bg-settings-card flex flex-col items-center rounded-[10px] px-8 py-8 text-center shadow-[var(--settings-card-edge)]">
             <Star
               className="text-text-tertiary size-7"
-              strokeWidth={1.35}
+              strokeWidth={1.25}
             />
-            <p className="text-foreground mt-1 text-[15px] leading-5 font-semibold">No favorites yet</p>
-            <p className="text-text-secondary max-w-sm text-[12px] leading-4 text-balance">
+            <p className="text-foreground mt-3 text-[15px] leading-5 font-semibold">No favorites yet</p>
+            <p className="text-text-secondary mt-1 max-w-[280px] text-[12px] leading-4 text-balance">
               Save servers you connect to often. Crane tests the connection before saving.
             </p>
             <Button
               size="sm"
               variant="outline"
-              className="mt-2 h-7"
+              className="mt-4 h-7"
               onClick={addFavorite}
             >
-              <Plus />
               Add Favorite…
             </Button>
           </div>
         ) : (
           <div
             role="list"
-            className="border-hairline-strong bg-fill-hover overflow-hidden rounded-[10px] border-[0.5px]"
+            className="bg-settings-card overflow-hidden rounded-[10px] shadow-[var(--settings-card-edge)]"
           >
             {visible.length === 0 ? (
               <p className="text-text-secondary px-3 py-6 text-center text-[12px]">No favorites match “{filter.trim()}”.</p>
