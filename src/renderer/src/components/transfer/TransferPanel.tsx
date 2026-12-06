@@ -26,6 +26,12 @@ import type {
   TransferVerificationProgress,
 } from "@shared/transfer/transfer.types";
 import { clearFinishedJobs, itemAction, jobAction, removeJob, setPanelExpanded, useTransfers } from "@/store/transfer.store";
+import {
+  collapsedTransferProgress,
+  formatTransferDuration as formatDuration,
+  formatTransferSize as formatSize,
+  transferPercentOf as percentOf,
+} from "@/lib/transfer-summary.utils";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { cn } from "@/lib/utils";
@@ -51,21 +57,6 @@ function formatStatSpeed(bytesPerSec: number): string {
   return bytesPerSec > 0 ? formatSpeed(bytesPerSec) : "—";
 }
 
-function formatDuration(ms: number): string {
-  const totalSeconds = Math.max(0, Math.round(ms / 1000));
-  if (totalSeconds < 60) return `${totalSeconds} s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  if (minutes < 60) return seconds === 0 ? `${minutes} m` : `${minutes} m ${seconds} s`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest === 0 ? `${hours} h` : `${hours} h ${rest} m`;
-}
-
-function formatSize(bytes: number): string {
-  return bytes > 0 ? formatBytes(bytes) : "0 B";
-}
-
 function useNow(intervalMs = 1000): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -73,10 +64,6 @@ function useNow(intervalMs = 1000): number {
     return () => clearInterval(id);
   }, [intervalMs]);
   return now;
-}
-
-function percentOf(done: number, total: number): number {
-  return total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0;
 }
 
 function jobPercent(job: TransferJobSnapshot): number {
@@ -612,6 +599,18 @@ function DetailsToggle({
   );
 }
 
+function isClippedElement(element: HTMLElement): boolean {
+  const clipped = (node: HTMLElement): boolean => {
+    if (node.clientWidth === 0 && node.clientHeight === 0) return false;
+    const style = getComputedStyle(node);
+    const clippedX = style.overflowX !== "visible" && node.scrollWidth > node.clientWidth + 1;
+    const clippedY = style.overflowY !== "visible" && node.scrollHeight > node.clientHeight + 1;
+    return clippedX || clippedY;
+  };
+  if (clipped(element)) return true;
+  return [...element.querySelectorAll<HTMLElement>("*")].some(clipped);
+}
+
 function HoverText({
   text,
   className,
@@ -621,9 +620,34 @@ function HoverText({
   className: string;
   children: React.ReactNode;
 }): React.JSX.Element {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const measure = (): void => setClipped(isClippedElement(node));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, children]);
+
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className={className}>{children}</span>} />
+      <TooltipTrigger
+        render={
+          <span
+            ref={ref}
+            className={cn(className, clipped && "focus-visible:ring-ring/55 rounded-[3px] outline-none focus-visible:ring-2")}
+            tabIndex={clipped ? 0 : undefined}
+            data-hover-text=""
+            data-fulltext={clipped ? "" : undefined}
+          >
+            {children}
+          </span>
+        }
+      />
       <TooltipContent
         side="top"
         className="max-w-80 break-words whitespace-pre-wrap"
@@ -1000,21 +1024,24 @@ export function TransferPanel(): React.JSX.Element | null {
   const failedDone = failed.reduce((sum, job) => sum + job.doneBytes, 0);
   const failedState = active.length === 0 && failed.length > 0;
   const completedState = active.length === 0 && failed.length === 0 && completed.length > 0;
-  const fillPct = active.length > 0 ? activePct : failedState ? percentOf(failedDone, failedBytes) : completedState ? 100 : 0;
+  const { pct: fillPct, summary } = collapsedTransferProgress({
+    activeCount: active.length,
+    activeItems,
+    activePct,
+    activeEtaMs: activeEta,
+    completedCount: completed.length,
+    completedBytes,
+    completedElapsedMs: completedElapsed,
+    failedCount: failed.length,
+    failedDoneBytes: failedDone,
+    failedTotalBytes: failedBytes,
+    finishedCount: finished.length,
+  });
   const fillTone = failedState
     ? "bg-[color-mix(in_srgb,var(--danger)_14%,var(--raised))] dark:bg-[color-mix(in_srgb,var(--danger)_26%,var(--raised))]"
     : completedState
       ? "bg-[color-mix(in_srgb,var(--success)_18%,var(--raised))] dark:bg-[color-mix(in_srgb,var(--success)_22%,var(--raised))]"
       : "bg-[color-mix(in_srgb,var(--accent)_16%,var(--raised))] dark:bg-[color-mix(in_srgb,var(--accent)_30%,var(--raised))]";
-  const summary = active.length
-    ? `${activeItems} item${activeItems === 1 ? "" : "s"} · ${activePct}% · ${
-        activeEta === null ? "estimating" : `${formatDuration(activeEta)} left`
-      }`
-    : failedState
-      ? `${completed.length} done · ${failed.length} failed`
-      : completedState
-        ? `${completed.length} done · ${formatSize(completedBytes)} in ${formatDuration(Math.max(1000, completedElapsed))}`
-        : `${finished.length} finished`;
   const summaryJob = active[0] ?? failed[0] ?? completed[0];
   const toggleLabel = panelExpanded ? "Collapse transfers" : "Expand transfers";
 

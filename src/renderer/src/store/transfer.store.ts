@@ -38,6 +38,11 @@ export function getTransferAnnouncement(): string {
   return state.announcement;
 }
 
+/** The current job snapshots, exposed for tests. */
+export function getTransferJobs(): TransferJobSnapshot[] {
+  return state.jobs;
+}
+
 let bound = false;
 export function initTransferEvents(): void {
   if (bound) return;
@@ -48,23 +53,27 @@ export function initTransferEvents(): void {
     const wasTerminal = existing && TERMINAL_TRANSFER_STATES.includes(existing.state);
     const jobs = existing ? state.jobs.map((j) => (j.id === snapshot.id ? snapshot : j)) : [...state.jobs, snapshot];
     const finished = !wasTerminal && TERMINAL_TRANSFER_STATES.includes(snapshot.state);
-    const failure = `Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}`;
+    const failed = finished && snapshot.state === "failed";
+    // Compute this once for the event: a modal changes which live region owns
+    // the failure for its whole lifetime. Base UI keeps both regions in the
+    // accessibility tree, so writing to both would announce twice.
+    const modalOpen = failed && isModalOpen();
+    const failure = failed ? `Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}` : "";
     set({
       jobs,
       panelExpanded: state.panelExpanded || !existing,
-      // The panel's aria-live region carries the announcement in both cases. A trailing
-      // zero-width space alternates so a repeat still changes the live region.
-      ...(finished && {
-        announcement: nextAnnouncement(snapshot.state === "failed" ? failure : `${snapshot.label} ${snapshot.state}`),
-      }),
+      // Failures announce from one region only. A trailing zero-width space
+      // alternates so a repeat still changes the live region.
+      ...(finished &&
+        (!failed || !modalOpen) && {
+          announcement: nextAnnouncement(failed ? failure : `${snapshot.label} ${snapshot.state}`),
+        }),
     });
     if (finished) {
       refresh("left");
       refresh("right");
-      if (snapshot.state === "completed" && snapshot.errors.length === 0) {
-        // Quietly done; the panel row shows it.
-      } else if (snapshot.state === "failed" && isModalOpen()) {
-        // A dialog is covering the transfer bar or panel; keep the toast for that case.
+      if (failed && modalOpen) {
+        // The panel is covered; the toast is the only live announcement.
         pushToast(failure);
       }
     }

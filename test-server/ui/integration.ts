@@ -627,6 +627,52 @@ export function integrationCases(root: string, s: Servers): Case[] {
     ]);
   }
   cases.push([
+    "sftp: clipped transfer text opens by keyboard, including an item error",
+    async (ui) => {
+      await connect(ui, s, "sftp");
+      const denied = join(s.path("sftp"), "denied-items");
+      await mkdir(denied, { recursive: true });
+      await chmod(denied, 0o555);
+      const sourceDir = join(root, "clipped-items");
+      await mkdir(sourceDir, { recursive: true });
+      await writeFile(join(sourceDir, "denied-a.txt"), "a");
+      await writeFile(join(sourceDir, "denied-b.txt"), "b");
+      try {
+        await ui.go(denied, "right");
+        await ui.go(sourceDir);
+        await clear(ui);
+        await ui.key("a", 4);
+        await ui.key("F5");
+        await terminal(ui, "Failed");
+        await ui.button("Collapse transfers");
+        const progress = await ui.read<{ now: string | null; text: string | null }>(
+          `(() => { const e = document.querySelector('section[aria-label="Transfer queue"] [role=progressbar]'); return { now: e?.getAttribute('aria-valuenow') ?? null, text: e?.getAttribute('aria-valuetext') ?? null }; })()`,
+        );
+        assert.ok(progress.now !== null, "collapsed bar exposes aria-valuenow");
+        assert.ok(progress.text?.includes(`${progress.now}%`), "collapsed bar exposes the same percentage in aria-valuetext");
+        await ui.button("Expand transfers");
+        await ui.button("Show items");
+        await ui.wait(`!!document.querySelector('#transfer-panel-jobs [role=list] [role=listitem]')`, "failed item rows");
+        await ui.read(`document.querySelector('section[aria-label="Transfer queue"]').style.width = '140px'`);
+        await ui.wait(`!!document.querySelector('#transfer-panel-jobs [role=list] [data-fulltext]')`, "clipped item text");
+        const focused = await ui.read<boolean>(
+          `(() => { const e = document.querySelector('#transfer-panel-jobs [role=list] [data-fulltext]'); e?.focus(); return document.activeElement === e; })()`,
+        );
+        assert.equal(focused, true, "clipped item text is focusable");
+        await ui.wait(`!!document.querySelector('[data-slot="tooltip-content"]')`, "tooltip opens on focus");
+        const tooltip = await ui.read<string>(`document.querySelector('[data-slot="tooltip-content"]')?.textContent ?? ""`);
+        assert.match(tooltip, /Permission denied|denied|failed/i);
+        const redundant = await ui.read<number>(
+          `[...document.querySelectorAll('#transfer-panel-jobs [data-hover-text]')].filter((e) => !e.hasAttribute('data-fulltext') && e.tabIndex >= 0).length`,
+        );
+        assert.equal(redundant, 0, "text that fits has no extra focus stop");
+        await ui.read(`document.querySelector('section[aria-label="Transfer queue"]').style.width = ''`);
+      } finally {
+        await chmod(denied, 0o777);
+      }
+    },
+  ]);
+  cases.push([
     "SHA-256 read-back progress stays active before replacement",
     async (ui) => {
       await connect(ui, s, "sftp");

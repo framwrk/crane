@@ -31,7 +31,7 @@ function failedJob(id: string): TransferJobSnapshot {
   };
 }
 
-test("failed transfers toast only while a modal covers the transfer UI", async () => {
+test("failed transfers announce from exactly one live region", async () => {
   let update: ((snapshot: TransferJobSnapshot) => void) | undefined;
   const previousWindow = globalThis.window;
   (globalThis as { window?: unknown }).window = {
@@ -53,14 +53,21 @@ test("failed transfers toast only while a modal covers the transfer UI", async (
     expect(update).toBeDefined();
 
     update?.(failedJob("no-dialog"));
+    const panelMessage = transfer.getTransferAnnouncement();
+    expect(panelMessage).toBe("Transfer failed: Permission denied");
     expect(pane.getState().toasts).toHaveLength(0);
-    expect(transfer.getTransferAnnouncement()).toContain("Permission denied");
+    expect(transfer.getTransferJobs()).toHaveLength(1);
 
     pane.setSettingsOpen(true);
     update?.(failedJob("dialog-open"));
     expect(pane.getState().toasts).toHaveLength(1);
-    expect(pane.getState().toasts[0]?.message).toContain("Permission denied");
+    expect(pane.getState().toasts[0]?.message).toBe("Transfer failed: Permission denied");
+    expect(transfer.getTransferAnnouncement()).toBe(panelMessage);
+    expect(transfer.getTransferJobs()).toHaveLength(2);
+
     pane.setSettingsOpen(false);
+    expect(transfer.getTransferAnnouncement()).toBe(panelMessage);
+    expect(pane.getState().toasts).toHaveLength(1);
   } finally {
     if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = previousWindow;
