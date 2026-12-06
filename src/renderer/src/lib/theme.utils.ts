@@ -4,17 +4,20 @@ import type { Appearance } from "@shared/prefs/prefs.types";
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 const FALLBACK_ACCENT = "#0A84FF";
 let appearance: Appearance = "system";
+let accent = FALLBACK_ACCENT;
 
 function apply(): void {
   const dark = appearance === "dark" || (appearance === "system" && darkQuery.matches);
   document.documentElement.classList.toggle("dark", dark);
+  applyAccent(accent);
 }
 
 function applyAccent(value: string): void {
-  const accent = normalizeAccent(value) ?? FALLBACK_ACCENT;
+  accent = normalizeAccent(value) ?? FALLBACK_ACCENT;
+  const theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
   const root = document.documentElement;
   root.style.setProperty("--accent", accent);
-  root.style.setProperty("--accent-selection", accentSelectionFor(accent));
+  root.style.setProperty("--accent-selection", accentSelectionFor(accent, theme));
 }
 
 function applyWindowFocus(focused: boolean): void {
