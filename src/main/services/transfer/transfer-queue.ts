@@ -321,6 +321,7 @@ export class TransferQueue {
       id: job.id,
       verification: job.request.verification,
       state: job.state,
+      direction: job.request.from.kind === "local" ? "upload" : job.request.to.kind === "local" ? "download" : "remote",
       autoPaused: job.autoPaused,
       label: job.label,
       startedAt: job.startedAt,

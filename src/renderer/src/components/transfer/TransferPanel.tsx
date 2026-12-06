@@ -1,6 +1,8 @@
 import {
   AlertCircle,
+  ArrowDown,
   ArrowLeftRight,
+  ArrowUp,
   ChartNoAxesColumn,
   CheckCircle2,
   ChevronDown,
@@ -50,13 +52,17 @@ function formatStatSpeed(bytesPerSec: number): string {
 
 function formatDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.round(ms / 1000));
-  if (totalSeconds < 60) return `${totalSeconds}s`;
+  if (totalSeconds < 60) return `${totalSeconds} s`;
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
-  if (minutes < 60) return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
+  if (minutes < 60) return seconds === 0 ? `${minutes} m` : `${minutes} m ${seconds} s`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return rest === 0 ? `${hours}h` : `${hours}h ${rest}m`;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} m`;
+}
+
+function formatSize(bytes: number): string {
+  return bytes > 0 ? formatBytes(bytes) : "0 B";
 }
 
 function useNow(intervalMs = 1000): number {
@@ -114,17 +120,32 @@ function jobName(job: TransferJobSnapshot): string {
   return job.label;
 }
 
-function jobDestination(job: TransferJobSnapshot): string {
-  const path = job.destDir.trim();
-  return path ? `to ${path}` : "";
-}
-
-function jobItemContext(job: TransferJobSnapshot): string | null {
-  if (job.items.length <= 1) return null;
-  const first = job.items[0]?.name;
-  if (!first) return null;
-  const rest = job.items.length - 1;
-  return rest === 0 ? first : `${first} and ${rest} more`;
+function DirectionGlyph({ job, compact = false }: { job: TransferJobSnapshot; compact?: boolean }): React.JSX.Element {
+  if (job.state === "failed")
+    return (
+      <AlertCircle
+        aria-hidden
+        strokeWidth={1.5}
+        className={cn(compact ? "size-3.5" : "size-4", "text-danger-text shrink-0")}
+      />
+    );
+  if (job.state === "completed")
+    return (
+      <CheckCircle2
+        aria-hidden
+        strokeWidth={1.5}
+        className={cn(compact ? "size-3.5" : "size-4", "text-success-text shrink-0")}
+      />
+    );
+  const Icon = job.direction === "download" ? ArrowDown : job.direction === "upload" ? ArrowUp : ArrowLeftRight;
+  const tone = job.state === "running" ? "text-[var(--accent)]" : "text-text-tertiary";
+  return (
+    <Icon
+      aria-hidden
+      strokeWidth={1.5}
+      className={cn(compact ? "size-3.5" : "size-4", tone, "shrink-0")}
+    />
+  );
 }
 
 const STATE_ICON_DEFS: { key: string; states: RowState[]; Icon: typeof CheckCircle2 }[] = [
@@ -150,7 +171,7 @@ function stateTone(state: RowState): string {
     case "queued":
       return "text-text-tertiary";
     default:
-      return "text-accent";
+      return "text-[var(--accent)]";
   }
 }
 
@@ -180,7 +201,7 @@ function barTone(state: RowState): string {
     case "queued":
       return "bg-text-tertiary";
     default:
-      return "bg-accent";
+      return "bg-[var(--accent)]";
   }
 }
 
@@ -377,7 +398,7 @@ function SpeedGraph({ points }: { points: TransferSpeedPoint[] }): React.JSX.Ele
           preserveAspectRatio="none"
           role="img"
           aria-label={`Transfer speed, minimum ${formatSpeed(min)}, peaking at ${formatSpeed(peak)}`}
-          className="text-accent h-full w-full"
+          className="h-full w-full text-[var(--accent)]"
         >
           <line
             x1="0"
@@ -705,16 +726,19 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
   const itemsId = `transfer-items-${job.id}`;
   const pct = jobPercent(job);
   const sizeLabel =
-    job.totalBytes > 0 ? `${formatBytes(job.doneBytes)} of ${formatBytes(job.totalBytes)}` : formatBytes(job.doneBytes);
+    job.totalBytes > 0 ? `${formatSize(job.doneBytes)} of ${formatSize(job.totalBytes)}` : formatSize(job.doneBytes);
   const detail = jobDetail(job);
-  const metaText =
+  const lead =
     job.state === "completed"
-      ? `Completed · ${formatBytes(job.doneBytes)} in ${formatDuration(Math.max(1000, (job.finishedAt ?? job.startedAt) - job.startedAt))}`
-      : job.state === "canceled"
-        ? `Canceled · ${formatBytes(job.doneBytes)}`
-        : detail.text;
-  const context = jobItemContext(job);
-  const destination = jobDestination(job);
+      ? `Done · ${formatSize(job.doneBytes)} in ${formatDuration(Math.max(1000, (job.finishedAt ?? job.startedAt) - job.startedAt))}`
+      : job.state === "failed"
+        ? detail.text
+        : job.state === "canceled"
+          ? `Canceled · ${formatSize(job.doneBytes)}`
+          : job.state === "running"
+            ? (verificationText(job.verifyingFiles) ?? "")
+            : detail.text;
+  const showDetails = job.items.length > 1 && canDetails;
   const actionsVisible = job.state === "failed" || job.state === "canceled";
 
   return (
@@ -725,8 +749,9 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
       style={{ animationDelay: `${Math.min(index, 12) * 30}ms` }}
     >
       <div className="hover:bg-fill-hover flex items-start gap-3 px-3 py-2.5">
-        <StateGlyph state={job.state} />
+        <DirectionGlyph job={job} />
         <div className="min-w-0 flex-1">
+          {job.state === "completed" && <span className="sr-only">Completed</span>}
           <div className="flex items-baseline gap-3">
             <span className="text-text truncate text-[13px] font-medium">{jobName(job)}</span>
             <span className="text-text-secondary ml-auto shrink-0 text-[12px] tabular-nums">{sizeLabel}</span>
@@ -743,15 +768,18 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
               {job.state === "enumerating" || job.state === "queued" ? "—" : `${pct}%`}
             </span>
           </div>
-          <div className="mt-1 flex min-w-0 items-center gap-2 text-[12px]">
-            <span
-              className={cn(
-                "min-w-0 flex-1 truncate text-left [direction:rtl] [unicode-bidi:plaintext]",
-                detail.destructive ? "text-danger-text" : "text-text-secondary",
-              )}
-            >
-              {metaText}
-            </span>
+          <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px]">
+            {lead && (
+              <span className={cn("shrink-0", detail.destructive ? "text-danger-text" : "text-text-secondary")}>{lead}</span>
+            )}
+            {job.destDir && (
+              <>
+                <span className="text-text-secondary shrink-0">{lead ? "· to" : "to"}</span>
+                <span className="text-text-secondary min-w-0 flex-1 truncate text-left [direction:rtl] [unicode-bidi:plaintext]">
+                  {job.destDir}
+                </span>
+              </>
+            )}
             {job.state === "running" && (
               <span className="text-text-secondary flex shrink-0 items-center gap-1.5 tabular-nums">
                 {job.bytesPerSec > 0 && (
@@ -763,7 +791,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
                 <span>{jobTimeLeft(job)}</span>
               </span>
             )}
-            {canDetails && (
+            {showDetails && (
               <DetailsToggle
                 expanded={detailsOpen}
                 controls={detailsId}
@@ -791,13 +819,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
               </Tooltip>
             )}
           </div>
-          {destination && (
-            <p className="text-text-tertiary mt-1 truncate text-[11px]">
-              {context ? `${context} · ` : ""}
-              {destination}
-            </p>
-          )}
-          {detailsOpen && canDetails && (
+          {detailsOpen && showDetails && (
             <AdvancedStats
               id={detailsId}
               state={job.state}
@@ -945,8 +967,9 @@ export function TransferPanel(): React.JSX.Element | null {
     : failedState
       ? `${completed.length} done · ${failed.length} failed`
       : completedState
-        ? `${completed.length} done · ${formatBytes(completedBytes)} in ${formatDuration(Math.max(1000, completedElapsed))}`
+        ? `${completed.length} done · ${formatSize(completedBytes)} in ${formatDuration(Math.max(1000, completedElapsed))}`
         : `${finished.length} finished`;
+  const summaryJob = active[0] ?? failed[0] ?? completed[0];
   const toggleLabel = panelExpanded ? "Collapse transfers" : "Expand transfers";
 
   return (
@@ -988,26 +1011,20 @@ export function TransferPanel(): React.JSX.Element | null {
         className={cn("relative flex h-10 shrink-0 items-center gap-2 pr-1.5 pl-3", !panelExpanded && "cursor-pointer")}
         onClick={panelExpanded ? undefined : () => setPanelExpanded(true)}
       >
-        <ArrowLeftRight
-          className={cn(
-            "size-4 shrink-0",
-            failedState
-              ? "text-danger-text"
-              : completedState
-                ? "text-success-text"
-                : active.length > 0
-                  ? "text-accent"
-                  : "text-text-secondary",
-          )}
-          aria-hidden
-        />
+        {!panelExpanded && summaryJob && <DirectionGlyph job={summaryJob} />}
         <div className="flex min-w-0 flex-1 items-baseline gap-2 text-[13px]">
           <span className="text-text shrink-0 font-semibold">Transfers</span>
-          {!panelExpanded && (
-            <span className={cn("truncate text-[12px]", failedState ? "text-danger-text" : "text-text-secondary")}>
-              {summary}
-            </span>
-          )}
+          {!panelExpanded &&
+            (active.length > 0 ? (
+              <span className="text-text-secondary truncate text-[12px]">{summary}</span>
+            ) : failedState ? (
+              <span className="flex min-w-0 items-center gap-1 text-[12px]">
+                {completed.length > 0 && <span className="text-text-secondary shrink-0">{completed.length} done ·</span>}
+                <span className="text-text shrink-0 font-semibold">{failed.length} failed</span>
+              </span>
+            ) : (
+              <span className="text-text-secondary truncate text-[12px]">{summary}</span>
+            ))}
         </div>
         <div className="relative flex shrink-0 items-center gap-1.5">
           {!panelExpanded && activeSpeed > 0 && (

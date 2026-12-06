@@ -79,6 +79,8 @@ export interface TransferJobSnapshot {
   verification?: TransferVerificationMode;
   id: string;
   state: TransferState;
+  /** Direction of the transfer, for the row glyph. */
+  direction: "upload" | "download" | "remote";
   /** True when paused by a connection drop rather than the user. */
   autoPaused: boolean;
   label: string;

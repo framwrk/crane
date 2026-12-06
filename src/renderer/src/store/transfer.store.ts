@@ -55,7 +55,7 @@ export function initTransferEvents(): void {
       refresh("right");
       if (snapshot.state === "completed" && snapshot.errors.length === 0) {
         // Quietly done; the panel row shows it.
-      } else if (snapshot.state === "failed") {
+      } else if (snapshot.state === "failed" && !state.panelExpanded) {
         pushToast(`Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}`);
       }
     }
