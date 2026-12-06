@@ -43,7 +43,7 @@ function ToolButton({
 }
 
 function ToolButtonGroup({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <div className="bg-sidebar flex items-center gap-0 rounded-full">{children}</div>;
+  return <div className="bg-fill flex items-center gap-0 rounded-full">{children}</div>;
 }
 
 export function Toolbar(): React.JSX.Element {
