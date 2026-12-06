@@ -290,13 +290,13 @@ export function ConnectForm({
   }, [addToFavorites, isPane]);
 
   const savedSecretHintId = useId();
-  const hasSavedSecret = Boolean(editing?.secretStored);
-  const secretPlaceholder = hasSavedSecret ? "••••••••••••••" : "";
-  const s3SecretPlaceholder = hasSavedSecret && seedS3 ? "••••••••••••••" : "";
   const preset = findS3Preset(s3Preset);
   const s3RegionValue = preset ? s3Region.trim().toLowerCase() : s3Region.trim();
   // A stored secret belongs to the provider it was saved with.
   const providerChanged = Boolean(editing) && (seedS3?.s3Preset ?? "") !== s3Preset;
+  const hasSavedSecret = Boolean(editing?.secretStored && authMethod === editing.authMethod && !providerChanged);
+  const secretPlaceholder = hasSavedSecret ? "••••••••••••••" : "";
+  const s3SecretPlaceholder = hasSavedSecret && seedS3 ? "••••••••••••••" : "";
   const s3EndpointValue = preset ? (presetEndpoint(preset, s3RegionValue) ?? "") : s3Endpoint.trim();
   const s3RegionResolved = s3RegionValue || (s3EndpointValue ? "us-east-1" : "");
   const s3EndpointLabel = preset?.label ?? (s3EndpointValue ? (endpointHost(s3EndpointValue) ?? s3EndpointValue) : "AWS");
@@ -658,7 +658,7 @@ export function ConnectForm({
             <Input
               className={cn(
                 fieldInputCls,
-                "pr-8 aria-invalid:border-transparent aria-invalid:shadow-[inset_0_0_0_1px_var(--danger)] aria-invalid:ring-0 aria-invalid:focus-visible:border-transparent aria-invalid:focus-visible:ring-0",
+                "aria-invalid:focus-visible:border-ring aria-invalid:focus-visible:ring-ring/55 aria-invalid:focus-visible:ring-offset-background pr-8 aria-invalid:border-transparent aria-invalid:shadow-[inset_0_0_0_1px_var(--danger)] aria-invalid:ring-0 aria-invalid:focus-visible:ring-[3px] aria-invalid:focus-visible:ring-offset-1",
                 hasSavedSecret && "placeholder:text-text",
               )}
               aria-label={authMethod === "password" ? "Password" : "Passphrase"}
