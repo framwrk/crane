@@ -190,3 +190,39 @@ dockerTest("the same terminal id can be requested twice", async () => {
     sessions.disconnectAll();
   }
 });
+
+dockerTest("a repeated open waits until the shell is ready", async () => {
+  const sessions = manager();
+  const terminal = harness(sessions);
+  try {
+    const { sessionId } = await sessions.connect(profile("sftp", sftpPort));
+    const first = terminal.sessions.open("t10", sessionId, 80, 24);
+    await terminal.sessions.open("t10", sessionId, 80, 24);
+    terminal.sessions.write("t10", "echo repeat-ready-$((6*7))\n");
+    await first;
+    await until(() => terminal.output.join("").includes("repeat-ready-42"), "write after repeat");
+  } finally {
+    terminal.sessions.closeAll();
+    sessions.disconnectAll();
+  }
+});
+
+dockerTest("a repeated open rejects when the first open fails", async () => {
+  const sessions = manager();
+  const terminal = harness(sessions);
+  try {
+    const ftp = await sessions.connect(profile("ftp", ftpPort));
+    const isEnotssh = (err: NodeJS.ErrnoException): boolean => {
+      assert.equal(err.code, "ENOTSSH");
+      return true;
+    };
+    const first = terminal.sessions.open("t11", ftp.sessionId, 80, 24);
+    await Promise.all([
+      assert.rejects(first, isEnotssh),
+      assert.rejects(terminal.sessions.open("t11", ftp.sessionId, 80, 24), isEnotssh),
+    ]);
+  } finally {
+    terminal.sessions.closeAll();
+    sessions.disconnectAll();
+  }
+});

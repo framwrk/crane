@@ -15,6 +15,7 @@ interface Terminal {
   cancelled: boolean;
   finished: boolean;
   exitCode: number | undefined;
+  ready: Promise<void>;
 }
 
 function dimension(value: number): number {
@@ -35,8 +36,9 @@ export class TerminalSessions {
   ) {}
 
   async open(terminalId: string, sessionId: string, cols: number, rows: number): Promise<void> {
-    if (this.terminals.get(terminalId)?.sessionId === sessionId) return;
-    if (this.terminals.has(terminalId) || this.bySession.has(sessionId)) {
+    const existing = this.terminals.get(terminalId);
+    if (existing?.sessionId === sessionId) return existing.ready;
+    if (existing || this.bySession.has(sessionId)) {
       throw codedError("EEXIST", "A terminal is already open for this connection");
     }
     const terminal: Terminal = {
@@ -47,12 +49,17 @@ export class TerminalSessions {
       cancelled: false,
       finished: false,
       exitCode: undefined,
+      ready: Promise.resolve(),
     };
     this.terminals.set(terminalId, terminal);
     this.bySession.set(sessionId, terminalId);
+    terminal.ready = this.start(terminal, cols, rows);
+    return terminal.ready;
+  }
 
+  private async start(terminal: Terminal, cols: number, rows: number): Promise<void> {
     try {
-      const client = await this.sessionManager.openTerminalClient(sessionId);
+      const client = await this.sessionManager.openTerminalClient(terminal.sessionId);
       if (terminal.cancelled) {
         client.end();
         return;
@@ -72,7 +79,7 @@ export class TerminalSessions {
 
       const onOutput = (chunk: Buffer): void => {
         if (terminal.finished) return;
-        this.hooks.onData({ terminalId, data: Uint8Array.from(chunk) });
+        this.hooks.onData({ terminalId: terminal.terminalId, data: Uint8Array.from(chunk) });
       };
       channel.on("data", onOutput);
       channel.stderr.on("data", onOutput);
