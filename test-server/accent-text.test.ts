@@ -2,6 +2,7 @@ import {
   SETTINGS_ACCENT_SURFACES,
   SYSTEM_ACCENTS,
   accentForTheme,
+  accentSelectionFor,
   accentTextFor,
   contrastRatio,
 } from "../src/shared/appearance/appearance.utils";
@@ -13,11 +14,13 @@ describe("settings accent text", () => {
       const surfaces = SETTINGS_ACCENT_SURFACES[theme];
       for (const accent of SYSTEM_ACCENTS) {
         const themed = accentForTheme(accent, theme);
-        const text = accentTextFor(themed, surfaces.track, theme);
-        expect(contrastRatio(text, surfaces.card)).toBeGreaterThanOrEqual(4.5);
-        expect(contrastRatio(text, surfaces.sidebar)).toBeGreaterThanOrEqual(4.5);
+        // Light settings use the primary/selection color; dark uses the
+        // contrast-adjusted accent text token.
+        const color = theme === "light" ? accentSelectionFor(themed, theme) : accentTextFor(themed, surfaces.track, theme);
+        expect(contrastRatio(color, surfaces.card)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(color, surfaces.sidebar)).toBeGreaterThanOrEqual(4.5);
         // The progress fill sits on the track; the same value must clear 3:1.
-        expect(contrastRatio(text, surfaces.track)).toBeGreaterThanOrEqual(3);
+        expect(contrastRatio(color, surfaces.track)).toBeGreaterThanOrEqual(3);
       }
     });
   }
@@ -28,9 +31,8 @@ describe("settings accent text", () => {
     expect(contrastRatio(purpleText, SETTINGS_ACCENT_SURFACES.dark.card)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(purpleText, SETTINGS_ACCENT_SURFACES.dark.track)).toBeGreaterThanOrEqual(3);
 
-    const blue = accentForTheme("#007AFF", "light");
-    const blueText = accentTextFor(blue, SETTINGS_ACCENT_SURFACES.light.track, "light");
-    expect(contrastRatio(blueText, SETTINGS_ACCENT_SURFACES.light.card)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(blueText, SETTINGS_ACCENT_SURFACES.light.track)).toBeGreaterThanOrEqual(3);
+    const blue = accentSelectionFor(accentForTheme("#007AFF", "light"), "light");
+    expect(contrastRatio(blue, SETTINGS_ACCENT_SURFACES.light.card)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(blue, SETTINGS_ACCENT_SURFACES.light.track)).toBeGreaterThanOrEqual(3);
   });
 });
