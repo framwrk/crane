@@ -1,4 +1,4 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { setAddingFavorite, setEditingFavorite, useAppState } from "@/store/pane.store";
 import { ConnectForm } from "./ConnectForm";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
@@ -42,9 +42,9 @@ export function FavoriteDialog(): React.JSX.Element {
           <DialogTitle className="text-[15px] font-semibold tracking-[-0.01em]">
             {editing ? "Edit Favorite" : "Add Favorite"}
           </DialogTitle>
-          <p className="text-text-secondary text-[12px] leading-4">
+          <DialogDescription className="text-text-secondary text-[12px] leading-4">
             {editing ? "SFTP, SCP, FTP, FTPS, SMB, WebDAV or S3" : "Crane tests the connection before saving it."}
-          </p>
+          </DialogDescription>
         </DialogHeader>
         {/* Content unmounts when closed, so per-open state seeds correctly. */}
         {open && (

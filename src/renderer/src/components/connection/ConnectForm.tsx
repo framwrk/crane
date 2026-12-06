@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cancelConnection, connectRemote, isCancelledConnection } from "@/store/sftp.store";
 import { isSsh, isWebDav, verifiesTls } from "@shared/sftp/sftp.utils";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -122,22 +122,25 @@ function Row({
   hint,
   children,
   layout = "aligned",
+  group = false,
   className,
 }: {
   label: string;
   hint?: string;
   children: React.ReactNode;
   layout?: "aligned" | "stacked";
+  group?: boolean;
   className?: string;
 }): React.JSX.Element {
-  return (
-    <label
-      className={cn(
-        layout === "stacked" ? "flex min-w-0 flex-col gap-1.5" : "grid grid-cols-[7.5rem_1fr] items-center gap-3",
-        className,
-      )}
-    >
+  const labelId = useId();
+  const classes = cn(
+    layout === "stacked" ? "flex min-w-0 flex-col gap-1.5" : "grid grid-cols-[7.5rem_1fr] items-center gap-3",
+    className,
+  );
+  const content = (
+    <>
       <span
+        id={group ? labelId : undefined}
         className={cn(
           "text-muted-foreground flex items-center gap-1 text-[11px] font-medium",
           layout === "aligned" && "justify-end text-right",
@@ -164,11 +167,23 @@ function Row({
         )}
       </span>
       {children}
-    </label>
+    </>
+  );
+  return group ? (
+    <div
+      role="group"
+      aria-labelledby={labelId}
+      className={classes}
+    >
+      {content}
+    </div>
+  ) : (
+    <label className={classes}>{content}</label>
   );
 }
 
 const inputCls = "h-7 text-[13px]";
+const optionSpan = "col-span-2 @max-[260px]:col-span-1";
 
 interface FormError {
   title: string;
@@ -248,15 +263,25 @@ export function ConnectForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FormError | null>(null);
   const [failedProfileKey, setFailedProfileKey] = useState<string | null>(null);
+  const connecting = useAppState().connecting;
+  const connectionBlocked = !editing && connecting !== null && !busy;
+  const isPane = editing === null && !creating;
+  const favoriteNameRef = useRef<HTMLInputElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
+  const errorTitle = error?.title;
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
-  const connecting = useAppState().connecting;
-  const connectionBlocked = !editing && connecting !== null && !busy;
+  useEffect(() => {
+    if (errorTitle) errorRef.current?.focus();
+  }, [errorTitle]);
+  useEffect(() => {
+    if (isPane && addToFavorites) favoriteNameRef.current?.focus();
+  }, [addToFavorites, isPane]);
 
   const secretPlaceholder = seed?.secretStored ? "Saved" : "";
   const s3SecretPlaceholder = seedS3?.secretStored ? "Saved" : "";
@@ -289,7 +314,7 @@ export function ConnectForm({
   function describeError(err: unknown): FormError {
     const message = err instanceof Error && err.message ? err.message : "Connection failed";
     const address = protocol === "s3" ? s3Host() : `${server.trim() || "server"}:${port.trim() || "?"}`;
-    if (message === "The connection isn't reachable") {
+    if (message === "The connection isn't reachable" && protocol !== "s3") {
       const method = authMethod === "password" ? "password" : authMethod === "key" ? "private key" : "SSH agent";
       return {
         title: "The connection isn't reachable with these credentials.",
@@ -299,7 +324,7 @@ export function ConnectForm({
     }
     return {
       title: message,
-      detail: `${address}${username.trim() ? ` · ${username.trim()}` : ""}`,
+      detail: protocol === "s3" ? address : `${address}${username.trim() ? ` · ${username.trim()}` : ""}`,
     };
   }
 
@@ -497,7 +522,6 @@ export function ConnectForm({
     }
   }
 
-  const isPane = editing === null && !creating;
   const saveAnyway = creating && failedProfileKey !== null && failedProfileKey === JSON.stringify(buildProfile());
   const fieldLayout = "stacked" as const;
   const fieldInputCls = inputCls;
@@ -611,9 +635,17 @@ export function ConnectForm({
               autoComplete={authMethod === "password" ? "current-password" : "off"}
               type={showSecret ? "text" : "password"}
               value={authMethod === "password" ? password : passphrase}
-              onChange={(e) => (authMethod === "password" ? setPassword(e.target.value) : setPassphrase(e.target.value))}
+              onChange={(e) => {
+                if (authMethod === "password") {
+                  setPassword(e.target.value);
+                  if (error?.field === "password")
+                    setError((previous) => (previous ? { ...previous, field: undefined } : previous));
+                } else {
+                  setPassphrase(e.target.value);
+                }
+              }}
               placeholder={authMethod === "key" ? secretPlaceholder || "Optional" : secretPlaceholder}
-              aria-invalid={error?.field === "password"}
+              aria-invalid={error?.field === "password" ? true : undefined}
               autoFocus={isPane && autoFocus && !!seed}
             />
             <button
@@ -998,7 +1030,7 @@ export function ConnectForm({
                   : undefined
               }
               layout="stacked"
-              className="col-span-2"
+              className={optionSpan}
             >
               <Input
                 className={fieldInputCls}
@@ -1021,7 +1053,7 @@ export function ConnectForm({
                 label="Addressing"
                 hint="Path-style puts the bucket in the URL path instead of the hostname. Most custom endpoints need this; AWS S3 works either way."
                 layout="stacked"
-                className="col-span-2"
+                className={optionSpan}
               >
                 <div className="flex items-center gap-2 text-[13px]">
                   <Checkbox
@@ -1040,7 +1072,7 @@ export function ConnectForm({
               <Row
                 label="Local Path"
                 layout="stacked"
-                className="col-span-2"
+                className={optionSpan}
               >
                 <Input
                   className={fieldInputCls}
@@ -1077,7 +1109,7 @@ export function ConnectForm({
               <Row
                 label="Compression"
                 layout="stacked"
-                className="col-span-2"
+                className={optionSpan}
               >
                 <div className="flex items-center gap-2 text-[13px]">
                   <Checkbox
@@ -1093,7 +1125,7 @@ export function ConnectForm({
               <Row
                 label="TLS Security"
                 layout="stacked"
-                className="col-span-2"
+                className={optionSpan}
               >
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center gap-2 text-[13px]">
@@ -1119,12 +1151,16 @@ export function ConnectForm({
         )}
 
         {isPane && addToFavorites && (
-          <div className="grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1">
+          <div
+            id="connect-favorite-details"
+            className="grid grid-cols-2 gap-3 @max-[260px]:grid-cols-1"
+          >
             <Row
               label="Favorite name"
               layout="stacked"
             >
               <Input
+                ref={favoriteNameRef}
                 className={fieldInputCls}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -1134,6 +1170,7 @@ export function ConnectForm({
             <Row
               label="Label"
               layout="stacked"
+              group
             >
               {swatchPicker}
             </Row>
@@ -1156,6 +1193,7 @@ export function ConnectForm({
             <Row
               label="Label"
               layout="stacked"
+              group
             >
               {swatchPicker}
             </Row>
@@ -1165,7 +1203,9 @@ export function ConnectForm({
 
       {error && (
         <div
-          className="border-destructive/20 bg-destructive/10 text-danger-text flex items-start gap-2 rounded-[8px] border px-2.5 py-2 text-[12px] leading-4"
+          ref={errorRef}
+          tabIndex={-1}
+          className="border-destructive/20 bg-destructive/10 text-danger-text flex items-start gap-2 rounded-[8px] border px-2.5 py-2 text-[12px] leading-4 outline-none"
           role="alert"
         >
           <AlertCircle className="mt-px size-3.5 shrink-0" />
@@ -1181,7 +1221,9 @@ export function ConnectForm({
           <div className="mr-auto flex items-center gap-2">
             <Switch
               id="connect-add-favorite"
-              aria-label="Add to Favorites"
+              aria-label="Save as Favorite"
+              aria-expanded={addToFavorites}
+              aria-controls="connect-favorite-details"
               checked={addToFavorites}
               disabled={busy}
               onCheckedChange={setAddToFavorites}

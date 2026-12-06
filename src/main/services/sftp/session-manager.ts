@@ -169,6 +169,25 @@ function connectionError(err: Error): Error {
   });
 }
 
+const REDACTED = "[redacted]";
+
+/** Keep submitted credentials out of errors that cross IPC. */
+export function redactConnectError(err: unknown, profile: ConnectProfile): unknown {
+  if (!(err instanceof Error) || !err.message) return err;
+  const secrets =
+    profile.auth.method === "password"
+      ? [profile.auth.password]
+      : profile.auth.method === "key"
+        ? [profile.auth.passphrase]
+        : profile.auth.method === "s3"
+          ? [profile.auth.secretAccessKey, profile.auth.sessionToken]
+          : [];
+  for (const secret of secrets) {
+    if (secret) err.message = err.message.split(secret).join(REDACTED);
+  }
+  return err;
+}
+
 /** ssh2's subsystem refusal hides the useful next step. */
 function sftpError(err: Error): Error {
   if (!/Unable to start subsystem: sftp/i.test(err.message)) return err;
@@ -301,6 +320,14 @@ export class SessionManager {
 
   /** Open the connection and the dedicated browse channel. */
   async connect(profile: ConnectProfile, attemptId?: string): Promise<ConnectResult> {
+    try {
+      return await this.openConnection(profile, attemptId);
+    } catch (err) {
+      throw redactConnectError(err, profile);
+    }
+  }
+
+  private async openConnection(profile: ConnectProfile, attemptId?: string): Promise<ConnectResult> {
     const id = `s${++this.seq}`;
     const session: Session = {
       id,

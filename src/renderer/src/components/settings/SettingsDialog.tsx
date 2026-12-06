@@ -635,7 +635,11 @@ function favoriteLastUsed(timestamp: number): string {
     return `today ${date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
   }
   if (timestamp >= startOfYesterday) return "yesterday";
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
+  });
 }
 
 const FAVORITE_ICONS: Record<Favorite["protocol"], LucideIcon> = {
@@ -656,6 +660,8 @@ function FavoriteRow({
   total,
   connecting,
   confirming,
+  first,
+  reorderDisabled,
   dragging,
   dropBefore,
   dropAfter,
@@ -675,6 +681,8 @@ function FavoriteRow({
   total: number;
   connecting: boolean;
   confirming: boolean;
+  first: boolean;
+  reorderDisabled: boolean;
   dragging: boolean;
   dropBefore: boolean;
   dropAfter: boolean;
@@ -695,7 +703,8 @@ function FavoriteRow({
     <div
       role="listitem"
       tabIndex={0}
-      draggable={!confirming}
+      draggable={!confirming && !reorderDisabled}
+      data-favorite-id={favorite.id}
       aria-label={`${favorite.name}, ${PROTOCOL_LABELS[favorite.protocol]} ${favoriteEndpoint(favorite)}`}
       className={cn(
         "group/row relative flex h-12 items-center gap-1 px-3 transition-colors duration-[120ms] outline-none",
@@ -710,16 +719,21 @@ function FavoriteRow({
         onEdit();
       }}
       onKeyDown={(event) => {
-        if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        if (reorderDisabled || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
         event.preventDefault();
         onMove(event.key === "ArrowUp" ? -1 : 1);
       }}
       onDragStart={(event) => {
+        if (reorderDisabled) {
+          event.preventDefault();
+          return;
+        }
         event.dataTransfer.effectAllowed = "move";
-        event.dataTransfer.setData("text/plain", favorite.id);
+        event.dataTransfer.setData("application/x-crane-favorite", favorite.id);
         onDragStart();
       }}
       onDragOver={(event) => {
+        if (reorderDisabled) return;
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
         const rect = event.currentTarget.getBoundingClientRect();
@@ -731,7 +745,7 @@ function FavoriteRow({
       }}
       onDragEnd={onDragEnd}
     >
-      {index > 0 && (
+      {!first && (
         <span
           aria-hidden="true"
           className="bg-hairline pointer-events-none absolute top-0 right-0 left-11 h-px"
@@ -739,7 +753,10 @@ function FavoriteRow({
       )}
       <span
         aria-hidden="true"
-        className="text-text-tertiary grid w-3 shrink-0 place-items-center opacity-0 transition-opacity duration-[120ms] group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+        className={cn(
+          "text-text-tertiary grid w-3 shrink-0 place-items-center opacity-0 transition-opacity duration-[120ms] group-focus-within/row:opacity-100 group-hover/row:opacity-100",
+          reorderDisabled && "invisible",
+        )}
       >
         <GripVertical className="size-3.5" />
       </span>
@@ -836,7 +853,7 @@ function FavoriteRow({
                 >
                   <MenuPrimitive.Popup className="bg-popover text-popover-foreground border-border/70 w-40 rounded-[10px] border p-1 shadow-2xl">
                     <MenuPrimitive.Item
-                      disabled={index === 0}
+                      disabled={reorderDisabled || index === 0}
                       onClick={() => onMove(-1)}
                       className="data-[highlighted]:bg-fill-hover flex cursor-default items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[13px] outline-none select-none data-disabled:opacity-40"
                     >
@@ -844,7 +861,7 @@ function FavoriteRow({
                       Move Up
                     </MenuPrimitive.Item>
                     <MenuPrimitive.Item
-                      disabled={index === total - 1}
+                      disabled={reorderDisabled || index === total - 1}
                       onClick={() => onMove(1)}
                       className="data-[highlighted]:bg-fill-hover flex cursor-default items-center gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[13px] outline-none select-none data-disabled:opacity-40"
                     >
@@ -880,6 +897,7 @@ function FavoritesPanel(): React.JSX.Element {
   const [dropIndex, setDropIndex] = useState<number | null>(null);
 
   const query = filter.trim().toLowerCase();
+  const reorderDisabled = query.length > 0;
   const visible = favorites
     .map((favorite, index) => ({ favorite, index }))
     .filter(({ favorite }) => {
@@ -909,7 +927,11 @@ function FavoritesPanel(): React.JSX.Element {
     const ids = favorites.map((f) => f.id);
     const [moved] = ids.splice(index, 1);
     ids.splice(target, 0, moved);
-    void reorderFavorites(ids);
+    void reorderFavorites(ids).then(() => {
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(`[data-favorite-id="${moved}"]`)?.focus();
+      });
+    });
   }
 
   function commitDrop(boundary: number): void {
@@ -990,7 +1012,7 @@ function FavoritesPanel(): React.JSX.Element {
             {visible.length === 0 ? (
               <p className="text-text-secondary px-3 py-6 text-center text-[12px]">No favorites match “{filter.trim()}”.</p>
             ) : (
-              visible.map(({ favorite, index }) => (
+              visible.map(({ favorite, index }, visibleIndex) => (
                 <FavoriteRow
                   key={favorite.id}
                   favorite={favorite}
@@ -998,6 +1020,8 @@ function FavoritesPanel(): React.JSX.Element {
                   total={favorites.length}
                   connecting={connecting?.favoriteId === favorite.id}
                   confirming={confirmingId === favorite.id}
+                  first={visibleIndex === 0}
+                  reorderDisabled={reorderDisabled}
                   dragging={dragIndex === index}
                   dropBefore={dropIndex === index && dragIndex !== null}
                   dropAfter={dropIndex === index + 1 && dragIndex !== null}
