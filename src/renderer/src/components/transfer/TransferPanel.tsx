@@ -30,6 +30,7 @@ import {
   collapsedTransferProgress,
   formatTransferDuration as formatDuration,
   formatTransferSize as formatSize,
+  formatTransferSizePair,
   transferPercentOf as percentOf,
 } from "@/lib/transfer-summary.utils";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -622,6 +623,8 @@ function HoverText({
 }): React.JSX.Element {
   const ref = useRef<HTMLSpanElement>(null);
   const [clipped, setClipped] = useState(false);
+  const [focusWithin, setFocusWithin] = useState(false);
+  const focusable = clipped || focusWithin;
 
   useLayoutEffect(() => {
     const node = ref.current;
@@ -631,7 +634,7 @@ function HoverText({
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [text, children]);
+  }, [text]);
 
   return (
     <Tooltip>
@@ -639,10 +642,12 @@ function HoverText({
         render={
           <span
             ref={ref}
-            className={cn(className, clipped && "focus-visible:ring-ring/55 rounded-[3px] outline-none focus-visible:ring-2")}
-            tabIndex={clipped ? 0 : undefined}
+            className={cn(className, focusable && "focus-visible:ring-ring/55 rounded-[3px] outline-none focus-visible:ring-2")}
+            tabIndex={focusable ? 0 : undefined}
             data-hover-text=""
-            data-fulltext={clipped ? "" : undefined}
+            data-fulltext={focusable ? "" : undefined}
+            onFocus={() => setFocusWithin(true)}
+            onBlur={() => setFocusWithin(false)}
           >
             {children}
           </span>
@@ -780,12 +785,15 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
   const detailsId = `transfer-stats-${job.id}`;
   const itemsId = `transfer-items-${job.id}`;
   const pct = jobPercent(job);
-  const sizeLabel =
-    job.totalBytes > 0 ? `${formatSize(job.doneBytes)} of ${formatSize(job.totalBytes)}` : formatSize(job.doneBytes);
+  const sizeLabel = formatTransferSizePair(job.doneBytes, job.totalBytes);
   const detail = jobDetail(job);
+  const completedFiles =
+    job.state === "completed" && job.items.length > 1 ? `${job.items[0]?.name ?? "item"} and ${job.items.length - 1} more` : "";
   const lead =
     job.state === "completed"
-      ? `Done · ${formatSize(job.doneBytes)} in ${formatDuration(Math.max(1000, (job.finishedAt ?? job.startedAt) - job.startedAt))}`
+      ? `Done · ${formatSize(job.doneBytes)} in ${formatDuration(Math.max(1000, (job.finishedAt ?? job.startedAt) - job.startedAt))}${
+          completedFiles ? ` · ${completedFiles}` : ""
+        }`
       : job.state === "failed"
         ? detail.text
         : job.state === "canceled"
@@ -797,7 +805,13 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
     job.state === "running"
       ? [job.bytesPerSec > 0 ? formatSpeed(job.bytesPerSec) : null, jobTimeLeft(job)].filter(Boolean).join(" · ")
       : "";
-  const fullStatus = [lead, job.destDir ? `to ${job.destDir}` : "", timing].filter(Boolean).join("\n");
+  const showDest =
+    job.state === "running" ||
+    job.state === "paused" ||
+    job.state === "queued" ||
+    job.state === "enumerating" ||
+    job.state === "waiting";
+  const fullStatus = [lead, showDest && job.destDir ? `to ${job.destDir}` : "", timing].filter(Boolean).join("\n");
   const showDetails = job.items.length > 1 && canDetails;
   const actionsVisible = job.state === "failed" || job.state === "canceled";
 
@@ -805,10 +819,15 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
     <div
       role="listitem"
       data-job-row=""
-      className="group/row border-hairline border-t first:border-t-0"
+      className={cn("group/row border-hairline border-t first:border-t-0", job.state === "completed" && "opacity-70")}
       style={{ animationDelay: `${Math.min(index, 12) * 30}ms` }}
     >
-      <div className="hover:bg-fill-hover flex items-start gap-3 px-3 py-2.5">
+      <div
+        className={cn(
+          "flex min-h-[80px] items-start gap-3 px-3 py-2.5",
+          job.state === "failed" ? "bg-fill-hover" : "hover:bg-fill-hover",
+        )}
+      >
         <DirectionGlyph job={job} />
         <div className="min-w-0 flex-1">
           {job.state === "completed" && <span className="sr-only">Completed</span>}
@@ -829,7 +848,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
               text={progressValueText(job.state, pct, job.totalBytes > 0)}
               indeterminate={job.state === "queued" || job.state === "enumerating"}
             />
-            <span className="text-text-secondary w-9 shrink-0 text-right text-[11px] font-medium tabular-nums">
+            <span className="text-text w-9 shrink-0 text-right text-[12px] font-medium tabular-nums">
               {job.state === "enumerating" || job.state === "queued" ? "—" : `${pct}%`}
             </span>
           </div>
@@ -842,14 +861,14 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
                 <span
                   className={cn(
                     "min-w-0 shrink truncate",
-                    job.destDir ? "max-w-[60%]" : "flex-1",
+                    showDest && job.destDir ? "max-w-[60%]" : "flex-1",
                     detail.destructive ? "text-danger-text" : "text-text-secondary",
                   )}
                 >
                   {lead}
                 </span>
               )}
-              {job.destDir && (
+              {showDest && job.destDir && (
                 <>
                   <span className="text-text-secondary shrink-0">{lead ? "· to" : "to"}</span>
                   <span className="text-text-secondary min-w-0 flex-1 truncate text-left [direction:rtl] [unicode-bidi:plaintext]">
@@ -906,7 +925,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
         </div>
         <div
           className={cn(
-            "flex shrink-0 items-center gap-0.5 transition-opacity duration-[120ms] group-focus-within/row:opacity-100 group-hover/row:opacity-100",
+            "flex shrink-0 items-center gap-0.5 self-center transition-opacity duration-[120ms] group-focus-within/row:opacity-100 group-hover/row:opacity-100",
             actionsVisible ? "opacity-100" : "opacity-0",
           )}
         >
@@ -991,12 +1010,23 @@ function useToastClearance(ref: React.RefObject<HTMLElement | null>, active: boo
  * a transfer starts and collapses to a summary card that stays out of the way
  * while the panes remain usable underneath.
  */
-export function TransferPanel(): React.JSX.Element | null {
+export function TransferPanel(): React.JSX.Element {
   const { jobs, panelExpanded, announcement } = useTransfers();
   const { transferPanelSide } = useAppState();
   const panelRef = useRef<HTMLElement>(null);
   useToastClearance(panelRef, jobs.length > 0 && transferPanelSide === "right");
-  if (jobs.length === 0) return null;
+  // Keep this mounted even before the queue has jobs: a failure can be the
+  // first transfer event, and a live region must exist when its text arrives.
+  const liveRegion = (
+    <p
+      className="sr-only"
+      role="status"
+      aria-live="polite"
+    >
+      {announcement}
+    </p>
+  );
+  if (jobs.length === 0) return <>{liveRegion}</>;
 
   const active = jobs.filter((job) => !TERMINAL_TRANSFER_STATES.includes(job.state));
   const failed = jobs.filter((job) => job.state === "failed");
@@ -1043,121 +1073,133 @@ export function TransferPanel(): React.JSX.Element | null {
       ? "bg-[color-mix(in_srgb,var(--success)_18%,var(--raised))] dark:bg-[color-mix(in_srgb,var(--success)_22%,var(--raised))]"
       : "bg-[color-mix(in_srgb,var(--accent)_16%,var(--raised))] dark:bg-[color-mix(in_srgb,var(--accent)_30%,var(--raised))]";
   const summaryJob = active[0] ?? failed[0] ?? completed[0];
+  const activeCopy = `${activePct}% · ${activeEta === null ? "estimating" : `${formatDuration(activeEta)} left`}`;
+  const orderedJobs = [
+    ...active,
+    ...failed,
+    ...completed,
+    ...finished.filter((job) => job.state !== "failed" && job.state !== "completed"),
+  ];
   const toggleLabel = panelExpanded ? "Collapse transfers" : "Expand transfers";
 
   return (
-    <section
-      ref={panelRef}
-      aria-label="Transfer queue"
-      className={cn(
-        "crane-popover animate-in fade-in slide-in-from-bottom-2 ease-entrance border-hairline absolute bottom-9 z-40 flex flex-col overflow-hidden rounded-[14px] border",
-        "max-h-[calc(100%-3.5rem)] motion-reduce:animate-none motion-reduce:transition-none",
-        transferPanelSide === "left" ? "left-3" : "right-3",
-        panelExpanded ? "w-[min(26.25rem,calc(100%-1.5rem))]" : "h-10 w-[340px] max-w-[calc(100%-1.5rem)]",
-      )}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !panelExpanded) return;
-        event.stopPropagation();
-        setPanelExpanded(false);
-      }}
-    >
-      <p
-        className="sr-only"
-        role="status"
-        aria-live="polite"
-      >
-        {announcement}
-      </p>
-      {!panelExpanded && (
-        <div
-          className={cn("pointer-events-none absolute inset-y-0 left-0 rounded-[13px]", fillTone)}
-          style={{ width: `${fillPct}%` }}
-          role="progressbar"
-          aria-label="Overall transfer progress"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={fillPct}
-          aria-valuetext={summary}
-        />
-      )}
-      <div
-        className={cn("relative flex h-10 shrink-0 items-center gap-2 pr-1.5 pl-3", !panelExpanded && "cursor-pointer")}
-        onClick={panelExpanded ? undefined : () => setPanelExpanded(true)}
-      >
-        {!panelExpanded && summaryJob && <DirectionGlyph job={summaryJob} />}
-        <div className="flex min-w-0 flex-1 items-baseline gap-2 text-[13px]">
-          <span className="text-text shrink-0 font-semibold">Transfers</span>
-          {!panelExpanded &&
-            (active.length > 0 ? (
-              <span className="text-text-secondary truncate text-[12px]">{summary}</span>
-            ) : failedState ? (
-              <span className="flex min-w-0 items-center gap-1 text-[12px]">
-                {completed.length > 0 && <span className="text-text-secondary shrink-0">{completed.length} done ·</span>}
-                <span className="text-text shrink-0 font-semibold">{failed.length} failed</span>
-              </span>
-            ) : (
-              <span className="text-text-secondary truncate text-[12px]">{summary}</span>
-            ))}
-        </div>
-        <div className="relative flex shrink-0 items-center gap-1.5">
-          {!panelExpanded && activeSpeed > 0 && (
-            <span className="text-text-secondary font-mono text-[11px] tabular-nums">{formatSpeed(activeSpeed)}</span>
-          )}
-          {!panelExpanded && failed.length > 0 && !failedState && (
-            <span className="text-danger-text flex items-center gap-1 text-[11px]">
-              <AlertCircle className="size-3" /> {failed.length} failed
-            </span>
-          )}
-          {panelExpanded && finished.length > 0 && (
-            <button
-              type="button"
-              className="text-text-secondary hover:text-text hover:bg-fill-hover focus-visible:ring-ring/55 rounded-[5px] px-1.5 py-0.5 text-[11px] transition-colors duration-[120ms] outline-none focus-visible:ring-2 motion-reduce:transition-none"
-              aria-label="Clear"
-              onClick={clearFinishedJobs}
-            >
-              Clear
-            </button>
-          )}
-          <Tooltip>
-            <TooltipTrigger
-              type="button"
-              className="text-text-secondary hover:text-text hover:bg-fill-hover focus-visible:ring-ring/55 grid size-[22px] place-items-center rounded-[5px] transition-colors duration-[120ms] outline-none focus-visible:ring-2 motion-reduce:transition-none"
-              aria-label={toggleLabel}
-              aria-expanded={panelExpanded}
-              aria-controls={LIST_ID}
-              onClick={(event) => {
-                event.stopPropagation();
-                setPanelExpanded(!panelExpanded);
-              }}
-            >
-              {panelExpanded ? <ChevronDown className="size-4" /> : <ChevronUp className="size-4" />}
-            </TooltipTrigger>
-            <TooltipContent side="top">{toggleLabel}</TooltipContent>
-          </Tooltip>
-        </div>
-      </div>
-      <div
+    <>
+      {liveRegion}
+      <section
+        ref={panelRef}
+        aria-label="Transfer queue"
         className={cn(
-          "ease-onscreen min-h-0 overflow-hidden transition-[height] [interpolate-size:allow-keywords] motion-reduce:transition-none",
-          panelExpanded ? "h-auto duration-[220ms]" : "h-0 duration-[180ms]",
+          "crane-popover animate-in fade-in slide-in-from-bottom-2 ease-entrance absolute bottom-11 z-40 flex flex-col overflow-hidden rounded-[14px]",
+          "max-h-[calc(100%-3.5rem)] motion-reduce:animate-none motion-reduce:transition-none",
+          transferPanelSide === "left" ? "left-3" : "right-5",
+          panelExpanded ? "w-[min(26.25rem,calc(100%-1.5rem))]" : "h-10 w-[340px] max-w-[calc(100%-1.5rem)]",
         )}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !panelExpanded) return;
+          event.stopPropagation();
+          setPanelExpanded(false);
+        }}
       >
+        {!panelExpanded && (
+          <div
+            className={cn("pointer-events-none absolute inset-y-0 left-0", fillTone)}
+            style={{ width: `${fillPct}%` }}
+            role="progressbar"
+            aria-label="Overall transfer progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={fillPct}
+            aria-valuetext={summary}
+          />
+        )}
         <div
-          id={LIST_ID}
-          role="list"
-          className="bg-raised border-hairline max-h-[calc(100vh-11rem)] overflow-y-auto overscroll-contain border-t"
-          aria-hidden={!panelExpanded || undefined}
-          inert={!panelExpanded}
+          className={cn(
+            "relative flex h-10 shrink-0 items-center gap-2 pr-1.5 pl-3",
+            !panelExpanded && "hover:bg-fill-hover cursor-pointer transition-colors duration-[120ms]",
+          )}
+          onClick={panelExpanded ? undefined : () => setPanelExpanded(true)}
         >
-          {jobs.map((job, index) => (
-            <JobRow
-              key={job.id}
-              job={job}
-              index={index}
-            />
-          ))}
+          {!panelExpanded && summaryJob && <DirectionGlyph job={summaryJob} />}
+          <div className="flex min-w-0 flex-1 items-baseline gap-2 text-[13px]">
+            <span className="text-text shrink-0 font-semibold">Transfers</span>
+            {!panelExpanded &&
+              (active.length > 0 ? (
+                <span className="truncate text-[12px] text-[var(--pill-text2)] tabular-nums">{activeCopy}</span>
+              ) : failedState ? (
+                <span className="flex min-w-0 items-center gap-1 text-[12px]">
+                  {completed.length > 0 && <span className="shrink-0 text-[var(--pill-text2)]">{completed.length} done ·</span>}
+                  <span className="text-text shrink-0 font-semibold">{failed.length} failed</span>
+                </span>
+              ) : (
+                <span className="truncate text-[12px] text-[var(--pill-text2)] tabular-nums">{summary}</span>
+              ))}
+          </div>
+          <div className="relative flex shrink-0 items-center gap-1.5">
+            {!panelExpanded && activeSpeed > 0 && (
+              <span className="font-mono text-[11px] text-[var(--pill-text2)] tabular-nums">{formatSpeed(activeSpeed)}</span>
+            )}
+            {!panelExpanded && failed.length > 0 && !failedState && (
+              <span className="text-danger-text flex items-center gap-1 text-[11px]">
+                <AlertCircle className="size-3" /> {failed.length} failed
+              </span>
+            )}
+            {panelExpanded && finished.length > 0 && (
+              <button
+                type="button"
+                className="text-text-secondary hover:text-text hover:bg-fill-hover focus-visible:ring-ring/55 rounded-[5px] px-1.5 py-0.5 text-[11px] transition-colors duration-[120ms] outline-none focus-visible:ring-2 motion-reduce:transition-none"
+                aria-label="Clear"
+                onClick={clearFinishedJobs}
+              >
+                Clear
+              </button>
+            )}
+            {panelExpanded && finished.length > 0 && (
+              <div
+                aria-hidden
+                className="bg-hairline-strong mx-1 h-3.5 w-px shrink-0"
+              />
+            )}
+            <Tooltip>
+              <TooltipTrigger
+                type="button"
+                className="hover:text-text hover:bg-fill-hover focus-visible:ring-ring/55 grid size-[22px] place-items-center rounded-[5px] text-[var(--pill-text2)] transition-colors duration-[120ms] outline-none focus-visible:ring-2 motion-reduce:transition-none"
+                aria-label={toggleLabel}
+                aria-expanded={panelExpanded}
+                aria-controls={LIST_ID}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setPanelExpanded(!panelExpanded);
+                }}
+              >
+                {panelExpanded ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
+              </TooltipTrigger>
+              <TooltipContent side="top">{toggleLabel}</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
-      </div>
-    </section>
+        <div
+          className={cn(
+            "ease-onscreen min-h-0 overflow-hidden transition-[height] [interpolate-size:allow-keywords] motion-reduce:transition-none",
+            panelExpanded ? "h-auto duration-[220ms]" : "h-0 duration-[180ms]",
+          )}
+        >
+          <div
+            id={LIST_ID}
+            role="list"
+            className="bg-raised border-hairline max-h-[calc(100vh-11rem)] overflow-y-auto overscroll-contain border-t"
+            aria-hidden={!panelExpanded || undefined}
+            inert={!panelExpanded}
+          >
+            {orderedJobs.map((job, index) => (
+              <JobRow
+                key={job.id}
+                job={job}
+                index={index}
+              />
+            ))}
+          </div>
+        </div>
+      </section>
+    </>
   );
 }

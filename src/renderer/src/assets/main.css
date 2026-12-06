@@ -159,6 +159,7 @@
   --caution-text: #9a6700;
   --thumb: #ffffff;
   --highlight: rgba(255, 255, 255, 0.7);
+  --pill-text2: #48484d;
   --backdrop: rgba(0, 0, 0, 0.18);
   --shadow-pop:
     0 0 0 0.5px var(--hairline-strong), 0 8px 24px rgba(0, 0, 0, 0.18),
@@ -270,6 +271,7 @@
   --caution-text: #ffd60a;
   --thumb: rgba(255, 255, 255, 0.12);
   --highlight: rgba(255, 255, 255, 0.08);
+  --pill-text2: #c7c7cc;
   --backdrop: rgba(0, 0, 0, 0.4);
   --shadow-pop:
     0 0 0 0.5px var(--hairline-strong), 0 8px 24px rgba(0, 0, 0, 0.45),
