@@ -43,7 +43,7 @@ function ToolButton({
 }
 
 function ToolButtonGroup({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <div className="bg-sidebar flex items-center gap-0 rounded-full">{children}</div>;
+  return <div className="bg-fill flex items-center gap-0 rounded-full">{children}</div>;
 }
 
 export function Toolbar(): React.JSX.Element {
@@ -79,7 +79,12 @@ export function Toolbar(): React.JSX.Element {
           disabled={terminalView || pane.historyIndex >= pane.history.length - 1}
         />
       </ToolButtonGroup>
-      <div className="flex-1 truncate text-[13px] font-semibold">{folderTitle}</div>
+      <div
+        data-toolbar-title=""
+        className="flex-1 truncate text-[13px] font-semibold"
+      >
+        {folderTitle}
+      </div>
       <ToolButtonGroup>
         <ToolButton
           icon={leftIsLocal ? Server : HardDrive}

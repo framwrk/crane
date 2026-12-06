@@ -4,36 +4,52 @@ description: A modern macOS glass workbench for dependable remote file operation
 colors:
   accent-dark: "#0A84FF"
   accent-light: "#007AFF"
-  window-dark: "#101116"
-  surface-dark: "#17181E"
-  glass-dark: "rgba(37, 38, 47, 0.72)"
+  selection-dark: "#0058D0"
+  selection-light: "#0064E1"
+  window-dark: "#0B0C0E"
+  surface-dark: "#121316"
+  raised-dark: "#1C1D21"
+  glass-dark: "rgba(30, 31, 36, 0.72)"
+  fill-dark: "rgba(255, 255, 255, 0.06)"
   text-dark: "#F5F5F7"
-  secondary-text-dark: "#A9AAB2"
-  border-dark: "rgba(255, 255, 255, 0.10)"
-  window-light: "#F1F2F6"
+  secondary-text-dark: "#A1A1A6"
+  tertiary-text-dark: "#6E6E73"
+  border-dark: "rgba(255, 255, 255, 0.08)"
+  border-strong-dark: "rgba(255, 255, 255, 0.14)"
+  window-light: "#ECECEF"
   surface-light: "#FFFFFF"
-  glass-light: "rgba(247, 248, 251, 0.72)"
+  raised-light: "#FFFFFF"
+  glass-light: "rgba(246, 246, 248, 0.72)"
+  fill-light: "rgba(0, 0, 0, 0.045)"
   text-light: "#1D1D1F"
   secondary-text-light: "#6E6E73"
-  border-light: "rgba(29, 29, 31, 0.12)"
+  tertiary-text-light: "#A1A1A6"
+  border-light: "rgba(0, 0, 0, 0.08)"
+  border-strong-light: "rgba(0, 0, 0, 0.14)"
   destructive: "#FF453A"
   success: "#30D158"
   caution: "#FFD60A"
 typography:
   title:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
+    fontSize: "15px"
+    fontWeight: 600
+    lineHeight: 1.333
+    letterSpacing: "-0.01em"
+  toolbar-title:
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
     fontSize: "13px"
     fontWeight: 600
-    lineHeight: 1.25
-    letterSpacing: "-0.01em"
+    lineHeight: 1.385
+    letterSpacing: "normal"
   body:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.35
     letterSpacing: "normal"
   label:
-    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter Variable', sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif"
     fontSize: "11px"
     fontWeight: 500
     lineHeight: 1.2
@@ -60,28 +76,28 @@ spacing:
   xxl: "24px"
 components:
   button-primary-dark:
-    backgroundColor: "{colors.accent-dark}"
+    backgroundColor: "{colors.selection-dark}"
     textColor: "{colors.text-dark}"
     typography: "{typography.body}"
     rounded: "{rounded.sm}"
     padding: "6px 12px"
     height: "28px"
   button-primary-light:
-    backgroundColor: "{colors.accent-light}"
+    backgroundColor: "{colors.selection-light}"
     textColor: "{colors.surface-light}"
     typography: "{typography.body}"
     rounded: "{rounded.sm}"
     padding: "6px 12px"
     height: "28px"
   field-dark:
-    backgroundColor: "{colors.glass-dark}"
+    backgroundColor: "{colors.fill-dark}"
     textColor: "{colors.text-dark}"
     typography: "{typography.body}"
     rounded: "{rounded.sm}"
     padding: "5px 9px"
     height: "28px"
   field-light:
-    backgroundColor: "{colors.glass-light}"
+    backgroundColor: "{colors.fill-light}"
     textColor: "{colors.text-light}"
     typography: "{typography.body}"
     rounded: "{rounded.sm}"
@@ -130,15 +146,16 @@ The palette follows the user's macOS appearance. Dark and light are equally auth
 
 ### Neutral
 
-- **Night Window** (`#101116`): dark window backdrop visible behind glass chrome.
-- **Night Workspace** (`#17181E`): stable dark file panes and data surfaces.
-- **Night Glass** (`rgba(37, 38, 47, 0.72)`): dark sidebar, inspector, titlebar groups, popovers, and dialogs, always paired with blur and a hairline.
-- **Dark Primary Text** (`#F5F5F7`) and **Dark Secondary Text** (`#A9AAB2`): high-confidence text and quieter metadata.
-- **Morning Window** (`#F1F2F6`): light window backdrop visible behind glass chrome.
+- **Night Window** (`#0B0C0E`): dark window backdrop visible behind glass chrome.
+- **Night Workspace** (`#121316`): stable dark file panes and data surfaces.
+- **Night Glass** (`rgba(30, 31, 36, 0.72)`): dark sidebar and titlebar over native vibrancy.
+- **Dark Primary Text** (`#F5F5F7`) and **Dark Secondary Text** (`#A1A1A6`): high-confidence text and quieter metadata.
+- **Morning Window** (`#ECECEF`): light window backdrop visible behind glass chrome.
 - **Morning Workspace** (`#FFFFFF`): stable light file panes and data surfaces.
-- **Morning Glass** (`rgba(247, 248, 251, 0.72)`): light structural material.
+- **Morning Glass** (`rgba(246, 246, 248, 0.72)`): light structural material.
 - **Light Primary Text** (`#1D1D1F`) and **Light Secondary Text** (`#6E6E73`): Apple's familiar neutral contrast range.
-- **Dark Hairline** (`rgba(255, 255, 255, 0.10)`) and **Light Hairline** (`rgba(29, 29, 31, 0.12)`): panel edges, table dividers, and material boundaries.
+- **Dark Hairline** (`rgba(255, 255, 255, 0.08)`) and **Light Hairline** (`rgba(0, 0, 0, 0.08)`): panel edges, table dividers, and material boundaries.
+- **Selection Blue Dark** (`#0058D0`) and **Selection Blue Light** (`#0064E1`): selected rows and primary buttons, sized for white text at WCAG AA (≥4.5:1) or better.
 
 ### Semantic
 
@@ -166,7 +183,8 @@ The palette follows the user's macOS appearance. Dark and light are equally auth
 
 ### Hierarchy
 
-- **Window or panel title** (600, `13px`, `1.25`): current location, inspector title, dialog title, and Settings category.
+- **Toolbar location** (600, `13px`, `1.385`): current location and inspector title.
+- **Dialog or Settings title** (600, `15px`, `1.333`): the one larger moment in routine chrome.
 - **Body / file row** (400, `13px`, `1.35`): names, form values, and primary operational copy.
 - **Emphasized body** (500–600, `13px`): selected navigation labels, primary row labels, and status summaries.
 - **Label / metadata** (500, `11px`, `1.2`): column headers, section labels, supporting values, and compact status lines. Use title case or sentence case; avoid all caps except established technical abbreviations.

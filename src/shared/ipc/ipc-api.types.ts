@@ -161,6 +161,16 @@ export interface CraneApi {
     onCloseRequest(cb: () => void): () => void;
     /** main → renderer: open the Settings modal. */
     onSettingsOpen(cb: () => void): () => void;
+    /** Current key-focus state, for the first paint. */
+    isFocused(): Promise<boolean>;
+    /** Subscribe to key-focus changes; returns unsubscribe. */
+    onFocusChange(cb: (focused: boolean) => void): () => void;
+  };
+  appearance: {
+    /** Current macOS accent colour as RRGGBBAA. */
+    accentColor(): Promise<string>;
+    /** Subscribe to accent changes; returns unsubscribe. */
+    onAccentColorChange(cb: (color: string) => void): () => void;
   };
   ui: {
     /** Native context menu; resolves with the clicked item id, or null. */

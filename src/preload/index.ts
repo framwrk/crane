@@ -1,5 +1,6 @@
 import {
   AppChannels,
+  AppearanceChannels,
   EditChannels,
   FavoriteChannels,
   FolderSizeChannels,
@@ -170,6 +171,12 @@ const crane: CraneApi = {
   window: {
     onCloseRequest: (cb: () => void): (() => void) => subscribe(WindowChannels.closeRequest, cb),
     onSettingsOpen: (cb: () => void): (() => void) => subscribe(SettingsChannels.openRequest, cb),
+    isFocused: (): Promise<boolean> => invoke(WindowChannels.isFocused),
+    onFocusChange: (cb: (focused: boolean) => void): (() => void) => subscribe(WindowChannels.focusChanged, cb),
+  },
+  appearance: {
+    accentColor: (): Promise<string> => invoke(AppearanceChannels.getAccentColor),
+    onAccentColorChange: (cb: (color: string) => void): (() => void) => subscribe(AppearanceChannels.accentColor, cb),
   },
   ui: {
     contextMenu: (items: ContextMenuItem[]): Promise<string | null> => invoke(UiChannels.contextMenu, items),

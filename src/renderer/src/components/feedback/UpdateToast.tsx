@@ -42,7 +42,7 @@ export function UpdateToast(): React.JSX.Element | null {
         </p>
         {download?.status === "downloading" ? (
           <div className="mt-2">
-            <div className="bg-accent h-1 overflow-hidden rounded-full">
+            <div className="bg-fill h-1 overflow-hidden rounded-full">
               <div
                 className="bg-primary h-full transition-[width] duration-150"
                 style={{ width: `${pct === null ? 4 : Math.max(4, Math.round(pct * 100))}%` }}
