@@ -499,6 +499,8 @@ export function settingsCases(root: string): Case[] {
           previewSecondaryColor: string;
           winMute: string;
           previewMute: string;
+          winMuteTransition: string;
+          previewMuteTransition: string;
           previewMuteDisplay: string;
           previewPlate: string;
           previewPlateDisplay: string;
@@ -555,7 +557,7 @@ export function settingsCases(root: string): Case[] {
         const surfaces = async (): Promise<GlassSurfaces> =>
           JSON.parse(
             await ui.read<string>(
-              `(()=>{const root=document.documentElement;const s=(el)=>getComputedStyle(el);const win=document.querySelector('.crane-window');const side=document.querySelector('.crane-sidebar');const plate=document.querySelector('.glass-preview-plate');const tint=document.querySelector('.glass-preview-tint');const mute=document.querySelector('.glass-preview-mute');const pside=document.querySelector('.glass-preview-sidebar');const base=document.querySelector('.glass-preview-inactive-base');const card=document.querySelector('.glass-preview-backdrop').parentElement;const slider=document.getElementById('pref-liquid-glass-strength');const sw=document.getElementById('pref-liquid-glass');return JSON.stringify({theme:root.classList.contains('dark')?'dark':'light',glass:root.dataset.glass,rt:root.hasAttribute('data-rt'),inactive:root.hasAttribute('data-window-inactive'),winTint:s(win).backgroundColor,previewTint:s(tint).backgroundColor,winSidebar:s(side).backgroundColor,previewSidebar:s(pside).backgroundColor,winSecondaryToken:s(side).getPropertyValue('--text-secondary').trim(),previewSecondaryToken:s(pside).getPropertyValue('--text-secondary').trim(),winSecondaryColor:s(side.querySelector('h2')).color,previewSecondaryColor:s(pside.querySelector('.text-text-secondary')).color,winMute:s(document.querySelector('.glass-mute')).backgroundColor,previewMute:s(mute).backgroundColor,previewMuteDisplay:s(mute).display,previewPlate:plate?s(plate).backgroundImage:'',previewPlateDisplay:plate?s(plate).display:'',previewInactiveBase:base?s(base).backgroundColor:'',previewInactiveBaseDisplay:base?s(base).display:'',previewCardOpacity:s(card).opacity,previewCardFilter:s(card).filter,sliderDisabled:slider.getAttribute('aria-disabled'),sliderTabIndex:slider.tabIndex,switchDisabled:!!sw.disabled,switchOpacity:s(sw).opacity})})()`,
+              `(()=>{const root=document.documentElement;const s=(el)=>getComputedStyle(el);const win=document.querySelector('.crane-window');const side=document.querySelector('.crane-sidebar');const plate=document.querySelector('.glass-preview-plate');const tint=document.querySelector('.glass-preview-tint');const mute=document.querySelector('.glass-preview-mute');const pside=document.querySelector('.glass-preview-sidebar');const base=document.querySelector('.glass-preview-inactive-base');const card=document.querySelector('.glass-preview-backdrop').parentElement;const slider=document.getElementById('pref-liquid-glass-strength');const sw=document.getElementById('pref-liquid-glass');return JSON.stringify({theme:root.classList.contains('dark')?'dark':'light',glass:root.dataset.glass,rt:root.hasAttribute('data-rt'),inactive:root.hasAttribute('data-window-inactive'),winTint:s(win).backgroundColor,previewTint:s(tint).backgroundColor,winSidebar:s(side).backgroundColor,previewSidebar:s(pside).backgroundColor,winSecondaryToken:s(side).getPropertyValue('--text-secondary').trim(),previewSecondaryToken:s(pside).getPropertyValue('--text-secondary').trim(),winSecondaryColor:s(side.querySelector('h2')).color,previewSecondaryColor:s(pside.querySelector('.text-text-secondary')).color,winMute:s(document.querySelector('.glass-mute')).backgroundColor,previewMute:s(mute).backgroundColor,previewMuteDisplay:s(mute).display,previewPlate:plate?s(plate).backgroundImage:'',previewPlateDisplay:plate?s(plate).display:'',previewInactiveBase:base?s(base).backgroundColor:'',previewInactiveBaseDisplay:base?s(base).display:'',previewCardOpacity:s(card).opacity,previewCardFilter:s(card).filter,winMuteTransition:s(document.querySelector('.glass-mute')).transitionProperty,previewMuteTransition:s(mute).transitionProperty,sliderDisabled:slider.getAttribute('aria-disabled'),sliderTabIndex:slider.tabIndex,switchDisabled:!!sw.disabled,switchOpacity:s(sw).opacity})})()`,
             ),
           ) as GlassSurfaces;
         try {
@@ -636,6 +638,8 @@ export function settingsCases(root: string): Case[] {
               assert.equal(s.sliderTabIndex, opaque ? -1 : 0, `${label} slider tab stop`);
               assert.equal(s.switchDisabled, state.rt === true, `${label} switch disabled state`);
               assert.equal(s.switchOpacity, state.rt === true ? "0.5" : "1", `${label} switch disabled opacity`);
+              assert.equal(s.winMuteTransition, opaque ? "none" : "background-color", `${label} window mute transition`);
+              assert.equal(s.previewMuteTransition, opaque ? "none" : "background-color", `${label} preview mute transition`);
               assert.equal(s.winSecondaryToken, s.previewSecondaryToken, `${label} secondary token`);
               assert.equal(s.winSecondaryColor, s.previewSecondaryColor, `${label} secondary color`);
               const material = (state.color ?? 0) > 0 ? "menu" : "sidebar";
@@ -722,6 +726,23 @@ export function settingsCases(root: string): Case[] {
         const keyEvent = async (type: "keyDown" | "keyUp", key: string, code: string, vk: number): Promise<void> => {
           await ui.call("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk });
         };
+        const doubleClickAt = async (x: number, y: number): Promise<void> => {
+          for (const clickCount of [1, 2]) {
+            await ui.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount });
+            await ui.call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount });
+            await delay(50);
+          }
+        };
+        const setRT = async (on: boolean): Promise<void> => {
+          await ui.call("Emulation.setEmulatedMedia", {
+            features: on ? [{ name: "prefers-reduced-transparency", value: "reduce" }] : [],
+          });
+          await ui.wait(
+            `matchMedia('(prefers-reduced-transparency: reduce)').matches===${on}`,
+            `reduced transparency ${on ? "on" : "off"}`,
+          );
+          await delay(250);
+        };
         try {
           if (await ui.read("document.querySelectorAll('[role=dialog]').length")) {
             await ui.key("Escape");
@@ -761,11 +782,24 @@ export function settingsCases(root: string): Case[] {
               `(()=>{const r=document.getElementById('${color}').getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height})})()`,
             ),
           ) as { x: number; y: number; w: number; h: number };
-          const snapX = rect.x + 13 + (rect.w - 26) * 0.27;
+          const snapX = rect.x + 13 + (rect.w - 26) * 0.52;
           await pointer("mousePressed", snapX, rect.y + rect.h / 2);
           await pointer("mouseReleased", snapX, rect.y + rect.h / 2);
-          await colorPref(25);
-          assert.equal((await slider(color)).value, 25);
+          await colorPref(50);
+          assert.equal((await slider(color)).value, 50);
+
+          await setPrefs({ glassColor: 0 });
+          await colorPref(0);
+          const awayRect = JSON.parse(
+            await ui.read<string>(
+              `(()=>{const r=document.getElementById('${color}').getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height})})()`,
+            ),
+          ) as { x: number; y: number; w: number; h: number };
+          const awayX = awayRect.x + 13 + (awayRect.w - 26) * 0.8;
+          await doubleClickAt(awayX, awayRect.y + awayRect.h / 2);
+          await colorPref(80);
+          assert.equal((await slider(color)).value, 80, "double-click on empty track keeps the clicked value");
+          await delay(500);
 
           await ui.key("End");
           await colorPref(100);
@@ -824,7 +858,29 @@ export function settingsCases(root: string): Case[] {
           assert.equal(await muted(".glass-preview-mute"), false, "sidebar preview mute after commit");
           assert.equal(await muted(".glass-mute"), false, "sidebar window mute after commit");
           assert.ok((await plate()).includes("dark-sidebar"), "sidebar plate after commit");
+
+          await setPrefs({ glassColor: 0 });
+          await colorPref(0);
+          await focus(color);
+          await keyEvent("keyDown", "ArrowRight", "ArrowRight", 39);
+          await delay(200);
+          await setRT(true);
+          await ui.wait(
+            `document.getElementById('${color}').getAttribute('aria-disabled')==='true'`,
+            "sliders disabled under RT",
+          );
+          await keyEvent("keyUp", "ArrowRight", "ArrowRight", 39);
+          await delay(200);
+          await setRT(false);
+          await ui.wait(
+            `document.getElementById('${color}').getAttribute('aria-disabled')==='false'`,
+            "sliders enabled after RT",
+          );
+          await colorPref(0);
+          assert.equal((await slider(color)).value, 0, "RT mid-edit clears the local draft");
+          assert.equal(await muted(".glass-preview-mute"), false, "RT mid-edit clears the preview draft");
         } finally {
+          await ui.call("Emulation.setEmulatedMedia", { features: [] });
           if (original) await setPrefs(original);
           if (await ui.read("document.querySelectorAll('[role=dialog]').length")) {
             await ui.key("Escape");

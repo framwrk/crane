@@ -120,6 +120,7 @@ export function initTheme(): void {
     glassEnabled = prefs.glassEnabled;
     glassStrength = prefs.glassStrength;
     glassColor = prefs.glassColor;
+    if (!prefs.glassEnabled || reduceTransparency) glassDraft = null;
     apply();
   });
   void window.crane.prefs.get().then((prefs) => {

@@ -36,9 +36,10 @@ bun run capture:glass-plates
 The script opens its own card and vibrancy windows at 100,200 (536 × 156 pt),
 captures the material, crops it to the visible 760 × 276 px region, measures the
 material gray over a mid-gray backdrop, and compares the plate in a preview-like
-card against a live native capture. It stages the set under the detected
-`macos-<major>` folder, writes `meta.json`, and exits non-zero if the tinted error
-is outside the ~1/255 acceptance target.
+card against a live native capture. It writes all four plates and `meta.json` to a
+scratch directory, and promotes them to the detected `macos-<major>` folder only
+after every plate passes. It exits non-zero and leaves the existing set untouched
+if the tinted error is outside the ~1/255 target.
 
 `screencapture` writes the display profile; on this Mac that is Display P3, so the
 source crop is a P3-gamut image, not merely an sRGB image with a P3 tag. The script

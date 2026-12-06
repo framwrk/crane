@@ -1051,6 +1051,8 @@ function GlassSlider({
   const valueRef = useRef(value);
   const savedRef = useRef(savedValue);
   const lastCommitted = useRef(savedValue);
+  const knobPress = useRef(false);
+  const lastPointerDown = useRef(0);
   useEffect(() => {
     valueRef.current = value;
   }, [value]);
@@ -1089,11 +1091,15 @@ function GlassSlider({
     onCommit(defaultValue);
   }
 
-  function resetIfOnKnob(event: React.MouseEvent<HTMLDivElement>): void {
+  function pointerOverKnob(clientX: number): boolean {
     const rect = trackRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    if (!rect) return false;
     const knobX = rect.left + 13 + (rect.width - 26) * (valueRef.current / 100);
-    if (Math.abs(event.clientX - knobX) > 13) return;
+    return Math.abs(clientX - knobX) <= 13;
+  }
+
+  function resetIfOnKnob(event: React.MouseEvent<HTMLDivElement>): void {
+    if (!knobPress.current) return;
     event.stopPropagation();
     reset();
   }
@@ -1121,6 +1127,9 @@ function GlassSlider({
         className="group relative h-5 outline-none"
         onPointerDown={(event) => {
           if (disabled) return;
+          const now = performance.now();
+          if (now - lastPointerDown.current > 400) knobPress.current = pointerOverKnob(event.clientX);
+          lastPointerDown.current = now;
           dragging.current = true;
           event.currentTarget.focus();
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -1330,6 +1339,19 @@ function AppearancePanel({
       setGlassDraft(null);
     };
   }, []);
+
+  useEffect(() => {
+    if (!glassDisabled) return;
+    strengthRevision.current += 1;
+    colorRevision.current += 1;
+    strengthDraftRef.current = null;
+    colorDraftRef.current = null;
+    // Disabling the group must drop an in-progress draft and ignore any save
+    // that resolves afterwards. This is a one-shot external reset, not a loop.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDraftStrength(null);
+    setDraftColor(null);
+  }, [glassDisabled]);
 
   function changeStrength(value: number): void {
     strengthRevision.current += 1;

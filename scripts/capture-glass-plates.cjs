@@ -18,6 +18,7 @@ const MACOS_MAJOR = Number.parseInt(process.getSystemVersion().split(".")[0], 10
 const OUT = path.join(ROOT, "src/renderer/src/assets/glass-plates", `macos-${MACOS_MAJOR}`);
 const SRGB_PROFILE = "/System/Library/ColorSync/Profiles/sRGB Profile.icc";
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "crane-glass-plates-"));
+const STAGE = path.join(TMP, "stage");
 const CW = 536;
 const CH = 156;
 const MX = 78;
@@ -31,6 +32,7 @@ const EXPECTED_GRAY = { dark: { sidebar: 58, menu: 66 }, light: { sidebar: 227, 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 fs.mkdirSync(OUT, { recursive: true });
+fs.mkdirSync(STAGE, { recursive: true });
 
 let pageId = 0;
 function page(body) {
@@ -169,7 +171,7 @@ async function capture(theme, material) {
   fs.writeFileSync(croppedFile, cropped.toPNG());
   const sourceProfile = execFileSync("sips", ["-g", "profile", croppedFile], { encoding: "utf8" });
   const sourceName = sourceProfile.match(/profile:\s*(.+)/)?.[1]?.trim() ?? "unknown";
-  const plate = path.join(OUT, `${theme}-${material}.png`);
+  const plate = path.join(STAGE, `${theme}-${material}.png`);
   // A real P3 screen capture needs a colour conversion. If the pixels were
   // already sRGB and only the tag is wrong, keep the values and re-tag instead.
   const sourceIsSrgb = /^sRGB/i.test(sourceName);
@@ -202,7 +204,7 @@ async function capture(theme, material) {
 
   const gray = await measureGray(theme, material);
   return {
-    plate: path.relative(ROOT, plate),
+    plate: path.relative(ROOT, path.join(OUT, `${theme}-${material}.png`)),
     sourceProfile: sourceName,
     profile: profile.match(/profile:\s*(.+)/)?.[1]?.trim() ?? "unknown",
     gray,
@@ -239,12 +241,15 @@ app.whenReady().then(async () => {
       if (result.tinted.mae > 1 || result.tinted.worst > 1) failed = true;
     }
   }
-  fs.writeFileSync(path.join(OUT, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
+  fs.writeFileSync(path.join(STAGE, "meta.json"), `${JSON.stringify(meta, null, 2)}\n`);
   if (failed) {
-    console.error("plate fidelity is outside the ~1/255 acceptance target");
+    console.error("plate fidelity is outside the ~1/255 acceptance target; existing plates were left untouched");
     app.exit(1);
     return;
   }
-  console.log(`plates written to ${path.relative(ROOT, OUT)}`);
+  for (const file of ["dark-sidebar.png", "dark-menu.png", "light-sidebar.png", "light-menu.png", "meta.json"]) {
+    fs.copyFileSync(path.join(STAGE, file), path.join(OUT, file));
+  }
+  console.log(`plates promoted to ${path.relative(ROOT, OUT)}`);
   app.exit(0);
 });

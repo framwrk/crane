@@ -335,6 +335,11 @@
   transition: background-color 150ms ease-out;
 }
 
+html[data-glass="off"] :is(.glass-mute, .glass-preview-mute),
+html[data-rt] :is(.glass-mute, .glass-preview-mute) {
+  transition: none;
+}
+
 html:not(.dark):not([data-glass="off"]) :is(.crane-sidebar, .crane-titlebar, .glass-preview-sidebar, .glass-preview-toolbar) {
   --text-secondary: var(--text-secondary-glass);
   --muted-foreground: var(--text-secondary-glass);
