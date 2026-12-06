@@ -134,9 +134,6 @@ function PaneIconButton({
 
 type CrumbItem = { kind: "segment"; name: string; path: string; index: number } | { kind: "more"; count: number; from: number };
 
-/** The overflow button plus the separator that precedes it. */
-const MORE_WIDTH = 30;
-
 /**
  * The pref is read here rather than mirrored into pane.store: only the path
  * row needs it, and the pane store has no preference surface of its own.
@@ -191,18 +188,26 @@ function useBreadcrumbFit(
     const fit = (available: number): void => {
       const measured = widths.current;
       if (measured.length === 0 || available === 0) return;
+      const separator = nav.querySelector<HTMLElement>("[data-crumb-separator]");
+      const separatorWidth = separator
+        ? separator.getBoundingClientRect().width +
+          parseFloat(getComputedStyle(separator).marginLeft) +
+          parseFloat(getComputedStyle(separator).marginRight)
+        : 0;
+      // The overflow control is the 24px button preceded by a separator.
+      const moreWidth = 24 + separatorWidth;
       const max = Math.max(0, segments.length - 4);
       const sum = (from: number, to: number): number => measured.slice(from, to).reduce((total, width) => total + width, 0);
       let next = 0;
       for (; next <= max; next++) {
-        const total = sum(0, 2) + (next > 0 ? MORE_WIDTH : 0) + sum(2 + next, segments.length);
+        const total = sum(0, 2) + (next > 0 ? moreWidth : 0) + sum(2 + next, segments.length);
         if (total <= available) break;
       }
       next = Math.min(next, max);
       // At the deepest collapse the fixed set is root, first, parent, current
       // and the overflow button. If those still overflow, the visible labels
       // shrink and ellipsize rather than letting the nav clip the parent.
-      const totalAtMax = sum(0, 2) + (max > 0 ? MORE_WIDTH : 0) + sum(2 + max, segments.length);
+      const totalAtMax = sum(0, 2) + (max > 0 ? moreWidth : 0) + sum(2 + max, segments.length);
       setHidden(next);
       setCompact(next === max && totalAtMax > available);
     };
@@ -335,9 +340,17 @@ function PathRow({
             >
               {separator &&
                 (showIcons ? (
-                  <ChevronRight className="text-muted-foreground/60 mx-[3px] size-2.5 shrink-0" />
+                  <ChevronRight
+                    data-crumb-separator
+                    className="text-muted-foreground/60 mx-[3px] size-2.5 shrink-0"
+                  />
                 ) : (
-                  <span className="text-muted-foreground/60 px-[3px]">/</span>
+                  <span
+                    data-crumb-separator
+                    className="text-muted-foreground/60 px-[3px]"
+                  >
+                    /
+                  </span>
                 ))}
               {item.kind === "more" ? (
                 <button
