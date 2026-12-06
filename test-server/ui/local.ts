@@ -465,6 +465,121 @@ export function settingsCases(root: string): Case[] {
       },
     ],
     [
+      "settings: radio focus, staged escape, history reset and about search",
+      async (ui) => {
+        const radioState = async (groupId: string): Promise<{ label: string; focused: boolean }> =>
+          JSON.parse(
+            await ui.read<string>(
+              `(()=>{const group=document.getElementById('${groupId}');const checked=group.querySelector('[role=radio][aria-checked=true]');return JSON.stringify({label:checked?.innerText.trim()??'',focused:document.activeElement===checked})})()`,
+            ),
+          ) as { label: string; focused: boolean };
+        assert.equal(await ui.read("document.querySelectorAll('[role=dialog]').length"), 1);
+        await ui.settings();
+
+        await ui.button("Appearance");
+        await ui.click("[...document.querySelectorAll('#pref-appearance [role=radio]')].find(e=>e.innerText.trim()==='Dark')");
+        await ui.key("ArrowLeft");
+        await delay(200);
+        assert.deepEqual(await radioState("pref-appearance"), { label: "Light", focused: true });
+        await ui.key("ArrowDown");
+        await delay(200);
+        assert.deepEqual(await radioState("pref-appearance"), { label: "Dark", focused: true });
+
+        await ui.click(
+          "[...document.querySelectorAll('#pref-row-density [role=radio]')].find(e=>e.innerText.trim()==='Comfortable')",
+        );
+        await ui.key("ArrowUp");
+        await delay(200);
+        assert.deepEqual(await radioState("pref-row-density"), { label: "Compact", focused: true });
+
+        await ui.button("Transfers");
+        await ui.click(
+          "[...document.querySelectorAll('#pref-transfer-panel-side [role=radio]')].find(e=>e.innerText.trim()==='Bottom right')",
+        );
+        await ui.key("ArrowLeft");
+        await delay(200);
+        assert.deepEqual(await radioState("pref-transfer-panel-side"), { label: "Bottom left", focused: true });
+
+        await ui.button("Favorites");
+        await ui.button("Add Favorite…");
+        await ui.wait("document.body.innerText.includes('Add Favorite')", "nested favorite dialog");
+        await ui.key("Escape");
+        await ui.wait("document.querySelectorAll('[role=dialog]').length===1", "nested dialog closed first");
+        assert.equal(await ui.read("document.activeElement.closest('[role=dialog]')!==null"), true);
+
+        await ui.button("Keybindings");
+        await ui.click(`[...document.querySelectorAll('[role=dialog] button[aria-label^="Shortcut "]')][0]`);
+        await ui.wait(`!!document.querySelector('[role=dialog] button[aria-label^="Recording a shortcut"]')`, "recording");
+        await ui.key("Escape");
+        await ui.wait(
+          `!document.querySelector('[role=dialog] button[aria-label^="Recording a shortcut"]')`,
+          "recording canceled",
+        );
+        assert.equal(await ui.read("document.querySelectorAll('[role=dialog]').length"), 1);
+        assert.equal(await ui.read("document.activeElement.closest('[role=dialog]')!==null"), true);
+
+        await ui.call("Runtime.evaluate", {
+          expression: 'window.crane.keybindings.set("navigation.goUp", "cmd+alt+u")',
+          awaitPromise: true,
+        });
+        await delay(300);
+        await ui.button("Reset All to Defaults…");
+        await ui.wait("document.body.innerText.includes('Reset all keybindings to defaults?')", "reset confirmation");
+        await ui.key("Escape");
+        await ui.wait("!document.body.innerText.includes('Reset all keybindings to defaults?')", "reset confirmation canceled");
+        assert.equal(await ui.read("document.activeElement.closest('[role=dialog]')!==null"), true);
+        await ui.call("Runtime.evaluate", { expression: "window.crane.keybindings.resetAll()", awaitPromise: true });
+
+        await ui.button("General");
+        await ui.fill(`document.querySelector('input[aria-label="Search settings"]')`, "tra");
+        await ui.wait("!!document.getElementById('settings-search-result-transfers')", "settings search result");
+        await ui.click("document.querySelector('[role=dialog] h2')");
+        await ui.key("Escape");
+        await delay(200);
+        assert.equal(await ui.read<string>(`document.querySelector('input[aria-label="Search settings"]').value`), "");
+        assert.equal(await ui.read("document.querySelectorAll('[role=dialog]').length"), 1);
+        assert.equal(
+          await ui.read(`document.activeElement===document.querySelector('input[aria-label="Search settings"]')`),
+          true,
+        );
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after search cleared");
+
+        await ui.settings();
+        await ui.button("Appearance");
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "settings closed");
+        await ui.settings();
+        assert.equal(
+          await ui.read<boolean>(`document.querySelector('[role=dialog] button[aria-label="Back"]').disabled`),
+          true,
+          "history resets on close",
+        );
+        assert.equal(await ui.read<string>("document.querySelector('[role=dialog]').innerText.includes('Appearance')"), true);
+
+        await ui.fill(`document.querySelector('input[aria-label="Search settings"]')`, "about");
+        await delay(200);
+        assert.equal(
+          await ui.read<number>(
+            `[...document.querySelectorAll('[role=dialog] button')].filter((b)=>b.getAttribute('aria-label')==='About Crane'||b.innerText.trim()==='About Crane').length`,
+          ),
+          1,
+        );
+        await ui.key("Enter");
+        await delay(300);
+        assert.equal(
+          await ui.read<string>("document.querySelector('[role=dialog]').innerText.includes('GitHub Repository')"),
+          true,
+        );
+        assert.equal(
+          await ui.read<number>(`document.querySelectorAll('[role=dialog] button[aria-label="About Crane"]').length`),
+          1,
+        );
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after about");
+      },
+    ],
+    [
       "transfer live region mounts before the queue",
       async (ui) => {
         assert.equal(await ui.read<boolean>(`!!document.querySelector('[data-transfer-announcer][aria-live="polite"]')`), true);
