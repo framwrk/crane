@@ -813,12 +813,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
     job.state === "running"
       ? [job.bytesPerSec > 0 ? formatSpeed(job.bytesPerSec) : null, jobTimeLeft(job)].filter(Boolean).join(" · ")
       : "";
-  const showDest =
-    job.state === "running" ||
-    job.state === "paused" ||
-    job.state === "queued" ||
-    job.state === "enumerating" ||
-    job.state === "waiting";
+  const showDest = Boolean(job.destDir);
   const fullStatus = [lead, showDest && job.destDir ? `to ${job.destDir}` : "", timing].filter(Boolean).join("\n");
   const showDetails = job.items.length > 1 && canDetails;
   const actionsVisible = job.state === "failed" || job.state === "canceled";
@@ -874,7 +869,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
                 <span
                   className={cn(
                     "min-w-0 shrink truncate",
-                    showDest && job.destDir ? "max-w-[60%]" : "flex-1",
+                    showDest ? "max-w-[45%]" : "flex-1",
                     detail.destructive ? "text-danger-text" : "text-text-secondary",
                   )}
                 >
