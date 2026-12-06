@@ -35,6 +35,7 @@ export class TerminalSessions {
   ) {}
 
   async open(terminalId: string, sessionId: string, cols: number, rows: number): Promise<void> {
+    if (this.terminals.get(terminalId)?.sessionId === sessionId) return;
     if (this.terminals.has(terminalId) || this.bySession.has(sessionId)) {
       throw codedError("EEXIST", "A terminal is already open for this connection");
     }

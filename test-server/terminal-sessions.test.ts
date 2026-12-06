@@ -176,3 +176,17 @@ dockerTest("the file session keeps listing while a terminal is open", async () =
     sessions.disconnectAll();
   }
 });
+
+dockerTest("the same terminal id can be requested twice", async () => {
+  const sessions = manager();
+  const terminal = harness(sessions);
+  try {
+    const { sessionId } = await sessions.connect(profile("sftp", sftpPort));
+    await Promise.all([terminal.sessions.open("t9", sessionId, 80, 24), terminal.sessions.open("t9", sessionId, 80, 24)]);
+    terminal.sessions.write("t9", "echo same-id-$((6*7))\n");
+    await until(() => terminal.output.join("").includes("same-id-42"), "shared shell");
+  } finally {
+    terminal.sessions.closeAll();
+    sessions.disconnectAll();
+  }
+});
