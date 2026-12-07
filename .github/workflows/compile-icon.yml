@@ -8,8 +8,16 @@ permissions:
 
 jobs:
   compile:
-    name: Compile Icon.icon to Assets.car
+    name: Compile Icon.icon for macOS ${{ matrix.target }}
     runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: "13.0"
+            major: "13"
+          - target: "26.0"
+            major: "26"
     steps:
       - name: Checkout the dispatched ref
         uses: actions/checkout@v5
@@ -45,59 +53,55 @@ jobs:
             exit 1
           fi
 
-      - name: Compile the icon for 13.0 and 26.0
+      - name: Compile the icon
+        env:
+          TARGET: ${{ matrix.target }}
+          MAJOR: ${{ matrix.major }}
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/icon-out"
+          out="$RUNNER_TEMP/icon-out/out-$MAJOR"
+          mkdir -p "$out"
 
-          compile() {
-            target=$1
-            out="$root/out-${target%.*}"
-            mkdir -p "$out"
-            echo "::group::actool --minimum-deployment-target $target"
-            # Same arguments as electron-builder 26.15.3 (macosIconComposer.js),
-            # except the deployment target, which varies here.
-            actool build/Icon.icon \
-              --compile "$out" \
-              --output-format human-readable-text \
-              --notices \
-              --warnings \
-              --output-partial-info-plist "$out/assetcatalog_generated_info.plist" \
-              --app-icon Icon \
-              --include-all-app-icons \
-              --accent-color AccentColor \
-              --enable-on-demand-resources NO \
-              --development-region en \
-              --target-device mac \
-              --minimum-deployment-target "$target" \
-              --platform macosx
-            echo "::endgroup::"
+          echo "::group::actool --minimum-deployment-target $TARGET"
+          # Same arguments as electron-builder 26.15.3 (macosIconComposer.js),
+          # except the deployment target, which varies per matrix job.
+          actool build/Icon.icon \
+            --compile "$out" \
+            --output-format human-readable-text \
+            --notices \
+            --warnings \
+            --output-partial-info-plist "$out/assetcatalog_generated_info.plist" \
+            --app-icon Icon \
+            --include-all-app-icons \
+            --accent-color AccentColor \
+            --enable-on-demand-resources NO \
+            --development-region en \
+            --target-device mac \
+            --minimum-deployment-target "$TARGET" \
+            --platform macosx
+          echo "::endgroup::"
 
-            ls -l "$out"
-            test -s "$out/Assets.car" || { echo "error: $out/Assets.car is missing or empty" >&2; exit 1; }
-            test -s "$out/assetcatalog_generated_info.plist" || { echo "error: partial Info.plist is missing or empty" >&2; exit 1; }
-            plutil -lint "$out/assetcatalog_generated_info.plist"
-            for key in CFBundleIconName CFBundleIconFile; do
-              value=$(/usr/libexec/PlistBuddy -c "Print :$key" "$out/assetcatalog_generated_info.plist" 2>/dev/null || echo "(not set)")
-              echo "$key = $value"
-            done
-            if [ -s "$out/Icon.icns" ]; then
-              echo "Icon.icns generated (optional, for comparison)"
-            else
-              echo "Icon.icns not generated (optional)"
-            fi
+          ls -l "$out"
+          test -s "$out/Assets.car" || { echo "error: $out/Assets.car is missing or empty" >&2; exit 1; }
+          test -s "$out/assetcatalog_generated_info.plist" || { echo "error: partial Info.plist is missing or empty" >&2; exit 1; }
+          plutil -lint "$out/assetcatalog_generated_info.plist"
+          for key in CFBundleIconName CFBundleIconFile; do
+            value=$(/usr/libexec/PlistBuddy -c "Print :$key" "$out/assetcatalog_generated_info.plist" 2>/dev/null || echo "(not set)")
+            echo "$key = $value"
+          done
+          if [ -s "$out/Icon.icns" ]; then
+            echo "Icon.icns generated (optional, for comparison)"
+          else
+            echo "Icon.icns not generated (optional)"
+          fi
 
-            assetutil --info "$out/Assets.car" > "$out/assetutil.json"
-            echo "assetutil report: $(wc -c < "$out/assetutil.json") bytes; first lines:"
-            head -n 80 "$out/assetutil.json" || true
-          }
-
-          compile 13.0
-          compile 26.0
+          assetutil --info "$out/Assets.car" > "$out/assetutil.json"
+          echo "assetutil report: $(wc -c < "$out/assetutil.json") bytes; first lines:"
+          head -n 80 "$out/assetutil.json" || true
 
       - name: Upload the compiled icons
         uses: actions/upload-artifact@v4
         with:
-          name: compiled-icon
+          name: compiled-icon-${{ matrix.major }}
           path: ${{ runner.temp }}/icon-out
           if-no-files-found: error
