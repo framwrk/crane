@@ -1,0 +1,75 @@
+name: Compile icon
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: Compile Icon.icon to Assets.car
+    runs-on: macos-26
+    steps:
+      - name: Checkout the dispatched ref
+        uses: actions/checkout@v5
+
+      - name: Check the icon source
+        run: |
+          set -euo pipefail
+          if [ ! -d build/Icon.icon ]; then
+            echo "error: build/Icon.icon is missing on ref '$GITHUB_REF_NAME'" >&2
+            exit 1
+          fi
+          if [ ! -f build/Icon.icon/icon.json ]; then
+            echo "error: build/Icon.icon/icon.json is missing" >&2
+            exit 1
+          fi
+
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$xcode" ]; then
+            echo "error: no Xcode 26 found in /Applications" >&2
+            ls -d /Applications/Xcode*.app >&2 || true
+            exit 1
+          fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+          actool --version
+
+      - name: Compile the icon
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/icon-out"
+          mkdir -p "$out"
+          # Same arguments as electron-builder 26.15.3 (macosIconComposer.js),
+          # except the deployment target, which is 13.0 here.
+          actool build/Icon.icon \
+            --compile "$out" \
+            --output-format human-readable-text \
+            --notices \
+            --warnings \
+            --output-partial-info-plist "$out/assetcatalog_generated_info.plist" \
+            --app-icon Icon \
+            --include-all-app-icons \
+            --accent-color AccentColor \
+            --enable-on-demand-resources NO \
+            --development-region en \
+            --target-device mac \
+            --minimum-deployment-target 13.0 \
+            --platform macosx
+          ls -l "$out"
+          test -s "$out/Assets.car"
+          assetutil --info "$out/Assets.car" | head -n 80
+
+      - name: Upload the compiled icon
+        uses: actions/upload-artifact@v4
+        with:
+          name: compiled-icon
+          path: |
+            ${{ runner.temp }}/icon-out/Assets.car
+            ${{ runner.temp }}/icon-out/Icon.icns
+            ${{ runner.temp }}/icon-out/assetcatalog_generated_info.plist
+          if-no-files-found: error
