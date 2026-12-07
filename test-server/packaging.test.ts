@@ -29,6 +29,12 @@ test("macOS local network usage description is a top-level plist string", () => 
   expect(config.mac?.extendInfo?.NSLocalNetworkUsageDescription).toBe("Crane connects to file servers on your local network.");
 });
 
+test("macOS app icon ships the compiled icon catalog", () => {
+  expect(config.mac?.extendInfo?.CFBundleIconName).toBe("Icon");
+  expect(config.mac?.extraResources).toContainEqual({ from: "build/Assets.car", to: "Assets.car" });
+  expect(statSync(join(root, "build/Assets.car")).size).toBeGreaterThan(0);
+});
+
 test("macOS app is ad-hoc signed with library validation disabled", async () => {
   expect(config.mac?.identity).toBe("-");
   const entitlements = await Bun.file(join(root, "build/entitlements.mac.plist")).text();

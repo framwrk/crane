@@ -81,6 +81,38 @@ To preserve an existing `dist/mac-arm64` build, pass
 inspection paths. For verification using only the already installed Electron distribution,
 also pass `--config.electronDist=node_modules/electron/dist`.
 
+## App icon
+
+The icon source is `build/Icon.icon` (Icon Composer, with Aqua, Dark Aqua and
+tintable appearances). Packaging never runs `actool`, so building the app does
+not require Xcode:
+
+- `build/Assets.car` is the compiled catalog copied to
+  `Crane.app/Contents/Resources/Assets.car`. Recompile it with the manual
+  **compile-icon** workflow (Actions → Compile icon → Run workflow) on the
+  branch, then take `Assets.car` from the `compiled-icon-13` artifact. The
+  13.0 deployment target keeps the catalog usable on macOS 13–15.
+- `build/icon.icns` is the flat fallback for macOS 13–15 and the DMG volume
+  icon. Build it from the approved 1024px pre-masked artwork with `iconutil`;
+  its iconset covers 16, 32, 128, 256 and 512 at 1x and 2x. `mac.icon` stays
+  `build/icon.icns`: pointing it at `build/Icon.icon` makes every build run
+  `actool`, which requires Xcode 26.
+- `electron-builder.yml` copies `build/Assets.car` through `extraResources`
+  and sets `CFBundleIconName` to `Icon`; electron-builder supplies
+  `CFBundleIconFile` as `icon.icns`.
+
+Verify a packaged app:
+
+```bash
+plutil -p dist/mac-arm64/Crane.app/Contents/Info.plist | grep CFBundleIcon
+cmp build/Assets.car dist/mac-arm64/Crane.app/Contents/Resources/Assets.car
+assetutil --info dist/mac-arm64/Crane.app/Contents/Resources/Assets.car | grep Icon
+codesign --verify --deep --strict dist/mac-arm64/Crane.app
+```
+
+The in-app icon is `src/renderer/src/assets/crane-icon.png`, a 512px
+full-bleed square of the default appearance; Settings rounds it in CSS.
+
 ## Release workflow
 
 - Push a `vMAJOR.MINOR.PATCH` tag only after its commit is on `main` and its version matches `package.json`.
