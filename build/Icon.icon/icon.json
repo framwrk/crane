@@ -2,13 +2,13 @@
   "fill-specializations" : [
     {
       "value" : {
-        "solid" : "srgb:0.84706,0.52549,0.97255,1.00000"
+        "solid" : "srgb:1.00000,0.60392,0.18039,1.00000"
       }
     },
     {
       "appearance" : "dark",
       "value" : {
-        "solid" : "srgb:0.36863,0.16471,0.57255,1.00000"
+        "solid" : "srgb:0.10980,0.11373,0.12941,1.00000"
       }
     }
   ],
@@ -17,6 +17,15 @@
       "layers" : [
         {
           "fill-specializations" : [
+            {
+              "appearance" : "dark",
+              "value" : {
+                "linear-gradient" : [
+                  "srgb:1.00000,0.81961,0.36078,1.00000",
+                  "srgb:0.94902,0.33333,0.11373,1.00000"
+                ]
+              }
+            },
             {
               "appearance" : "tinted",
               "value" : "system-light"
@@ -28,6 +37,10 @@
           "opacity-specializations" : [
             {
               "value" : 0.92
+            },
+            {
+              "appearance" : "dark",
+              "value" : 1
             },
             {
               "appearance" : "tinted",
@@ -50,10 +63,21 @@
         "opacity" : 0.5
       },
       "specular" : true,
-      "translucency" : {
-        "enabled" : true,
-        "value" : 0.4
-      }
+      "translucency-specializations" : [
+        {
+          "value" : {
+            "enabled" : true,
+            "value" : 0.4
+          }
+        },
+        {
+          "appearance" : "dark",
+          "value" : {
+            "enabled" : false,
+            "value" : 0.4
+          }
+        }
+      ]
     },
     {
       "layers" : [
