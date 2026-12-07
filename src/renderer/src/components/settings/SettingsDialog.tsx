@@ -851,7 +851,7 @@ function DensityPreview({ density }: { density: RowDensity }): React.JSX.Element
 }
 
 function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
-  const segments = ["Macintosh HD", "Users", "johnny", "Projects"];
+  const segments = ["Macintosh HD", "Users", "Shared", "Projects"];
   return (
     <div
       aria-hidden="true"
