@@ -16,7 +16,7 @@ S3-compatible object storage, and move files between your Mac and remote locatio
 
 </div>
 
-![Crane Preview 1](assets/crane-preview-1.png)
+![Crane with a local folder and an SFTP server side by side, uploading a file](assets/crane-hero-dark-backdrop.png)
 
 ## Features
 
