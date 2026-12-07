@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Eject,
   Ellipsis,
   Folder,
   HardDrive,
@@ -45,24 +46,6 @@ function endpointHost(endpoint: string): string {
   } catch {
     return endpoint;
   }
-}
-
-function EjectIcon({ className }: { className?: string }): React.JSX.Element {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M5 14h14l-7-9-7 9Z" />
-      <path d="M5 18h14" />
-    </svg>
-  );
 }
 
 function SortHeader({
@@ -593,7 +576,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
             />
             <PaneIconButton
               label={isLeft ? "Restore Local Pane" : "Disconnect"}
-              icon={EjectIcon}
+              icon={Eject}
               onClick={() => void disconnectPane(paneId)}
             />
           </div>
