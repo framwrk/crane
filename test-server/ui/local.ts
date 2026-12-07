@@ -432,6 +432,37 @@ export function localCases(root: string): Case[] {
         assert.equal(await ui.read<number>(`document.querySelectorAll('section[aria-label="Transfer queue"]').length`), 0);
       },
     ],
+    [
+      "sidebar footer: Settings and Update are keyboard reachable",
+      async (ui) => {
+        const footer = `document.querySelector('[role=toolbar][aria-label="Sidebar actions"]')`;
+        await ui.wait(`!!${footer}`, "sidebar footer");
+        const layout = JSON.parse(
+          await ui.read<string>(
+            `(()=>{const f=${footer};const a=document.querySelector('aside[aria-label="Locations and connections"]');const r=f.getBoundingClientRect();const ar=a.getBoundingClientRect();return JSON.stringify({visible:r.width>0&&r.height>0,bottom:Math.round(r.bottom),asideBottom:Math.round(ar.bottom)})})()`,
+          ),
+        ) as { visible: boolean; bottom: number; asideBottom: number };
+        assert.equal(layout.visible, true);
+        assert.ok(layout.bottom <= layout.asideBottom, "footer sits inside the sidebar");
+
+        await ui.button("Settings");
+        await ui.wait("!!document.querySelector('#pref-show-hidden')", "settings opened from the footer");
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "settings closed");
+
+        const lastNav = `(()=>{const nav=document.querySelector('aside[aria-label="Locations and connections"] nav');const buttons=[...nav.querySelectorAll('button:not([disabled])')];return buttons.at(-1)})()`;
+        await ui.read(`(()=>{const b=${lastNav};b.focus();return document.activeElement===b})()`);
+        await ui.key("Tab");
+        assert.equal(await ui.read("document.activeElement?.getAttribute('aria-label')"), "Settings");
+        await ui.key("Tab");
+        assert.match(
+          await ui.read<string>("document.activeElement?.getAttribute('aria-label') ?? ''"),
+          /^(Check for updates|Crane is up to date|Crane .+ is available|Couldn't reach|Checking for updates)/,
+        );
+        await ui.key("Tab");
+        assert.ok((await ui.read<string>("document.activeElement?.innerText ?? ''")).includes("Connect to Server"));
+      },
+    ],
   ];
 }
 

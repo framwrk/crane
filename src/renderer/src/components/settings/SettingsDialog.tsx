@@ -64,7 +64,6 @@ import {
 } from "@shared/prefs/prefs.constants";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@renderer/components/ui/select";
 import type { SortDir, SortKey } from "@shared/fs/fs.types";
-import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
 import {
   acknowledgeGlassPreferences,
   beginGlassSave,
@@ -73,6 +72,7 @@ import {
   setGlassDraftValue,
   settleGlassSave,
 } from "@shared/appearance/glass-save.utils";
+import { activateUpdateButton, useUpdateState } from "@/store/update.store";
 import { commitGlassDraft, setGlassDraft } from "@/lib/theme.utils";
 import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
@@ -164,13 +164,6 @@ const RELEASES_URL = `${REPO_URL}/releases`;
 const ISSUES_URL = `${REPO_URL}/issues`;
 const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
 const AUTHOR_URL = "https://github.com/framwrk";
-
-type UpdateCheck =
-  | { status: "idle" }
-  | { status: "checking" }
-  | { status: "current" }
-  | { status: "available"; info: UpdateInfo }
-  | { status: "failed" };
 
 const APPEARANCES: Record<Appearance, string> = {
   system: "System",
@@ -2180,28 +2173,22 @@ function UpdatesPanel({
   appInfo,
   updateNote,
   updateAction,
-  updateCheck,
-  checkNow,
-  startUpdate,
-  updateBusy,
-  downloadState,
+  progress,
+  updateTone,
+  updateDisabled,
+  onActivate,
 }: {
   prefs: Preferences;
   save: (patch: Partial<Preferences>) => void;
   appInfo: AppInfo | null;
   updateNote: string;
   updateAction: string;
-  updateCheck: UpdateCheck;
-  checkNow: () => Promise<void>;
-  startUpdate: (info: UpdateInfo) => void;
-  updateBusy: boolean;
-  downloadState: UpdateDownloadState | null;
+  progress: number | null;
+  updateTone: "default" | "accent" | "danger";
+  updateDisabled: boolean;
+  onActivate: () => void;
 }): React.JSX.Element {
-  const progress =
-    downloadState?.status === "downloading" && downloadState.totalBytes > 0
-      ? Math.min(100, Math.round((downloadState.receivedBytes / downloadState.totalBytes) * 100))
-      : null;
-  const available = updateCheck.status === "available";
+  const available = updateTone === "accent";
   return (
     <div className="flex flex-col">
       <Section
@@ -2220,9 +2207,9 @@ function UpdatesPanel({
               id="note-update-check"
               className={cn(
                 "mt-0.5 text-[12px] leading-4",
-                available
+                updateTone === "accent"
                   ? "text-primary dark:text-[var(--accent-text)]"
-                  : updateCheck.status === "failed"
+                  : updateTone === "danger"
                     ? "text-danger-text"
                     : "text-text-secondary",
               )}
@@ -2235,16 +2222,8 @@ function UpdatesPanel({
             variant={available ? "default" : "outline"}
             className="h-7 shrink-0 rounded-[8px] px-3"
             aria-describedby="note-update-check"
-            disabled={updateCheck.status === "checking" || updateBusy}
-            onClick={() => {
-              if (updateCheck.status !== "available") {
-                void checkNow();
-              } else if (updateCheck.info.dmgUrl === null) {
-                void window.crane.app.openExternal(updateCheck.info.url);
-              } else {
-                startUpdate(updateCheck.info);
-              }
-            }}
+            disabled={updateDisabled}
+            onClick={onActivate}
           >
             {updateAction}
           </Button>
@@ -3255,8 +3234,7 @@ export function SettingsDialog(): React.JSX.Element {
   const [dbPathFailed, setDbPathFailed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
-  const [updateCheck, setUpdateCheck] = useState<UpdateCheck>({ status: "idle" });
-  const [updateDownload, setUpdateDownload] = useState<UpdateDownloadState | null>(null);
+  const update = useUpdateState();
   const [copiedInfo, setCopiedInfo] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
@@ -3279,10 +3257,8 @@ export function SettingsDialog(): React.JSX.Element {
       .then(setAppInfo)
       .catch(() => setAppInfo(null));
     const offPrefs = window.crane.prefs.onChange(adopt);
-    const offDownload = window.crane.app.onUpdateDownloadState(setUpdateDownload);
     return () => {
       offPrefs();
-      offDownload();
     };
   }, []);
 
@@ -3383,30 +3359,6 @@ export function SettingsDialog(): React.JSX.Element {
     });
   }
 
-  async function checkNow(): Promise<void> {
-    setUpdateCheck({ status: "checking" });
-    setUpdateDownload(null);
-    try {
-      const info = await window.crane.app.checkForUpdate();
-      setUpdateCheck(info ? { status: "available", info } : { status: "current" });
-    } catch {
-      setUpdateCheck({ status: "failed" });
-    }
-  }
-
-  function startUpdate(info: UpdateInfo): void {
-    setUpdateDownload({ status: "downloading", version: info.version, receivedBytes: 0, totalBytes: 0 });
-    void window.crane.app.downloadUpdate(info).catch((err: unknown) => {
-      setUpdateDownload({
-        status: "error",
-        version: info.version,
-        receivedBytes: 0,
-        totalBytes: 0,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
-  }
-
   function copyVersionInfo(): void {
     if (appInfo === null) return;
     const text = `Crane ${appInfo.version} · Electron ${appInfo.electron} · macOS ${appInfo.systemVersion} · ${appInfo.arch}`;
@@ -3416,46 +3368,88 @@ export function SettingsDialog(): React.JSX.Element {
     });
   }
 
-  const downloadState =
-    updateCheck.status === "available" && updateDownload?.version === updateCheck.info.version ? updateDownload : null;
-  const updateDownloading = downloadState?.status === "downloading";
-  const updateDownloaded = downloadState?.status === "done";
-  const updateDownloadFailed = downloadState?.status === "error";
-  const updateBusy = updateDownloading || updateDownloaded;
+  const updateVersion =
+    update.status === "available" ||
+    update.status === "downloading" ||
+    update.status === "ready" ||
+    update.status === "countdown" ||
+    update.status === "installing"
+      ? update.info.version
+      : null;
+  const updateError = update.status === "available" || update.status === "ready" ? update.error : undefined;
+  const progress =
+    update.status === "downloading" && update.total > 0
+      ? Math.min(100, Math.max(0, Math.round((update.received / update.total) * 100)))
+      : null;
 
   const updateNote =
-    updateCheck.status === "checking"
+    update.status === "checking"
       ? "Checking GitHub Releases…"
-      : updateCheck.status === "current"
+      : update.status === "idle" && update.result === "current"
         ? "You’re running the latest version."
-        : updateCheck.status === "available"
-          ? updateDownloading && downloadState
-            ? downloadState.totalBytes > 0
-              ? `Downloading ${formatBytes(downloadState.receivedBytes)} of ${formatBytes(downloadState.totalBytes)}…`
-              : `Downloading ${formatBytes(downloadState.receivedBytes)}…`
-            : updateDownloaded
-              ? "Saved to Downloads and opened — Crane is closing, drag it into Applications."
-              : updateDownloadFailed
-                ? "Couldn’t download the update. Try again."
-                : `Crane ${updateCheck.info.version} is available.`
-          : updateCheck.status === "failed"
-            ? "Couldn’t reach GitHub Releases. Try again."
-            : "Checks GitHub Releases now instead of waiting for the scheduled check.";
+        : update.status === "idle" && update.result === "failed"
+          ? update.error
+            ? `Couldn’t reach GitHub Releases: ${update.error}`
+            : "Couldn’t reach GitHub Releases. Try again."
+          : update.status === "idle"
+            ? "Checks GitHub Releases now instead of waiting for the scheduled check."
+            : update.status === "available"
+              ? updateError
+                ? `Download failed: ${updateError}. Try again.`
+                : `Crane ${updateVersion} is available.`
+              : update.status === "downloading"
+                ? update.total > 0
+                  ? `Downloading ${formatBytes(update.received)} of ${formatBytes(update.total)}…`
+                  : `Downloading ${formatBytes(update.received)}…`
+                : update.status === "ready"
+                  ? updateError
+                    ? `Couldn’t open the installer: ${updateError}. Try again.`
+                    : `Crane ${updateVersion} is downloaded. Click Install Update to open the installer and quit Crane.`
+                  : update.status === "countdown"
+                    ? `Closing Crane in ${update.secondsLeft}s. Click Cancel to stop.`
+                    : "Opening the installer…";
 
   const updateAction =
-    updateCheck.status === "checking"
+    update.status === "checking"
       ? "Checking…"
-      : updateCheck.status === "available"
-        ? updateBusy
-          ? "Updating…"
-          : updateCheck.info.dmgUrl
-            ? "Update"
-            : "View Release"
-        : updateCheck.status === "failed"
-          ? "Try Again"
-          : updateCheck.status === "current"
-            ? "Check Again"
-            : "Check Now";
+      : update.status === "idle"
+        ? update.result === "current"
+          ? "Check Again"
+          : update.result === "failed"
+            ? "Try Again"
+            : "Check Now"
+        : update.status === "available"
+          ? updateError
+            ? "Try Again"
+            : update.info.dmgUrl
+              ? "Update"
+              : "View Release"
+          : update.status === "downloading"
+            ? "Downloading…"
+            : update.status === "ready"
+              ? updateError
+                ? "Try Again"
+                : "Install Update"
+              : update.status === "countdown"
+                ? `Cancel (${update.secondsLeft}s)`
+                : "Installing…";
+
+  const updateTone =
+    update.status === "idle" && update.result === "failed"
+      ? "danger"
+      : update.status === "available" && updateError
+        ? "danger"
+        : update.status === "ready" && updateError
+          ? "danger"
+          : update.status === "available" ||
+              update.status === "downloading" ||
+              update.status === "ready" ||
+              update.status === "countdown" ||
+              update.status === "installing"
+            ? "accent"
+            : "default";
+
+  const updateDisabled = update.status === "checking" || update.status === "downloading" || update.status === "installing";
 
   return (
     <DialogPrimitive.Root
@@ -3492,7 +3486,13 @@ export function SettingsDialog(): React.JSX.Element {
                   tab={tab}
                   onSelect={selectTab}
                   appInfo={appInfo}
-                  updateAvailable={updateCheck.status === "available"}
+                  updateAvailable={
+                    update.status === "available" ||
+                    update.status === "downloading" ||
+                    update.status === "ready" ||
+                    update.status === "countdown" ||
+                    update.status === "installing"
+                  }
                   query={searchQuery}
                   onQueryChange={setSearchQuery}
                   searchInputRef={searchInputRef}
@@ -3576,11 +3576,10 @@ export function SettingsDialog(): React.JSX.Element {
                           appInfo={appInfo}
                           updateNote={updateNote}
                           updateAction={updateAction}
-                          updateCheck={updateCheck}
-                          checkNow={checkNow}
-                          startUpdate={startUpdate}
-                          updateBusy={updateBusy}
-                          downloadState={downloadState}
+                          progress={progress}
+                          updateTone={updateTone}
+                          updateDisabled={updateDisabled}
+                          onActivate={activateUpdateButton}
                         />
                       ) : tab === "advanced" ? (
                         <AdvancedPanel

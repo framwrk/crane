@@ -1,9 +1,8 @@
 /**
- * In-app update download: streams the release DMG into ~/Downloads and mounts
- * it, so "update" is one click instead of a browser round-trip. Crane cannot
- * install over itself — that needs code signing — so the finish line is the
- * drag-to-Applications window LaunchServices opens, not a relaunch. Crane
- * quits once that window is open, so it never holds the old copy in place.
+ * In-app update download: streams the release DMG into ~/Downloads and verifies
+ * its SHA-256. Downloading no longer opens the image or quits; `installUpdate`
+ * opens the already-verified file and then quits, so the user reaches the
+ * drag-to-Applications window only after the explicit apply step.
  *
  * The renderer is not trusted: it supplies a version only, and main derives the
  * release, the destination, and the expected SHA-256 itself.
@@ -37,14 +36,18 @@ const QUIT_DELAY_MS = 250;
 const OPEN_TIMEOUT_MS = 10_000;
 
 let active: Promise<string> | null = null;
+let installing = false;
+
+/** The last download that passed verification and can be opened by install. */
+let verified: { version: string; path: string; checksum: string } | null = null;
 
 function emit(state: UpdateDownloadState): void {
   broadcast(AppChannels.updateDownloadState, state);
 }
 
 /**
- * Download the DMG for `info.version` and mount it; resolves with the final
- * path. Concurrent calls coalesce onto the single in-flight download.
+ * Download and verify the DMG for `info.version`; resolves with the final path
+ * but does not open it. Concurrent calls coalesce onto the in-flight download.
  */
 export function downloadUpdate(info: UpdateInfo): Promise<string> {
   if (active) return active;
@@ -177,8 +180,8 @@ async function run(info: UpdateInfo): Promise<string> {
 
     if (await exists(dest)) {
       if ((await sha256File(dest)) === release.checksum) {
+        verified = { version, path: dest, checksum: release.checksum };
         emit({ status: "done", version, receivedBytes: 0, totalBytes: 0, path: dest });
-        await openDiskImage(dest);
         return dest;
       }
       log("update download", "existing disk image failed verification; downloading again");
@@ -187,8 +190,8 @@ async function run(info: UpdateInfo): Promise<string> {
     emit({ status: "downloading", version, receivedBytes: 0, totalBytes: 0 });
     const { received, total } = await downloadVerified(release, part, version);
     await rename(part, dest);
+    verified = { version, path: dest, checksum: release.checksum };
     emit({ status: "done", version, receivedBytes: received, totalBytes: total, path: dest });
-    await openDiskImage(dest);
     return dest;
   } catch (err) {
     if (part) await rm(part, { force: true }).catch(() => {});
@@ -201,5 +204,33 @@ async function run(info: UpdateInfo): Promise<string> {
     });
     log("update failed", (err as Error).message);
     throw err;
+  }
+}
+
+/**
+ * Open the installer for an already-verified download and quit after the open
+ * succeeds. The renderer supplies only the version; the path and checksum come
+ * from the verified record. The file is re-hashed here so tampering between
+ * download and apply cannot reach LaunchServices.
+ */
+export async function installUpdate(versionInput: unknown): Promise<void> {
+  const version = canonicalUpdateVersion(versionInput);
+  if (active) throw new Error("An update download is still running");
+  if (installing) throw new Error("The installer is already opening");
+  const record = verified;
+  if (!record || record.version !== version) throw new Error("Download the update first");
+  if (!(await exists(record.path))) {
+    verified = null;
+    throw new Error("The downloaded update is missing. Download it again.");
+  }
+  if ((await sha256File(record.path)) !== record.checksum) {
+    verified = null;
+    throw new Error("The downloaded update changed after verification. Download it again.");
+  }
+  installing = true;
+  try {
+    await openDiskImage(record.path);
+  } finally {
+    installing = false;
   }
 }

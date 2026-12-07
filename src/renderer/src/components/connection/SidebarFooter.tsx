@@ -1,0 +1,170 @@
+import { COUNTDOWN_SECONDS, type UpdateButtonView, ringDashOffset, updateButtonView } from "@/lib/update-state.utils";
+import { CircleArrowUp, Download, RefreshCw, Settings2 } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { activateUpdateButton, useUpdateState } from "@/store/update.store";
+import { useEffect, useRef, useState } from "react";
+import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
+import { cn } from "@/lib/utils";
+import { displayParts } from "@shared/keybindings/keybinding.utils";
+import { setSettingsOpen } from "@/store/pane.store";
+import { useKeybindings } from "@/store/keybinding.store";
+import { useTransfers } from "@/store/transfer.store";
+
+const UPDATE_ICONS: Record<UpdateButtonView["icon"], React.ComponentType<{ className?: string }>> = {
+  refresh: RefreshCw,
+  download: Download,
+  apply: CircleArrowUp,
+};
+
+function FooterIconButton({
+  label,
+  tooltip,
+  icon: Icon,
+  onClick,
+  ariaDisabled,
+  tone = "muted",
+}: {
+  label: string;
+  tooltip: React.ReactNode;
+  icon: React.ComponentType<{ className?: string }>;
+  onClick: () => void;
+  ariaDisabled?: boolean;
+  tone?: "muted" | "active" | "ready" | "disabled";
+}): React.JSX.Element {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        type="button"
+        aria-label={label}
+        aria-disabled={ariaDisabled ? true : undefined}
+        onClick={onClick}
+        className={cn(
+          "grid size-8 place-items-center rounded-full transition-colors duration-[140ms] outline-none",
+          "focus-visible:ring-ring/55 focus-visible:ring-2 focus-visible:ring-inset active:scale-[0.97] motion-reduce:active:scale-100",
+          tone === "muted" && "text-muted-foreground hover:bg-accent hover:text-foreground",
+          tone === "active" && "text-foreground bg-[var(--fill)] hover:bg-[var(--fill-pressed)]",
+          tone === "ready" && "text-foreground bg-[var(--fill-pressed)] hover:bg-[var(--fill)]",
+          tone === "disabled" && "text-muted-foreground/40",
+        )}
+      >
+        <Icon className="size-4" />
+      </TooltipTrigger>
+      <TooltipContent side="top">{tooltip}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function UpdateFooterButton(): React.JSX.Element {
+  const update = useUpdateState();
+  const transfers = useTransfers();
+  const activeTransfers = transfers.jobs.some((job) => !TERMINAL_TRANSFER_STATES.includes(job.state));
+  const view = updateButtonView(update, { activeTransfers });
+  const Icon = UPDATE_ICONS[view.icon];
+  const radius = 15.25;
+  const circumference = 2 * Math.PI * radius;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        type="button"
+        aria-label={view.label}
+        aria-disabled={view.ariaDisabled ? true : undefined}
+        onClick={activateUpdateButton}
+        className={cn(
+          "relative grid size-8 place-items-center rounded-full transition-colors duration-[140ms] outline-none",
+          "focus-visible:ring-ring/55 focus-visible:ring-2 focus-visible:ring-inset active:scale-[0.97] motion-reduce:active:scale-100",
+          view.tone === "muted" && "text-muted-foreground hover:bg-accent hover:text-foreground",
+          view.tone === "active" && "text-foreground bg-[var(--fill)] hover:bg-[var(--fill-pressed)]",
+          view.tone === "ready" && "text-foreground bg-[var(--fill-pressed)] hover:bg-[var(--fill)]",
+          view.tone === "disabled" && "text-muted-foreground/40",
+        )}
+      >
+        {view.ring && (
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 32 32"
+            className="pointer-events-none absolute inset-0 size-8 -rotate-90"
+          >
+            <circle
+              cx="16"
+              cy="16"
+              r={radius}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              opacity="0.2"
+            />
+            <circle
+              cx="16"
+              cy="16"
+              r={radius}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={ringDashOffset(view.ring.progress, radius)}
+              className="transition-[stroke-dashoffset] duration-150 ease-out motion-reduce:transition-none"
+            />
+          </svg>
+        )}
+        {view.countdownText ? (
+          <span className="text-[12px] font-medium tabular-nums">{view.countdownText}</span>
+        ) : (
+          <Icon className="size-4" />
+        )}
+      </TooltipTrigger>
+      <TooltipContent side="top">{view.label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function SidebarFooter(): React.JSX.Element {
+  const bindings = useKeybindings();
+  const settingsKey = bindings.effective["panels.settings"];
+  const settingsShortcut = settingsKey ? displayParts(settingsKey).join("") : null;
+  const update = useUpdateState();
+  const previousStatus = useRef(update.status);
+  const [announcement, setAnnouncement] = useState("");
+
+  useEffect(() => {
+    const previous = previousStatus.current;
+    if (update.status === "countdown" && previous !== "countdown") {
+      setAnnouncement(`Closing Crane in ${COUNTDOWN_SECONDS} seconds to update. Press the Update button to cancel.`);
+    } else if (previous === "countdown" && update.status === "ready") {
+      setAnnouncement("Update cancelled.");
+    }
+    previousStatus.current = update.status;
+  }, [update.status]);
+
+  return (
+    <div
+      role="toolbar"
+      aria-label="Sidebar actions"
+      className="flex h-12 shrink-0 items-center justify-between px-2.5 pb-1.5"
+    >
+      <span
+        aria-live="polite"
+        className="sr-only"
+      >
+        {announcement}
+      </span>
+      <div className="flex items-center gap-1">
+        <FooterIconButton
+          label="Settings"
+          tooltip={
+            <span className="flex items-center gap-2">
+              Settings
+              {settingsShortcut && (
+                <kbd className="text-muted-foreground text-[11px] tracking-[0.04em]">{settingsShortcut}</kbd>
+              )}
+            </span>
+          }
+          icon={Settings2}
+          onClick={() => setSettingsOpen(true)}
+        />
+      </div>
+      <UpdateFooterButton />
+    </div>
+  );
+}

@@ -142,6 +142,7 @@ const crane: CraneApi = {
     info: (): Promise<AppInfo> => invoke(AppChannels.info),
     checkForUpdate: (): Promise<UpdateInfo | null> => invoke(AppChannels.checkForUpdate),
     downloadUpdate: (info: UpdateInfo): Promise<string> => invoke(AppChannels.downloadUpdate, info),
+    installUpdate: (version: string): Promise<void> => invoke(AppChannels.installUpdate, version),
     openExternal: (url: string): Promise<void> => invoke(AppChannels.openExternal, url),
     revealLog: (): Promise<void> => invoke(AppChannels.revealLog),
     databasePath: (): Promise<string> => invoke(AppChannels.databasePath),

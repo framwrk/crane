@@ -1,0 +1,190 @@
+import {
+  COUNTDOWN_SECONDS,
+  type UpdateUiState,
+  initialUpdateState,
+  reduceUpdateState,
+  ringDashOffset,
+  updateButtonView,
+} from "../src/renderer/src/lib/update-state.utils";
+import { describe, expect, test } from "bun:test";
+import type { UpdateInfo } from "../src/shared/update/update.types";
+
+const info = (version = "0.12.0"): UpdateInfo => ({
+  version,
+  url: `https://github.com/framwrk/crane/releases/tag/v${version}`,
+  prerelease: false,
+  dmgUrl: `https://github.com/framwrk/crane/releases/download/v${version}/crane-${version}.dmg`,
+});
+
+const idle = (result: "unknown" | "current" | "failed" = "unknown", error?: string): UpdateUiState => ({
+  status: "idle",
+  result,
+  ...(error ? { error } : {}),
+});
+
+describe("reduceUpdateState", () => {
+  test("checks only from idle and records current, available or failed", () => {
+    const checking = reduceUpdateState(initialUpdateState, { type: "check-start" });
+    expect(checking.status).toBe("checking");
+    expect(reduceUpdateState(checking, { type: "check-result", info: null })).toEqual({
+      status: "idle",
+      result: "current",
+    });
+    expect(reduceUpdateState(checking, { type: "check-result", info: null, error: "offline" })).toEqual({
+      status: "idle",
+      result: "failed",
+      error: "offline",
+    });
+    expect(reduceUpdateState(checking, { type: "check-result", info: info() })).toEqual({
+      status: "available",
+      info: info(),
+    });
+    expect(reduceUpdateState({ status: "available", info: info() }, { type: "check-start" })).toEqual({
+      status: "available",
+      info: info(),
+    });
+  });
+
+  test("auto-available only affects idle or a newer available version", () => {
+    expect(reduceUpdateState(idle(), { type: "available", info: info() })).toEqual({
+      status: "available",
+      info: info(),
+    });
+    expect(
+      reduceUpdateState({ status: "available", info: info("0.12.0") }, { type: "available", info: info("0.13.0") }),
+    ).toEqual({
+      status: "available",
+      info: info("0.13.0"),
+    });
+    expect(
+      reduceUpdateState({ status: "available", info: info("0.13.0") }, { type: "available", info: info("0.12.0") }),
+    ).toEqual({
+      status: "available",
+      info: info("0.13.0"),
+    });
+    for (const state of [
+      { status: "downloading" as const, info: info(), received: 1, total: 2 },
+      { status: "ready" as const, info: info() },
+      { status: "countdown" as const, info: info(), secondsLeft: 3 as const },
+      { status: "installing" as const, info: info() },
+    ]) {
+      expect(reduceUpdateState(state, { type: "available", info: info("9.9.9") })).toBe(state);
+    }
+  });
+
+  test("download progress, completion and failure stay on the same version", () => {
+    const available: UpdateUiState = { status: "available", info: info() };
+    const downloading = reduceUpdateState(available, { type: "download-start" });
+    expect(downloading).toEqual({ status: "downloading", info: info(), received: 0, total: 0 });
+    expect(reduceUpdateState(downloading, { type: "download-start" })).toBe(downloading);
+
+    const progress = reduceUpdateState(downloading, {
+      type: "download-progress",
+      state: { status: "downloading", version: "0.12.0", receivedBytes: 42, totalBytes: 100 },
+    });
+    expect(progress).toEqual({ status: "downloading", info: info(), received: 42, total: 100 });
+    expect(
+      reduceUpdateState(progress, {
+        type: "download-progress",
+        state: { status: "downloading", version: "0.13.0", receivedBytes: 90, totalBytes: 100 },
+      }),
+    ).toBe(progress);
+    expect(reduceUpdateState(progress, { type: "download-progress", state: { status: "done", version: "0.12.0" } })).toEqual({
+      status: "ready",
+      info: info(),
+    });
+    expect(
+      reduceUpdateState(progress, {
+        type: "download-progress",
+        state: { status: "error", version: "0.12.0", error: "network" },
+      }),
+    ).toEqual({ status: "available", info: info(), error: "network" });
+  });
+
+  test("countdown walks five seconds to installing, and cancel returns to ready", () => {
+    let state: UpdateUiState = { status: "ready", info: info() };
+    state = reduceUpdateState(state, { type: "begin-countdown" });
+    expect(state).toEqual({ status: "countdown", info: info(), secondsLeft: COUNTDOWN_SECONDS });
+    for (const seconds of [4, 3, 2, 1] as const) {
+      state = reduceUpdateState(state, { type: "countdown-tick" });
+      expect(state).toEqual({ status: "countdown", info: info(), secondsLeft: seconds });
+    }
+    expect(reduceUpdateState(state, { type: "countdown-tick" })).toEqual({ status: "installing", info: info() });
+    expect(reduceUpdateState(state, { type: "cancel-countdown" })).toEqual({ status: "ready", info: info() });
+    expect(reduceUpdateState({ status: "installing", info: info() }, { type: "install-error", error: "open failed" })).toEqual({
+      status: "ready",
+      info: info(),
+      error: "open failed",
+    });
+  });
+});
+
+describe("updateButtonView", () => {
+  const context = { activeTransfers: false };
+  test("idle states keep the refresh icon and explain the result", () => {
+    expect(updateButtonView(idle(), context)).toMatchObject({ icon: "refresh", tone: "muted", ariaDisabled: false });
+    expect(updateButtonView(idle("current"), context).label).toContain("up to date");
+    expect(updateButtonView(idle("failed"), context).label).toContain("Couldn't reach");
+    expect(updateButtonView({ status: "checking" }, context)).toMatchObject({
+      tone: "disabled",
+      ariaDisabled: true,
+      label: "Checking for updates…",
+    });
+  });
+
+  test("available uses the download icon and handles a missing DMG", () => {
+    expect(updateButtonView({ status: "available", info: info() }, context)).toMatchObject({
+      icon: "download",
+      tone: "active",
+      ariaDisabled: false,
+      ring: null,
+    });
+    expect(updateButtonView({ status: "available", info: { ...info(), dmgUrl: null } }, context).label).toContain(
+      "release page",
+    );
+    expect(updateButtonView({ status: "available", info: info(), error: "network" }, context).label).toContain("Update failed");
+  });
+
+  test("downloading exposes clamped ring progress and a percent label", () => {
+    const view = updateButtonView({ status: "downloading", info: info(), received: 42, total: 100 }, context);
+    expect(view).toMatchObject({ icon: "download", ring: { progress: 0.42 }, ariaDisabled: true });
+    expect(view.label).toContain("42%");
+    expect(updateButtonView({ status: "downloading", info: info(), received: 10, total: 0 }, context).ring).toEqual({
+      progress: null,
+    });
+    expect(updateButtonView({ status: "downloading", info: info(), received: 200, total: 100 }, context).label).toContain(
+      "100%",
+    );
+  });
+
+  test("ready, countdown and installing use the apply affordance", () => {
+    expect(updateButtonView({ status: "ready", info: info() }, context)).toMatchObject({
+      icon: "apply",
+      tone: "ready",
+      ariaDisabled: false,
+    });
+    expect(updateButtonView({ status: "ready", info: info() }, { activeTransfers: true }).label).toContain("active transfers");
+    expect(updateButtonView({ status: "countdown", info: info(), secondsLeft: 2 }, context)).toMatchObject({
+      countdownText: "2s",
+      ring: { progress: 1 },
+      ariaDisabled: false,
+    });
+    expect(updateButtonView({ status: "installing", info: info() }, context)).toMatchObject({
+      tone: "disabled",
+      ariaDisabled: true,
+      label: "Opening the installer…",
+    });
+  });
+});
+
+describe("ringDashOffset", () => {
+  const circumference = 2 * Math.PI * 15.25;
+  test("maps progress to the remaining dash and clamps invalid values", () => {
+    expect(ringDashOffset(0, 15.25)).toBeCloseTo(circumference);
+    expect(ringDashOffset(1, 15.25)).toBeCloseTo(0);
+    expect(ringDashOffset(0.5, 15.25)).toBeCloseTo(circumference / 2);
+    expect(ringDashOffset(null, 15.25)).toBeCloseTo(circumference);
+    expect(ringDashOffset(Number.NaN, 15.25)).toBeCloseTo(circumference);
+    expect(ringDashOffset(2, 15.25)).toBeCloseTo(0);
+  });
+});

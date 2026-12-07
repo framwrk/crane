@@ -43,10 +43,10 @@ import { Sidebar } from "@/components/connection/Sidebar";
 import { Toasts } from "@/components/feedback/Toasts";
 import { Toolbar } from "@/components/browser/Toolbar";
 import { TransferPanel } from "@/components/transfer/TransferPanel";
-import { UpdateToast } from "@/components/feedback/UpdateToast";
 import { eventToKey } from "@shared/keybindings/keybinding.utils";
 import { initTerminalEvents } from "@/store/terminal.store";
 import { initTransferEvents } from "@/store/transfer.store";
+import { initUpdateEvents } from "@/store/update.store";
 import { loadFavorites } from "@/store/favorite.store";
 import { visibleEntries } from "@/lib/entry.utils";
 
@@ -213,6 +213,7 @@ function App(): React.JSX.Element {
   useEffect(() => {
     initSftpEvents();
     initTransferEvents();
+    initUpdateEvents();
     initTerminalEvents();
     initKeybindings();
     void initApp();
@@ -280,7 +281,6 @@ function App(): React.JSX.Element {
             add/edit form, which then never closes the tab behind it. */}
         <SettingsDialog />
         <Toasts />
-        <UpdateToast />
       </div>
     </div>
   );

@@ -81,6 +81,7 @@ let states: UpdateDownloadState[] = [];
 let openPathCalls: string[] = [];
 let openPath: (path: string) => Promise<string> = async () => "";
 let downloadUpdate: (info: UpdateInfo) => Promise<string>;
+let installUpdate: (version: unknown) => Promise<void>;
 
 mock.module("node:os", () => ({ homedir: () => home }));
 mock.module("electron", () => ({
@@ -104,7 +105,7 @@ mock.module("../src/main/utils/broadcast", () => ({
 
 beforeAll(async () => {
   mkdirSync(downloads, { recursive: true });
-  ({ downloadUpdate } = await import("../src/main/services/update-downloader"));
+  ({ downloadUpdate, installUpdate } = await import("../src/main/services/update-downloader"));
 });
 
 beforeEach(() => {
@@ -130,38 +131,49 @@ afterAll(() => {
   mock.restore();
 });
 
-test("a successful open still auto-quits", async () => {
+test("install requires a verified download", async () => {
+  await expect(installUpdate(version)).rejects.toThrow("Download the update first");
+  expect(openPathCalls).toEqual([]);
+});
+
+test("a successful download stops at ready without opening", async () => {
   await downloadUpdate(info);
   expect(states.map((state) => state.status)).toEqual(["done"]);
+  expect(openPathCalls).toEqual([]);
+  jest.advanceTimersByTime(1_000);
+  expect(quitCalls).toBe(0);
+});
+
+test("install opens the verified image and quits after the grace period", async () => {
+  await downloadUpdate(info);
+  await installUpdate(version);
   expect(openPathCalls).toEqual([dest]);
   expect(quitCalls).toBe(0);
   jest.advanceTimersByTime(250);
   expect(quitCalls).toBe(1);
 });
 
-test("an open failure keeps Crane running and reports the error", async () => {
+test("an install open failure keeps Crane running", async () => {
+  await downloadUpdate(info);
   openPath = async () => "simulated failure";
-  await expect(downloadUpdate(info)).rejects.toThrow("Could not open the disk image: simulated failure");
+  await expect(installUpdate(version)).rejects.toThrow("Could not open the disk image: simulated failure");
   jest.advanceTimersByTime(1_000);
   expect(quitCalls).toBe(0);
-  expect(states.map((state) => state.status)).toEqual(["done", "error"]);
-  expect(states.at(-1)?.error).toContain("simulated failure");
+  expect(openPathCalls).toEqual([dest]);
 });
 
-test("a rejected open keeps Crane running and reports the error", async () => {
+test("a rejected install open keeps Crane running", async () => {
+  await downloadUpdate(info);
   openPath = async () => {
     throw new Error("launch services unavailable");
   };
-  await expect(downloadUpdate(info)).rejects.toThrow("Could not open the disk image: launch services unavailable");
+  await expect(installUpdate(version)).rejects.toThrow("Could not open the disk image: launch services unavailable");
   jest.advanceTimersByTime(1_000);
   expect(quitCalls).toBe(0);
-  expect(states.at(-1)).toMatchObject({
-    status: "error",
-    error: "Could not open the disk image: launch services unavailable",
-  });
 });
 
-test("an open that never completes times out without quitting", async () => {
+test("an install open that never completes times out without quitting", async () => {
+  await downloadUpdate(info);
   let finishOpen!: (failure: string) => void;
   let markStarted!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -173,7 +185,7 @@ test("an open that never completes times out without quitting", async () => {
       markStarted();
     });
 
-  const pending = downloadUpdate(info);
+  const pending = installUpdate(version);
   await started;
   jest.advanceTimersByTime(10_000);
   let error: unknown;
@@ -184,7 +196,6 @@ test("an open that never completes times out without quitting", async () => {
   }
   expect((error as Error).message).toContain("took too long to open");
   expect(quitCalls).toBe(0);
-  expect(states.at(-1)?.status).toBe("error");
 
   finishOpen("");
   await Promise.resolve();
@@ -192,7 +203,8 @@ test("an open that never completes times out without quitting", async () => {
   expect(quitCalls).toBe(0);
 });
 
-test("a delayed successful open quits once the grace period elapses", async () => {
+test("a delayed successful install quits once the grace period elapses", async () => {
+  await downloadUpdate(info);
   let finishOpen!: (failure: string) => void;
   let markStarted!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -204,7 +216,7 @@ test("a delayed successful open quits once the grace period elapses", async () =
       markStarted();
     });
 
-  const pending = downloadUpdate(info);
+  const pending = installUpdate(version);
   await started;
   jest.advanceTimersByTime(5_000);
   expect(quitCalls).toBe(0);
@@ -213,6 +225,14 @@ test("a delayed successful open quits once the grace period elapses", async () =
   expect(quitCalls).toBe(0);
   jest.advanceTimersByTime(250);
   expect(quitCalls).toBe(1);
+});
+
+test("install rejects a different version and a tampered file", async () => {
+  await downloadUpdate(info);
+  await expect(installUpdate("9.9.8")).rejects.toThrow("Download the update first");
+  writeFileSync(dest, "tampered");
+  await expect(installUpdate(version)).rejects.toThrow("changed after verification");
+  expect(openPathCalls).toEqual([]);
 });
 
 test("canonicalUpdateVersion accepts only MAJOR.MINOR.PATCH", () => {
@@ -259,6 +279,8 @@ test("asset URLs must be GitHub HTTPS URLs", () => {
 test("a verified existing disk image is not downloaded again", async () => {
   await downloadUpdate(info);
   expect(fetchCalls).toEqual([apiUrl]);
+  expect(openPathCalls).toEqual([]);
+  await installUpdate(version);
   expect(openPathCalls).toEqual([dest]);
 });
 
@@ -267,7 +289,7 @@ test("a corrupt existing disk image is re-downloaded and verified", async () => 
   await downloadUpdate(info);
   expect(fetchCalls).toContain(dmgUrl);
   expect(readFileSync(dest)).toEqual(image);
-  expect(openPathCalls).toEqual([dest]);
+  expect(openPathCalls).toEqual([]);
 });
 
 test("a checksum mismatch is discarded without mounting", async () => {
@@ -374,7 +396,7 @@ test("falls back to checksums.txt when the asset has no digest", async () => {
   await downloadUpdate(info);
   expect(fetchCalls).toContain(checksumsUrl);
   expect(readFileSync(dest)).toEqual(image);
-  expect(openPathCalls).toEqual([dest]);
+  expect(openPathCalls).toEqual([]);
 });
 
 test("refuses to download when the release publishes no checksum", async () => {

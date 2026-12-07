@@ -113,8 +113,10 @@ export interface CraneApi {
     info(): Promise<AppInfo>;
     /** Manual check; resolves with info when an update exists, else null. */
     checkForUpdate(): Promise<UpdateInfo | null>;
-    /** Download the release DMG into ~/Downloads and mount it; resolves with its path. */
+    /** Download and verify the release DMG; resolves with its path but does not open it. */
     downloadUpdate(info: UpdateInfo): Promise<string>;
+    /** Open the verified installer for `version` and quit Crane. */
+    installUpdate(version: string): Promise<void>;
     openExternal(url: string): Promise<void>;
     revealLog(): Promise<void>;
     /** Absolute path of the SQLite file, so it can be opened outside Crane. */
