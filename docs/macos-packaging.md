@@ -90,8 +90,10 @@ not require Xcode:
 - `build/Assets.car` is the compiled catalog copied to
   `Crane.app/Contents/Resources/Assets.car`. Recompile it with the manual
   **compile-icon** workflow (Actions → Compile icon → Run workflow) on the
-  branch, then take `Assets.car` from the `compiled-icon-13` artifact. The
-  13.0 deployment target keeps the catalog usable on macOS 13–15.
+  branch, then take `out-13/Assets.car` from the `compiled-icon-13` artifact. It
+  is built with `--minimum-deployment-target 13.0`; rendering on macOS 13–15 is
+  not yet verified on those systems, so `build/icon.icns` remains the fallback
+  there.
 - `build/icon.icns` is the flat fallback for macOS 13–15 and the DMG volume
   icon. Build it from the approved 1024px pre-masked artwork with `iconutil`;
   its iconset covers 16, 32, 128, 256 and 512 at 1x and 2x. `mac.icon` stays

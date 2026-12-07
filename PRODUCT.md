@@ -50,7 +50,7 @@ The workspace starts with local Mac files on the left and a remote server on the
 
 - `README.md` contains the public product description, installation status, stack, and licensing information.
 - `FEATURES.md` documents the implemented workflows, keyboard conventions, privacy behavior, transfer guarantees, settings, and known beta omissions.
-- `build/icon.icns`, `build/icon.ico`, `build/icon.png`, and `src/renderer/src/assets/crane-icon.png` contain the current product icon assets.
+- `build/Icon.icon` is the Icon Composer source, `build/Assets.car` is the compiled catalog for macOS 26+, `build/icon.icns` is the fallback for macOS 13–15 and the DMG, and `src/renderer/src/assets/crane-icon.png` is the in-app icon. `build/icon.ico` and `build/icon.png` are legacy assets unused by the mac-only build.
 - `test-server/bench-transfers.ts` provides a local benchmark harness. There are no published benchmark results, testimonials, or third-party endorsements in the repository; do not fabricate them.
 
 ## Product Principles
