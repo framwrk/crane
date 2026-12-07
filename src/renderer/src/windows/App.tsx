@@ -48,6 +48,7 @@ import { initTerminalEvents } from "@/store/terminal.store";
 import { initTransferEvents } from "@/store/transfer.store";
 import { initUpdateEvents } from "@/store/update.store";
 import { loadFavorites } from "@/store/favorite.store";
+import { rememberSettingsOpener } from "@/lib/settings-focus.utils";
 import { visibleEntries } from "@/lib/entry.utils";
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -235,7 +236,10 @@ function App(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    return window.crane.window.onSettingsOpen(() => setSettingsOpen(true));
+    return window.crane.window.onSettingsOpen(() => {
+      rememberSettingsOpener(null);
+      setSettingsOpen(true);
+    });
   }, []);
 
   return (

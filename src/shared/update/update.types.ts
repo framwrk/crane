@@ -1,3 +1,14 @@
+/**
+ * Codes carried by update IPC errors. The renderer uses downloadRequired to
+ * fall back to Available instead of trapping Ready with a file it cannot open.
+ */
+export const UPDATE_ERROR_CODES = {
+  downloadRequired: "UPDATE_DOWNLOAD_REQUIRED",
+  busy: "UPDATE_BUSY",
+} as const;
+
+export type UpdateErrorCode = (typeof UPDATE_ERROR_CODES)[keyof typeof UPDATE_ERROR_CODES];
+
 /** A newer GitHub release, as surfaced by the update checker. */
 export interface UpdateInfo {
   version: string;

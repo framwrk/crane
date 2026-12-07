@@ -21,6 +21,7 @@ import {
 import { installCrashHandlers, log, logFilePath } from "./services/logger";
 import { isAllowedExternalUrl, isAllowedNavigation } from "./utils/navigation-policy";
 import { quitAfterTransfers, setQuitCleanup } from "./services/quit";
+import { rememberAvailableUpdate, replayAvailableUpdate } from "./services/update-replay";
 import { restoreWindowState, trackWindowState } from "./services/window-state";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
 import { getPreferences } from "./services/prefs-store";
@@ -92,6 +93,9 @@ function createWindow(): void {
   win.webContents.on("did-finish-load", () => {
     broadcastWindowFocus(win);
     refreshAccentColor();
+    replayAvailableUpdate(getPreferences().automaticallyCheckForUpdates, (info) => {
+      win.webContents.send(AppChannels.updateAvailable, info);
+    });
   });
 
   win.on("ready-to-show", () => {
@@ -240,6 +244,7 @@ app.whenReady().then(() => {
   createWindow();
 
   startUpdateChecks((info) => {
+    rememberAvailableUpdate(info);
     for (const win of BrowserWindow.getAllWindows()) {
       win.webContents.send(AppChannels.updateAvailable, info);
     }

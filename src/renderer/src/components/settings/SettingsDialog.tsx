@@ -93,6 +93,7 @@ import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
 import { glassMapping } from "@shared/appearance/glass.utils";
 import { glassPlateFor } from "@/lib/glass-plates";
+import { restoreSettingsOpener } from "@/lib/settings-focus.utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
 
@@ -3318,6 +3319,7 @@ export function SettingsDialog(): React.JSX.Element {
     setHistoryIndex(0);
     setSearchQuery("");
     setSettingsOpen(false);
+    restoreSettingsOpener();
   }
 
   /**

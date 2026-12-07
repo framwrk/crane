@@ -1,11 +1,12 @@
 import { COUNTDOWN_SECONDS, type UpdateButtonView, ringDashOffset, updateButtonView } from "@/lib/update-state.utils";
-import { CircleArrowUp, Download, RefreshCw, Settings2 } from "lucide-react";
+import { CircleArrowUp, Download, RefreshCw, Settings } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { activateUpdateButton, useUpdateState } from "@/store/update.store";
 import { useEffect, useRef, useState } from "react";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { cn } from "@/lib/utils";
 import { displayParts } from "@shared/keybindings/keybinding.utils";
+import { rememberSettingsOpener } from "@/lib/settings-focus.utils";
 import { setSettingsOpen } from "@/store/pane.store";
 import { useKeybindings } from "@/store/keybinding.store";
 import { useTransfers } from "@/store/transfer.store";
@@ -27,9 +28,9 @@ function FooterIconButton({
   label: string;
   tooltip: React.ReactNode;
   icon: React.ComponentType<{ className?: string }>;
-  onClick: () => void;
+  onClick: React.MouseEventHandler<HTMLButtonElement>;
   ariaDisabled?: boolean;
-  tone?: "muted" | "active" | "ready" | "disabled";
+  tone?: UpdateButtonView["tone"];
 }): React.JSX.Element {
   return (
     <Tooltip>
@@ -44,7 +45,9 @@ function FooterIconButton({
           tone === "muted" && "text-muted-foreground hover:bg-accent hover:text-foreground",
           tone === "active" && "text-foreground bg-[var(--fill)] hover:bg-[var(--fill-pressed)]",
           tone === "ready" && "text-foreground bg-[var(--fill-pressed)] hover:bg-[var(--fill)]",
+          tone === "countdown" && "text-foreground",
           tone === "disabled" && "text-muted-foreground/40",
+          tone === "installing" && "text-muted-foreground",
         )}
       >
         <Icon className="size-4" />
@@ -72,11 +75,13 @@ function UpdateFooterButton(): React.JSX.Element {
         onClick={activateUpdateButton}
         className={cn(
           "relative grid size-8 place-items-center rounded-full transition-colors duration-[140ms] outline-none",
-          "focus-visible:ring-ring/55 focus-visible:ring-2 focus-visible:ring-inset active:scale-[0.97] motion-reduce:active:scale-100",
+          "focus-visible:ring-ring/55 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent active:scale-[0.97] motion-reduce:active:scale-100",
           view.tone === "muted" && "text-muted-foreground hover:bg-accent hover:text-foreground",
           view.tone === "active" && "text-foreground bg-[var(--fill)] hover:bg-[var(--fill-pressed)]",
           view.tone === "ready" && "text-foreground bg-[var(--fill-pressed)] hover:bg-[var(--fill)]",
+          view.tone === "countdown" && "text-foreground",
           view.tone === "disabled" && "text-muted-foreground/40",
+          view.tone === "installing" && "text-muted-foreground",
         )}
       >
         {view.ring && (
@@ -94,22 +99,24 @@ function UpdateFooterButton(): React.JSX.Element {
               strokeWidth="1.5"
               opacity="0.2"
             />
-            <circle
-              cx="16"
-              cy="16"
-              r={radius}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={ringDashOffset(view.ring.progress, radius)}
-              className="transition-[stroke-dashoffset] duration-150 ease-out motion-reduce:transition-none"
-            />
+            {view.ring.progress !== null && (
+              <circle
+                cx="16"
+                cy="16"
+                r={radius}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeDasharray={circumference}
+                strokeDashoffset={ringDashOffset(view.ring.progress, radius)}
+                className="transition-[stroke-dashoffset] duration-150 ease-out motion-reduce:transition-none"
+              />
+            )}
           </svg>
         )}
         {view.countdownText ? (
-          <span className="text-[12px] font-medium tabular-nums">{view.countdownText}</span>
+          <span className="text-[12px] font-normal tabular-nums">{view.countdownText}</span>
         ) : (
           <Icon className="size-4" />
         )}
@@ -139,7 +146,7 @@ export function SidebarFooter(): React.JSX.Element {
 
   return (
     <div
-      role="toolbar"
+      role="group"
       aria-label="Sidebar actions"
       className="flex h-12 shrink-0 items-center justify-between px-2.5 pb-1.5"
     >
@@ -160,8 +167,11 @@ export function SidebarFooter(): React.JSX.Element {
               )}
             </span>
           }
-          icon={Settings2}
-          onClick={() => setSettingsOpen(true)}
+          icon={Settings}
+          onClick={(event) => {
+            rememberSettingsOpener(event.currentTarget);
+            setSettingsOpen(true);
+          }}
         />
       </div>
       <UpdateFooterButton />

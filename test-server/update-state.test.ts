@@ -116,6 +116,12 @@ describe("reduceUpdateState", () => {
       info: info(),
       error: "open failed",
     });
+    expect(
+      reduceUpdateState(
+        { status: "installing", info: info() },
+        { type: "install-error", error: "Download the update first", downloadRequired: true },
+      ),
+    ).toEqual({ status: "available", info: info(), error: "Download the update first" });
   });
 });
 
@@ -165,15 +171,26 @@ describe("updateButtonView", () => {
     });
     expect(updateButtonView({ status: "ready", info: info() }, { activeTransfers: true }).label).toContain("active transfers");
     expect(updateButtonView({ status: "countdown", info: info(), secondsLeft: 2 }, context)).toMatchObject({
+      tone: "countdown",
       countdownText: "2s",
-      ring: { progress: 1 },
+      ring: { progress: null },
       ariaDisabled: false,
     });
     expect(updateButtonView({ status: "installing", info: info() }, context)).toMatchObject({
-      tone: "disabled",
+      tone: "installing",
       ariaDisabled: true,
       label: "Opening the installer…",
     });
+  });
+
+  test("prerelease versions are labelled beta in actionable states", () => {
+    const beta = { ...info(), prerelease: true };
+    expect(updateButtonView({ status: "available", info: beta }, context).label).toContain("Crane 0.12.0 (beta) is available");
+    expect(updateButtonView({ status: "downloading", info: beta, received: 42, total: 100 }, context).label).toContain(
+      "Downloading Crane 0.12.0 (beta)",
+    );
+    expect(updateButtonView({ status: "ready", info: beta }, context).label).toContain("Crane 0.12.0 (beta) is ready");
+    expect(updateButtonView({ status: "idle", result: "unknown" }, context).label).not.toContain("beta");
   });
 });
 

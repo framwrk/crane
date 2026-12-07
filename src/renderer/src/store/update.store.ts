@@ -1,4 +1,4 @@
-import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
+import { UPDATE_ERROR_CODES, type UpdateDownloadState, type UpdateInfo } from "@shared/update/update.types";
 import { type UpdateEvent, type UpdateUiState, initialUpdateState, reduceUpdateState } from "@/lib/update-state.utils";
 import { pushToast } from "./pane.store";
 import { useSyncExternalStore } from "react";
@@ -7,7 +7,9 @@ let state: UpdateUiState = initialUpdateState;
 let bound = false;
 let previewing = false;
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
+let countdownStartedAt = 0;
 const listeners = new Set<() => void>();
+const CANCEL_GRACE_MS = 300;
 
 function emit(): void {
   for (const listener of listeners) listener();
@@ -25,9 +27,17 @@ function apply(event: UpdateEvent): UpdateUiState {
   const next = reduceUpdateState(previous, event);
   if (next !== previous) {
     state = next;
-    if (previous.status === "countdown" && next.status !== "countdown") clearCountdown();
+    if (previous.status === "countdown" && next.status !== "countdown") {
+      clearCountdown();
+      countdownStartedAt = 0;
+    }
     emit();
   }
+  return state;
+}
+
+/** Current state for non-React callers and tests. */
+export function getUpdateState(): UpdateUiState {
   return state;
 }
 
@@ -82,7 +92,12 @@ export async function startDownload(): Promise<void> {
   if (previewing || state.status !== "available") return;
   const info = state.info;
   if (!info.dmgUrl) {
-    await window.crane.app.openExternal(info.url);
+    try {
+      await window.crane.app.openExternal(info.url);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      pushToast(`Couldn't open the release page: ${message}`, "error");
+    }
     return;
   }
   apply({ type: "download-start" });
@@ -97,6 +112,7 @@ function beginInstall(info: UpdateInfo): void {
   clearCountdown();
   apply({ type: "begin-countdown" });
   if (state.status !== "countdown") return;
+  countdownStartedAt = Date.now();
   countdownTimer = setInterval(() => {
     if (state.status !== "countdown") {
       clearCountdown();
@@ -107,8 +123,9 @@ function beginInstall(info: UpdateInfo): void {
       apply({ type: "install-start" });
       void window.crane.app.installUpdate(info.version).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
-        apply({ type: "install-error", error: message });
-        pushToast(`Couldn't open the installer: ${message}`, "error");
+        const downloadRequired = (err as { code?: unknown }).code === UPDATE_ERROR_CODES.downloadRequired;
+        apply({ type: "install-error", error: message, downloadRequired });
+        pushToast(downloadRequired ? `Update failed: ${message}` : `Couldn't open the installer: ${message}`, "error");
       });
       return;
     }
@@ -118,6 +135,8 @@ function beginInstall(info: UpdateInfo): void {
 
 export function cancelInstall(): void {
   if (state.status !== "countdown") return;
+  // A double-click on Ready starts and immediately cancels; ignore that.
+  if (Date.now() - countdownStartedAt < CANCEL_GRACE_MS) return;
   apply({ type: "cancel-countdown" });
 }
 

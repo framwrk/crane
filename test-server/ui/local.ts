@@ -435,7 +435,7 @@ export function localCases(root: string): Case[] {
     [
       "sidebar footer: Settings and Update are keyboard reachable",
       async (ui) => {
-        const footer = `document.querySelector('[role=toolbar][aria-label="Sidebar actions"]')`;
+        const footer = `document.querySelector('[role=group][aria-label="Sidebar actions"]')`;
         await ui.wait(`!!${footer}`, "sidebar footer");
         const layout = JSON.parse(
           await ui.read<string>(
@@ -449,11 +449,11 @@ export function localCases(root: string): Case[] {
         await ui.wait("!!document.querySelector('#pref-show-hidden')", "settings opened from the footer");
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')", "settings closed");
+        await until(
+          async () => (await ui.read<string>("document.activeElement?.getAttribute('aria-label')")) === "Settings",
+          "focus returned to the footer Settings button",
+        );
 
-        const lastNav = `(()=>{const nav=document.querySelector('aside[aria-label="Locations and connections"] nav');const buttons=[...nav.querySelectorAll('button:not([disabled])')];return buttons.at(-1)})()`;
-        await ui.read(`(()=>{const b=${lastNav};b.focus();return document.activeElement===b})()`);
-        await ui.key("Tab");
-        assert.equal(await ui.read("document.activeElement?.getAttribute('aria-label')"), "Settings");
         await ui.key("Tab");
         assert.match(
           await ui.read<string>("document.activeElement?.getAttribute('aria-label') ?? ''"),

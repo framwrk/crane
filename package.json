@@ -34,7 +34,7 @@
     "test:ui:integration": "bun run test-server/ui/run.ts integration",
     "test:ui:native": "bun run test-server/ui/run.ts native",
     "test:agent": "bun test test-server/agent-auth.test.ts",
-    "test:update": "bun test test-server/update-download.test.ts test-server/update-state.test.ts",
+    "test:update": "bun test test-server/update-download.test.ts test-server/update-state.test.ts test-server/update-store.test.ts test-server/update-replay.test.ts",
     "capture:glass-plates": "electron scripts/capture-glass-plates.cjs",
     "bench:transfers": "bun run test-server/bench-transfers.ts",
     "server:verify:transfers": "bun run test-server/verify-transfers.ts",

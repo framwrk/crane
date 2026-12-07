@@ -779,7 +779,7 @@ Preferences live in the same local SQLite database as your favorites.
 
 Crane checks GitHub Releases on launch and once a day unless automatic checks are off in
 [Settings](#settings). When a newer version is available, the **Update** button in the sidebar
-footer is the only indicator; there is no separate update toast.
+footer replaces the old update toast; Settings → Updates shows the same status.
 
 GitHub prereleases are included by default; turn them off in [Settings](#settings). Version numbers
 are plain `MAJOR.MINOR.PATCH`; Crane does not ship versions like `0.1.0-beta.1`.
@@ -788,11 +788,12 @@ Updates are not installed automatically; that requires code signing, which is no
 **Download** saves the disk image to `~/Downloads` and verifies its published SHA-256, but leaves
 Crane running and stops at the ready state. Missing checksums or mismatches stop the update.
 **Install Update** (the download icon becomes an apply arrow) starts a five-second countdown; click
-the button again to cancel. At zero Crane opens the verified disk image and quits, and you drag
-Crane into Applications. Opening the image cancels active transfers, waits briefly for cleanup,
-then quits Crane; finish transfers first. If the image cannot be opened, Crane stays running with
-the ready state and an explanatory tooltip. If a release has no disk image, the button opens the
-release page.
+the button again to cancel. Prerelease versions are labelled **(beta)**. At zero Crane opens the
+verified disk image and quits, and you drag Crane into Applications. Opening the image cancels
+active transfers, waits briefly for cleanup, then quits Crane; finish transfers first. If the
+downloaded file is missing or changed, the button returns to Download so it can be fetched again.
+If the image cannot be opened, Crane stays running with the ready state and an explanatory tooltip.
+If a release has no disk image, the button opens the release page.
 
 ---
 

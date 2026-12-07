@@ -14,7 +14,12 @@ import {
   updateDownloadPath,
 } from "./update-download.utils";
 import { Readable, Transform } from "node:stream";
-import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
+import {
+  UPDATE_ERROR_CODES,
+  type UpdateDownloadState,
+  type UpdateErrorCode,
+  type UpdateInfo,
+} from "@shared/update/update.types";
 import { type UpdateRelease, resolveUpdateRelease } from "./update-release";
 import { access, rename, rm } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -35,11 +40,17 @@ const QUIT_DELAY_MS = 250;
 
 const OPEN_TIMEOUT_MS = 10_000;
 
-let active: Promise<string> | null = null;
+let active: { version: string; promise: Promise<string> } | null = null;
 let installing = false;
 
 /** The last download that passed verification and can be opened by install. */
 let verified: { version: string; path: string; checksum: string } | null = null;
+
+function updateError(code: UpdateErrorCode, message: string): Error {
+  const error = new Error(message) as NodeJS.ErrnoException;
+  error.code = code;
+  return error;
+}
 
 function emit(state: UpdateDownloadState): void {
   broadcast(AppChannels.updateDownloadState, state);
@@ -47,14 +58,33 @@ function emit(state: UpdateDownloadState): void {
 
 /**
  * Download and verify the DMG for `info.version`; resolves with the final path
- * but does not open it. Concurrent calls coalesce onto the in-flight download.
+ * but does not open it. The same version joins the in-flight download; a
+ * different version is rejected while it runs.
  */
 export function downloadUpdate(info: UpdateInfo): Promise<string> {
-  if (active) return active;
-  active = run(info).finally(() => {
+  let version: string;
+  try {
+    version = canonicalUpdateVersion(info?.version);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  if (installing) {
+    return Promise.reject(updateError(UPDATE_ERROR_CODES.busy, "Crane is opening the installer. Try again after it restarts."));
+  }
+  if (active) {
+    if (active.version === version) return active.promise;
+    return Promise.reject(
+      updateError(
+        UPDATE_ERROR_CODES.busy,
+        `Crane ${active.version} is already downloading. Wait for it to finish before trying ${version}.`,
+      ),
+    );
+  }
+  const promise = run(info).finally(() => {
     active = null;
   });
-  return active;
+  active = { version, promise };
+  return promise;
 }
 
 /**
@@ -215,22 +245,34 @@ async function run(info: UpdateInfo): Promise<string> {
  */
 export async function installUpdate(versionInput: unknown): Promise<void> {
   const version = canonicalUpdateVersion(versionInput);
-  if (active) throw new Error("An update download is still running");
-  if (installing) throw new Error("The installer is already opening");
-  const record = verified;
-  if (!record || record.version !== version) throw new Error("Download the update first");
-  if (!(await exists(record.path))) {
-    verified = null;
-    throw new Error("The downloaded update is missing. Download it again.");
-  }
-  if ((await sha256File(record.path)) !== record.checksum) {
-    verified = null;
-    throw new Error("The downloaded update changed after verification. Download it again.");
-  }
+  if (active) throw updateError(UPDATE_ERROR_CODES.busy, "An update download is still running");
+  if (installing) throw updateError(UPDATE_ERROR_CODES.busy, "The installer is already opening");
+
+  // Reserve before the first await so two calls cannot both pass the guard.
   installing = true;
+  let handedOff = false;
   try {
+    const record = verified;
+    if (!record || record.version !== version) {
+      throw updateError(UPDATE_ERROR_CODES.downloadRequired, "Download the update first");
+    }
+    if (!(await exists(record.path))) {
+      verified = null;
+      throw updateError(UPDATE_ERROR_CODES.downloadRequired, "The downloaded update is missing. Download it again.");
+    }
+    if ((await sha256File(record.path)) !== record.checksum) {
+      verified = null;
+      throw updateError(
+        UPDATE_ERROR_CODES.downloadRequired,
+        "The downloaded update changed after verification. Download it again.",
+      );
+    }
+    // Accepted gap: openPath takes a path, so a same-user process could swap the
+    // file between this hash and the open; such a process can already write here.
     await openDiskImage(record.path);
+    // Keep the reservation through the quit grace period. On failure, release.
+    handedOff = true;
   } finally {
-    installing = false;
+    if (!handedOff) installing = false;
   }
 }
