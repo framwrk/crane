@@ -66,7 +66,7 @@ test("packaging includes runtime output and excludes project-only files", () => 
     "test-server/fixtures/README.txt",
     "docs/ui-regression.md",
     "scripts/verify-release.sh",
-    "assets/crane-preview-1.png",
+    "assets/crane-hero-dark-backdrop.png",
     "docker-compose.yml",
     "bun.lock",
     "electron.vite.config.ts",
