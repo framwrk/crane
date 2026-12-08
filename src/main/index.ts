@@ -524,6 +524,18 @@ app.on("before-quit", (event) => {
   });
 
   if (action === "allow") return;
+  if (action === "start" && !hasWork) {
+    // Nothing to cancel, so let the quit pass through as main did. Holding it
+    // for a second app.quit() in the same tick loses Electron's quitting state
+    // while the window closes, leaving a headless process.
+    stopWatchingKeybindings();
+    beginShutdown();
+    quitting = true;
+    terminalSessions.closeAll();
+    sessionManager.disconnectAll();
+    void editSessions.closeAll();
+    return;
+  }
   event.preventDefault();
   if (action === "wait") return;
   if (action === "prompt") {
