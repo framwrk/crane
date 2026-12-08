@@ -1548,5 +1548,15 @@ export function settingsCases(root: string): Case[] {
         await until(async () => ui.child?.exitCode !== null, "Crane quit", 15000);
       },
     ],
+    [
+      "quit: ⌘Q with no work exits the process",
+      async (ui) => {
+        // The case above ends with a quit, so start one clean instance.
+        await ui.start();
+        await ui.wait("!!document.querySelector('[data-pane]')", "window ready for the no-work quit");
+        ui.native('keystroke "q" using command down');
+        await until(async () => ui.child?.exitCode !== null, "Crane quit with no work", 5000);
+      },
+    ],
   ];
 }
