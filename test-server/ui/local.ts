@@ -1200,11 +1200,17 @@ export function settingsCases(root: string): Case[] {
             "(()=>{const ds=[...document.querySelectorAll('[role=dialog]')];return ds.length===2 && document.activeElement?.closest('[role=dialog]')===ds[ds.length-1]})()",
             "nested favorite dialog has focus",
           );
+          // Fault injection for this close only: delay animation frames so
+          // Base UI's final-frame restore fires after any legacy timer.
+          await ui.read(
+            "(()=>{const raf=window.requestAnimationFrame;window.requestAnimationFrame=(cb)=>raf(()=>setTimeout(()=>cb(performance.now()),100));setTimeout(()=>{window.requestAnimationFrame=raf},1500);return true})()",
+          );
           await ui.key("Escape");
           await ui.wait("document.querySelectorAll('[role=dialog]').length===1", "nested dialog closed first");
           await ui.wait(
-            "document.activeElement?.closest('[role=dialog]')!==null",
-            "focus returns to Settings after the nested dialog",
+            "document.activeElement===document.querySelector('[role=dialog] input[aria-label=\"Search settings\"]')",
+            "focus returns to Search settings after the nested dialog",
+            2000,
           );
 
           await ui.button("Keybindings");
