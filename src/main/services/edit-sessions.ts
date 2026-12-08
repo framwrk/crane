@@ -1,7 +1,7 @@
 import { type TransferEndpoint, makeEndpoint } from "./transfer/transfer-endpoint";
 import { app, shell } from "electron";
-import { basename, dirname, isAbsolute, join, relative, sep } from "path";
-import { createReadStream, createWriteStream, promises as fs, constants as fsConstants } from "fs";
+import { createReadStream, createWriteStream, promises as fs } from "fs";
+import { dirname, isAbsolute, join, relative, sep } from "path";
 import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { SessionManager } from "./sftp/session-manager";
@@ -20,50 +20,58 @@ const DEFAULT_SAVE_DEBOUNCE_MS = 800;
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_UPLOAD_TIMEOUT_MS = 60_000;
 const ABORT_WAIT_MS = 2_000;
-const FILE_STABLE_QUIET_MS = 500;
-const FILE_STABLE_TIMEOUT_MS = 2_000;
-/** Leave room for the timestamp and suffix in a 255-byte path component. */
-const MAX_RECOVERY_FILE_BYTES = 200;
-const SESSION_META_FILE = ".crane-session.json";
+/** Leave room for the timestamp, collision suffix and separators in a 255-byte component. */
+const MAX_FILE_NAME_BYTES = 200;
+const EDITED_FILES_DIR = "Edited Files";
+const CLEANUP_DIR = "Edit Cleanup";
+const UNKNOWN_SERVER = "Unknown server";
+const MANIFEST_FILE = "edit-sessions.json";
+const OS_JUNK_FILE = ".DS_Store";
 
 export interface EditSessionsOptions {
   saveDebounceMs?: number;
   pollIntervalMs?: number;
   uploadTimeoutMs?: number;
-  /** Test seam; production keeps the 2 s window and 500 ms quiet tail. */
-  stableTimeoutMs?: number;
-  stableQuietMs?: number;
+  /** Test seam: runs after a folder is classified as clean and before it moves to Edit Cleanup. */
+  beforeQuarantine?: (folderPath: string) => void | Promise<void>;
 }
 
-interface RecoveredEditEntry {
+interface EditBaseline {
+  size: number;
+  mtimeNs: string;
+}
+
+/**
+ * One edited file on disk. The session folder is the recovery item:
+ * `<server>/<file name> <date time>/<file name>` under Edited Files.
+ */
+export interface EditEntry {
   id: string;
-  server: string;
-  remotePath: string;
-  recoveredAt: string;
+  /** Two plain segments: `<server>/<folder name>`. */
+  folder: string;
   fileName: string;
-  recoveryPath: string;
-  seen: boolean;
-  /** Temp editor path retained because the source never stabilized. */
-  sourcePath?: string;
-}
-
-interface RecoveredManifest {
-  version: 1;
-  items: RecoveredEditEntry[];
-}
-
-interface EditSessionMetadata {
   host: string;
   remotePath: string;
-  fileName: string;
+  /** Local content known to equal the server, or null before the download finishes. */
+  baseline: EditBaseline | null;
+  /** Sticky: true means Crane must never delete this folder. */
+  kept: boolean;
+  seen: boolean;
+}
+
+interface EditManifest {
+  version: 1;
+  items: EditEntry[];
 }
 
 interface EditSession {
+  id: string;
   sessionId: string;
   host: string;
   remotePath: string;
+  fileName: string;
   localPath: string;
-  workingDir: string;
+  folderPath: string;
   remoteMode: number;
   endpoint: TransferEndpoint;
   uploading: boolean;
@@ -79,8 +87,6 @@ interface EditSession {
   abort: AbortController | null;
   uploadWaiters: (() => void)[];
 }
-
-const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 function truncateBytes(value: string, maxBytes: number): string {
   if (Buffer.byteLength(value) <= maxBytes) return value;
@@ -108,33 +114,80 @@ function safeSegment(value: string): string {
 function safeFileName(remotePath: string): string {
   const name = remotePath.slice(remotePath.lastIndexOf("/") + 1);
   const safe = safeSegment(name);
-  if (Buffer.byteLength(safe) <= MAX_RECOVERY_FILE_BYTES) return safe;
+  if (Buffer.byteLength(safe) <= MAX_FILE_NAME_BYTES) return safe;
   const dot = safe.lastIndexOf(".");
   const extension = dot > 0 && safe.length - dot <= 16 ? safe.slice(dot) : "";
   const stem = extension ? safe.slice(0, dot) : safe;
-  const truncated = truncateBytes(stem, MAX_RECOVERY_FILE_BYTES - Buffer.byteLength(extension));
-  return truncated ? `${truncated}${extension}` : truncateBytes(safe, MAX_RECOVERY_FILE_BYTES) || "unknown";
+  const truncated = truncateBytes(stem, MAX_FILE_NAME_BYTES - Buffer.byteLength(extension));
+  return truncated ? `${truncated}${extension}` : truncateBytes(safe, MAX_FILE_NAME_BYTES) || "unknown";
 }
 
-function recoveryTimestamp(date: Date): string {
-  return date.toISOString().replace(/[:.]/g, "-");
+function folderTimestamp(date: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}.${pad(
+    date.getMinutes(),
+  )}.${pad(date.getSeconds())}`;
 }
 
-const RECOVERY_FILE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-(?:\d+-)?(.+)$/;
+const FOLDER_TIMESTAMP_PATTERN = /^(.*) \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}(?: \d+)?$/;
 
-function recoveryFileName(fileName: string): string {
-  return RECOVERY_FILE_PATTERN.exec(fileName)?.[1] ?? fileName;
+function documentNameFromFolder(folderName: string): string {
+  return FOLDER_TIMESTAMP_PATTERN.exec(folderName)?.[1] || folderName;
+}
+
+function plainName(value: string): boolean {
+  return value.length > 0 && value !== "." && value !== ".." && !value.includes("/") && !value.includes("\0");
+}
+
+function folderSegments(folder: string): [string, string] | null {
+  const parts = folder.split("/");
+  if (parts.length !== 2) return null;
+  const [server, name] = parts as [string, string];
+  if (!plainName(server) || !plainName(name)) return null;
+  return [server, name];
+}
+
+function sameBaseline(left: EditBaseline, right: EditBaseline): boolean {
+  return left.size === right.size && left.mtimeNs === right.mtimeNs;
+}
+
+function parseEntry(value: unknown): EditEntry | null {
+  if (!value || typeof value !== "object") return null;
+  const item = value as Record<string, unknown>;
+  if (typeof item.id !== "string" || item.id.length === 0) return null;
+  if (typeof item.folder !== "string") return null;
+  const segments = folderSegments(item.folder);
+  if (!segments) return null;
+  if (typeof item.fileName !== "string" || !plainName(item.fileName)) return null;
+  if (typeof item.host !== "string" || typeof item.remotePath !== "string") return null;
+  if (typeof item.kept !== "boolean" || typeof item.seen !== "boolean") return null;
+  let baseline: EditBaseline | null = null;
+  if (item.baseline !== null) {
+    if (!item.baseline || typeof item.baseline !== "object") return null;
+    const candidate = item.baseline as { size?: unknown; mtimeNs?: unknown };
+    if (typeof candidate.size !== "number" || !Number.isFinite(candidate.size) || candidate.size < 0) return null;
+    if (typeof candidate.mtimeNs !== "string" || !/^\d+$/.test(candidate.mtimeNs)) return null;
+    baseline = { size: candidate.size, mtimeNs: candidate.mtimeNs };
+  }
+  return {
+    id: item.id,
+    folder: segments.join("/"),
+    fileName: item.fileName,
+    host: item.host,
+    remotePath: item.remotePath,
+    baseline,
+    kept: item.kept,
+    seen: item.seen,
+  };
 }
 
 export class EditSessions {
   private edits = new Map<string, EditSession>();
-  private closing = new Map<string, Promise<RecoveredEditEntry | null>>();
+  private closing = new Map<string, Promise<EditEntry | null>>();
+  private reservedFolders = new Set<string>();
   private shuttingDown = false;
-  private recoveredManifest: RecoveredManifest | null = null;
-  private loadingManifest: Promise<RecoveredManifest> | null = null;
-  private pendingRecovery = new Map<string, number>();
-  private pendingOpens = new Set<string>();
-  private suppressRefresh = 0;
+  private recoveredManifest: EditManifest | null = null;
+  private loadingManifest: Promise<EditManifest> | null = null;
   private manifestQueue: Promise<void> = Promise.resolve();
   private readonly options: () => EditSessionsOptions;
 
@@ -159,32 +212,40 @@ export class EditSessions {
     return this.options().uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
   }
 
-  private get stableTimeoutMs(): number {
-    return this.options().stableTimeoutMs ?? FILE_STABLE_TIMEOUT_MS;
+  private get dataRoot(): string {
+    return app.getPath("userData");
   }
 
-  private get stableQuietMs(): number {
-    return this.options().stableQuietMs ?? FILE_STABLE_QUIET_MS;
+  private get editedRoot(): string {
+    return join(this.dataRoot, EDITED_FILES_DIR);
   }
 
-  private get recoveryRoot(): string {
-    return join(app.getPath("userData"), "Recovered Edits");
+  private get cleanupRoot(): string {
+    return join(this.dataRoot, CLEANUP_DIR);
   }
 
-  /** Editor working files live here so the OS does not purge them between launches. */
-  private get workingRoot(): string {
-    return join(app.getPath("userData"), "Edit Sessions");
+  private manifestPath(): string {
+    return join(this.dataRoot, MANIFEST_FILE);
   }
 
-  /** Count reservations so a losing collision attempt cannot clear the winner. */
-  private reserveRecovery(path: string): void {
-    this.pendingRecovery.set(path, (this.pendingRecovery.get(path) ?? 0) + 1);
+  private folderPathOf(entry: Pick<EditEntry, "folder">): string {
+    return join(this.editedRoot, ...entry.folder.split("/"));
   }
 
-  private releaseRecovery(path: string): void {
-    const count = (this.pendingRecovery.get(path) ?? 1) - 1;
-    if (count > 0) this.pendingRecovery.set(path, count);
-    else this.pendingRecovery.delete(path);
+  private insideDepth(root: string, candidate: string, depth: number): boolean {
+    const rel = relative(root, candidate);
+    if (!rel || isAbsolute(rel)) return false;
+    const parts = rel.split(sep);
+    return parts.length === depth && parts.every((part) => part !== "" && part !== "." && part !== "..");
+  }
+
+  private async realPathOf(path: string): Promise<string | null> {
+    return fs.realpath(path).catch(() => null);
+  }
+
+  private async statBaseline(path: string): Promise<EditBaseline | null> {
+    const stat = await fs.stat(path, { bigint: true }).catch(() => null);
+    return stat ? { size: Number(stat.size), mtimeNs: stat.mtimeNs.toString() } : null;
   }
 
   /** Stop debounce/poll timers and refuse uploads before a close/quit pass. */
@@ -208,7 +269,7 @@ export class EditSessions {
     this.shuttingDown = false;
   }
 
-  /** Download and open; returns the local temp path. */
+  /** Download and open; returns the local document path. */
   async open(sessionId: string, remotePath: string): Promise<string> {
     const existing = [...this.edits.values()].find((e) => e.sessionId === sessionId && e.remotePath === remotePath);
     if (existing) {
@@ -217,39 +278,70 @@ export class EditSessions {
     }
 
     const name = remotePath.slice(remotePath.lastIndexOf("/") + 1);
-    const workingDir = join(this.workingRoot, randomUUID());
-    const localPath = join(workingDir, name);
+    if (!plainName(name)) throw new Error("Remote file has no usable name");
     const host = this.sessions.host?.(sessionId) || "unknown";
-
+    const id = randomUUID();
+    let folder = "";
+    let folderPath = "";
+    let createdFolder = false;
+    const localPath = (): string => join(folderPath, name);
+    let localStat: { size: number; mtimeMs: number } | null = null;
+    let remoteMode = 0;
     const endpoint = makeEndpoint(this.sessions, { kind: "sftp", sessionId });
-    let stat;
-    let localStat;
-    // Reserve synchronously: a launch reconcile may scan Edit Sessions while
-    // the download is still in flight.
-    this.pendingOpens.add(workingDir);
+
     try {
-      await fs.mkdir(workingDir, { recursive: true });
-      stat = await endpoint.statOrNull(remotePath);
+      folder = await this.reserveFolder(host, remotePath);
+      folderPath = join(this.editedRoot, ...folder.split("/"));
+      // Write the entry before the download so a launch reconcile can tell
+      // Crane's own unfinished folder from an editor's work.
+      await this.updateManifest((manifest) => {
+        manifest.items.push({
+          id,
+          folder,
+          fileName: name,
+          host,
+          remotePath,
+          baseline: null,
+          kept: false,
+          seen: false,
+        });
+      });
+      await fs.mkdir(dirname(folderPath), { recursive: true });
+      await fs.mkdir(folderPath);
+      createdFolder = true;
+      const stat = await endpoint.statOrNull(remotePath);
       if (!stat) throw new Error("Remote file not found");
+      remoteMode = stat.mode;
       const src = await endpoint.createReadStream(remotePath);
-      await pipeline(src, createWriteStream(localPath));
-      localStat = await fs.stat(localPath);
-      const metadata: EditSessionMetadata = { host, remotePath, fileName: name };
-      await fs.writeFile(join(workingDir, SESSION_META_FILE), `${JSON.stringify(metadata)}\n`, "utf8");
+      await pipeline(src, createWriteStream(localPath()));
+      localStat = await fs.stat(localPath());
+      const baseline = await this.statBaseline(localPath());
+      if (!baseline) throw new Error("Could not read the downloaded file");
+      await this.updateManifest((manifest) => {
+        const item = manifest.items.find((candidate) => candidate.id === id);
+        if (item) item.baseline = baseline;
+      });
     } catch (err) {
       endpoint.dispose();
-      await this.removeSessionFiles(workingDir, localPath);
-      this.pendingOpens.delete(workingDir);
+      await this.updateManifest((manifest) => {
+        manifest.items = manifest.items.filter((item) => item.id !== id);
+      }).catch((cleanupErr) => log("edit open", `could not remove the entry: ${(cleanupErr as Error).message}`));
+      if (folderPath && createdFolder) await this.removeOwnFolder(folderPath, localPath());
       throw err;
+    } finally {
+      if (folder) this.reservedFolders.delete(folder);
     }
+    if (!localStat) throw new Error("Download did not finish");
 
     const edit: EditSession = {
+      id,
       sessionId,
       host,
       remotePath,
-      localPath,
-      workingDir,
-      remoteMode: stat.mode,
+      fileName: name,
+      localPath: localPath(),
+      folderPath,
+      remoteMode,
       endpoint,
       uploading: false,
       dirty: false,
@@ -263,19 +355,41 @@ export class EditSessions {
       abort: null,
       uploadWaiters: [],
     };
-    this.edits.set(localPath, edit);
-    this.pendingOpens.delete(workingDir);
+    this.edits.set(edit.localPath, edit);
 
-    // watchFile initializes its baseline asynchronously and can miss an immediate save.
-    // Polling from our own baseline also survives editors that write via rename.
+    // Polling from our own baseline survives editors that write via rename.
     edit.pollTimer = setTimeout(() => void this.poll(edit), this.pollIntervalMs);
 
-    const openErr = await shell.openPath(localPath);
+    const openErr = await shell.openPath(edit.localPath);
     if (openErr) {
-      await this.close(localPath);
+      await this.close(edit.localPath);
       throw new Error(openErr);
     }
-    return localPath;
+    return edit.localPath;
+  }
+
+  /** Reserve a folder name synchronously; the manifest entry follows immediately. */
+  private async reserveFolder(host: string, remotePath: string): Promise<string> {
+    const server = safeSegment(host);
+    const base = `${safeFileName(remotePath)} ${folderTimestamp(new Date())}`;
+    for (let suffix = 1; suffix <= 1000; suffix += 1) {
+      const name = suffix === 1 ? base : `${base} ${suffix}`;
+      const folder = `${server}/${name}`;
+      if (this.reservedFolders.has(folder)) continue;
+      const exists = await fs.lstat(join(this.editedRoot, server, name)).catch(() => null);
+      if (!exists) {
+        this.reservedFolders.add(folder);
+        return folder;
+      }
+    }
+    throw new Error("Could not choose a folder for the edit");
+  }
+
+  /** Remove only Crane's own document and an empty folder, never recursively. */
+  private async removeOwnFolder(folderPath: string, localPath: string): Promise<void> {
+    await fs.rm(localPath, { force: true }).catch(() => {});
+    await fs.rmdir(folderPath).catch(() => {});
+    await fs.rmdir(dirname(folderPath)).catch(() => {});
   }
 
   private async poll(edit: EditSession): Promise<void> {
@@ -331,6 +445,7 @@ export class EditSessions {
     const abort = new AbortController();
     edit.abort = abort;
     let stallTimer: NodeJS.Timeout | undefined;
+    const before = await this.statBaseline(edit.localPath);
     try {
       // Race the pipeline as well as aborting it: a dead channel may never
       // settle even after the signal is aborted.
@@ -346,9 +461,14 @@ export class EditSessions {
       if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
       await edit.endpoint.renameReplacing(partPath, edit.remotePath, { signal: abort.signal });
       // The rename may already have landed when the abort raced it. Treat the
-      // result as unknown and keep the recovery copy rather than claiming the
-      // save was uploaded.
+      // result as unknown and keep the folder rather than claiming the save
+      // was uploaded.
       if (edit.closed || abort.signal.aborted) throw new Error("Upload commit outcome unknown");
+      if (before) {
+        await this.recordCommittedBaseline(edit, before).catch((err) => {
+          log("edit upload", `could not record the baseline for ${edit.remotePath}: ${(err as Error).message}`);
+        });
+      }
       edit.uploadedRevision = Math.max(edit.uploadedRevision, revision);
       this.notify({ kind: "uploaded", remotePath: edit.remotePath, localPath: edit.localPath });
     } catch (err) {
@@ -373,6 +493,19 @@ export class EditSessions {
     }
   }
 
+  /**
+   * Advance the baseline only when the file did not change during the upload.
+   * A stat that differs leaves the old baseline, so the next launch keeps it.
+   */
+  private async recordCommittedBaseline(edit: EditSession, before: EditBaseline): Promise<void> {
+    const after = await this.statBaseline(edit.localPath);
+    if (!after || !sameBaseline(before, after)) return;
+    await this.updateManifest((manifest) => {
+      const item = manifest.items.find((candidate) => candidate.id === edit.id);
+      if (item) item.baseline = after;
+    });
+  }
+
   private async streamUpload(edit: EditSession, partPath: string, signal: AbortSignal): Promise<void> {
     const { size } = await fs.stat(edit.localPath);
     const src = createReadStream(edit.localPath);
@@ -387,9 +520,9 @@ export class EditSessions {
 
   /**
    * Close one editor. Pending content is never uploaded: abort first, wait a
-   * bounded time, then copy the latest stable local content to Recovered Edits.
+   * bounded time, then mark the folder kept. Nothing is copied or deleted.
    */
-  async close(localPath: string): Promise<RecoveredEditEntry | null> {
+  async close(localPath: string): Promise<EditEntry | null> {
     const existing = this.closing.get(localPath);
     if (existing) return existing;
     const edit = this.edits.get(localPath);
@@ -403,7 +536,7 @@ export class EditSessions {
     return promise;
   }
 
-  private async finalizeClose(edit: EditSession): Promise<RecoveredEditEntry | null> {
+  private async finalizeClose(edit: EditSession): Promise<EditEntry | null> {
     if (edit.pollTimer) clearTimeout(edit.pollTimer);
     if (edit.saveTimer) {
       clearTimeout(edit.saveTimer);
@@ -417,27 +550,27 @@ export class EditSessions {
     await this.waitForUpload(edit, ABORT_WAIT_MS);
 
     const unsaved = await this.hasUnconfirmedContent(edit);
-    let recovered: RecoveredEditEntry | null = null;
-    if (unsaved) {
-      // Keep the full deadline even when the file looks quiet: an editor can
-      // pause longer than the quiet tail and write again after the copy.
-      await this.waitForStableFile(edit.localPath, this.stableTimeoutMs);
-      recovered = await this.copyToRecovery(edit);
-      if (!recovered) log("edit close", `could not recover edit; kept working copy at ${edit.localPath}`);
-    }
-
+    let kept: EditEntry | null = null;
+    if (unsaved) kept = await this.markKept(edit);
     edit.endpoint.dispose();
+    if (unsaved) log("edit close", `kept ${edit.localPath} because its upload did not finish`);
+    return kept;
+  }
 
-    // A file with unsent edits is the editor's source of truth. It stays in
-    // App Support until the user deletes it; only untouched sessions lose
-    // their known files at close. Never remove a whole folder recursively:
-    // an editor may have left a backup or swap file beside the document.
-    if (!unsaved) {
-      await this.removeSessionFiles(edit.workingDir, edit.localPath);
-    } else if (!recovered) {
-      log("edit close", `kept unrecovered working edit at ${edit.localPath}`);
+  private async markKept(edit: EditSession): Promise<EditEntry | null> {
+    let kept: EditEntry | null = null;
+    try {
+      await this.updateManifest((manifest) => {
+        const item = manifest.items.find((candidate) => candidate.id === edit.id);
+        if (item) {
+          item.kept = true;
+          kept = { ...item };
+        }
+      });
+    } catch (err) {
+      log("edit close", `could not mark ${edit.localPath} as kept: ${(err as Error).message}`);
     }
-    return recovered;
+    return kept;
   }
 
   private async waitForUpload(edit: EditSession, timeoutMs: number): Promise<void> {
@@ -459,120 +592,14 @@ export class EditSessions {
         const stat = await fs.stat(edit.localPath);
         return stat.size !== edit.pendingSize || stat.mtimeMs !== edit.pendingMtimeMs;
       } catch {
-        await delay(50);
+        await new Promise((resolve) => setTimeout(resolve, 50));
       }
     }
-    // Could not verify: keep whatever is there rather than deleting it.
+    // Could not verify: keep the folder rather than deleting it.
     return true;
   }
 
-  /**
-   * Watch the editor's write for the whole deadline. Returning as soon as a
-   * short quiet window opens treats a paused editor as finished and can copy
-   * half a save; only a quiet tail at the deadline counts as stable.
-   */
-  private async waitForStableFile(path: string, timeoutMs: number, deadline = Date.now() + timeoutMs): Promise<boolean> {
-    let previous: { size: number; mtimeMs: number } | null = null;
-    let stableSince = 0;
-    while (Date.now() < deadline) {
-      const stat = await fs.stat(path).catch(() => null);
-      if (!stat) {
-        previous = null;
-        stableSince = 0;
-      } else if (!previous || stat.size !== previous.size || stat.mtimeMs !== previous.mtimeMs) {
-        previous = { size: stat.size, mtimeMs: stat.mtimeMs };
-        stableSince = Date.now();
-      }
-      await delay(50);
-    }
-    return previous !== null && Date.now() - stableSince >= this.stableQuietMs;
-  }
-
-  /**
-   * Write a copy and its working-source link without touching the manifest.
-   * The reservation stays held until the caller records the entry, so a
-   * concurrent reconcile cannot mistake the new copy for an orphan.
-   */
-  private async createRecoveryFiles(input: {
-    host: string;
-    remotePath: string;
-    localPath: string;
-    workingDir: string;
-  }): Promise<{ entry: RecoveredEditEntry; release: () => void } | null> {
-    const recoveredAt = new Date();
-    const server = safeSegment(input.host);
-    const dir = join(this.recoveryRoot, server);
-    const fileName = safeFileName(input.remotePath);
-    const base = `${recoveryTimestamp(recoveredAt)}-${fileName}`;
-    try {
-      await fs.mkdir(dir, { recursive: true });
-      for (let suffix = 1; ; suffix += 1) {
-        const name = suffix === 1 ? base : `${recoveryTimestamp(recoveredAt)}-${suffix}-${fileName}`;
-        const destination = join(dir, name);
-        this.reserveRecovery(destination);
-        let released = false;
-        const release = (): void => {
-          if (released) return;
-          released = true;
-          this.releaseRecovery(destination);
-        };
-        try {
-          await fs.copyFile(input.localPath, destination, fsConstants.COPYFILE_EXCL);
-        } catch (err) {
-          release();
-          // Exclusive create is the collision check: two edits with the same
-          // name in the same millisecond must not overwrite one another.
-          if ((err as NodeJS.ErrnoException).code === "EEXIST" && suffix < 1000) continue;
-          throw err;
-        }
-        const entry: RecoveredEditEntry = {
-          id: randomUUID(),
-          server: input.host,
-          remotePath: input.remotePath,
-          recoveredAt: recoveredAt.toISOString(),
-          fileName: name,
-          recoveryPath: destination,
-          seen: false,
-          sourcePath: input.localPath,
-        };
-        await fs.symlink(input.workingDir, `${destination}.source`, "dir").catch((err) => {
-          log("edit recovery", `could not link working source ${input.workingDir}: ${(err as Error).message}`);
-        });
-        log("edit recovery", `kept ${input.remotePath} at ${destination}`);
-        return { entry, release };
-      }
-    } catch (err) {
-      log("edit recovery", `failed for ${input.remotePath}: ${(err as Error).message}`);
-      return null;
-    }
-  }
-
-  private async copyToRecovery(edit: EditSession): Promise<RecoveredEditEntry | null> {
-    const created = await this.createRecoveryFiles({
-      host: edit.host,
-      remotePath: edit.remotePath,
-      localPath: edit.localPath,
-      workingDir: edit.workingDir,
-    });
-    if (!created) return null;
-    try {
-      await this.updateManifest((manifest) => {
-        manifest.items.push(created.entry);
-      });
-      return created.entry;
-    } catch (err) {
-      log("edit recovery", `could not record ${edit.remotePath}: ${(err as Error).message}`);
-      return null;
-    } finally {
-      created.release();
-    }
-  }
-
-  private manifestPath(): string {
-    return join(this.recoveryRoot, "manifest.json");
-  }
-
-  private loadManifest(): Promise<RecoveredManifest> {
+  private loadManifest(): Promise<EditManifest> {
     if (this.recoveredManifest) return Promise.resolve(this.recoveredManifest);
     this.loadingManifest ??= this.reconcileManifest().finally(() => {
       this.loadingManifest = null;
@@ -580,395 +607,12 @@ export class EditSessions {
     return this.loadingManifest;
   }
 
-  private inside(root: string, candidate: string): boolean {
-    const rel = relative(root, candidate);
-    return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
-  }
-
-  private async canonicalPath(path: string): Promise<string | null> {
-    return fs.realpath(path).catch(() => null);
-  }
-
-  /** Containment on real paths, so a symlinked parent cannot step outside. */
-  private async isContained(root: string, candidate: string): Promise<boolean> {
-    const [realRoot, realCandidate] = await Promise.all([this.canonicalPath(root), this.canonicalPath(candidate)]);
-    return realRoot !== null && realCandidate !== null && this.inside(realRoot, realCandidate);
-  }
-
-  /** A real child directory of Edit Sessions, with no nesting or symlink escape. */
-  private async sessionDirectory(path: string): Promise<string | null> {
-    const realRoot = await this.canonicalPath(this.workingRoot);
-    const realDir = await this.canonicalPath(path);
-    if (!realRoot || !realDir) return null;
-    const rel = relative(realRoot, realDir);
-    if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) || rel.includes(sep)) return null;
-    return realDir;
-  }
-
-  /** The retained editor file, only when it sits directly in a real session directory. */
-  private async sessionSource(entry: RecoveredEditEntry): Promise<{ file: string; dir: string } | null> {
-    if (!entry.sourcePath) return null;
-    const stat = await fs.lstat(entry.sourcePath).catch(() => null);
-    if (stat?.isFile() !== true) return null;
-    const dir = await this.sessionDirectory(dirname(entry.sourcePath));
-    if (!dir) return null;
-    const file = await this.canonicalPath(entry.sourcePath);
-    if (!file || dirname(file) !== dir) return null;
-    return { file, dir };
-  }
-
-  private async copyStableSource(entry: RecoveredEditEntry, source: string): Promise<boolean> {
-    // Keep the temporary in the same directory but short: the recovery file
-    // name may already be 200 bytes, and a longer suffix hits ENAMETOOLONG.
-    const temporary = join(dirname(entry.recoveryPath), `.reconcile-${randomUUID()}`);
-    try {
-      await fs.copyFile(source, temporary, fsConstants.COPYFILE_EXCL);
-      await fs.rename(temporary, entry.recoveryPath);
-      return true;
-    } catch (err) {
-      await fs.rm(temporary, { force: true }).catch(() => {});
-      log("edit recovery", `could not refresh ${entry.recoveryPath}: ${(err as Error).message}`);
-      return false;
-    }
-  }
-
-  /**
-   * Refresh the copy from the retained source only after the file has held
-   * still for the quiet tail. Reconcile never removes the working file, its
-   * folder or the link.
-   */
-  private async refreshRecoveryFromSource(entry: RecoveredEditEntry, deadline?: number): Promise<boolean> {
-    const source = await this.sessionSource(entry);
-    if (!source) {
-      if (!entry.sourcePath) return false;
-      delete entry.sourcePath;
-      await fs.rm(`${entry.recoveryPath}.source`, { force: true }).catch(() => {});
-      return true;
-    }
-    const end = deadline ?? Date.now() + this.stableTimeoutMs;
-    if (!(await this.waitForStableFile(source.file, 0, end))) return false;
-    return this.copyStableSource(entry, source.file);
-  }
-
-  private async readSessionMetadata(dir: string): Promise<EditSessionMetadata | null> {
-    const raw = await fs.readFile(join(dir, SESSION_META_FILE), "utf8").catch(() => null);
-    if (!raw) return null;
-    try {
-      const parsed = JSON.parse(raw) as Partial<EditSessionMetadata>;
-      if (typeof parsed.host !== "string" || typeof parsed.remotePath !== "string") return null;
-      if (typeof parsed.fileName !== "string") return null;
-      const fileName = parsed.fileName;
-      if (!fileName || fileName === "." || fileName === ".." || fileName === SESSION_META_FILE) return null;
-      if (fileName.includes("/") || fileName.includes("\\") || fileName.includes("\0")) return null;
-      return { host: parsed.host || "Unknown server", remotePath: parsed.remotePath || fileName, fileName };
-    } catch {
-      return null;
-    }
-  }
-
-  private async isSessionLive(path: string): Promise<boolean> {
-    const canonical = await this.canonicalPath(path);
-    const candidates = new Set([path, ...(canonical ? [canonical] : [])]);
-    const live = [
-      ...[...this.edits.values()].map((edit) => edit.workingDir),
-      ...[...this.closing.keys()].map((localPath) => dirname(localPath)),
-      ...this.pendingOpens,
-    ];
-    for (const dir of live) {
-      if (candidates.has(dir)) return true;
-      const liveCanonical = await this.canonicalPath(dir);
-      if (liveCanonical && candidates.has(liveCanonical)) return true;
-    }
-    return false;
-  }
-
-  /** Remove only our metadata, then the folder when nothing else remains. */
-  private async removeSessionDirectoryIfEmpty(dir: string): Promise<void> {
-    const remaining = await fs.readdir(dir).catch(() => null);
-    if (!remaining) return;
-    if (remaining.length === 1 && remaining[0] === SESSION_META_FILE) {
-      await fs.rm(join(dir, SESSION_META_FILE), { force: true }).catch(() => {});
-    }
-    await fs.rmdir(dir).catch(() => {});
-  }
-
-  /** Target the downloaded file and our metadata; never recurse through editor files. */
-  private async removeSessionFiles(dir: string, localPath: string): Promise<void> {
-    await fs.rm(localPath, { force: true }).catch(() => {});
-    await this.removeSessionDirectoryIfEmpty(dir);
-  }
-
-  /**
-   * Remove the one working file an entry owns, and the folder only when it is
-   * empty. Never remove a sibling file or a folder still in use.
-   */
-  private async removeOwnedSessionFile(dir: string, fileName: string): Promise<void> {
-    if (fileName === "." || fileName === ".." || fileName === SESSION_META_FILE) return;
-    if (fileName.includes("/") || fileName.includes("\\") || fileName.includes("\0")) return;
-    if (await this.isSessionLive(dir)) return;
-    const file = join(dir, fileName);
-    const stat = await fs.lstat(file).catch(() => null);
-    if (stat?.isFile() === true) await fs.rm(file, { force: true }).catch(() => {});
-    await this.removeSessionDirectoryIfEmpty(dir);
-  }
-
-  /** The user deleted the recovery copy, so remove only the file that entry owns. */
-  private async removeMissingRecoverySource(entry: RecoveredEditEntry): Promise<void> {
-    const linkPath = `${entry.recoveryPath}.source`;
-    const source = await this.sessionSource(entry);
-    if (source) {
-      await this.removeOwnedSessionFile(source.dir, basename(source.file));
-    } else {
-      const linkTarget = await fs.readlink(linkPath).catch(() => null);
-      if (linkTarget) {
-        const target = isAbsolute(linkTarget) ? linkTarget : join(dirname(entry.recoveryPath), linkTarget);
-        const dir = await this.sessionDirectory(target);
-        const metadata = dir ? await this.readSessionMetadata(dir) : null;
-        if (dir && metadata) await this.removeOwnedSessionFile(dir, metadata.fileName);
-      }
-    }
-    await fs.rm(linkPath, { force: true }).catch(() => {});
-  }
-
-  private async reconcileManifest(): Promise<RecoveredManifest> {
-    const manifest: RecoveredManifest = { version: 1, items: [] };
-    let needsWrite = false;
-    const deadline = Date.now() + this.stableTimeoutMs;
-    try {
-      const raw = await fs.readFile(this.manifestPath(), "utf8");
-      const parsed = JSON.parse(raw) as Partial<RecoveredManifest>;
-      manifest.items = Array.isArray(parsed.items)
-        ? parsed.items.filter((item): item is RecoveredEditEntry => {
-            return (
-              !!item &&
-              typeof item.id === "string" &&
-              typeof item.server === "string" &&
-              typeof item.remotePath === "string" &&
-              typeof item.recoveredAt === "string" &&
-              typeof item.fileName === "string" &&
-              typeof item.recoveryPath === "string" &&
-              typeof item.seen === "boolean" &&
-              (item.sourcePath === undefined || typeof item.sourcePath === "string")
-            );
-          })
-        : [];
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        log("edit recovery", `could not read manifest: ${(err as Error).message}`);
-        const corrupt = join(this.recoveryRoot, `manifest.corrupt-${recoveryTimestamp(new Date())}.json`);
-        try {
-          await fs.rename(this.manifestPath(), corrupt);
-          log("edit recovery", `moved unreadable manifest to ${corrupt}`);
-        } catch (renameErr) {
-          log("edit recovery", `could not move unreadable manifest: ${(renameErr as Error).message}`);
-        }
-        needsWrite = true;
-      }
-    }
-
-    const existing: RecoveredEditEntry[] = [];
-    const refreshable: RecoveredEditEntry[] = [];
-    for (const item of manifest.items) {
-      if (!this.inside(this.recoveryRoot, item.recoveryPath)) {
-        needsWrite = true;
-        continue;
-      }
-      const stat = await fs.lstat(item.recoveryPath).catch(() => null);
-      if (!stat) {
-        // The user removed the visible copy. Drop the entry and the one
-        // working file it owns, never a sibling or a whole folder.
-        await this.removeMissingRecoverySource(item);
-        needsWrite = true;
-        continue;
-      }
-      if (!stat.isFile() || !(await this.isContained(this.recoveryRoot, item.recoveryPath))) {
-        needsWrite = true;
-        continue;
-      }
-      // A dismissed entry is the user's copy now; never refresh over it.
-      if (!item.seen && this.suppressRefresh === 0) refreshable.push(item);
-      existing.push(item);
-    }
-
-    // One shared stability window for every entry, not one window each.
-    await Promise.all(
-      refreshable.map(async (item) => {
-        if (await this.refreshRecoveryFromSource(item, deadline)) needsWrite = true;
-      }),
-    );
-
-    const known = new Set(existing.map((item) => item.recoveryPath));
-    const orphans = await this.scanRecoveryEntries(known);
-    await Promise.all(
-      orphans.map(async (orphan) => {
-        if (this.suppressRefresh > 0) return;
-        if (await this.refreshRecoveryFromSource(orphan, deadline)) needsWrite = true;
-      }),
-    );
-    if (orphans.length > 0) {
-      existing.push(...orphans);
-      needsWrite = true;
-    }
-
-    const referenced = new Set<string>();
-    for (const item of existing) {
-      if (!item.sourcePath) continue;
-      referenced.add(dirname(item.sourcePath));
-      const dir = await this.sessionDirectory(dirname(item.sourcePath));
-      if (dir) referenced.add(dir);
-    }
-    for (const adopted of await this.adoptWorkingSessions(referenced, deadline)) {
-      existing.push(adopted);
-      needsWrite = true;
-    }
-
-    manifest.items = existing;
-    await this.withManifestLock(async () => {
-      if (needsWrite) {
-        await this.writeManifestFile(manifest).catch((err) => {
-          log("edit recovery", `could not rewrite manifest: ${(err as Error).message}`);
-        });
-      }
-      // Publish only after this pass owns the write, so another update cannot
-      // race the same manifest.json.tmp path.
-      this.recoveredManifest = manifest;
-    });
-    return manifest;
-  }
-
-  /** Recovery files on disk that the manifest does not list. */
-  private async scanRecoveryEntries(known: Set<string>): Promise<RecoveredEditEntry[]> {
-    let servers;
-    try {
-      servers = await fs.readdir(this.recoveryRoot, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-    const added: RecoveredEditEntry[] = [];
-    for (const serverEntry of servers) {
-      if (!serverEntry.isDirectory()) continue;
-      const dir = join(this.recoveryRoot, serverEntry.name);
-      let files;
-      try {
-        files = await fs.readdir(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const file of files) {
-        if (!file.isFile() || !RECOVERY_FILE_PATTERN.test(file.name)) continue;
-        const recoveryPath = join(dir, file.name);
-        if (known.has(recoveryPath) || this.pendingRecovery.has(recoveryPath)) continue;
-        const stat = await fs.stat(recoveryPath).catch(() => null);
-        if (!stat) continue;
-        const linkPath = `${recoveryPath}.source`;
-        const linkTarget = await fs.readlink(linkPath).catch(() => null);
-        let sourcePath: string | undefined;
-        if (linkTarget) {
-          const target = isAbsolute(linkTarget) ? linkTarget : join(dir, linkTarget);
-          const sessionDir = await this.sessionDirectory(target);
-          if (sessionDir) {
-            const contents = await fs.readdir(sessionDir, { withFileTypes: true }).catch(() => []);
-            const candidates = contents.filter((entry) => entry.isFile());
-            const metadata = await this.readSessionMetadata(sessionDir);
-            const candidate = metadata
-              ? join(sessionDir, metadata.fileName)
-              : candidates.length === 1
-                ? join(sessionDir, candidates[0]!.name)
-                : join(sessionDir, recoveryFileName(file.name));
-            const realCandidate = await this.canonicalPath(candidate);
-            if (realCandidate && dirname(realCandidate) === sessionDir) sourcePath = realCandidate;
-          }
-        }
-        if (!sourcePath && linkTarget) await fs.rm(linkPath, { force: true }).catch(() => {});
-        added.push({
-          id: randomUUID(),
-          server: serverEntry.name,
-          remotePath: recoveryFileName(file.name),
-          recoveredAt: stat.mtime.toISOString(),
-          fileName: file.name,
-          recoveryPath,
-          seen: false,
-          ...(sourcePath ? { sourcePath } : {}),
-        });
-        known.add(recoveryPath);
-      }
-    }
-    return added;
-  }
-
-  /**
-   * Adopt Edit Sessions folders no manifest entry references. Only the file
-   * named in session metadata is adopted, so an editor swap or backup file is
-   * never presented as the user's document.
-   */
-  private async adoptWorkingSessions(referenced: Set<string>, deadline: number): Promise<RecoveredEditEntry[]> {
-    let sessions;
-    try {
-      sessions = await fs.readdir(this.workingRoot, { withFileTypes: true });
-    } catch {
-      return [];
-    }
-    const candidates: { dir: string; file: string; host: string; remotePath: string }[] = [];
-    const removable: string[] = [];
-    for (const session of sessions) {
-      if (!session.isDirectory()) continue;
-      const path = join(this.workingRoot, session.name);
-      const dir = await this.sessionDirectory(path);
-      if (!dir || referenced.has(dir) || referenced.has(path)) continue;
-      if (await this.isSessionLive(path)) continue;
-      let contents;
-      try {
-        contents = await fs.readdir(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      if (contents.length === 0) {
-        removable.push(path);
-        continue;
-      }
-      const metadata = await this.readSessionMetadata(dir);
-      if (!metadata) continue;
-      const named = join(dir, metadata.fileName);
-      const stat = await fs.lstat(named).catch(() => null);
-      if (stat?.isFile() === true) {
-        candidates.push({ dir, file: named, host: metadata.host, remotePath: metadata.remotePath });
-      } else {
-        const remaining = contents.filter((entry) => entry.name !== metadata.fileName);
-        if (remaining.length <= 1 && remaining.every((entry) => entry.name === SESSION_META_FILE)) removable.push(path);
-      }
-    }
-
-    for (const path of removable) {
-      if (await this.isSessionLive(path)) continue;
-      await this.removeSessionDirectoryIfEmpty(path);
-    }
-
-    const created = await Promise.all(
-      candidates.map(async (candidate) => {
-        if (!(await this.waitForStableFile(candidate.file, 0, deadline))) return null;
-        // The editor may have started using this folder while we waited.
-        if (await this.isSessionLive(candidate.dir)) return null;
-        if (!(await this.sessionDirectory(candidate.dir))) return null;
-        const made = await this.createRecoveryFiles({
-          host: candidate.host,
-          remotePath: candidate.remotePath,
-          localPath: candidate.file,
-          workingDir: candidate.dir,
-        });
-        if (!made) return null;
-        made.release();
-        return made.entry;
-      }),
-    );
-    return created.filter((entry): entry is RecoveredEditEntry => entry !== null);
-  }
-
-  private async writeManifestFile(manifest: RecoveredManifest): Promise<void> {
-    await fs.mkdir(this.recoveryRoot, { recursive: true });
-    const manifestPath = this.manifestPath();
-    const temporary = `${manifestPath}.tmp`;
+  private async writeManifestFile(manifest: EditManifest): Promise<void> {
+    await fs.mkdir(this.dataRoot, { recursive: true });
+    const path = this.manifestPath();
+    const temporary = `${path}.tmp`;
     await fs.writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
-    await fs.rename(temporary, manifestPath);
+    await fs.rename(temporary, path);
   }
 
   private async withManifestLock<T>(fn: () => Promise<T> | T): Promise<T> {
@@ -985,9 +629,7 @@ export class EditSessions {
     }
   }
 
-  private async updateManifest(fn: (manifest: RecoveredManifest) => void | Promise<void>): Promise<void> {
-    // Reconcile may wait for editor files to settle; never hold the manifest
-    // lock during that wait. Only the mutation and write take the lock.
+  private async updateManifest(fn: (manifest: EditManifest) => void | Promise<void>): Promise<void> {
     const manifest = await this.loadManifest();
     await this.withManifestLock(async () => {
       await fn(manifest);
@@ -995,57 +637,400 @@ export class EditSessions {
     });
   }
 
-  private async readManifest(): Promise<RecoveredManifest> {
+  private async readManifest(): Promise<EditManifest> {
     await this.manifestQueue;
     return this.loadManifest();
   }
 
+  private parseManifest(raw: string): { items: EditEntry[]; dropped: number } | null {
+    try {
+      const parsed = JSON.parse(raw) as { version?: unknown; items?: unknown };
+      if (!parsed || !Array.isArray(parsed.items)) return null;
+      const items = parsed.items.map((item) => parseEntry(item)).filter((item): item is EditEntry => item !== null);
+      return { items, dropped: parsed.items.length - items.length };
+    } catch {
+      return null;
+    }
+  }
+
+  private async moveCorruptManifest(): Promise<void> {
+    const backup = join(this.dataRoot, `edit-sessions.corrupt-${new Date().toISOString().replace(/[:.]/g, "-")}.json`);
+    try {
+      await fs.rename(this.manifestPath(), backup);
+      log("edit recovery", `moved unreadable manifest to ${backup}`);
+    } catch (err) {
+      log("edit recovery", `could not move unreadable manifest: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * One launch pass: the manifest is the source of truth and the folders hold
+   * the user's documents. Only a folder proven clean is moved to Edit Cleanup
+   * and deleted; everything else is kept and surfaced.
+   */
+  private async reconcileManifest(): Promise<EditManifest> {
+    const manifest: EditManifest = { version: 1, items: [] };
+    let needsWrite = false;
+    let raw: string | null = null;
+    try {
+      raw = await fs.readFile(this.manifestPath(), "utf8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        needsWrite = true;
+        await this.moveCorruptManifest();
+      }
+    }
+    if (raw !== null) {
+      const parsed = this.parseManifest(raw);
+      if (parsed) {
+        manifest.items = parsed.items;
+        if (parsed.dropped > 0) needsWrite = true;
+      } else {
+        needsWrite = true;
+        await this.moveCorruptManifest();
+      }
+    }
+
+    await fs.mkdir(this.editedRoot, { recursive: true }).catch(() => {});
+    const editedRoot = await this.realPathOf(this.editedRoot);
+    if (await this.resolveCleanupLeftovers(manifest, editedRoot)) needsWrite = true;
+
+    const survivors: EditEntry[] = [];
+    for (const entry of manifest.items) {
+      const outcome = await this.reconcileEntry(entry, editedRoot);
+      if (outcome === "drop") {
+        needsWrite = true;
+      } else {
+        survivors.push(entry);
+        if (outcome === "kept") needsWrite = true;
+      }
+    }
+    manifest.items = survivors;
+
+    if (await this.scanUnknownFolders(manifest, editedRoot)) needsWrite = true;
+
+    await this.withManifestLock(async () => {
+      if (needsWrite) {
+        await this.writeManifestFile(manifest).catch((err) => {
+          log("edit recovery", `could not rewrite manifest: ${(err as Error).message}`);
+        });
+      }
+      this.recoveredManifest = manifest;
+    });
+    return manifest;
+  }
+
+  private markEntryKept(entry: EditEntry): "kept" | "keep" {
+    if (entry.kept) return "keep";
+    entry.kept = true;
+    return "kept";
+  }
+
+  private async reconcileEntry(entry: EditEntry, editedRoot: string | null): Promise<"drop" | "keep" | "kept"> {
+    const folderPath = this.folderPathOf(entry);
+    const folderStat = await fs.lstat(folderPath).catch((err: NodeJS.ErrnoException) => err);
+    if (folderStat instanceof Error) {
+      return folderStat.code === "ENOENT" ? "drop" : "keep";
+    }
+    if (!folderStat.isDirectory() || folderStat.isSymbolicLink()) return "keep";
+    if (!editedRoot) return "keep";
+    const realFolder = await this.realPathOf(folderPath);
+    if (!realFolder || !this.insideDepth(editedRoot, realFolder, 2)) return "keep";
+
+    const names = await fs.readdir(folderPath).catch(() => null);
+    if (!names) return "keep";
+    if (names.length === 0) {
+      return (await fs
+        .rmdir(folderPath)
+        .then(() => true)
+        .catch(() => false))
+        ? "drop"
+        : "keep";
+    }
+
+    const documentPath = join(folderPath, entry.fileName);
+    const documentStat = await fs.lstat(documentPath).catch(() => null);
+    const extraFiles = names.filter((name) => name !== entry.fileName && name !== OS_JUNK_FILE);
+    if (!documentStat || !documentStat.isFile() || documentStat.isSymbolicLink()) {
+      if (extraFiles.length > 0) return this.markEntryKept(entry);
+      if (names.includes(OS_JUNK_FILE)) await fs.rm(join(folderPath, OS_JUNK_FILE), { force: true }).catch(() => {});
+      return (await fs
+        .rmdir(folderPath)
+        .then(() => true)
+        .catch(() => false))
+        ? "drop"
+        : this.markEntryKept(entry);
+    }
+    if (extraFiles.length > 0) return this.markEntryKept(entry);
+    // Sticky: a surfaced folder is the user's from now on and is never deleted.
+    if (entry.kept) return "keep";
+
+    if (entry.baseline === null) {
+      // Crane's own download that never reached an editor: remove that one file.
+      await fs.rm(documentPath, { force: true }).catch(() => {});
+      if (names.includes(OS_JUNK_FILE)) await fs.rm(join(folderPath, OS_JUNK_FILE), { force: true }).catch(() => {});
+      return (await fs
+        .rmdir(folderPath)
+        .then(() => true)
+        .catch(() => false))
+        ? "drop"
+        : this.markEntryKept(entry);
+    }
+
+    const current = await this.statBaseline(documentPath);
+    if (!current || !sameBaseline(entry.baseline, current)) return this.markEntryKept(entry);
+
+    // The folder holds exactly the unchanged download. Move it out of the
+    // editor's reach first, then check again before deleting anything.
+    await this.options().beforeQuarantine?.(folderPath);
+    await fs.mkdir(this.cleanupRoot, { recursive: true });
+    const quarantine = await this.quarantinePath(entry.id);
+    const moved = await fs.rename(folderPath, quarantine).then(
+      () => true,
+      (err) => {
+        log("edit recovery", `could not move ${folderPath} for cleanup: ${(err as Error).message}`);
+        return false;
+      },
+    );
+    if (!moved) {
+      return (await fs.lstat(folderPath).catch(() => null)) ? this.markEntryKept(entry) : "drop";
+    }
+    if (await this.recheckQuarantine(quarantine, entry)) {
+      return (await this.deleteQuarantined(quarantine, entry)) ? "drop" : this.markEntryKept(entry);
+    }
+    await this.restoreQuarantined(entry, quarantine);
+    entry.kept = true;
+    return "kept";
+  }
+
+  private async quarantinePath(id: string): Promise<string> {
+    const base = join(this.cleanupRoot, id);
+    if (!(await fs.lstat(base).catch(() => null))) return base;
+    return `${base}-${randomUUID()}`;
+  }
+
+  /** Re-check after the atomic rename: only the document, still unchanged. */
+  private async recheckQuarantine(quarantine: string, entry: EditEntry): Promise<boolean> {
+    const cleanupRoot = await this.realPathOf(this.cleanupRoot);
+    const realQuarantine = await this.realPathOf(quarantine);
+    if (!cleanupRoot || !realQuarantine || !this.insideDepth(cleanupRoot, realQuarantine, 1)) return false;
+    const names = await fs.readdir(quarantine).catch(() => null);
+    if (!names) return false;
+    if (names.some((name) => name !== entry.fileName && name !== OS_JUNK_FILE)) return false;
+    const documentPath = join(quarantine, entry.fileName);
+    const documentStat = await fs.lstat(documentPath).catch(() => null);
+    if (!documentStat || !documentStat.isFile() || documentStat.isSymbolicLink()) return false;
+    const current = await this.statBaseline(documentPath);
+    return !!current && !!entry.baseline && sameBaseline(entry.baseline, current);
+  }
+
+  private async deleteQuarantined(quarantine: string, entry: EditEntry): Promise<boolean> {
+    await fs.rm(join(quarantine, entry.fileName), { force: true }).catch(() => {});
+    await fs.rm(join(quarantine, OS_JUNK_FILE), { force: true }).catch(() => {});
+    return fs.rmdir(quarantine).then(
+      () => true,
+      (err) => {
+        log("edit recovery", `could not remove ${quarantine}: ${(err as Error).message}`);
+        return false;
+      },
+    );
+  }
+
+  /** Put a folder whose re-check failed back under Edited Files, marked kept. */
+  private async restoreQuarantined(entry: EditEntry, quarantine: string): Promise<void> {
+    const segments = folderSegments(entry.folder);
+    if (!segments) return;
+    const available = await this.availableDestination(segments[0], segments[1]);
+    const destination = available ?? (await this.uniqueDestination(segments[0], segments[1]));
+    const folder = `${segments[0]}/${destination}`;
+    await fs.mkdir(join(this.editedRoot, segments[0]), { recursive: true }).catch(() => {});
+    const restored = await fs.rename(quarantine, join(this.editedRoot, segments[0], destination)).then(
+      () => true,
+      (err) => {
+        log("edit recovery", `could not restore ${quarantine}: ${(err as Error).message}`);
+        return false;
+      },
+    );
+    if (restored) entry.folder = folder;
+    entry.kept = true;
+  }
+
+  private async availableDestination(server: string, name: string): Promise<string | null> {
+    const exists = await fs.lstat(join(this.editedRoot, server, name)).catch(() => null);
+    return exists ? null : name;
+  }
+
+  private async uniqueDestination(server: string, name: string): Promise<string> {
+    const directory = join(this.editedRoot, server);
+    for (let suffix = 1; ; suffix += 1) {
+      const candidate = suffix === 1 ? `${name} (kept)` : `${name} (kept ${suffix})`;
+      const exists = await fs.lstat(join(directory, candidate)).catch(() => null);
+      if (!exists) return candidate;
+      if (suffix > 1000) return `${name} (kept ${randomUUID()})`;
+    }
+  }
+
+  /** Crash leftovers in Edit Cleanup: delete a proven-clean folder or put it back. */
+  private async resolveCleanupLeftovers(manifest: EditManifest, editedRoot: string | null): Promise<boolean> {
+    const leftovers = await fs.readdir(this.cleanupRoot, { withFileTypes: true }).catch(() => []);
+    if (leftovers.length === 0) return false;
+    let changed = false;
+    for (const leftover of leftovers) {
+      if (!leftover.isDirectory()) continue;
+      const quarantine = join(this.cleanupRoot, leftover.name);
+      const entry = manifest.items.find((item) => item.id === leftover.name);
+      if (entry) {
+        if (await this.recheckQuarantine(quarantine, entry)) {
+          if (await this.deleteQuarantined(quarantine, entry)) {
+            manifest.items = manifest.items.filter((item) => item !== entry);
+            changed = true;
+          }
+        } else {
+          await this.restoreQuarantined(entry, quarantine);
+          changed = true;
+        }
+        continue;
+      }
+      if (!editedRoot) continue;
+      changed = (await this.adoptCleanupLeftover(manifest, leftover.name, quarantine)) || changed;
+    }
+    return changed;
+  }
+
+  /** Without a manifest entry nothing can be proven clean, so keep it. */
+  private async adoptCleanupLeftover(manifest: EditManifest, name: string, quarantine: string): Promise<boolean> {
+    const names = await fs.readdir(quarantine).catch(() => null);
+    if (!names) return false;
+    if (names.length === 0 || (names.length === 1 && names[0] === OS_JUNK_FILE)) {
+      await fs.rm(join(quarantine, OS_JUNK_FILE), { force: true }).catch(() => {});
+      return fs
+        .rmdir(quarantine)
+        .then(() => true)
+        .catch(() => false);
+    }
+    const fileName = (await this.documentNameFor(quarantine, name, names)) || name;
+    if (!plainName(fileName)) return false;
+    const folderName = safeSegment(name);
+    const available = await this.availableDestination(UNKNOWN_SERVER, folderName);
+    const destination = available ?? (await this.uniqueDestination(UNKNOWN_SERVER, folderName));
+    await fs.mkdir(join(this.editedRoot, UNKNOWN_SERVER), { recursive: true }).catch(() => {});
+    const moved = await fs.rename(quarantine, join(this.editedRoot, UNKNOWN_SERVER, destination)).then(
+      () => true,
+      (err) => {
+        log("edit recovery", `could not keep ${quarantine}: ${(err as Error).message}`);
+        return false;
+      },
+    );
+    if (!moved) return false;
+    manifest.items.push({
+      id: randomUUID(),
+      folder: `${UNKNOWN_SERVER}/${destination}`,
+      fileName,
+      host: UNKNOWN_SERVER,
+      remotePath: fileName,
+      baseline: null,
+      kept: true,
+      seen: false,
+    });
+    return true;
+  }
+
+  /** Folders under Edited Files with no manifest entry: crash leftovers. */
+  private async scanUnknownFolders(manifest: EditManifest, editedRoot: string | null): Promise<boolean> {
+    if (!editedRoot) return false;
+    const servers = await fs.readdir(this.editedRoot, { withFileTypes: true }).catch(() => []);
+    const known = new Set(manifest.items.map((item) => item.folder));
+    let changed = false;
+    for (const server of servers) {
+      if (!server.isDirectory() || server.isSymbolicLink()) continue;
+      const serverPath = join(this.editedRoot, server.name);
+      const realServer = await this.realPathOf(serverPath);
+      if (!realServer || !this.insideDepth(editedRoot, realServer, 1)) continue;
+      const children = await fs.readdir(serverPath, { withFileTypes: true }).catch(() => []);
+      for (const child of children) {
+        if (!child.isDirectory() || child.isSymbolicLink()) continue;
+        const folder = `${server.name}/${child.name}`;
+        if (known.has(folder)) continue;
+        const folderPath = join(serverPath, child.name);
+        const realFolder = await this.realPathOf(folderPath);
+        if (!realFolder || !this.insideDepth(editedRoot, realFolder, 2)) continue;
+        const names = await fs.readdir(folderPath).catch(() => null);
+        if (!names) continue;
+        if (names.length === 0 || (names.length === 1 && names[0] === OS_JUNK_FILE)) {
+          await fs.rm(join(folderPath, OS_JUNK_FILE), { force: true }).catch(() => {});
+          await fs.rmdir(folderPath).catch(() => {});
+          continue;
+        }
+        const fileName = await this.documentNameFor(folderPath, child.name, names);
+        manifest.items.push({
+          id: randomUUID(),
+          folder,
+          fileName,
+          host: server.name,
+          remotePath: fileName,
+          baseline: null,
+          kept: true,
+          seen: false,
+        });
+        known.add(folder);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Prefer the one regular file in the folder; fall back to the folder name. */
+  private async documentNameFor(folderPath: string, folderName: string, names: string[]): Promise<string> {
+    const candidates = names.filter((name) => name !== OS_JUNK_FILE && plainName(name));
+    if (candidates.length === 1) {
+      const stat = await fs.lstat(join(folderPath, candidates[0]!)).catch(() => null);
+      if (stat?.isFile() && !stat.isSymbolicLink()) return candidates[0]!;
+    }
+    const parsed = documentNameFromFolder(folderName);
+    return plainName(parsed) ? parsed : folderName;
+  }
+
   async recoveredNotice(): Promise<RecoveredEditsNotice | null> {
     const manifest = await this.readManifest();
-    const unseen = manifest.items.filter((item) => !item.seen);
+    const unseen = manifest.items.filter((item) => item.kept && !item.seen);
     if (unseen.length === 0) return null;
-    return { count: unseen.length, folder: this.recoveryRoot, ids: unseen.map((item) => item.id) };
+    return { count: unseen.length, folder: this.editedRoot, ids: unseen.map((item) => item.id) };
   }
 
   async dismissRecovered(ids: string[]): Promise<void> {
     const selected = new Set(ids);
     if (selected.size === 0) return;
-    // Dismiss hides the notice only. The working file, folder and link are
-    // the editor's source of truth and stay until the user deletes them.
-    this.suppressRefresh += 1;
-    try {
-      await this.updateManifest((manifest) => {
-        for (const item of manifest.items) {
-          if (selected.has(item.id)) item.seen = true;
-        }
-      });
-    } finally {
-      this.suppressRefresh -= 1;
-    }
+    // Dismiss hides the notice only. Only the user deletes kept folders.
+    await this.updateManifest((manifest) => {
+      for (const item of manifest.items) {
+        if (selected.has(item.id)) item.seen = true;
+      }
+    });
   }
 
   async revealRecovered(): Promise<void> {
-    await fs.mkdir(this.recoveryRoot, { recursive: true });
-    const failure = await shell.openPath(this.recoveryRoot);
+    await fs.mkdir(this.editedRoot, { recursive: true });
+    const failure = await shell.openPath(this.editedRoot);
     if (failure) throw new Error(failure);
   }
 
-  async closeSession(sessionId: string): Promise<RecoveredEditEntry[]> {
+  async closeSession(sessionId: string): Promise<EditEntry[]> {
     const paths = [...this.edits.values()].filter((e) => e.sessionId === sessionId).map((e) => e.localPath);
     const results = await Promise.all(paths.map((localPath) => this.close(localPath)));
-    const recovered = results.filter((entry): entry is RecoveredEditEntry => entry !== null);
-    if (recovered.length > 0) this.onRecovered(await this.recoveredNotice());
-    return recovered;
+    const kept = results.filter((entry): entry is EditEntry => entry !== null);
+    if (kept.length > 0) this.onRecovered(await this.recoveredNotice());
+    return kept;
   }
 
-  async closeAll(): Promise<RecoveredEditEntry[]> {
+  async closeAll(): Promise<EditEntry[]> {
     // Disconnect events may already have started closing sessions. Await those
-    // promises too, or Quit can exit before their recovery copy and manifest
-    // write land.
+    // promises too, or Quit can exit before their manifest write lands.
     const results = await Promise.all([
       ...this.closing.values(),
       ...[...this.edits.keys()].map((localPath) => this.close(localPath)),
     ]);
-    return results.filter((entry): entry is RecoveredEditEntry => entry !== null);
+    const kept = results.filter((entry): entry is EditEntry => entry !== null);
+    if (kept.length > 0) this.onRecovered(await this.recoveredNotice());
+    return kept;
   }
 }

@@ -5,7 +5,7 @@ export interface EditEventPayload {
   message?: string;
 }
 
-/** Unseen recovery copies kept when an upload could not finish. */
+/** Unseen edited files kept when an upload could not finish. */
 export interface RecoveredEditsNotice {
   count: number;
   folder: string;

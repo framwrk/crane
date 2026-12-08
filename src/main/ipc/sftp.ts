@@ -100,7 +100,7 @@ export function registerSftpHandlers(): void {
   handle(SftpChannels.connect, (profile: ConnectProfile, attemptId?: string) => sessionManager.connect(profile, attemptId));
   handle(SftpChannels.cancelConnect, (attemptId: string) => sessionManager.cancelConnect(attemptId));
   handle(SftpChannels.disconnect, async (sessionId: string) => {
-    // Never upload on the way out: abort and keep a recovery copy instead.
+    // Never upload on the way out: abort and keep the edited file instead.
     await editSessions.closeSession(sessionId);
     sessionManager.disconnect(sessionId);
   });

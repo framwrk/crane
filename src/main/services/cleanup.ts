@@ -35,8 +35,8 @@ async function settlesWithin(promise: Promise<unknown>, timeoutMs: number): Prom
 }
 
 /**
- * Run the full shutdown, but never let a hung edit recovery trap Quit. Edit
- * recovery starts alongside transfer cancellation so a save debounce cannot
+ * Run the full shutdown, but never let a hung edit close trap Quit. Edit
+ * closes start alongside transfer cancellation so a save debounce cannot
  * begin an upload while transfers are still being cancelled. Both share the
  * same total budget; disconnect still runs after the wait.
  */
@@ -52,12 +52,12 @@ export async function runCleanup(steps: CleanupSteps, budgetMs = CLEANUP_TIMEOUT
   if (!editsFinished) {
     steps.log(
       "window close",
-      `cleanup hit ${budgetMs} ms; ${pendingEdits} edited file(s) still recovering, temp copies may remain`,
+      `cleanup hit ${budgetMs} ms; ${pendingEdits} edited file(s) still closing, the launch pass will settle their folders`,
     );
-    // The late recovery keeps writing after this returns. On a window close the
-    // app stays alive and it usually finishes; on Quit the process can exit
-    // first, leaving the temp copy without a manifest entry.
-    void closingEdits.catch((err) => steps.log("window close", `late edit recovery failed: ${(err as Error).message}`));
+    // The late close keeps running after this returns. On a window close the
+    // app stays alive and it usually finishes; on Quit the folder stays on disk
+    // and the next launch classifies it from its content.
+    void closingEdits.catch((err) => steps.log("window close", `late edit close failed: ${(err as Error).message}`));
   }
 
   steps.disconnectAll();
