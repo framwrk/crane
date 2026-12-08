@@ -175,6 +175,20 @@ test("activeCount includes a paused local copy and clears after shutdown", async
   }
 });
 
+test("shutdown stops admitting new transfers and retries before its snapshot", async () => {
+  const f = await fixture();
+  try {
+    const queue = harness(f.local, f.local);
+    const closing = queue.shutdown();
+    assert.throws(() => enqueue(queue, f.source, f.dest), /Crane is closing/);
+    assert.throws(() => queue.retry("t1"), /Crane is closing/);
+    await closing;
+    assert.throws(() => enqueue(queue, f.source, f.dest), /Crane is closing/);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("activeCount includes a job waiting on a conflict", async () => {
   const f = await fixture();
   try {

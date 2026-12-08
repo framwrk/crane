@@ -40,6 +40,7 @@ import { HostKeyDialog } from "@/components/connection/HostKeyDialog";
 import { Inspector } from "@/components/browser/Inspector";
 import { Pane } from "@/components/browser/Pane";
 import { PendingPane } from "@/components/browser/PendingPane";
+import { RecoveredEditsNotice } from "@/components/feedback/RecoveredEditsNotice";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Sidebar } from "@/components/connection/Sidebar";
 import { Toasts } from "@/components/feedback/Toasts";
@@ -251,11 +252,17 @@ function App(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    return window.crane.window.onConfirmCloseRequest((counts) => setClosePrompt({ ...counts, mode: "close" }));
+    return window.crane.window.onConfirmCloseRequest((request) => {
+      setClosePrompt({ ...request, mode: "close" });
+      void window.crane.window.acknowledgePrompt(request.requestId);
+    });
   }, []);
 
   useEffect(() => {
-    return window.crane.window.onConfirmQuitRequest((counts) => setClosePrompt({ ...counts, mode: "quit" }));
+    return window.crane.window.onConfirmQuitRequest((request) => {
+      setClosePrompt({ ...request, mode: "quit" });
+      void window.crane.window.acknowledgePrompt(request.requestId);
+    });
   }, []);
 
   useEffect(() => {
@@ -308,6 +315,7 @@ function App(): React.JSX.Element {
             add/edit form, which then never closes the tab behind it. */}
         <SettingsDialog />
         <CloseWindowDialog />
+        <RecoveredEditsNotice />
         <Toasts />
       </div>
     </div>

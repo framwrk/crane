@@ -78,6 +78,7 @@ export const editSessions = new EditSessions(
       uploadTimeoutMs: prefs.editorUploadTimeoutMs,
     };
   },
+  (notice) => broadcast(EditChannels.recoveredNoticeChanged, notice),
 );
 
 onSessionStatus((event) => {
@@ -99,8 +100,8 @@ export function registerSftpHandlers(): void {
   handle(SftpChannels.connect, (profile: ConnectProfile, attemptId?: string) => sessionManager.connect(profile, attemptId));
   handle(SftpChannels.cancelConnect, (attemptId: string) => sessionManager.cancelConnect(attemptId));
   handle(SftpChannels.disconnect, async (sessionId: string) => {
-    // Let a just-saved edit reach the server before its channel goes away.
-    await editSessions.flushSession(sessionId);
+    // Never upload on the way out: abort and keep a recovery copy instead.
+    await editSessions.closeSession(sessionId);
     sessionManager.disconnect(sessionId);
   });
   handle(SftpChannels.reconnect, (sessionId: string) => sessionManager.reconnectNow(sessionId));
@@ -129,6 +130,9 @@ export function registerSftpHandlers(): void {
   handle(FolderSizeChannels.cancel, (target: SizeTarget, p: string) => folderSizes.cancel(target, p));
   handle(FolderSizeChannels.invalidate, (target: SizeTarget, p: string) => folderSizes.invalidate(target, p));
   handle(EditChannels.open, (sessionId: string, remotePath: string) => editSessions.open(sessionId, remotePath));
+  handle(EditChannels.recoveredNotice, () => editSessions.recoveredNotice());
+  handle(EditChannels.revealRecovered, () => editSessions.revealRecovered());
+  handle(EditChannels.dismissRecovered, (ids: string[]) => editSessions.dismissRecovered(ids));
   handle(HostKeyChannels.respond, (requestId: string, trust: boolean) => {
     pendingPrompts.get(requestId)?.(trust);
   });

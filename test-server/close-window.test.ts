@@ -1,8 +1,10 @@
 import { activationAction, closeWindowRoute } from "../src/main/services/window-lifecycle";
-import { closePromptCopy, closeTarget } from "../src/renderer/src/lib/close-window.utils";
 import { describe, expect, test } from "bun:test";
+import { closePromptCopy } from "../src/shared/window/close-prompt";
+import { closeTarget } from "../src/renderer/src/lib/close-window.utils";
 import { closeWindowAccelerator } from "../src/shared/keybindings/keybinding.utils";
 import { defaultBindings } from "../src/shared/keybindings/keybinding.constants";
+import { recoveredEditsMessage } from "../src/renderer/src/lib/recovered-edits.utils";
 
 interface TestPanes {
   left: { backend: { kind: string } };
@@ -185,64 +187,71 @@ describe("closePromptCopy", () => {
   test("remote only", () => {
     expect(closePromptCopy({ remote: 1, transfers: 0, editedFiles: 0, mode: "close" })).toEqual({
       title: "Close the window?",
-      body: "You’re connected to 1 server. Closing the window disconnects it.",
+      body: "You’re connected to 1\u00A0server. Closing the window disconnects it.",
       confirm: "Close",
       destructive: false,
     });
     expect(closePromptCopy({ remote: 2, transfers: 0, editedFiles: 0, mode: "close" }).body).toBe(
-      "You’re connected to 2 servers. Closing the window disconnects them.",
+      "You’re connected to 2\u00A0servers. Closing the window disconnects them.",
     );
   });
 
   test("transfers only, singular and plural", () => {
     expect(closePromptCopy({ remote: 0, transfers: 1, editedFiles: 0, mode: "close" })).toEqual({
       title: "Close the window?",
-      body: "1 transfer is in progress. Closing the window cancels it and removes its partial files.",
+      body: "1\u00A0transfer is in progress. Closing the window cancels it and removes its partial files.",
       confirm: "Close",
       destructive: true,
     });
     expect(closePromptCopy({ remote: 0, transfers: 3, editedFiles: 0, mode: "close" }).body).toBe(
-      "3 transfers are in progress. Closing the window cancels them and removes their partial files.",
+      "3\u00A0transfers are in progress. Closing the window cancels them and removes their partial files.",
     );
   });
 
   test("both, with each part pluralised", () => {
     expect(closePromptCopy({ remote: 1, transfers: 1, editedFiles: 0, mode: "close" }).body).toBe(
-      "1 transfer is in progress and you’re connected to 1 server. Closing the window cancels the transfer and disconnects.",
+      "1\u00A0transfer is in progress and you’re connected to 1\u00A0server. Closing the window cancels the transfer and disconnects.",
     );
     expect(closePromptCopy({ remote: 2, transfers: 3, editedFiles: 0, mode: "close" }).body).toBe(
-      "3 transfers are in progress and you’re connected to 2 servers. Closing the window cancels the transfers and disconnects.",
+      "3\u00A0transfers are in progress and you’re connected to 2\u00A0servers. Closing the window cancels the transfers and disconnects.",
     );
   });
 
   test("quit uses the same counts with Quit wording", () => {
     expect(closePromptCopy({ remote: 1, transfers: 0, editedFiles: 0, mode: "quit" })).toEqual({
       title: "Quit Crane?",
-      body: "You’re connected to 1 server. Quitting Crane disconnects it.",
+      body: "You’re connected to 1\u00A0server. Quitting Crane disconnects it.",
       confirm: "Quit",
       destructive: false,
     });
     expect(closePromptCopy({ remote: 0, transfers: 2, editedFiles: 0, mode: "quit" }).body).toBe(
-      "2 transfers are in progress. Quitting Crane cancels them and removes their partial files.",
+      "2\u00A0transfers are in progress. Quitting Crane cancels them and removes their partial files.",
     );
     expect(closePromptCopy({ remote: 2, transfers: 1, editedFiles: 0, mode: "quit" }).body).toBe(
-      "1 transfer is in progress and you’re connected to 2 servers. Quitting Crane cancels the transfer and disconnects.",
+      "1\u00A0transfer is in progress and you’re connected to 2\u00A0servers. Quitting Crane cancels the transfer and disconnects.",
     );
   });
 
-  test("edited files add a separate line and keep the local copy", () => {
+  test("edited files add a separate line and promise a recoverable copy", () => {
     expect(closePromptCopy({ remote: 0, transfers: 0, editedFiles: 1, mode: "close" })).toEqual({
       title: "Close the window?",
-      body: "1 edited file is still saving. Closing the window keeps the local copy.",
+      body: "1\u00A0edited file hasn’t finished uploading. Closing the window keeps a copy you can recover.",
       confirm: "Close",
       destructive: false,
     });
     expect(closePromptCopy({ remote: 1, transfers: 1, editedFiles: 2, mode: "quit" })).toEqual({
       title: "Quit Crane?",
-      body: "1 transfer is in progress and you’re connected to 1 server. Quitting Crane cancels the transfer and disconnects.",
-      detail: "2 edited files are still saving. Quitting Crane keeps the local copies.",
+      body: "1\u00A0transfer is in progress and you’re connected to 1\u00A0server. Quitting Crane cancels the transfer and disconnects.",
+      detail: "2\u00A0edited files haven’t finished uploading. Quitting Crane keeps copies you can recover.",
       confirm: "Quit",
       destructive: true,
     });
+  });
+});
+
+describe("recoveredEditsMessage", () => {
+  test("keeps each count and noun together with a non-breaking space", () => {
+    expect(recoveredEditsMessage(1)).toBe("1\u00A0edited file was kept because it hadn’t finished uploading");
+    expect(recoveredEditsMessage(3)).toBe("3\u00A0edited files were kept because they hadn’t finished uploading");
   });
 });

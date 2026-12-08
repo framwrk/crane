@@ -79,7 +79,8 @@ requirement. A CI runner that cannot launch Electron fails the UI step rather th
 skipping coverage.
 
 Offline edit-session regressions cover immediate saves, unchanged files, editor path replacement,
-save debouncing, staged uploads, timeouts, and cleanup on close.
+save debouncing, staged uploads, timeouts, aborted uploads, recovery copies, the manifest and the
+unseen notice.
 
 ## Automated coverage
 
@@ -153,7 +154,7 @@ never personal servers or files. Record OS version, app commit, result and any d
 | --- | --- |
 | Native key picker | Connect → Private Key → Choose…; cancel once (path unchanged), then choose an owned generated key; verify path and successful fixture login. Automated integration types the path and verifies authentication, not the system picker. |
 | Native menus | App → Settings… opens Settings; Command-comma while open does not close it; File → Disconnect from Server/Command-W disconnects the active remote (or the other connected pane when the active pane is local) and leaves the window open; with no server connected, Command-W closes the window; row context-menu Rename enters focused editing. Automated checks use Command-comma and favorite Edit/Delete only. |
-| Close and quit confirmation | With a paused transfer, connected server or pending edit upload, the red button, Window → Close Window or a rebound ⌘W shows "Close the window?"; Escape cancels; Close cancels transfers, removes `.crane-part` files, flushes edits and disconnects, leaving Crane in the Dock. ⌘Q shows "Quit Crane?" with the same counts; Quit exits. The update auto-quit must not show either prompt. With the default binding ⌘W disconnects instead, so use the red button, Window → Close Window or a rebound ⌘W for this manual check. |
+| Close and quit confirmation | With a paused transfer, connected server or pending edit upload, the red button, Window → Close Window or a rebound ⌘W shows "Close the window?"; Escape cancels; Close never uploads the edit, keeps a recovery copy, cancels transfers, removes `.crane-part` files and disconnects, leaving Crane in the Dock. ⌘Q shows "Quit Crane?" with the same counts; Quit exits. A recovery notice after a disconnect and on the next launch offers Reveal in Finder. The update auto-quit must not show either prompt. With the default binding ⌘W disconnects instead, so use the red button, Window → Close Window or a rebound ⌘W for this manual check. |
 | macOS Trash | Create a uniquely named disposable local file, select and Command-Delete; verify it leaves source and appears in Trash with identical bytes. Remove only that unique Trash fixture afterward. No suite writes to the user's Trash. |
 | OS drag and drop | Use an actual mouse to drag selected local fixture to a remote pane, then verify destination SHA-256. Also drag a remote source to the other remote pane and verify bytes. No fabricated DataTransfer payload is a substitute. |
 | Favorite reorder | Create three disposable favorites, drag first before third; expect insertion **before** target, restart and verify order; delete all three. Native edit/delete and reconnect are automated, reorder is manual. |

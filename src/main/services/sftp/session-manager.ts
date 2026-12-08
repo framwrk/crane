@@ -244,6 +244,9 @@ export class SessionManager {
   ) {}
 
   private setStatus(session: Session, status: SessionStatus, detail?: string): void {
+    // A late handshake can finish after its session left the map. Do not emit
+    // a connected status for work the user already disconnected.
+    if (status === "connected" && (session.closing || !this.sessions.has(session.id))) return;
     session.status = status;
     this.hooks.onStatus({ sessionId: session.id, status, detail });
   }
@@ -373,7 +376,7 @@ export class SessionManager {
       // A disconnect during a late handshake must dispose the result instead
       // of leaving an untracked live client behind.
       if (session.closing || !this.sessions.has(id)) {
-        this.abandon(session);
+        this.disposeSession(session);
         throw new ConnectionCancelledError();
       }
       session.client?.on("close", () => this.handleDrop(session));
@@ -409,6 +412,12 @@ export class SessionManager {
   }
 
   private abandon(session: Session): void {
+    this.disposeSession(session);
+    if (this.sessions.delete(session.id)) this.setStatus(session, "disconnected", "Connection cancelled");
+  }
+
+  /** Release a session's clients and pools without emitting a status event. */
+  private disposeSession(session: Session): void {
     session.closing = true;
     session.client?.destroy();
     session.ftp?.close();
@@ -420,7 +429,6 @@ export class SessionManager {
     session.generation++;
     this.resetPool(session, new Error("Connection cancelled"));
     this.resetFtpPool(session, new Error("Connection cancelled"));
-    if (this.sessions.delete(session.id)) this.setStatus(session, "disconnected", "Connection cancelled");
   }
 
   private async dial(session: Session): Promise<void> {
@@ -764,14 +772,14 @@ export class SessionManager {
     try {
       await this.dial(session);
       if (session.closing || !this.sessions.has(session.id)) {
-        this.abandon(session);
+        this.disposeSession(session);
         return;
       }
       session.client?.on("close", () => this.handleDrop(session));
       this.watchFtpDrop(session);
     } catch {
       if (session.closing || !this.sessions.has(session.id)) {
-        this.abandon(session);
+        this.disposeSession(session);
         return;
       }
       this.scheduleReconnect(session);
@@ -830,6 +838,10 @@ export class SessionManager {
 
   protocol(sessionId: string): ConnectionProtocol {
     return protocolOf(this.mustGet(sessionId).profile);
+  }
+
+  host(sessionId: string): string {
+    return this.mustGet(sessionId).profile.host;
   }
 
   transferConcurrency(sessionId: string): number {

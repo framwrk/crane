@@ -100,3 +100,41 @@ test("disconnectAll closes a bulk-disconnected FTP handshake without a connect a
   expect(statuses).toContain("disconnected");
   await waitFor(() => sockets.every((socket) => closedSockets.has(socket)));
 });
+
+test("a late dial after disconnect disposes quietly without a stray status", async () => {
+  const statuses: string[] = [];
+  const manager = new SessionManager({
+    verifyHostKey: async () => true,
+    onStatus: (event) => statuses.push(event.status),
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const internals = manager as unknown as {
+    dial(session: unknown): Promise<void>;
+    setStatus(session: unknown, status: "connected"): void;
+  };
+  internals.dial = async (session) => {
+    await gate;
+    internals.setStatus(session, "connected");
+  };
+
+  const connecting = manager.connect({
+    protocol: "sftp",
+    host: "127.0.0.1",
+    port: 22,
+    username: "crane",
+    auth: { method: "password", password: "secret" },
+    remotePath: "/",
+  });
+  await waitFor(() => manager.sessionCount() === 1);
+  manager.disconnectAll();
+  const afterDisconnect = statuses.length;
+  release();
+
+  await expect(connecting).rejects.toThrow("Connection cancelled");
+  expect(statuses.slice(afterDisconnect)).not.toContain("connected");
+  expect(statuses.slice(afterDisconnect)).not.toContain("reconnecting");
+  expect(manager.sessionCount()).toBe(0);
+});

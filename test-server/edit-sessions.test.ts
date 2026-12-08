@@ -6,14 +6,17 @@ import {
 } from "../src/main/services/transfer/transfer-endpoint";
 import { Readable, Writable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
+import { appendFileSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { existsSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { PART_SUFFIX } from "../src/shared/transfer/transfer.constants";
+import type { RecoveredEditsNotice } from "../src/shared/edit/edit.types";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { tmpdir } from "node:os";
 
 const REMOTE = "/remote/notes.txt";
 const tempRoot = mkdtempSync(join(tmpdir(), "crane-edits-"));
+let userDataRoot = "";
 
 class FakeEndpoint implements TransferEndpoint {
   kind = "sftp" as const;
@@ -24,6 +27,8 @@ class FakeEndpoint implements TransferEndpoint {
   disposed = false;
   stallNextWrite = false;
   writeStarts = 0;
+  setMetaCalls = 0;
+  renameCalls = 0;
   onUpload: ((data: Buffer) => void) | null = null;
 
   async statOrNull(p: string): Promise<EndpointStat | null> {
@@ -50,15 +55,17 @@ class FakeEndpoint implements TransferEndpoint {
     return Readable.from([data]);
   }
 
-  async createWriteStream(p: string): Promise<TransferWriteStream> {
+  async createWriteStream(_p: string, _mode?: number, options?: { signal?: AbortSignal }): Promise<TransferWriteStream> {
     this.writeStarts += 1;
     if (this.stallNextWrite) {
       this.stallNextWrite = false;
-      return new Writable({
+      const stalled = new Writable({
         write() {
           // Deliberately never calls back.
         },
-      }) as TransferWriteStream;
+      });
+      options?.signal?.addEventListener("abort", () => stalled.destroy(new Error("Upload aborted")), { once: true });
+      return stalled as TransferWriteStream;
     }
     const chunks: Buffer[] = [];
     return new Writable({
@@ -68,7 +75,7 @@ class FakeEndpoint implements TransferEndpoint {
       },
       final: (callback) => {
         const data = Buffer.concat(chunks);
-        this.parts.set(p, data);
+        this.parts.set(_p, data);
         this.uploads.push(data);
         this.onUpload?.(data);
         callback();
@@ -77,10 +84,11 @@ class FakeEndpoint implements TransferEndpoint {
   }
 
   async setMeta(): Promise<void> {
-    // The fake endpoint keeps no metadata.
+    this.setMetaCalls += 1;
   }
 
   async renameReplacing(from: string, to: string): Promise<void> {
+    this.renameCalls += 1;
     const data = this.parts.get(from);
     if (!data) throw new Error(`Missing staged file: ${from}`);
     this.parts.delete(from);
@@ -99,15 +107,18 @@ class FakeEndpoint implements TransferEndpoint {
 
 let endpoint: FakeEndpoint;
 let events: EditEvent[];
+let notices: (RecoveredEditsNotice | null)[];
 let editSessions: EditSessionsClass;
 let EditSessions: typeof EditSessionsClass;
 let onOpen: ((localPath: string) => void) | null;
 
 mock.module("electron", () => ({
-  app: { getPath: () => tempRoot },
+  app: {
+    getPath: (name: string) => (name === "userData" ? userDataRoot : tempRoot),
+  },
   shell: {
     openPath: async (localPath: string) => {
-      onOpen?.(localPath);
+      if (localPath.startsWith(tempRoot)) onOpen?.(localPath);
       return "";
     },
   },
@@ -128,6 +139,33 @@ async function waitFor(check: () => boolean, timeoutMs = 3000): Promise<void> {
   }
 }
 
+function recoveredFolder(): string {
+  return join(userDataRoot, "Recovered Edits", "server.example");
+}
+
+function recoveredFiles(): string[] {
+  try {
+    return readdirSync(recoveredFolder());
+  } catch {
+    return [];
+  }
+}
+
+function recoveredManifest(): {
+  version: number;
+  items: Array<{
+    id: string;
+    server: string;
+    remotePath: string;
+    recoveredAt: string;
+    fileName: string;
+    recoveryPath: string;
+    seen: boolean;
+  }>;
+} {
+  return JSON.parse(readFileSync(join(userDataRoot, "Recovered Edits", "manifest.json"), "utf8"));
+}
+
 beforeAll(async () => {
   ({ EditSessions } = await import("../src/main/services/edit-sessions"));
 });
@@ -136,16 +174,24 @@ beforeEach(() => {
   endpoint = new FakeEndpoint();
   endpoint.files.set(REMOTE, Buffer.from("original"));
   events = [];
+  notices = [];
   onOpen = null;
-  editSessions = new EditSessions({} as SessionManager, (event) => events.push(event), {
-    saveDebounceMs: 250,
-    pollIntervalMs: 20,
-    uploadTimeoutMs: 300,
-  });
+  userDataRoot = mkdtempSync(join(tmpdir(), "crane-userdata-"));
+  editSessions = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    {
+      saveDebounceMs: 250,
+      pollIntervalMs: 20,
+      uploadTimeoutMs: 300,
+    },
+    (notice) => notices.push(notice),
+  );
 });
 
 afterEach(async () => {
   await editSessions.closeAll();
+  rmSync(userDataRoot, { recursive: true, force: true });
 });
 
 afterAll(() => {
@@ -207,93 +253,114 @@ test("waits for a slow in-place writer and uploads only the final content", asyn
   expect(endpoint.files.get(REMOTE)?.toString()).toBe("final stable content");
 });
 
-test("close keeps a pending save instead of deleting it", async () => {
+test("a pending save at Close is recovered and never uploaded", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   const tempDir = dirname(localPath);
-  const uploaded: string[] = [];
-  endpoint.onUpload = (data) => uploaded.push(data.toString());
 
   writeFileSync(localPath, "pending change");
   await delay(60);
   await editSessions.close(localPath);
 
-  expect(existsSync(tempDir)).toBe(true);
-  expect(existsSync(localPath)).toBe(true);
-  expect(endpoint.disposed).toBe(true);
-  await delay(400);
-  expect(uploaded).toEqual([]);
+  expect(endpoint.uploads).toEqual([]);
+  expect(endpoint.files.get(REMOTE)?.toString()).toBe("original");
+  expect(existsSync(tempDir)).toBe(false);
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("pending change");
 });
 
-test("disconnect keeps an unuploaded save instead of deleting it", async () => {
+test("a per-session disconnect recovers an unuploaded save and publishes a notice", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
-  const tempDir = dirname(localPath);
-  const uploaded: string[] = [];
-  endpoint.onUpload = (data) => uploaded.push(data.toString());
 
   writeFileSync(localPath, "change before disconnect");
   await delay(60);
   await editSessions.closeSession("s1");
 
-  expect(existsSync(tempDir)).toBe(true);
-  expect(existsSync(localPath)).toBe(true);
-  await delay(400);
-  expect(uploaded).toEqual([]);
+  expect(endpoint.uploads).toEqual([]);
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("change before disconnect");
+  expect(notices.at(-1)?.count).toBe(1);
 });
 
-test("close aborts an in-flight upload and keeps the only local copy", async () => {
+test("an in-flight upload aborted at Close never commits", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
-  const tempDir = dirname(localPath);
   endpoint.stallNextWrite = true;
 
   writeFileSync(localPath, "stalled content");
   await waitFor(() => endpoint.writeStarts === 1);
   await editSessions.close(localPath);
 
-  await delay(400);
   expect(endpoint.uploads).toEqual([]);
-  expect(events).toEqual([]);
-  expect(existsSync(tempDir)).toBe(true);
-  expect(existsSync(localPath)).toBe(true);
+  expect(endpoint.setMetaCalls).toBe(0);
+  expect(endpoint.renameCalls).toBe(0);
+  expect(endpoint.files.get(REMOTE)?.toString()).toBe("original");
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("stalled content");
 });
 
-test("close retains a save the poll has not seen yet", async () => {
+test("a save the poll has not seen yet is recovered at Close", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
-  const tempDir = dirname(localPath);
 
   writeFileSync(localPath, "unseen save");
   await editSessions.close(localPath);
 
-  expect(existsSync(tempDir)).toBe(true);
-  expect(existsSync(localPath)).toBe(true);
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("unseen save");
 });
 
-test("flushAll uploads an immediate save before the session closes", async () => {
+test("a slow in-place save at Close keeps the full final copy", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
-  const tempDir = dirname(localPath);
+  writeFileSync(localPath, "slow ");
 
-  writeFileSync(localPath, "save right before close");
-  expect(editSessions.pendingCount()).toBe(0, "the poll has not seen the save yet");
-  expect(await editSessions.flushAll(2000)).toBe(0);
-  await editSessions.closeAll();
+  const writing = (async () => {
+    for (const chunk of ["in-place ", "save"]) {
+      await delay(80);
+      appendFileSync(localPath, chunk);
+    }
+  })();
+  await delay(90);
+  const closing = editSessions.close(localPath);
+  await writing;
+  await closing;
 
-  expect(endpoint.files.get(REMOTE)?.toString()).toBe("save right before close");
-  expect(existsSync(tempDir)).toBe(false);
+  expect(endpoint.uploads).toEqual([]);
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("slow in-place save");
 });
 
-test("flushAll retains a save when its upload fails", async () => {
+test("recovery files, manifest and notice data agree", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
-  const tempDir = dirname(localPath);
-  endpoint.renameReplacing = async () => {
-    throw new Error("rename failed");
-  };
+  writeFileSync(localPath, "recover me");
+  await editSessions.close(localPath);
 
-  writeFileSync(localPath, "cannot upload");
-  expect(await editSessions.flushAll(2000)).toBe(1);
-  await editSessions.closeAll();
+  const notice = await editSessions.recoveredNotice();
+  expect(notice).not.toBeNull();
+  expect(notice?.count).toBe(1);
+  expect(notice?.folder).toBe(join(userDataRoot, "Recovered Edits"));
+  expect(notice?.ids).toHaveLength(1);
 
-  expect(existsSync(tempDir)).toBe(true);
-  expect(existsSync(localPath)).toBe(true);
-  expect(events.some((event) => event.kind === "error")).toBe(true);
+  const manifest = recoveredManifest();
+  expect(manifest.version).toBe(1);
+  expect(manifest.items).toHaveLength(1);
+  const item = manifest.items[0];
+  expect(item.server).toBe("server.example");
+  expect(item.remotePath).toBe(REMOTE);
+  expect(item.seen).toBe(false);
+  expect(item.fileName).toMatch(/notes\.txt$/);
+  expect(item.recoveryPath).toBe(join(recoveredFolder(), item.fileName));
+  expect(existsSync(item.recoveryPath)).toBe(true);
+  expect(Number.isNaN(Date.parse(item.recoveredAt))).toBe(false);
+  expect(readFileSync(item.recoveryPath, "utf8")).toBe("recover me");
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300 },
+  );
+  expect((await relaunched.recoveredNotice())?.ids).toEqual(notice?.ids);
+
+  await editSessions.dismissRecovered(notice!.ids);
+  expect(await editSessions.recoveredNotice()).toBeNull();
+  expect(recoveredManifest().items[0].seen).toBe(true);
 });
 
 test("a stalled upload times out, cleans up its part, and allows the next save", async () => {
@@ -313,7 +380,7 @@ test("a stalled upload times out, cleans up its part, and allows the next save",
   expect(endpoint.uploads[0]?.toString()).toBe("recovered content");
 });
 
-test("closeAll removes every session's temp directory", async () => {
+test("closeAll removes every untouched session's temp directory", async () => {
   const first = await editSessions.open("s1", REMOTE);
   endpoint.files.set("/remote/other.txt", Buffer.from("other"));
   const second = await editSessions.open("s2", "/remote/other.txt");

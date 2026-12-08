@@ -1,7 +1,7 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { setClosePrompt, useAppState } from "@/store/pane.store";
 import { Button } from "@/components/ui/button";
-import { closePromptCopy } from "@/lib/close-window.utils";
+import { closePromptCopy } from "@shared/window/close-prompt";
 
 /**
  * One guard for ⌘W, Window → Close Window, the red button, and ⌘Q. Cancel is
@@ -13,17 +13,23 @@ export function CloseWindowDialog(): React.JSX.Element | null {
   if (!closePrompt) return null;
   const copy = closePromptCopy(closePrompt);
 
+  const cancel = (): void => {
+    setClosePrompt(null);
+    void window.crane.window.cancelPrompt(closePrompt.requestId);
+  };
+
   const confirm = (): void => {
     const mode = closePrompt.mode;
+    const requestId = closePrompt.requestId;
     setClosePrompt(null);
-    if (mode === "quit") void window.crane.window.confirmQuit();
-    else void window.crane.window.confirmClose();
+    if (mode === "quit") void window.crane.window.confirmQuit(requestId);
+    else void window.crane.window.confirmClose(requestId);
   };
 
   return (
     <Dialog
       open
-      onOpenChange={(open) => !open && setClosePrompt(null)}
+      onOpenChange={(open) => !open && cancel()}
     >
       <DialogContent
         className="sm:max-w-sm"
@@ -40,7 +46,7 @@ export function CloseWindowDialog(): React.JSX.Element | null {
               variant="outline"
               size="sm"
               autoFocus
-              onClick={() => setClosePrompt(null)}
+              onClick={cancel}
             >
               Cancel
             </Button>

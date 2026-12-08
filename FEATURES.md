@@ -236,10 +236,12 @@ window. If **Disconnect from Server** is rebound away from ⌘W, **⌘W** become
 Disconnect key never closes the window when nothing is connected.
 
 Closing the window with ⌘W, **Window → Close Window**, or the red button asks first when transfers run,
-a server is connected or an edited file is still saving: closing flushes pending editor uploads,
-cancels unfinished transfers, removes their partial files and disconnects. If an edit cannot be
-uploaded, its local copy is kept. **⌘Q** asks **Quit Crane?** for the same work; Quit flushes edits,
-cancels transfers, removes partial files and disconnects. The update auto-quit skips that prompt.
+a server is connected or an edited file has not finished uploading. Closing never uploads an editor
+save: it aborts the upload, keeps a recoverable copy, cancels unfinished transfers, removes their
+partial files and disconnects. **⌘Q** asks **Quit Crane?** for the same work; Quit keeps the same
+recovery copies, cancels transfers, removes partial files and disconnects. A notice after a
+disconnect, and on the next launch, offers **Reveal in Finder**. The update auto-quit skips the
+prompt.
 
 ---
 
@@ -622,11 +624,12 @@ Right-click a remote file → **Edit in External Editor**.
 
 Crane downloads the file to a temporary location, opens it in your default app for that file type,
 and polls for changes. Settled saves re-upload through `.crane-part` staging; a toast confirms
-each upload. When you close the window, quit, or disconnect, Crane flushes a save that is still
-waiting to upload before it tears the connection down. If that upload cannot finish, Crane keeps the
-local copy under `crane-edits` in the system temporary folder instead of deleting your changes and
-writes the exact path to the log; use **Help → Reveal Log in Finder** to find it. Closing the editor
-alone does not end monitoring.
+each upload. When you close the window, quit, or disconnect, Crane aborts any upload in progress and
+never starts a new one. If the latest local save is not confirmed uploaded, Crane copies it to
+**Recovered Edits** in its application data folder (`~/Library/Application Support/Crane/Recovered
+Edits` on macOS) under a folder named for the server, with a manifest of the server, remote path and
+time. A notice offers **Reveal in Finder**; dismissing it marks those copies as seen. Closing the
+editor alone does not end monitoring.
 
 ---
 

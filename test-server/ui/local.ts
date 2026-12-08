@@ -1374,7 +1374,7 @@ export function settingsCases(root: string): Case[] {
         );
         ui.native('keystroke "w" using command down');
         await ui.wait("document.body.innerText.includes('Close the window?')", "close confirmation");
-        await ui.wait("document.body.innerText.includes('1 transfer is in progress')", "transfer close copy");
+        await ui.wait("document.body.innerText.includes('1\u00A0transfer is in progress')", "transfer close copy");
         assert.equal(
           await ui.read<boolean>(`document.activeElement?.innerText.trim() === "Cancel"`),
           true,
@@ -1491,7 +1491,7 @@ export function settingsCases(root: string): Case[] {
         await pausedLocalCopy(ui, join(root, "quit-paused"));
         ui.native('keystroke "q" using command down');
         await ui.wait("document.body.innerText.includes('Quit Crane?')", "quit confirmation");
-        await ui.wait("document.body.innerText.includes('1 transfer is in progress')", "quit transfer copy");
+        await ui.wait("document.body.innerText.includes('1\u00A0transfer is in progress')", "quit transfer copy");
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')", "quit prompt canceled");
         assert.equal(ui.child?.exitCode, null, "Crane stays open after Escape");

@@ -3,11 +3,11 @@ import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferReque
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "../sftp/sftp.types";
 import type { ContextMenuItem, IpcResult } from "./ipc.types";
 import type { DirListing, Entry, KnownFolders, PreviewData, VolumeInfo } from "../fs/fs.types";
+import type { EditEventPayload, RecoveredEditsNotice } from "../edit/edit.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "../favorite/favorite.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "../terminal/terminal.types";
 import type { UpdateDownloadState, UpdateInfo } from "../update/update.types";
 import type { AppInfo } from "../app/app.types";
-import type { EditEventPayload } from "../edit/edit.types";
 import type { Preferences } from "../prefs/prefs.types";
 import type { SizeTarget } from "../fs/fs.types";
 
@@ -24,6 +24,11 @@ export interface ClosePromptCounts {
   remote: number;
   transfers: number;
   editedFiles: number;
+}
+
+/** A close or quit confirmation sent to the renderer, with its acknowledgement id. */
+export interface ClosePromptRequest extends ClosePromptCounts {
+  requestId: string;
 }
 
 /**
@@ -78,6 +83,12 @@ export interface CraneApi {
     /** Download to temp + open in default editor; re-uploads on save. */
     open(sessionId: string, remotePath: string): Promise<string>;
     onEvent(cb: (event: EditEventPayload) => void): () => void;
+    /** Unseen recovery copies kept when uploads could not finish. */
+    recoveredNotice(): Promise<RecoveredEditsNotice | null>;
+    onRecoveredNotice(cb: (notice: RecoveredEditsNotice | null) => void): () => void;
+    revealRecovered(): Promise<void>;
+    /** Mark these recoveries as seen. */
+    dismissRecovered(ids: string[]): Promise<void>;
   };
   terminal: {
     /** Dial a shell for the pane's file session; output arrives via onData. */
@@ -182,14 +193,18 @@ export interface CraneApi {
   window: {
     /** Main window only: Disconnect from Server (⌘W or the File menu). */
     onCloseRequest(cb: (payload: CloseRequestPayload) => void): () => void;
-    /** Main → renderer: confirm closing the window; payload has live counts. */
-    onConfirmCloseRequest(cb: (counts: ClosePromptCounts) => void): () => void;
+    /** Main → renderer: confirm closing the window; payload has live counts and a request id. */
+    onConfirmCloseRequest(cb: (request: ClosePromptRequest) => void): () => void;
+    /** Renderer → main: the prompt was displayed, so main need not fall back to a native dialog. */
+    acknowledgePrompt(requestId: string): Promise<void>;
+    /** Renderer → main: the user dismissed the prompt. */
+    cancelPrompt(requestId: string): Promise<void>;
     /** Renderer → main: the user confirmed closing the window. */
-    confirmClose(): Promise<void>;
-    /** Main → renderer: confirm quitting Crane; payload has live counts. */
-    onConfirmQuitRequest(cb: (counts: ClosePromptCounts) => void): () => void;
+    confirmClose(requestId: string): Promise<void>;
+    /** Main → renderer: confirm quitting Crane; payload has live counts and a request id. */
+    onConfirmQuitRequest(cb: (request: ClosePromptRequest) => void): () => void;
     /** Renderer → main: the user confirmed quitting. */
-    confirmQuit(): Promise<void>;
+    confirmQuit(requestId: string): Promise<void>;
     /** Renderer → main: close the window through its guard. */
     close(): Promise<void>;
     /** Main → renderer: fixed ⌘W was pressed; ignore it while a modal is open. */

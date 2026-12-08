@@ -2,6 +2,7 @@ import { type TransferEndpoint, makeEndpoint } from "./transfer/transfer-endpoin
 import { app, shell } from "electron";
 import { createReadStream, createWriteStream, promises as fs } from "fs";
 import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
+import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { SessionManager } from "./sftp/session-manager";
 import { join } from "path";
 import { log } from "./logger";
@@ -18,6 +19,9 @@ export interface EditEvent {
 const DEFAULT_SAVE_DEBOUNCE_MS = 800;
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_UPLOAD_TIMEOUT_MS = 60_000;
+const ABORT_WAIT_MS = 2_000;
+const FILE_STABLE_QUIET_MS = 200;
+const FILE_STABLE_TIMEOUT_MS = 2_000;
 
 export interface EditSessionsOptions {
   saveDebounceMs?: number;
@@ -25,8 +29,24 @@ export interface EditSessionsOptions {
   uploadTimeoutMs?: number;
 }
 
+interface RecoveredEditEntry {
+  id: string;
+  server: string;
+  remotePath: string;
+  recoveredAt: string;
+  fileName: string;
+  recoveryPath: string;
+  seen: boolean;
+}
+
+interface RecoveredManifest {
+  version: 1;
+  items: RecoveredEditEntry[];
+}
+
 interface EditSession {
   sessionId: string;
+  host: string;
   remotePath: string;
   localPath: string;
   tempDir: string;
@@ -43,16 +63,40 @@ interface EditSession {
   pendingSize: number;
   pendingMtimeMs: number;
   abort: AbortController | null;
+  uploadWaiters: (() => void)[];
+}
+
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function safeSegment(value: string): string {
+  const cleaned = [...value]
+    .map((character) => (character < " " || '<>:"/\\|?*'.includes(character) ? "_" : character))
+    .join("")
+    .trim();
+  return cleaned || "unknown";
+}
+
+function safeFileName(remotePath: string): string {
+  const name = remotePath.slice(remotePath.lastIndexOf("/") + 1);
+  return safeSegment(name);
+}
+
+function recoveryTimestamp(date: Date): string {
+  return date.toISOString().replace(/[:.]/g, "-");
 }
 
 export class EditSessions {
   private edits = new Map<string, EditSession>();
+  private closing = new Map<string, Promise<RecoveredEditEntry | null>>();
+  private recoveredManifest: RecoveredManifest | null = null;
+  private manifestQueue: Promise<void> = Promise.resolve();
   private readonly options: () => EditSessionsOptions;
 
   constructor(
     private sessions: SessionManager,
     private notify: (event: EditEvent) => void,
     options: EditSessionsOptions | (() => EditSessionsOptions) = {},
+    private onRecovered: (notice: RecoveredEditsNotice | null) => void = () => {},
   ) {
     this.options = typeof options === "function" ? options : () => options;
   }
@@ -69,6 +113,10 @@ export class EditSessions {
     return this.options().uploadTimeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS;
   }
 
+  private get recoveryRoot(): string {
+    return join(app.getPath("userData"), "Recovered Edits");
+  }
+
   /** Download and open; returns the local temp path. */
   async open(sessionId: string, remotePath: string): Promise<string> {
     const existing = [...this.edits.values()].find((e) => e.sessionId === sessionId && e.remotePath === remotePath);
@@ -80,6 +128,7 @@ export class EditSessions {
     const name = remotePath.slice(remotePath.lastIndexOf("/") + 1);
     const tempDir = join(app.getPath("temp"), "crane-edits", randomUUID());
     const localPath = join(tempDir, name);
+    const host = this.sessions.host?.(sessionId) || "unknown";
 
     const endpoint = makeEndpoint(this.sessions, { kind: "sftp", sessionId });
     let stat;
@@ -99,6 +148,7 @@ export class EditSessions {
 
     const edit: EditSession = {
       sessionId,
+      host,
       remotePath,
       localPath,
       tempDir,
@@ -114,6 +164,7 @@ export class EditSessions {
       pendingSize: localStat.size,
       pendingMtimeMs: localStat.mtimeMs,
       abort: null,
+      uploadWaiters: [],
     };
     this.edits.set(localPath, edit);
 
@@ -192,7 +243,9 @@ export class EditSessions {
         }, this.uploadTimeoutMs);
       });
       await Promise.race([this.streamUpload(edit, partPath, abort.signal), stalled]);
+      if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
       await edit.endpoint.setMeta(partPath, { mtimeMs: Date.now(), mode: edit.remoteMode });
+      if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
       await edit.endpoint.renameReplacing(partPath, edit.remotePath);
       edit.uploadedRevision = Math.max(edit.uploadedRevision, revision);
       this.notify({ kind: "uploaded", remotePath: edit.remotePath, localPath: edit.localPath });
@@ -210,6 +263,7 @@ export class EditSessions {
       if (stallTimer) clearTimeout(stallTimer);
       edit.abort = null;
       edit.uploading = false;
+      for (const wake of edit.uploadWaiters.splice(0)) wake();
       if (edit.dirty && !edit.closed) {
         edit.dirty = false;
         this.scheduleUpload(edit, edit.pendingSize, edit.pendingMtimeMs);
@@ -229,69 +283,21 @@ export class EditSessions {
     return [...this.edits.values()].filter((edit) => !edit.closed && edit.revision > edit.uploadedRevision).length;
   }
 
-  /** Flush every pending save for one session, bounded by `timeoutMs`. */
-  async flushSession(sessionId: string, timeoutMs = 10_000): Promise<number> {
-    return this.flush(
-      [...this.edits.values()].filter((edit) => edit.sessionId === sessionId),
-      timeoutMs,
-    );
-  }
-
-  /** Flush every pending save before a bulk disconnect, bounded by `timeoutMs`. */
-  async flushAll(timeoutMs = 10_000): Promise<number> {
-    return this.flush([...this.edits.values()], timeoutMs);
-  }
-
-  private async flush(edits: EditSession[], timeoutMs: number): Promise<number> {
-    const deadline = Date.now() + timeoutMs;
-    await Promise.all(edits.map((edit) => this.flushOne(edit, deadline)));
-    const pending = edits.filter((edit) => !edit.closed && edit.revision > edit.uploadedRevision).length;
-    if (pending > 0) log("edit flush", `${pending} edited file(s) still not uploaded`);
-    return pending;
-  }
-
-  private async flushOne(edit: EditSession, deadline: number): Promise<void> {
-    if (edit.closed) return;
-    if (edit.saveTimer) {
-      clearTimeout(edit.saveTimer);
-      edit.saveTimer = null;
-    }
-    if (!edit.uploading) {
-      try {
-        // Skip the debounce: this save is about to lose its connection. Stat
-        // even at revision 0 because the poll may not have seen the write yet.
-        const stat = await fs.stat(edit.localPath);
-        if (stat.size !== edit.pendingSize || stat.mtimeMs !== edit.pendingMtimeMs) {
-          edit.pendingSize = stat.size;
-          edit.pendingMtimeMs = stat.mtimeMs;
-          edit.revision += 1;
-        }
-        if (edit.revision > edit.uploadedRevision) await this.upload(edit);
-      } catch {
-        // The editor may be replacing the file; leave it retained below.
-      }
-    }
-    while (Date.now() < deadline) {
-      if (edit.closed || (!edit.uploading && !edit.saveTimer && !edit.dirty)) return;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-  }
-
-  /** Stop watching, abort any upload, and remove the local temp copy. */
-  async close(localPath: string): Promise<void> {
+  /**
+   * Close one editor. Pending content is never uploaded: abort first, wait a
+   * bounded time, then copy the latest stable local content to Recovered Edits.
+   */
+  async close(localPath: string): Promise<RecoveredEditEntry | null> {
+    const existing = this.closing.get(localPath);
+    if (existing) return existing;
     const edit = this.edits.get(localPath);
-    if (!edit) return;
-    let unsaved = edit.revision > edit.uploadedRevision;
-    if (!unsaved) {
-      // The poll may not have seen a save yet. A close through a dropped
-      // session must still compare the file with the downloaded baseline.
-      try {
-        const stat = await fs.stat(edit.localPath);
-        unsaved = stat.size !== edit.pendingSize || stat.mtimeMs !== edit.pendingMtimeMs;
-      } catch {
-        unsaved = true;
-      }
-    }
+    if (!edit) return null;
+    const promise = this.finalizeClose(edit).finally(() => this.closing.delete(localPath));
+    this.closing.set(localPath, promise);
+    return promise;
+  }
+
+  private async finalizeClose(edit: EditSession): Promise<RecoveredEditEntry | null> {
     edit.closed = true;
     if (edit.pollTimer) clearTimeout(edit.pollTimer);
     if (edit.saveTimer) {
@@ -299,22 +305,203 @@ export class EditSessions {
       edit.saveTimer = null;
     }
     edit.abort?.abort();
-    edit.endpoint.dispose();
-    this.edits.delete(localPath);
+    await this.waitForUpload(edit, ABORT_WAIT_MS);
+
+    const unsaved = await this.hasUnconfirmedContent(edit);
+    let recovered: RecoveredEditEntry | null = null;
     if (unsaved) {
-      // Never delete the only copy of a save that did not reach the server.
-      log("edit close", `kept unuploaded edit at ${edit.localPath}`);
-      return;
+      await this.waitForStableFile(edit.localPath, FILE_STABLE_TIMEOUT_MS);
+      recovered = await this.copyToRecovery(edit);
+      if (!recovered) log("edit close", `could not recover edit; kept temp copy at ${edit.localPath}`);
     }
-    await fs.rm(edit.tempDir, { recursive: true, force: true });
+
+    edit.endpoint.dispose();
+    this.edits.delete(edit.localPath);
+
+    // Never remove the editor's path until the recovery copy exists. If the
+    // copy failed, the temp path is the only copy and stays where it is.
+    if (recovered || !unsaved) {
+      await fs.rm(edit.tempDir, { recursive: true, force: true }).catch((err) => {
+        log("edit close", `could not remove temp edit folder ${edit.tempDir}: ${(err as Error).message}`);
+      });
+    }
+    return recovered;
   }
 
-  async closeSession(sessionId: string): Promise<void> {
+  private async waitForUpload(edit: EditSession, timeoutMs: number): Promise<void> {
+    if (!edit.uploading) return;
+    await Promise.race([
+      new Promise<void>((resolve) => edit.uploadWaiters.push(resolve)),
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  }
+
+  private async hasUnconfirmedContent(edit: EditSession): Promise<boolean> {
+    if (edit.revision > edit.uploadedRevision || edit.dirty || edit.saveTimer !== null) return true;
+    // The poll may not have seen a save yet. Compare with the downloaded baseline.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const stat = await fs.stat(edit.localPath);
+        return stat.size !== edit.pendingSize || stat.mtimeMs !== edit.pendingMtimeMs;
+      } catch {
+        await delay(50);
+      }
+    }
+    // Could not verify: keep whatever is there rather than deleting it.
+    return true;
+  }
+
+  /** Wait for the editor's last write to settle so the copy is not half a save. */
+  private async waitForStableFile(path: string, timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    let previous: { size: number; mtimeMs: number } | null = null;
+    let stableSince = 0;
+    while (Date.now() < deadline) {
+      const stat = await fs.stat(path).catch(() => null);
+      if (!stat) {
+        previous = null;
+        stableSince = 0;
+      } else if (!previous || stat.size !== previous.size || stat.mtimeMs !== previous.mtimeMs) {
+        previous = { size: stat.size, mtimeMs: stat.mtimeMs };
+        stableSince = Date.now();
+      } else if (Date.now() - stableSince >= FILE_STABLE_QUIET_MS) {
+        return;
+      }
+      await delay(50);
+    }
+  }
+
+  private async copyToRecovery(edit: EditSession): Promise<RecoveredEditEntry | null> {
+    const recoveredAt = new Date();
+    const server = safeSegment(edit.host);
+    const dir = join(this.recoveryRoot, server);
+    const fileName = safeFileName(edit.remotePath);
+    const base = `${recoveryTimestamp(recoveredAt)}-${fileName}`;
+    try {
+      await fs.mkdir(dir, { recursive: true });
+      let destination = join(dir, base);
+      for (let suffix = 2; ; suffix += 1) {
+        const exists = await fs.stat(destination).then(
+          () => true,
+          () => false,
+        );
+        if (!exists) break;
+        destination = join(dir, `${recoveryTimestamp(recoveredAt)}-${suffix}-${fileName}`);
+      }
+      await fs.copyFile(edit.localPath, destination);
+      const entry: RecoveredEditEntry = {
+        id: randomUUID(),
+        server: edit.host,
+        remotePath: edit.remotePath,
+        recoveredAt: recoveredAt.toISOString(),
+        fileName: destination.slice(destination.lastIndexOf("/") + 1),
+        recoveryPath: destination,
+        seen: false,
+      };
+      await this.updateManifest((manifest) => {
+        manifest.items.push(entry);
+      });
+      log("edit recovery", `kept ${edit.remotePath} at ${destination}`);
+      return entry;
+    } catch (err) {
+      log("edit recovery", `failed for ${edit.remotePath}: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  private manifestPath(): string {
+    return join(this.recoveryRoot, "manifest.json");
+  }
+
+  private async loadManifest(): Promise<RecoveredManifest> {
+    if (this.recoveredManifest) return this.recoveredManifest;
+    try {
+      const raw = await fs.readFile(this.manifestPath(), "utf8");
+      const parsed = JSON.parse(raw) as Partial<RecoveredManifest>;
+      const items = Array.isArray(parsed.items)
+        ? parsed.items.filter((item): item is RecoveredEditEntry => {
+            return (
+              !!item &&
+              typeof item.id === "string" &&
+              typeof item.server === "string" &&
+              typeof item.remotePath === "string" &&
+              typeof item.recoveredAt === "string" &&
+              typeof item.recoveryPath === "string" &&
+              typeof item.seen === "boolean"
+            );
+          })
+        : [];
+      this.recoveredManifest = { version: 1, items };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        log("edit recovery", `could not read manifest: ${(err as Error).message}`);
+      }
+      this.recoveredManifest = { version: 1, items: [] };
+    }
+    return this.recoveredManifest;
+  }
+
+  private async updateManifest(fn: (manifest: RecoveredManifest) => void | Promise<void>): Promise<void> {
+    const previous = this.manifestQueue;
+    let release!: () => void;
+    this.manifestQueue = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      const manifest = await this.loadManifest();
+      await fn(manifest);
+      await fs.mkdir(this.recoveryRoot, { recursive: true });
+      const manifestPath = this.manifestPath();
+      const temporary = `${manifestPath}.tmp`;
+      await fs.writeFile(temporary, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+      await fs.rename(temporary, manifestPath);
+    } finally {
+      release();
+    }
+  }
+
+  private async readManifest(): Promise<RecoveredManifest> {
+    await this.manifestQueue;
+    return this.loadManifest();
+  }
+
+  async recoveredNotice(): Promise<RecoveredEditsNotice | null> {
+    const manifest = await this.readManifest();
+    const unseen = manifest.items.filter((item) => !item.seen);
+    if (unseen.length === 0) return null;
+    return { count: unseen.length, folder: this.recoveryRoot, ids: unseen.map((item) => item.id) };
+  }
+
+  async dismissRecovered(ids: string[]): Promise<void> {
+    const selected = new Set(ids);
+    if (selected.size === 0) return;
+    await this.updateManifest((manifest) => {
+      for (const item of manifest.items) {
+        if (selected.has(item.id)) item.seen = true;
+      }
+    });
+  }
+
+  async revealRecovered(): Promise<void> {
+    await fs.mkdir(this.recoveryRoot, { recursive: true });
+    const failure = await shell.openPath(this.recoveryRoot);
+    if (failure) throw new Error(failure);
+  }
+
+  async closeSession(sessionId: string): Promise<RecoveredEditEntry[]> {
     const paths = [...this.edits.values()].filter((e) => e.sessionId === sessionId).map((e) => e.localPath);
-    await Promise.all(paths.map((localPath) => this.close(localPath)));
+    const results = await Promise.all(paths.map((localPath) => this.close(localPath)));
+    const recovered = results.filter((entry): entry is RecoveredEditEntry => entry !== null);
+    if (recovered.length > 0) this.onRecovered(await this.recoveredNotice());
+    return recovered;
   }
 
-  async closeAll(): Promise<void> {
-    await Promise.all([...this.edits.keys()].map((localPath) => this.close(localPath)));
+  async closeAll(): Promise<RecoveredEditEntry[]> {
+    const results = await Promise.all([...this.edits.keys()].map((localPath) => this.close(localPath)));
+    return results.filter((entry): entry is RecoveredEditEntry => entry !== null);
   }
 }

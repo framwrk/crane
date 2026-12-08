@@ -84,6 +84,10 @@ export const WindowChannels = {
   closeRequest: "window:closeRequest",
   /** main → renderer: the window close guard needs confirmation. */
   confirmCloseRequest: "window:confirmCloseRequest",
+  /** renderer → main: the renderer displayed the prompt; the native fallback is not needed. */
+  acknowledgePrompt: "window:acknowledgePrompt",
+  /** renderer → main: the user dismissed the prompt without a decision. */
+  cancelPrompt: "window:cancelPrompt",
   /** renderer → main: the user confirmed closing the window. */
   confirmClose: "window:confirmClose",
   /** main → renderer: ⌘Q needs confirmation because work is active. */
@@ -116,6 +120,12 @@ export const EditChannels = {
   open: "edit:open",
   /** main → renderer re-upload notifications. */
   event: "edit:event",
+  /** renderer → main: unseen recovery copies from an interrupted close. */
+  recoveredNotice: "edit:recoveredNotice",
+  /** main → renderer: recovery copies were added. */
+  recoveredNoticeChanged: "edit:recoveredNoticeChanged",
+  revealRecovered: "edit:revealRecovered",
+  dismissRecovered: "edit:dismissRecovered",
 } as const;
 
 export const TerminalChannels = {
