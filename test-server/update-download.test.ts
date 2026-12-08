@@ -7,7 +7,7 @@ import {
   updateDownloadPath,
   validateAssetUrl,
 } from "../src/main/services/update-download.utils";
-import type { UpdateDownloadState, UpdateInfo } from "../src/shared/update/update.types";
+import { UPDATE_ERROR_CODES, type UpdateDownloadState, type UpdateInfo } from "../src/shared/update/update.types";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, mock, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -81,6 +81,7 @@ let states: UpdateDownloadState[] = [];
 let openPathCalls: string[] = [];
 let openPath: (path: string) => Promise<string> = async () => "";
 let downloadUpdate: (info: UpdateInfo) => Promise<string>;
+let installUpdate: (version: unknown) => Promise<void>;
 
 mock.module("node:os", () => ({ homedir: () => home }));
 mock.module("electron", () => ({
@@ -104,7 +105,7 @@ mock.module("../src/main/utils/broadcast", () => ({
 
 beforeAll(async () => {
   mkdirSync(downloads, { recursive: true });
-  ({ downloadUpdate } = await import("../src/main/services/update-downloader"));
+  ({ downloadUpdate, installUpdate } = await import("../src/main/services/update-downloader"));
 });
 
 beforeEach(() => {
@@ -114,8 +115,8 @@ beforeEach(() => {
   openPathCalls = [];
   handler = defaultHandler;
   openPath = async () => "";
-  rmSync(dest, { force: true });
-  rmSync(part, { force: true });
+  rmSync(dest, { recursive: true, force: true });
+  rmSync(part, { recursive: true, force: true });
   writeFileSync(dest, image);
   jest.useFakeTimers();
 });
@@ -130,38 +131,96 @@ afterAll(() => {
   mock.restore();
 });
 
-test("a successful open still auto-quits", async () => {
+async function rejection(promise: Promise<unknown>): Promise<NodeJS.ErrnoException> {
+  let error: NodeJS.ErrnoException | null = null;
+  try {
+    await promise;
+  } catch (err) {
+    error = err as NodeJS.ErrnoException;
+  }
+  expect(error).not.toBeNull();
+  return error!;
+}
+
+async function primeVerified(): Promise<void> {
+  await downloadUpdate(info);
+  expect(states.at(-1)?.status).toBe("done");
+}
+
+test("install without a verified record reports download required", async () => {
+  const error = await rejection(installUpdate(version));
+  expect(error.code).toBe(UPDATE_ERROR_CODES.downloadRequired);
+  expect(openPathCalls).toEqual([]);
+});
+
+test("a successful download stops at ready without opening", async () => {
   await downloadUpdate(info);
   expect(states.map((state) => state.status)).toEqual(["done"]);
-  expect(openPathCalls).toEqual([dest]);
-  expect(quitCalls).toBe(0);
-  jest.advanceTimersByTime(250);
-  expect(quitCalls).toBe(1);
-});
-
-test("an open failure keeps Crane running and reports the error", async () => {
-  openPath = async () => "simulated failure";
-  await expect(downloadUpdate(info)).rejects.toThrow("Could not open the disk image: simulated failure");
+  expect(openPathCalls).toEqual([]);
   jest.advanceTimersByTime(1_000);
   expect(quitCalls).toBe(0);
-  expect(states.map((state) => state.status)).toEqual(["done", "error"]);
-  expect(states.at(-1)?.error).toContain("simulated failure");
 });
 
-test("a rejected open keeps Crane running and reports the error", async () => {
+test("install rejects a different version as download required", async () => {
+  await primeVerified();
+  const error = await rejection(installUpdate("9.9.8"));
+  expect(error.code).toBe(UPDATE_ERROR_CODES.downloadRequired);
+  expect(openPathCalls).toEqual([]);
+});
+
+test("a missing verified file reports download required", async () => {
+  await primeVerified();
+  rmSync(dest, { force: true });
+  const error = await rejection(installUpdate(version));
+  expect(error.code).toBe(UPDATE_ERROR_CODES.downloadRequired);
+  expect(openPathCalls).toEqual([]);
+  expect(quitCalls).toBe(0);
+});
+
+test("a file changed after download reports download required", async () => {
+  await primeVerified();
+  writeFileSync(dest, "tampered");
+  const error = await rejection(installUpdate(version));
+  expect(error.code).toBe(UPDATE_ERROR_CODES.downloadRequired);
+  expect(openPathCalls).toEqual([]);
+  expect(quitCalls).toBe(0);
+});
+
+test("a verified path that becomes a directory reports download required", async () => {
+  await primeVerified();
+  rmSync(dest, { force: true });
+  mkdirSync(dest);
+  const error = await rejection(installUpdate(version));
+  expect(error.code).toBe(UPDATE_ERROR_CODES.downloadRequired);
+  expect(error.message).toContain("can't be read");
+  expect(openPathCalls).toEqual([]);
+  expect(quitCalls).toBe(0);
+});
+
+test("an install open failure keeps Crane running and is retryable", async () => {
+  await primeVerified();
+  openPath = async () => "simulated failure";
+  const error = await rejection(installUpdate(version));
+  expect(error.code).toBeUndefined();
+  expect(error.message).toContain("Could not open the disk image: simulated failure");
+  jest.advanceTimersByTime(1_000);
+  expect(quitCalls).toBe(0);
+  expect(openPathCalls).toEqual([dest]);
+});
+
+test("a rejected install open keeps Crane running", async () => {
+  await primeVerified();
   openPath = async () => {
     throw new Error("launch services unavailable");
   };
-  await expect(downloadUpdate(info)).rejects.toThrow("Could not open the disk image: launch services unavailable");
+  const error = await rejection(installUpdate(version));
+  expect(error.message).toContain("Could not open the disk image: launch services unavailable");
   jest.advanceTimersByTime(1_000);
   expect(quitCalls).toBe(0);
-  expect(states.at(-1)).toMatchObject({
-    status: "error",
-    error: "Could not open the disk image: launch services unavailable",
-  });
 });
 
-test("an open that never completes times out without quitting", async () => {
+test("an install open that never completes times out without quitting", async () => {
+  await primeVerified();
   let finishOpen!: (failure: string) => void;
   let markStarted!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -173,18 +232,12 @@ test("an open that never completes times out without quitting", async () => {
       markStarted();
     });
 
-  const pending = downloadUpdate(info);
+  const pending = installUpdate(version);
   await started;
   jest.advanceTimersByTime(10_000);
-  let error: unknown;
-  try {
-    await pending;
-  } catch (caught) {
-    error = caught;
-  }
-  expect((error as Error).message).toContain("took too long to open");
+  const error = await rejection(pending);
+  expect(error.message).toContain("took too long to open");
   expect(quitCalls).toBe(0);
-  expect(states.at(-1)?.status).toBe("error");
 
   finishOpen("");
   await Promise.resolve();
@@ -192,7 +245,8 @@ test("an open that never completes times out without quitting", async () => {
   expect(quitCalls).toBe(0);
 });
 
-test("a delayed successful open quits once the grace period elapses", async () => {
+test("concurrent installs open once and block a new download", async () => {
+  await primeVerified();
   let finishOpen!: (failure: string) => void;
   let markStarted!: () => void;
   const started = new Promise<void>((resolve) => {
@@ -204,15 +258,49 @@ test("a delayed successful open quits once the grace period elapses", async () =
       markStarted();
     });
 
-  const pending = downloadUpdate(info);
+  const first = installUpdate(version);
   await started;
-  jest.advanceTimersByTime(5_000);
+  const second = await rejection(installUpdate(version));
+  expect(second.code).toBe(UPDATE_ERROR_CODES.busy);
+  const download = await rejection(downloadUpdate(info));
+  expect(download.code).toBe(UPDATE_ERROR_CODES.busy);
+  expect(openPathCalls).toHaveLength(1);
+
+  finishOpen("simulated failure");
+  const firstError = await rejection(first);
+  expect(firstError.message).toContain("simulated failure");
   expect(quitCalls).toBe(0);
-  finishOpen("");
-  await pending;
-  expect(quitCalls).toBe(0);
-  jest.advanceTimersByTime(250);
-  expect(quitCalls).toBe(1);
+});
+
+test("overlapping downloads join the same version and reject a different one", async () => {
+  rmSync(dest, { force: true });
+  let releaseImage!: () => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    releaseImage = resolve;
+  });
+  handler = (url) => {
+    if (url === apiUrl) return releaseResponse();
+    if (url === dmgUrl) {
+      markStarted();
+      return gate.then(() => imageResponse());
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+
+  const first = downloadUpdate(info);
+  await started;
+  expect(downloadUpdate(info)).toBe(first);
+  const error = await rejection(downloadUpdate({ ...info, version: "9.9.8" }));
+  expect(error.code).toBe(UPDATE_ERROR_CODES.busy);
+
+  releaseImage();
+  await first;
+  expect(states.at(-1)?.status).toBe("done");
+  expect(openPathCalls).toEqual([]);
 });
 
 test("canonicalUpdateVersion accepts only MAJOR.MINOR.PATCH", () => {
@@ -236,7 +324,7 @@ test("a renderer-supplied traversal version is rejected before any request", asy
   await expect(downloadUpdate({ ...info, version: "../../../evil" })).rejects.toThrow("invalid version");
   expect(fetchCalls).toEqual([]);
   expect(openPathCalls).toEqual([]);
-  expect(states.at(-1)?.status).toBe("error");
+  expect(states).toEqual([]);
 });
 
 test("checksum helpers accept only SHA-256 digests", () => {
@@ -259,7 +347,7 @@ test("asset URLs must be GitHub HTTPS URLs", () => {
 test("a verified existing disk image is not downloaded again", async () => {
   await downloadUpdate(info);
   expect(fetchCalls).toEqual([apiUrl]);
-  expect(openPathCalls).toEqual([dest]);
+  expect(openPathCalls).toEqual([]);
 });
 
 test("a corrupt existing disk image is re-downloaded and verified", async () => {
@@ -267,7 +355,18 @@ test("a corrupt existing disk image is re-downloaded and verified", async () => 
   await downloadUpdate(info);
   expect(fetchCalls).toContain(dmgUrl);
   expect(readFileSync(dest)).toEqual(image);
-  expect(openPathCalls).toEqual([dest]);
+  expect(openPathCalls).toEqual([]);
+});
+
+test("an existing directory at the download path fails with a recovery message", async () => {
+  rmSync(dest, { force: true });
+  mkdirSync(dest);
+  const error = await rejection(downloadUpdate(info));
+  expect(error.code).toBeUndefined();
+  expect(error.message).toContain("can't be read");
+  expect(error.message).toContain("Remove it and try again");
+  expect(fetchCalls).toEqual([apiUrl]);
+  expect(states.at(-1)?.status).toBe("error");
 });
 
 test("a checksum mismatch is discarded without mounting", async () => {
@@ -374,7 +473,7 @@ test("falls back to checksums.txt when the asset has no digest", async () => {
   await downloadUpdate(info);
   expect(fetchCalls).toContain(checksumsUrl);
   expect(readFileSync(dest)).toEqual(image);
-  expect(openPathCalls).toEqual([dest]);
+  expect(openPathCalls).toEqual([]);
 });
 
 test("refuses to download when the release publishes no checksum", async () => {
@@ -410,4 +509,30 @@ test("refuses a release without the expected asset name", async () => {
 
   await expect(downloadUpdate(info)).rejects.toThrow(`has no ${filename} asset`);
   expect(openPathCalls).toEqual([]);
+});
+
+test("install opens the verified image once and holds the reservation until quit", async () => {
+  await primeVerified();
+  let finishOpen!: (failure: string) => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  openPath = () =>
+    new Promise((resolve) => {
+      finishOpen = resolve;
+      markStarted();
+    });
+
+  const pending = installUpdate(version);
+  await started;
+  const busy = await rejection(downloadUpdate(info));
+  expect(busy.code).toBe(UPDATE_ERROR_CODES.busy);
+  expect(openPathCalls).toEqual([dest]);
+
+  finishOpen("");
+  await pending;
+  expect(quitCalls).toBe(0);
+  jest.advanceTimersByTime(250);
+  expect(quitCalls).toBe(1);
 });

@@ -31,6 +31,7 @@ import { useRef, useState } from "react";
 import type { ConnectionProtocol } from "@shared/sftp/sftp.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import { LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
+import { SidebarFooter } from "./SidebarFooter";
 import type { VolumeInfo } from "@shared/fs/fs.types";
 import { cancelConnection } from "@/store/sftp.store";
 import { cn } from "@/lib/utils";
@@ -261,17 +262,15 @@ export function Sidebar(): React.JSX.Element {
     <aside
       aria-label="Locations and connections"
       className="crane-sidebar m-2 flex w-60 shrink-0 flex-col overflow-hidden rounded-[14px]"
+      onKeyDown={(e) => {
+        if (e.key !== "Tab" || e.target === e.currentTarget) return;
+        e.preventDefault();
+        e.stopPropagation();
+        cycleSidebarFocus(e.currentTarget, e.shiftKey);
+      }}
     >
       <div className="h-11 shrink-0 [-webkit-app-region:drag]" />
-      <nav
-        className="crane-sidebar-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2.5 pb-2.5"
-        onKeyDown={(e) => {
-          if (e.key !== "Tab" || e.target === e.currentTarget) return;
-          e.preventDefault();
-          e.stopPropagation();
-          cycleSidebarFocus(e.currentTarget, e.shiftKey);
-        }}
-      >
+      <nav className="crane-sidebar-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-2.5 pb-2.5">
         <button
           type="button"
           disabled={connecting !== null}
@@ -446,6 +445,7 @@ export function Sidebar(): React.JSX.Element {
           )}
         </section>
       </nav>
+      <SidebarFooter />
     </aside>
   );
 }

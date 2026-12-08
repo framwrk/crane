@@ -1,0 +1,208 @@
+import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
+import { compareVersions } from "@shared/version/version.utils";
+
+export const COUNTDOWN_SECONDS = 5;
+
+export type UpdateUiState =
+  | { status: "idle"; result: "unknown" | "current" | "failed"; error?: string }
+  | { status: "checking" }
+  | { status: "available"; info: UpdateInfo; error?: string }
+  | { status: "downloading"; info: UpdateInfo; received: number; total: number }
+  | { status: "ready"; info: UpdateInfo; error?: string }
+  | { status: "countdown"; info: UpdateInfo; secondsLeft: 5 | 4 | 3 | 2 | 1 }
+  | { status: "installing"; info: UpdateInfo };
+
+export type UpdateEvent =
+  | { type: "check-start" }
+  | { type: "check-result"; info: UpdateInfo | null; error?: string }
+  | { type: "available"; info: UpdateInfo }
+  | { type: "download-start" }
+  | { type: "download-progress"; state: UpdateDownloadState }
+  | { type: "download-error"; version: string; error: string }
+  | { type: "begin-countdown" }
+  | { type: "countdown-tick" }
+  | { type: "cancel-countdown" }
+  | { type: "install-start" }
+  | { type: "install-error"; error: string; downloadRequired?: boolean }
+  | { type: "reset" };
+
+export const initialUpdateState: UpdateUiState = { status: "idle", result: "unknown" };
+
+function isSameVersion(info: UpdateInfo, version: string): boolean {
+  return info.version === version;
+}
+
+/** Transition the single update state. Pure so every branch is unit-tested. */
+export function reduceUpdateState(state: UpdateUiState, event: UpdateEvent): UpdateUiState {
+  switch (event.type) {
+    case "reset":
+      return initialUpdateState;
+    case "check-start":
+      return state.status === "idle" ? { status: "checking" } : state;
+    case "check-result":
+      if (state.status !== "checking") return state;
+      if (event.info) return { status: "available", info: event.info };
+      return event.error ? { status: "idle", result: "failed", error: event.error } : { status: "idle", result: "current" };
+    case "available":
+      if (state.status === "idle") return { status: "available", info: event.info };
+      if (state.status === "available") {
+        return compareVersions(event.info.version, state.info.version) > 0 ? { status: "available", info: event.info } : state;
+      }
+      return state;
+    case "download-start":
+      return state.status === "available" && state.info.dmgUrl
+        ? { status: "downloading", info: state.info, received: 0, total: 0 }
+        : state;
+    case "download-progress": {
+      const eventState = event.state;
+      if (state.status !== "downloading" || !isSameVersion(state.info, eventState.version)) return state;
+      if (eventState.status === "downloading") {
+        return {
+          status: "downloading",
+          info: state.info,
+          received: Math.max(0, eventState.receivedBytes),
+          total: Math.max(0, eventState.totalBytes),
+        };
+      }
+      if (eventState.status === "done") return { status: "ready", info: state.info };
+      if (eventState.status === "error") {
+        return { status: "available", info: state.info, error: eventState.error ?? "Download failed" };
+      }
+      return state;
+    }
+    case "download-error":
+      if (state.status !== "downloading" || !isSameVersion(state.info, event.version)) return state;
+      return { status: "available", info: state.info, error: event.error };
+    case "begin-countdown":
+      return state.status === "ready" ? { status: "countdown", info: state.info, secondsLeft: COUNTDOWN_SECONDS } : state;
+    case "countdown-tick":
+      if (state.status !== "countdown") return state;
+      return state.secondsLeft > 1
+        ? { status: "countdown", info: state.info, secondsLeft: (state.secondsLeft - 1) as 4 | 3 | 2 | 1 }
+        : { status: "installing", info: state.info };
+    case "cancel-countdown":
+      return state.status === "countdown" ? { status: "ready", info: state.info } : state;
+    case "install-start":
+      return state.status === "countdown" ? { status: "installing", info: state.info } : state;
+    case "install-error":
+      if (state.status !== "installing") return state;
+      return event.downloadRequired
+        ? { status: "available", info: state.info, error: event.error }
+        : { status: "ready", info: state.info, error: event.error };
+  }
+}
+
+export type UpdateIcon = "refresh" | "download" | "apply";
+export type UpdateTone = "muted" | "active" | "downloading" | "ready" | "disabled" | "countdown" | "installing";
+
+export interface UpdateButtonView {
+  icon: UpdateIcon;
+  tone: UpdateTone;
+  label: string;
+  ariaDisabled: boolean;
+  ring: { progress: number | null } | null;
+  countdownText: string | null;
+}
+
+/** Version text shared by the footer and Settings, including the beta suffix. */
+export function versionLabel(info: Pick<UpdateInfo, "version" | "prerelease">): string {
+  return `${info.version}${info.prerelease ? " (beta)" : ""}`;
+}
+
+function progressText(received: number, total: number): string {
+  if (total <= 0) return "";
+  const percent = Math.min(100, Math.max(0, Math.round((received / total) * 100)));
+  return ` — ${percent}%`;
+}
+
+/** Presentation for the footer; the label is both the tooltip and aria-label. */
+export function updateButtonView(state: UpdateUiState, context: { activeTransfers: boolean }): UpdateButtonView {
+  switch (state.status) {
+    case "idle":
+      return {
+        icon: "refresh",
+        tone: "muted",
+        label:
+          state.result === "current"
+            ? "Crane is up to date. Click to check again."
+            : state.result === "failed"
+              ? "Couldn't reach GitHub Releases. Click to try again."
+              : "Check for updates",
+        ariaDisabled: false,
+        ring: null,
+        countdownText: null,
+      };
+    case "checking":
+      return {
+        icon: "refresh",
+        tone: "disabled",
+        label: "Checking for updates…",
+        ariaDisabled: true,
+        ring: null,
+        countdownText: null,
+      };
+    case "available":
+      return {
+        icon: "download",
+        tone: "active",
+        label: state.error
+          ? `Update failed: ${state.error}. Click to try again.`
+          : state.info.dmgUrl
+            ? `Crane ${versionLabel(state.info)} is available. Click to download.`
+            : `Crane ${versionLabel(state.info)} is available. Click to open the release page.`,
+        ariaDisabled: false,
+        ring: null,
+        countdownText: null,
+      };
+    case "downloading":
+      return {
+        icon: "download",
+        tone: "downloading",
+        label: `Downloading Crane ${versionLabel(state.info)}${progressText(state.received, state.total)}`,
+        ariaDisabled: true,
+        ring: { progress: state.total > 0 ? state.received / state.total : null },
+        countdownText: null,
+      };
+    case "ready":
+      return {
+        icon: "apply",
+        tone: "ready",
+        label: state.error
+          ? `Couldn't open the installer: ${state.error}. Click to try again.`
+          : `Crane ${versionLabel(state.info)} is ready. Click to ${
+              context.activeTransfers
+                ? "cancel active transfers, close Crane and open the installer."
+                : "close Crane and open the installer."
+            }`,
+        ariaDisabled: false,
+        ring: null,
+        countdownText: null,
+      };
+    case "countdown":
+      return {
+        icon: "apply",
+        tone: "countdown",
+        label: `Closing Crane in ${state.secondsLeft}s to update. Click to cancel.`,
+        ariaDisabled: false,
+        ring: { progress: null },
+        countdownText: `${state.secondsLeft}s`,
+      };
+    case "installing":
+      return {
+        icon: "apply",
+        tone: "installing",
+        label: "Opening the installer…",
+        ariaDisabled: true,
+        ring: null,
+        countdownText: null,
+      };
+  }
+}
+
+/** SVG dash offset for a fraction; null/non-finite is an empty arc. */
+export function ringDashOffset(progress: number | null, radius: number): number {
+  const circumference = 2 * Math.PI * radius;
+  if (progress === null || !Number.isFinite(progress)) return circumference;
+  const clamped = Math.min(1, Math.max(0, progress));
+  return circumference * (1 - clamped);
+}

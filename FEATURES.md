@@ -40,7 +40,7 @@ it with a second server for [remote-to-remote transfers](#transferring-files).
 | Region             | What it is                                                                                                                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Refresh, New Folder, Move to Trash, and Get Info. Acts on the **active pane**.                                                |
-| **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one to eject it), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), and Favorites. |
+| **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one to eject it), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), Favorites, and a footer with Settings (left) and Update (right). |
 | **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                            |
 | **Transfer panel** | Floating transfer queue in a bottom corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                                  |
 | **Inspector**      | Right-hand info panel. Toggle with **⌘I**.                                                                                                                                                     |
@@ -736,8 +736,9 @@ period key and **⌥** combinations match their position on non-US keyboards.
 
 The tab starts with an update card for the running version. **Check Now** / **Check Again** runs a
 check immediately; an available release shows **Update** (or **View Release** when Crane cannot
-install it), and downloading shows progress in the card. The two switches below control automatic
-checks.
+install it), and downloading shows progress in the card. Once the disk image is verified, the card
+shows **Install Update**: clicking it starts the same five-second countdown as the sidebar button,
+and **Cancel** stops it. The two switches below control automatic checks.
 
 | Setting                             | Default | What it does                                    |
 | ----------------------------------- | ------- | ----------------------------------------------- |
@@ -777,18 +778,22 @@ Preferences live in the same local SQLite database as your favorites.
 ## Updates
 
 Crane checks GitHub Releases on launch and once a day unless automatic checks are off in
-[Settings](#settings). When a newer version is available, Crane shows a dismissible toast rather
-than a modal.
+[Settings](#settings). When a newer version is available, the **Update** button in the sidebar
+footer replaces the old update toast; Settings → Updates shows the same status.
 
 GitHub prereleases are included by default; turn them off in [Settings](#settings). Version numbers
 are plain `MAJOR.MINOR.PATCH`; Crane does not ship versions like `0.1.0-beta.1`.
 
 Updates are not installed automatically; that requires code signing, which is not in place.
-Instead, **Download update** saves the disk image to `~/Downloads`, verifies its published SHA-256,
-and opens it. Missing checksums or mismatches stop the update. Drag Crane into Applications to
-install. Opening the image cancels active transfers, waits briefly for cleanup, then quits Crane;
-finish transfers first. If the image cannot be opened, Crane stays running and shows an error.
-If a release has no disk image, the toast links to the release page.
+**Download** saves the disk image to `~/Downloads` and verifies its published SHA-256, but leaves
+Crane running and stops at the ready state. Missing checksums or mismatches stop the update.
+**Install Update** (the download icon becomes an apply arrow) starts a five-second countdown; click
+the button again to cancel. Prerelease versions are labelled **(beta)**. At zero Crane opens the
+verified disk image and quits, and you drag Crane into Applications. Opening the image cancels
+active transfers, waits briefly for cleanup, then quits Crane; finish transfers first. If the
+downloaded file is missing or changed, the button returns to Download so it can be fetched again.
+If the image cannot be opened, Crane stays running with the ready state and an explanatory tooltip.
+If a release has no disk image, the button opens the release page.
 
 ---
 

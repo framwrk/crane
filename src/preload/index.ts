@@ -53,6 +53,15 @@ async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   return result.value;
 }
 
+/**
+ * Pass the IPC envelope through untouched. contextBridge rebuilds rejected
+ * Errors from their message, so update errors must not rely on a thrown
+ * custom Error carrying a code.
+ */
+function invokeResult<T>(channel: string, ...args: unknown[]): Promise<IpcResult<T>> {
+  return ipcRenderer.invoke(channel, ...args) as Promise<IpcResult<T>>;
+}
+
 const crane: CraneApi = {
   fs: {
     list: (dirPath: string): Promise<DirListing> => invoke(FsChannels.list, dirPath),
@@ -141,7 +150,8 @@ const crane: CraneApi = {
     version: (): Promise<string> => invoke(AppChannels.version),
     info: (): Promise<AppInfo> => invoke(AppChannels.info),
     checkForUpdate: (): Promise<UpdateInfo | null> => invoke(AppChannels.checkForUpdate),
-    downloadUpdate: (info: UpdateInfo): Promise<string> => invoke(AppChannels.downloadUpdate, info),
+    downloadUpdate: (info: UpdateInfo): Promise<IpcResult<string>> => invokeResult(AppChannels.downloadUpdate, info),
+    installUpdate: (version: string): Promise<IpcResult<void>> => invokeResult(AppChannels.installUpdate, version),
     openExternal: (url: string): Promise<void> => invoke(AppChannels.openExternal, url),
     revealLog: (): Promise<void> => invoke(AppChannels.revealLog),
     databasePath: (): Promise<string> => invoke(AppChannels.databasePath),

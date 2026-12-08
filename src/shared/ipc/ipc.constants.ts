@@ -48,6 +48,7 @@ export const SftpChannels = {
 export const AppChannels = {
   checkForUpdate: "app:checkForUpdate",
   downloadUpdate: "app:downloadUpdate",
+  installUpdate: "app:installUpdate",
   openExternal: "app:openExternal",
   version: "app:version",
   info: "app:info",

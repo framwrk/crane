@@ -1,9 +1,8 @@
 /**
- * In-app update download: streams the release DMG into ~/Downloads and mounts
- * it, so "update" is one click instead of a browser round-trip. Crane cannot
- * install over itself — that needs code signing — so the finish line is the
- * drag-to-Applications window LaunchServices opens, not a relaunch. Crane
- * quits once that window is open, so it never holds the old copy in place.
+ * In-app update download: streams the release DMG into ~/Downloads and verifies
+ * its SHA-256. Downloading no longer opens the image or quits; `installUpdate`
+ * opens the already-verified file and then quits, so the user reaches the
+ * drag-to-Applications window only after the explicit apply step.
  *
  * The renderer is not trusted: it supplies a version only, and main derives the
  * release, the destination, and the expected SHA-256 itself.
@@ -15,7 +14,12 @@ import {
   updateDownloadPath,
 } from "./update-download.utils";
 import { Readable, Transform } from "node:stream";
-import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
+import {
+  UPDATE_ERROR_CODES,
+  type UpdateDownloadState,
+  type UpdateErrorCode,
+  type UpdateInfo,
+} from "@shared/update/update.types";
 import { type UpdateRelease, resolveUpdateRelease } from "./update-release";
 import { access, rename, rm } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
@@ -36,22 +40,51 @@ const QUIT_DELAY_MS = 250;
 
 const OPEN_TIMEOUT_MS = 10_000;
 
-let active: Promise<string> | null = null;
+let active: { version: string; promise: Promise<string> } | null = null;
+let installing = false;
+
+/** The last download that passed verification and can be opened by install. */
+let verified: { version: string; path: string; checksum: string } | null = null;
+
+function updateError(code: UpdateErrorCode, message: string): Error {
+  const error = new Error(message) as NodeJS.ErrnoException;
+  error.code = code;
+  return error;
+}
 
 function emit(state: UpdateDownloadState): void {
   broadcast(AppChannels.updateDownloadState, state);
 }
 
 /**
- * Download the DMG for `info.version` and mount it; resolves with the final
- * path. Concurrent calls coalesce onto the single in-flight download.
+ * Download and verify the DMG for `info.version`; resolves with the final path
+ * but does not open it. The same version joins the in-flight download; a
+ * different version is rejected while it runs.
  */
 export function downloadUpdate(info: UpdateInfo): Promise<string> {
-  if (active) return active;
-  active = run(info).finally(() => {
+  let version: string;
+  try {
+    version = canonicalUpdateVersion(info?.version);
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  if (installing) {
+    return Promise.reject(updateError(UPDATE_ERROR_CODES.busy, "Crane is opening the installer. Try again after it restarts."));
+  }
+  if (active) {
+    if (active.version === version) return active.promise;
+    return Promise.reject(
+      updateError(
+        UPDATE_ERROR_CODES.busy,
+        `Crane ${active.version} is already downloading. Wait for it to finish before trying ${version}.`,
+      ),
+    );
+  }
+  const promise = run(info).finally(() => {
     active = null;
   });
-  return active;
+  active = { version, promise };
+  return promise;
 }
 
 /**
@@ -176,9 +209,15 @@ async function run(info: UpdateInfo): Promise<string> {
     const release = await resolveUpdateRelease(version);
 
     if (await exists(dest)) {
-      if ((await sha256File(dest)) === release.checksum) {
+      let existingChecksum: string;
+      try {
+        existingChecksum = await sha256File(dest);
+      } catch {
+        throw new Error(`The existing download at ${dest} can't be read. Remove it and try again.`);
+      }
+      if (existingChecksum === release.checksum) {
+        verified = { version, path: dest, checksum: release.checksum };
         emit({ status: "done", version, receivedBytes: 0, totalBytes: 0, path: dest });
-        await openDiskImage(dest);
         return dest;
       }
       log("update download", "existing disk image failed verification; downloading again");
@@ -187,8 +226,8 @@ async function run(info: UpdateInfo): Promise<string> {
     emit({ status: "downloading", version, receivedBytes: 0, totalBytes: 0 });
     const { received, total } = await downloadVerified(release, part, version);
     await rename(part, dest);
+    verified = { version, path: dest, checksum: release.checksum };
     emit({ status: "done", version, receivedBytes: received, totalBytes: total, path: dest });
-    await openDiskImage(dest);
     return dest;
   } catch (err) {
     if (part) await rm(part, { force: true }).catch(() => {});
@@ -201,5 +240,55 @@ async function run(info: UpdateInfo): Promise<string> {
     });
     log("update failed", (err as Error).message);
     throw err;
+  }
+}
+
+/**
+ * Open the installer for an already-verified download and quit after the open
+ * succeeds. The renderer supplies only the version; the path and checksum come
+ * from the verified record. The file is re-hashed here so tampering between
+ * download and apply cannot reach LaunchServices.
+ */
+export async function installUpdate(versionInput: unknown): Promise<void> {
+  const version = canonicalUpdateVersion(versionInput);
+  if (active) throw updateError(UPDATE_ERROR_CODES.busy, "An update download is still running");
+  if (installing) throw updateError(UPDATE_ERROR_CODES.busy, "The installer is already opening");
+
+  // Reserve before the first await so two calls cannot both pass the guard.
+  installing = true;
+  let handedOff = false;
+  try {
+    const record = verified;
+    if (!record || record.version !== version) {
+      throw updateError(UPDATE_ERROR_CODES.downloadRequired, "Download the update first");
+    }
+    let currentChecksum: string;
+    try {
+      if (!(await exists(record.path))) {
+        throw updateError(UPDATE_ERROR_CODES.downloadRequired, "The downloaded update is missing. Download it again.");
+      }
+      currentChecksum = await sha256File(record.path);
+    } catch (err) {
+      verified = null;
+      if ((err as NodeJS.ErrnoException).code === UPDATE_ERROR_CODES.downloadRequired) throw err;
+      throw updateError(
+        UPDATE_ERROR_CODES.downloadRequired,
+        "The downloaded update can't be read. Remove it and download it again.",
+      );
+    }
+    if (currentChecksum !== record.checksum) {
+      verified = null;
+      throw updateError(
+        UPDATE_ERROR_CODES.downloadRequired,
+        "The downloaded update changed after verification. Download it again.",
+      );
+    }
+    // Accepted gap: openPath takes a path, so a same-user process could swap the
+    // file between this hash and the open; such a process can already write here.
+    await openDiskImage(record.path);
+    // Keep the reservation through the quit grace period. On failure, release.
+    handedOff = true;
+  } finally {
+    if (!handedOff) installing = false;
   }
 }

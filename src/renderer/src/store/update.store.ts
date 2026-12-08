@@ -1,0 +1,192 @@
+import { UPDATE_ERROR_CODES, type UpdateDownloadState, type UpdateInfo } from "@shared/update/update.types";
+import { type UpdateEvent, type UpdateUiState, initialUpdateState, reduceUpdateState } from "@/lib/update-state.utils";
+import { pushToast } from "./pane.store";
+import { useSyncExternalStore } from "react";
+
+let state: UpdateUiState = initialUpdateState;
+let bound = false;
+let previewing = false;
+let countdownTimer: ReturnType<typeof setInterval> | null = null;
+let countdownStartedAt = 0;
+const listeners = new Set<() => void>();
+const CANCEL_GRACE_MS = 300;
+
+function emit(): void {
+  for (const listener of listeners) listener();
+}
+
+function clearCountdown(): void {
+  if (countdownTimer !== null) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+}
+
+function apply(event: UpdateEvent): UpdateUiState {
+  const previous = state;
+  const next = reduceUpdateState(previous, event);
+  if (next !== previous) {
+    state = next;
+    if (previous.status === "countdown" && next.status !== "countdown") {
+      clearCountdown();
+      countdownStartedAt = 0;
+    }
+    emit();
+  }
+  return state;
+}
+
+/** Current state for non-React callers and tests. */
+export function getUpdateState(): UpdateUiState {
+  return state;
+}
+
+export function useUpdateState(): UpdateUiState {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => state,
+  );
+}
+
+function downloadFailed(version: string, error: string, code?: string): void {
+  if (state.status !== "downloading" || state.info.version !== version) return;
+  apply({ type: "download-error", version, error });
+  const prefix = code === UPDATE_ERROR_CODES.busy ? "Couldn't start the download" : "Update failed";
+  pushToast(`${prefix}: ${error}`, "error");
+}
+
+function installFailed(error: string, code?: string): void {
+  const downloadRequired = code === UPDATE_ERROR_CODES.downloadRequired;
+  apply({ type: "install-error", error, downloadRequired });
+  pushToast(downloadRequired ? `Update failed: ${error}` : `Couldn't open the installer: ${error}`, "error");
+}
+
+export function initUpdateEvents(): void {
+  if (bound) return;
+  bound = true;
+  window.crane.app.onUpdateAvailable((info: UpdateInfo) => {
+    if (!previewing) apply({ type: "available", info });
+  });
+  window.crane.app.onUpdateDownloadState((download: UpdateDownloadState) => {
+    if (previewing) return;
+    if (download.status === "error") {
+      const wasDownloading = state.status === "downloading" && state.info.version === download.version;
+      apply({ type: "download-progress", state: download });
+      if (wasDownloading) pushToast(`Update failed: ${download.error ?? "Download failed"}`, "error");
+      return;
+    }
+    apply({ type: "download-progress", state: download });
+  });
+}
+
+export async function checkForUpdates(): Promise<void> {
+  if (previewing || state.status !== "idle") return;
+  apply({ type: "check-start" });
+  try {
+    const info = await window.crane.app.checkForUpdate();
+    apply({ type: "check-result", info });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    apply({ type: "check-result", info: null, error: message });
+    pushToast(`Couldn't check for updates: ${message}`, "error");
+  }
+}
+
+export async function startDownload(): Promise<void> {
+  if (previewing || state.status !== "available") return;
+  const info = state.info;
+  if (!info.dmgUrl) {
+    try {
+      await window.crane.app.openExternal(info.url);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      pushToast(`Couldn't open the release page: ${message}`, "error");
+    }
+    return;
+  }
+  apply({ type: "download-start" });
+  try {
+    const result = await window.crane.app.downloadUpdate(info);
+    if (!result.ok) downloadFailed(info.version, result.error.message, result.error.code);
+  } catch (err) {
+    downloadFailed(info.version, err instanceof Error ? err.message : String(err));
+  }
+}
+
+function beginInstall(info: UpdateInfo): void {
+  clearCountdown();
+  apply({ type: "begin-countdown" });
+  if (state.status !== "countdown") return;
+  countdownStartedAt = Date.now();
+  countdownTimer = setInterval(() => {
+    if (state.status !== "countdown") {
+      clearCountdown();
+      return;
+    }
+    if (state.secondsLeft === 1) {
+      clearCountdown();
+      apply({ type: "install-start" });
+      void window.crane.app.installUpdate(info.version).then(
+        (result) => {
+          if (!result.ok) installFailed(result.error.message, result.error.code);
+        },
+        (err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          installFailed(message, (err as { code?: unknown } | null)?.code as string | undefined);
+        },
+      );
+      return;
+    }
+    apply({ type: "countdown-tick" });
+  }, 1000);
+}
+
+export function cancelInstall(): void {
+  if (state.status !== "countdown") return;
+  // A double-click on Ready starts and immediately cancels; ignore that.
+  if (Date.now() - countdownStartedAt < CANCEL_GRACE_MS) return;
+  apply({ type: "cancel-countdown" });
+}
+
+export function activateUpdateButton(): void {
+  switch (state.status) {
+    case "idle":
+      void checkForUpdates();
+      return;
+    case "available":
+      void startDownload();
+      return;
+    case "ready":
+      beginInstall(state.info);
+      return;
+    case "countdown":
+      cancelInstall();
+      return;
+    case "checking":
+    case "downloading":
+    case "installing":
+      return;
+  }
+}
+
+/**
+ * Dev-only state forcing for screenshots. Freezes real events until called
+ * with null. This is guarded by import.meta.env.DEV and tree-shaken.
+ */
+export function previewUpdateState(next: UpdateUiState | null): void {
+  previewing = next !== null;
+  clearCountdown();
+  state = next ?? initialUpdateState;
+  emit();
+}
+
+if (import.meta.env.DEV) {
+  (
+    window as typeof window & {
+      __cranePreviewUpdate?: (next: UpdateUiState | null) => void;
+    }
+  ).__cranePreviewUpdate = previewUpdateState;
+}
