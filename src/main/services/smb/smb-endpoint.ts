@@ -124,6 +124,9 @@ export class SmbEndpoint implements TransferEndpoint {
       options.signal?.throwIfAborted();
       return connection.run((client) => {
         options.signal?.throwIfAborted();
+        // smb3-client awaits its tree lookup and open before sending SET_INFO;
+        // it exports no lower-level rename or file id, so an abort after this
+        // check can still commit inside the library.
         return client.rename(connection.path(from), connection.path(to), { replace: true });
       });
     });
