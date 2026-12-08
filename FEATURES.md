@@ -638,7 +638,9 @@ and one named for the file and the time, holding the original file name. Every e
 folder. On the next launch, Crane removes folders it can prove still hold exactly the downloaded
 file unchanged. Anything edited, unknown or unreadable stays, and a notice offers **Reveal in
 Finder**, which opens Edited Files. **Dismiss** only hides the notice; kept edits stay in App
-Support until you delete them. Closing the editor alone does not end monitoring.
+Support until you delete them. Closing the editor alone does not end monitoring. One residual: a
+write made through a file the editor already holds open can land after Crane's final check, and
+that late write is lost.
 
 ---
 

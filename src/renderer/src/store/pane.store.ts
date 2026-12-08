@@ -141,7 +141,7 @@ export interface AppState {
   confirmDelete: { paneId: PaneId; names: string[] } | null;
   /** Pending window-close or quit confirmation; counts update on repeats. */
   closePrompt: (ClosePromptRequest & { mode: "close" | "quit" }) | null;
-  /** Unseen recovery copies kept when an edit upload could not finish. */
+  /** Unseen edited files kept when an edit upload could not finish. */
   recoveredEditsNotice: RecoveredEditsNotice | null;
   /**
    * Conflict decisions are modal: a job waits on the user, so file shortcuts

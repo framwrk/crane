@@ -83,7 +83,7 @@ export interface CraneApi {
     /** Download to temp + open in default editor; re-uploads on save. */
     open(sessionId: string, remotePath: string): Promise<string>;
     onEvent(cb: (event: EditEventPayload) => void): () => void;
-    /** Unseen recovery copies kept when uploads could not finish. */
+    /** Unseen edited files kept when uploads could not finish. */
     recoveredNotice(): Promise<RecoveredEditsNotice | null>;
     onRecoveredNotice(cb: (notice: RecoveredEditsNotice | null) => void): () => void;
     revealRecovered(): Promise<void>;

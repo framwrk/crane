@@ -120,9 +120,9 @@ export const EditChannels = {
   open: "edit:open",
   /** main → renderer re-upload notifications. */
   event: "edit:event",
-  /** renderer → main: unseen recovery copies from an interrupted close. */
+  /** renderer → main: unseen edited files from an interrupted close. */
   recoveredNotice: "edit:recoveredNotice",
-  /** main → renderer: recovery copies were added. */
+  /** main → renderer: edited files were added. */
   recoveredNoticeChanged: "edit:recoveredNoticeChanged",
   revealRecovered: "edit:revealRecovered",
   dismissRecovered: "edit:dismissRecovered",

@@ -11,7 +11,7 @@ interface RecoveredEditsNoticeViewProps {
 }
 
 /**
- * Persistent notice for recovery copies kept when an editor save did not finish
+ * Persistent notice for edited files kept when an editor save did not finish
  * uploading. The live region stays mounted so screen readers announce the
  * message when it appears. Dismiss marks exactly the IDs shown as seen.
  */

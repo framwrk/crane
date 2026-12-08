@@ -1,4 +1,4 @@
-/** Notice text for recovery copies kept when edits could not finish uploading. */
+/** Notice text for edited files kept when edits could not finish uploading. */
 export function recoveredEditsMessage(count: number): string {
   return count === 1
     ? "1\u00A0edited file was kept because it hadn’t finished uploading"
