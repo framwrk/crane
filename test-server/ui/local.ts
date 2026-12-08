@@ -1126,6 +1126,8 @@ export function settingsCases(root: string): Case[] {
               `(()=>{const group=document.getElementById('${groupId}');const checked=group.querySelector('[role=radio][aria-checked=true]');return JSON.stringify({label:checked?.innerText.trim()??'',focused:document.activeElement===checked})})()`,
             ),
           ) as { label: string; focused: boolean };
+        const radioSettled = (groupId: string, label: string): string =>
+          `(()=>{const group=document.getElementById('${groupId}');const checked=group?.querySelector('[role=radio][aria-checked=true]');return !!checked&&checked.innerText.trim()==='${label}'&&document.activeElement===checked})()`;
         const original = (
           await ui.call("Runtime.evaluate", {
             expression: "window.crane.prefs.get()",
@@ -1154,10 +1156,10 @@ export function settingsCases(root: string): Case[] {
             `(()=>{const radio=document.querySelector('#pref-appearance [role=radio][data-value="dark"]');radio.focus();return document.activeElement===radio})()`,
           );
           await ui.key("ArrowLeft");
-          await delay(200);
+          await ui.wait(radioSettled("pref-appearance", "Light"), "appearance radio settles on Light with focus");
           assert.deepEqual(await radioState("pref-appearance"), { label: "Light", focused: true });
           await ui.key("ArrowDown");
-          await delay(200);
+          await ui.wait(radioSettled("pref-appearance", "Dark"), "appearance radio settles on Dark with focus");
           assert.deepEqual(await radioState("pref-appearance"), { label: "Dark", focused: true });
 
           if (
@@ -1173,7 +1175,7 @@ export function settingsCases(root: string): Case[] {
             `(()=>{const radio=document.querySelector('#pref-row-density [role=radio][data-value="comfortable"]');radio.focus();return document.activeElement===radio})()`,
           );
           await ui.key("ArrowUp");
-          await delay(200);
+          await ui.wait(radioSettled("pref-row-density", "Compact"), "row density radio settles on Compact with focus");
           assert.deepEqual(await radioState("pref-row-density"), { label: "Compact", focused: true });
 
           await ui.button("Transfers");
@@ -1190,7 +1192,10 @@ export function settingsCases(root: string): Case[] {
             `(()=>{const radio=document.querySelector('#pref-transfer-panel-side [role=radio][data-value="right"]');radio.focus();return document.activeElement===radio})()`,
           );
           await ui.key("ArrowLeft");
-          await delay(200);
+          await ui.wait(
+            radioSettled("pref-transfer-panel-side", "Bottom left"),
+            "transfer panel side radio settles on Bottom left with focus",
+          );
           assert.deepEqual(await radioState("pref-transfer-panel-side"), { label: "Bottom left", focused: true });
 
           await ui.button("Favorites");
@@ -1200,12 +1205,41 @@ export function settingsCases(root: string): Case[] {
             "(()=>{const ds=[...document.querySelectorAll('[role=dialog]')];return ds.length===2 && document.activeElement?.closest('[role=dialog]')===ds[ds.length-1]})()",
             "nested favorite dialog has focus",
           );
-          await ui.key("Escape");
-          await ui.wait("document.querySelectorAll('[role=dialog]').length===1", "nested dialog closed first");
-          await ui.wait(
-            "document.activeElement?.closest('[role=dialog]')!==null",
-            "focus returns to Settings after the nested dialog",
+          // Fault injection for this close only: delay animation frames so
+          // Base UI's final-frame restore fires after any legacy timer.
+          // Entries live in the map until delivery or cancellation, so
+          // cancelAnimationFrame still works during the 100 ms delay and
+          // clears whichever of the pending frame or the scheduled timer
+          // sits behind the id. Both patched functions go back in a finally
+          // right after the assertion, which settles outstanding delayed
+          // work: with the real functions back in place, each leftover's
+          // frame or timer is cancelled and its callback invoked
+          // synchronously once with performance.now(), since the
+          // artificial delay already made it overdue.
+          // Restore rendering before the injection: the delayed restore below
+          // depends on animation frames, which a hidden window suspends.
+          await ui.ensureVisible();
+          await ui.read(
+            "(()=>{const raf=window.requestAnimationFrame,cancel=window.cancelAnimationFrame,pending=new Map();window.requestAnimationFrame=(cb)=>{const handle={cancelled:false,timerId:null,cb};const frameId=raf((now)=>{if(handle.cancelled){pending.delete(frameId);return}handle.timerId=setTimeout(()=>{pending.delete(frameId);cb(now)},100)});pending.set(frameId,handle);return frameId};window.cancelAnimationFrame=(id)=>{const handle=pending.get(id);if(handle){pending.delete(id);handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(id)}else cancel(id)};window.__craneRafDelay=()=>{window.requestAnimationFrame=raf;window.cancelAnimationFrame=cancel;for(const [frameId,handle] of pending){if(handle.cancelled)continue;handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(frameId);handle.cb(performance.now())}pending.clear()}})()",
           );
+          try {
+            await ui.key("Escape");
+            await ui.wait(
+              "[...document.querySelectorAll('[role=dialog]')].filter((d)=>!d.hasAttribute('data-closed')).length===1",
+              "nested dialog closed first",
+            );
+            await ui.wait(
+              "document.activeElement===document.querySelector('[role=dialog] input[aria-label=\"Search settings\"]')",
+              "focus returns to Search settings after the nested dialog",
+              2000,
+            );
+          } finally {
+            try {
+              await ui.read("(()=>{window.__craneRafDelay?.();delete window.__craneRafDelay;return true})()");
+            } catch {
+              // Nothing left to restore if the app already died on a failure.
+            }
+          }
 
           await ui.button("Keybindings");
           await ui.click(`[...document.querySelectorAll('[role=dialog] button[aria-label^="Shortcut "]')][0]`);
@@ -1214,6 +1248,10 @@ export function settingsCases(root: string): Case[] {
           await ui.wait(
             `!document.querySelector('[role=dialog] button[aria-label^="Recording a shortcut"]')`,
             "recording canceled",
+          );
+          await ui.wait(
+            "document.querySelectorAll('[role=dialog]').length===1",
+            "settings dialog alone after recording canceled",
           );
           assert.equal(await ui.read("document.querySelectorAll('[role=dialog]').length"), 1);
           await ui.wait(
@@ -1252,6 +1290,15 @@ export function settingsCases(root: string): Case[] {
             true,
           );
           await ui.key("Escape");
+          // A hidden window pauses the exit animation, so a closed dialog can
+          // stay mounted with no way to finish (see ElectronUI.ensureVisible).
+          // Assert the logical close first, restore rendering, then keep the
+          // strict DOM-removal check for the visible case.
+          await ui.wait(
+            "[...document.querySelectorAll('[role=dialog]')].every((d)=>d.hasAttribute('data-closed'))",
+            "settings closed after search cleared",
+          );
+          await ui.ensureVisible();
           await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after search cleared");
 
           await ui.settings();

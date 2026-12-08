@@ -3268,16 +3268,6 @@ export function SettingsDialog(): React.JSX.Element {
     if (!settingsOpen) return;
     scrollRef.current?.scrollTo({ top: 0 });
   }, [settingsOpen, tab]);
-  const nestedWasOpen = useRef(false);
-  useEffect(() => {
-    const nestedOpen = editingFavorite !== null || addingFavorite;
-    if (nestedWasOpen.current && !nestedOpen) {
-      setTimeout(() => {
-        if (!popupRef.current?.contains(document.activeElement)) searchInputRef.current?.focus();
-      }, 50);
-    }
-    nestedWasOpen.current = nestedOpen;
-  }, [editingFavorite, addingFavorite]);
 
   function selectTab(next: TabId): void {
     if (next === tab) return;
