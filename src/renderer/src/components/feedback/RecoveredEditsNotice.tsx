@@ -1,6 +1,6 @@
-import { HardDriveDownload, X } from "lucide-react";
 import { pushToast, setRecoveredEditsNotice, useAppState } from "@/store/pane.store";
 import { Button } from "@/components/ui/button";
+import { HardDriveDownload } from "lucide-react";
 import { recoveredEditsMessage } from "@/lib/recovered-edits.utils";
 
 /**
@@ -48,13 +48,6 @@ export function RecoveredEditsNotice(): React.JSX.Element | null {
           </Button>
         </div>
       </div>
-      <button
-        className="hover:bg-accent shrink-0 rounded p-0.5 transition-colors duration-[140ms]"
-        onClick={dismiss}
-        aria-label="Dismiss"
-      >
-        <X className="size-3.5" />
-      </button>
     </div>
   );
 }
