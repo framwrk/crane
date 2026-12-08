@@ -27,6 +27,9 @@ test("toasts and the recovery notice follow the left notification corner", () =>
 
   expect(markup).toContain("left-3");
   expect(markup).not.toContain("right-5");
+  expect(markup).toContain("absolute");
+  expect(markup).not.toContain("fixed");
+  expect(markup).toContain("max-w-[calc(100%-1.5rem)]");
   expect(markup).toContain("Transfer complete");
   expect(markup).toContain("1\u00A0edited file was kept because it hadn’t finished uploading");
 });

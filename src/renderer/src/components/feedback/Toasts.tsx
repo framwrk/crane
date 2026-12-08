@@ -16,7 +16,7 @@ export function ToastsView({
   return (
     <div
       className={cn(
-        "pointer-events-none fixed bottom-[calc(0.75rem+var(--transfer-panel-clearance,0px))] z-50 flex w-80 flex-col gap-2 transition-[bottom] duration-[240ms] motion-reduce:transition-none",
+        "pointer-events-none absolute bottom-[calc(0.75rem+var(--transfer-panel-clearance,0px))] z-50 flex w-80 max-w-[calc(100%-1.5rem)] flex-col gap-2 transition-[bottom] duration-[240ms] motion-reduce:transition-none",
         side === "left" ? "left-3" : "right-5",
       )}
     >
