@@ -556,6 +556,24 @@ test("a document replaced at the final check restores the folder with the new by
   expect(manifest().items[0]!.kept).toBe(true);
 });
 
+test("a document swapped before the final identity check restores the folder", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const folder = dirname(localPath);
+  await editSessions.close(localPath);
+  const replacement = join(userDataRoot, "replacement.txt");
+  writeFileSync(replacement, "replaced bytes");
+
+  const relaunched = relaunch({
+    beforeQuarantineDelete: (documentPath) => renameSync(replacement, documentPath),
+  });
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(existsSync(folder)).toBe(true);
+  expect(readFileSync(localPath, "utf8")).toBe("replaced bytes");
+  expect(manifest().items[0]!.kept).toBe(true);
+});
+
 test("a leftover .download file is removed and not surfaced", async () => {
   mkdirSync(cleanupRoot(), { recursive: true });
   writeFileSync(join(cleanupRoot(), `${randomUUID()}.download`), "partial");
@@ -576,10 +594,26 @@ test("a symlinked Edit Cleanup root is left alone", async () => {
   const outside = mkdtempSync(join(tempRoot, "outside-"));
   const leftover = join(outside, `${randomUUID()}.download`);
   writeFileSync(leftover, "outside");
+  const personal = join(outside, "Personal");
+  mkdirSync(personal);
+  writeFileSync(join(personal, "notes.txt"), "personal");
   symlinkSync(outside, cleanupRoot());
 
   expect(await editSessions.recoveredNotice()).toBeNull();
   expect(readFileSync(leftover, "utf8")).toBe("outside");
+  expect(readFileSync(join(personal, "notes.txt"), "utf8")).toBe("personal");
+  expect(serverFolders("Unknown server")).toHaveLength(0);
+});
+
+test("a non-UUID directory in Edit Cleanup is left in place", async () => {
+  mkdirSync(cleanupRoot(), { recursive: true });
+  const personal = join(cleanupRoot(), "Personal");
+  mkdirSync(personal);
+  writeFileSync(join(personal, "notes.txt"), "personal");
+
+  expect(await editSessions.recoveredNotice()).toBeNull();
+  expect(readFileSync(join(personal, "notes.txt"), "utf8")).toBe("personal");
+  expect(serverFolders("Unknown server")).toHaveLength(0);
 });
 
 test("a pending save at Close keeps the edited file in place", async () => {
@@ -1139,18 +1173,19 @@ test("a clean leftover in Edit Cleanup is deleted at launch", async () => {
   expect(manifest().items).toHaveLength(0);
 });
 
-test("a cleanup leftover without a manifest entry is kept, not deleted", async () => {
-  const quarantine = join(cleanupRoot(), "lost-edit");
+test("a UUID cleanup leftover without a manifest entry is restored, not deleted", async () => {
+  const id = randomUUID();
+  const quarantine = join(cleanupRoot(), id);
   mkdirSync(quarantine, { recursive: true });
   writeFileSync(join(quarantine, "notes.txt"), "lost content");
 
   const notice = await editSessions.recoveredNotice();
-  const keptFolder = join(editedRoot(), "Unknown server", "lost-edit");
+  const keptFolder = join(editedRoot(), "Unknown server", id);
 
   expect(notice?.count).toBe(1);
   expect(existsSync(quarantine)).toBe(false);
   expect(readFileSync(join(keptFolder, "notes.txt"), "utf8")).toBe("lost content");
-  expect(manifest().items[0]?.folder).toBe("Unknown server/lost-edit");
+  expect(manifest().items[0]?.folder).toBe(`Unknown server/${id}`);
 });
 
 test("a corrupt manifest keeps every folder once and preserves its bytes", async () => {
