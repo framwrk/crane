@@ -237,16 +237,17 @@ Disconnect key never closes the window when nothing is connected.
 
 Closing the window with ⌘W, **Window → Close Window**, or the red button asks first when transfers run,
 a server is connected or an edited file has not finished uploading. Closing never uploads an editor
-save: it aborts the upload, keeps a recoverable copy, cancels unfinished transfers, removes their
+save: it aborts the upload, keeps the edited file, cancels unfinished transfers, removes their
 partial files and disconnects. **⌘Q** asks **Quit Crane?** for the same work; Quit keeps the same
-recovery copies, cancels transfers, removes partial files and disconnects. A notice after a
+edited files, cancels transfers, removes partial files and disconnects. A notice after a
 disconnect, and on the next launch, offers **Reveal in Finder** and **Dismiss**, with no close
-button; Dismiss marks the copies as seen. The editor's working file is kept every time an edit has
-not been uploaded, under `~/Library/Application Support/Crane/Edit Sessions`, with a `.source` link
-beside the recovery copy. On the next launch, Crane refreshes the provisional copy with the working
-file's final content once the save has stopped changing, and keeps the working file and link. If the
-working file is gone, the provisional copy stays. **Dismiss** only hides the notice; kept edits stay
-in App Support until you delete them. The update auto-quit skips the prompt.
+button; Dismiss marks those edits as seen. An edit that has not been uploaded stays where the editor
+saved it, under `~/Library/Application Support/Crane/Edited Files` in a folder named for the file
+and the time, and keeps that file's real name. Crane never copies it and never deletes it at close.
+On the next launch, Crane removes folders it can prove still hold exactly the downloaded file
+unchanged; anything edited, unknown or unreadable stays and is shown in the notice. **Dismiss** only
+hides the notice; kept edits stay in App Support until you delete them. The update auto-quit skips the
+prompt.
 
 ---
 
@@ -627,19 +628,17 @@ so their permissions are read-only. Local permissions are read-only.
 
 Right-click a remote file → **Edit in External Editor**.
 
-Crane downloads the file to a working folder in its application data folder, opens it in your
+Crane downloads the file to its application data folder, opens it in your
 default app for that file type, and polls for changes. Settled saves re-upload through `.crane-part`
 staging; a toast confirms each upload. When you close the window, quit, or disconnect, Crane aborts
 any upload in progress and never starts a new one. If the latest local save is not confirmed
-uploaded, Crane waits up to 2 seconds for the file to settle, copies it to **Recovered Edits**
-(`~/Library/Application Support/Crane/Recovered Edits` on macOS) under a folder named for the
-server, and keeps the editor's working file under `Edit Sessions` with a `.source` link. On the next
-launch, Crane refreshes the provisional copy from the working file once the save is stable, and keeps
-the working file and link. A missing working file leaves the provisional copy in place. **Dismiss**
-only hides the notice; the working file, folder and link stay in App Support until you delete them.
-An unreferenced `Edit Sessions` folder with a saved session record is adopted as a recovery entry; a
-folder with only that record is removed. A notice offers **Reveal in Finder**; dismissing it marks
-those copies as seen. Closing the editor alone does not end monitoring.
+uploaded, the edited file stays where the editor saved it: **Edited Files**
+(`~/Library/Application Support/Crane/Edited Files` on macOS), under a folder named for the server
+and one named for the file and the time, holding the original file name. Every edit gets its own
+folder. On the next launch, Crane removes folders it can prove still hold exactly the downloaded
+file unchanged. Anything edited, unknown or unreadable stays, and a notice offers **Reveal in
+Finder**, which opens Edited Files. **Dismiss** only hides the notice; kept edits stay in App
+Support until you delete them. Closing the editor alone does not end monitoring.
 
 ---
 
