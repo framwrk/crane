@@ -1,0 +1,48 @@
+import { expect, test } from "bun:test";
+import { RecoveredEditsNoticeView } from "../src/renderer/src/components/feedback/RecoveredEditsNotice";
+import { ToastsView } from "../src/renderer/src/components/feedback/Toasts";
+import { renderToStaticMarkup } from "react-dom/server";
+import { toastsClearTransferPanel } from "../src/renderer/src/lib/toast-clearance.utils";
+
+const noop = (): void => {};
+
+function render(side: "left" | "right", notice: { count: number; folder: string; ids: string[] } | null): string {
+  return renderToStaticMarkup(
+    <ToastsView
+      side={side}
+      toasts={[{ id: 1, message: "Transfer complete", kind: "success" }]}
+      notice={
+        <RecoveredEditsNoticeView
+          notice={notice}
+          onReveal={noop}
+          onDismiss={noop}
+        />
+      }
+    />,
+  );
+}
+
+test("toasts and the recovery notice follow the left notification corner", () => {
+  const markup = render("left", { count: 1, folder: "/tmp/recovered", ids: ["a"] });
+
+  expect(markup).toContain("left-3");
+  expect(markup).not.toContain("right-5");
+  expect(markup).toContain("Transfer complete");
+  expect(markup).toContain("1\u00A0edited file was kept because it hadn’t finished uploading");
+});
+
+test("the right corner keeps the panel-aligned inset", () => {
+  const markup = render("right", null);
+
+  expect(markup).toContain("right-5");
+  expect(markup).not.toContain("left-3");
+});
+
+test("toasts clear the transfer panel in either corner while it is visible", () => {
+  for (const side of ["left", "right"] as const) {
+    expect(render(side, null)).toContain("var(--transfer-panel-clearance,0px)");
+  }
+
+  expect(toastsClearTransferPanel(0)).toBe(false);
+  expect(toastsClearTransferPanel(1)).toBe(true);
+});

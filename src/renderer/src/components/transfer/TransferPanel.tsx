@@ -16,6 +16,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { TOAST_CLEARANCE_VAR, toastsClearTransferPanel } from "@/lib/toast-clearance.utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type {
   TransferItemSnapshot,
@@ -42,8 +43,7 @@ import { useAppState } from "@/store/pane.store";
 
 const LIST_ID = "transfer-panel-jobs";
 
-/** CSS variable the toast stacks read to sit above a panel in their corner. */
-export const TOAST_CLEARANCE_VAR = "--transfer-panel-clearance";
+/** Gap between a visible transfer panel and the toast stack above it. */
 const PANEL_GAP_PX = 8;
 const PANEL_BOTTOM_INSET_PX = 36;
 
@@ -1023,7 +1023,7 @@ export function TransferPanel(): React.JSX.Element {
   const { jobs, panelExpanded, announcement } = useTransfers();
   const { transferPanelSide } = useAppState();
   const panelRef = useRef<HTMLElement>(null);
-  useToastClearance(panelRef, jobs.length > 0 && transferPanelSide === "right");
+  useToastClearance(panelRef, toastsClearTransferPanel(jobs.length));
   // Keep this mounted even before the queue has jobs: a failure can be the
   // first transfer event, and a live region must exist when its text arrives.
   const liveRegion = (

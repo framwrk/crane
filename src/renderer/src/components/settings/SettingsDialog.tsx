@@ -120,9 +120,14 @@ function useSettingsEscape(active: boolean, handler: EscapeHandler): void {
   }, [active, layers]);
 }
 
-const TABS: { id: TabId; label: string; icon: LucideIcon }[] = [
+const TABS: { id: TabId; label: string; icon: LucideIcon; keywords?: string[] }[] = [
   { id: "general", label: "General", icon: Settings2 },
-  { id: "appearance", label: "Appearance", icon: Contrast },
+  {
+    id: "appearance",
+    label: "Appearance",
+    icon: Contrast,
+    keywords: ["notification", "notifications", "corner", "toast", "toasts", "transfer panel", "position"],
+  },
   { id: "favorites", label: "Favorites", icon: Star },
   { id: "transfers", label: "Transfers", icon: ArrowUpDown },
   { id: "keybindings", label: "Keybindings", icon: Keyboard },
@@ -1468,6 +1473,23 @@ function AppearancePanel({
           />
         </Row>
         <DensityPreview density={prefs.rowDensity} />
+        <Row
+          label="Notification corner"
+          description="Which bottom corner the transfer panel and notifications appear in."
+          separated
+          htmlFor="pref-transfer-panel-side"
+        >
+          <Segmented
+            id="pref-transfer-panel-side"
+            label="Notification corner"
+            value={prefs.transferPanelSide}
+            options={[
+              { value: "left", label: "Bottom left", icon: ArrowDownLeft },
+              { value: "right", label: "Bottom right", icon: ArrowDownRight },
+            ]}
+            onChange={(side) => save({ transferPanelSide: side })}
+          />
+        </Row>
       </Section>
       <Section
         title="Window"
@@ -2134,25 +2156,8 @@ function TransfersPanel({
       </Section>
       <Section title="Transfer panel">
         <Row
-          label="Position"
-          description="Which bottom corner of the workspace the transfer panel floats in."
-          htmlFor="pref-transfer-panel-side"
-        >
-          <Segmented
-            id="pref-transfer-panel-side"
-            label="Transfer panel position"
-            value={prefs.transferPanelSide}
-            options={[
-              { value: "left", label: "Bottom left", icon: ArrowDownLeft },
-              { value: "right", label: "Bottom right", icon: ArrowDownRight },
-            ]}
-            onChange={(side) => save({ transferPanelSide: side })}
-          />
-        </Row>
-        <Row
           label="Speed window"
           description="Sets the trailing window for the average and median speeds in the transfer panel."
-          separated
           htmlFor="pref-speed-window"
         >
           <SettingsSelect
@@ -2993,7 +2998,9 @@ function SettingsSidebarNav({
 
   const trimmed = query.trim().toLowerCase();
   const searching = trimmed.length > 0;
-  const results = searching ? TABS.filter((t) => t.label.toLowerCase().includes(trimmed)) : [];
+  const results = searching
+    ? TABS.filter((t) => [t.label, ...(t.keywords ?? [])].join(" ").toLowerCase().includes(trimmed))
+    : [];
   const maxResultIndex = Math.max(results.length - 1, 0);
   if (activeResultIndex > maxResultIndex) {
     setActiveResultIndex(maxResultIndex);

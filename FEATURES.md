@@ -42,7 +42,7 @@ it with a second server for [remote-to-remote transfers](#transferring-files).
 | **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Refresh, New Folder, Move to Trash, and Get Info. Acts on the **active pane**.                                                |
 | **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one to eject it), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), Favorites, and a footer with Settings (left) and Update (right). |
 | **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                            |
-| **Transfer panel** | Floating transfer queue in a bottom corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                                  |
+| **Transfer panel** | Floating transfer queue in the notification corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                          |
 | **Inspector**      | Right-hand info panel. Toggle with **⌘I**.                                                                                                                                                     |
 
 **The active pane** is marked by a faint accent-tinted hairline under its header and full-strength
@@ -525,13 +525,13 @@ disk durability, and cannot prevent another writer changing a file after it was 
 
 ### Queue controls
 
-The transfer panel floats in the bottom-right corner of the workspace (bottom-left if you choose
-that in **Settings › Transfers**). It opens when a transfer starts; the chevron at its top collapses
-it to a summary card with the overall progress and rate, so the panes stay usable while transfers
-run. The card's own background is the progress fill: it tracks running progress and turns green
-when finished or red on failure. Click the card or the chevron to open it again, and press
-**Escape** inside it to collapse it.
-Toasts stack above the panel when they share its corner.
+The transfer panel floats in the bottom-right corner of the workspace by default; **Settings ›
+Appearance › Notification corner** moves it, along with toasts and the recovery notice, to the
+bottom-left. It opens when a transfer starts; the chevron at its top collapses it to a summary card
+with the overall progress and rate, so the panes stay usable while transfers run. The card's own
+background is the progress fill: it tracks running progress and turns green when finished or red on
+failure. Click the card or the chevron to open it again, and press **Escape** inside it to collapse
+it. Toasts and the recovery notice stack above the panel in the shared corner.
 
 The panel shows one row per selected item, each with its own progress bar, transfer rate, and
 bytes moved. Selected folders are grouped into a single row that aggregates the files beneath them.
@@ -665,6 +665,9 @@ make while Crane is running.
 **Row density**: Compact (the default) or Comfortable. Compact matches Finder's default row
 height; the card previews the selected density.
 
+**Notification corner** (Bottom right): places the transfer panel, toasts, and the recovery notice
+in the bottom-left or bottom-right corner of the workspace.
+
 **Window — Liquid Glass** (On): lets the desktop show through the sidebar and toolbar while the
 panes, dialogs, and transfer panel stay solid. **Strength** runs from 0 (most solid) to 100 (most
 transparent); 50 is the default and matches the standard look. **Color** is off at 0; at 1–100 the
@@ -705,7 +708,6 @@ without connecting a pane.
 | **Stall timeout**                    | 60 s         | Abandon a file after this long without progress.                                                         |
 | **Retries per file**                 | 5            | Per-file retries after a dead channel before reporting failure.                                          |
 | **Speed window**                     | 30 s         | Trailing window for the transfer panel's average and median speeds.                                      |
-| **Transfer panel position**          | Bottom right | Which bottom corner of the workspace the transfer panel floats in.                                       |
 
 ### Keybindings
 

@@ -1,13 +1,26 @@
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
-import { dismissToast, useAppState } from "@/store/pane.store";
+import { type Toast, dismissToast, useAppState } from "@/store/pane.store";
 import { RecoveredEditsNotice } from "@/components/feedback/RecoveredEditsNotice";
+import type { TransferPanelSide } from "@shared/prefs/prefs.types";
 import { cn } from "@/lib/utils";
 
-export function Toasts(): React.JSX.Element | null {
-  const { toasts } = useAppState();
+export function ToastsView({
+  side,
+  toasts,
+  notice,
+}: {
+  side: TransferPanelSide;
+  toasts: Toast[];
+  notice: React.ReactNode;
+}): React.JSX.Element {
   return (
-    <div className="pointer-events-none fixed right-3 bottom-[calc(0.75rem+var(--transfer-panel-clearance,0px))] z-50 flex w-80 flex-col gap-2 transition-[bottom] duration-[240ms] motion-reduce:transition-none">
-      <RecoveredEditsNotice />
+    <div
+      className={cn(
+        "pointer-events-none fixed bottom-[calc(0.75rem+var(--transfer-panel-clearance,0px))] z-50 flex w-80 flex-col gap-2 transition-[bottom] duration-[240ms] motion-reduce:transition-none",
+        side === "left" ? "left-3" : "right-5",
+      )}
+    >
+      {notice}
       {/* The live region stays mounted so screen readers announce toasts as they arrive. */}
       <div
         role="status"
@@ -47,5 +60,16 @@ export function Toasts(): React.JSX.Element | null {
         ))}
       </div>
     </div>
+  );
+}
+
+export function Toasts(): React.JSX.Element {
+  const { toasts, transferPanelSide } = useAppState();
+  return (
+    <ToastsView
+      side={transferPanelSide}
+      toasts={toasts}
+      notice={<RecoveredEditsNotice />}
+    />
   );
 }

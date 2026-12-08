@@ -1225,7 +1225,6 @@ export function settingsCases(root: string): Case[] {
           await ui.wait(radioSettled("pref-row-density", "Compact"), "row density radio settles on Compact with focus");
           assert.deepEqual(await radioState("pref-row-density"), { label: "Compact", focused: true });
 
-          await ui.button("Transfers");
           if (
             !(await ui.read<boolean>(
               `!!document.querySelector('#pref-transfer-panel-side [role=radio][data-value="right"][aria-checked=true]')`,
@@ -1241,7 +1240,7 @@ export function settingsCases(root: string): Case[] {
           await ui.key("ArrowLeft");
           await ui.wait(
             radioSettled("pref-transfer-panel-side", "Bottom left"),
-            "transfer panel side radio settles on Bottom left with focus",
+            "notification corner radio settles on Bottom left with focus",
           );
           assert.deepEqual(await radioState("pref-transfer-panel-side"), { label: "Bottom left", focused: true });
 
