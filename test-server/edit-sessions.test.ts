@@ -6,9 +6,8 @@ import {
 } from "../src/main/services/transfer/transfer-endpoint";
 import { Readable, Writable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
-import { createHash, randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -18,8 +17,11 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { dirname, join } from "node:path";
 import { PART_SUFFIX } from "../src/shared/transfer/transfer.constants";
 import type { RecoveredEditsNotice } from "../src/shared/edit/edit.types";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
@@ -366,12 +368,14 @@ test("the manifest entry exists before the download finishes", async () => {
   await waitFor(() => manifest().items.length === 1 && serverFolders().length === 1);
   const item = manifest().items[0]!;
   expect(item.baseline).toBeNull();
-  expect(filesIn(folderPath(item.folder))).toEqual(["notes.txt"]);
+  expect(filesIn(folderPath(item.folder))).toEqual([]);
+  expect(readdirSync(cleanupRoot()).filter((name) => name.endsWith(".download"))).toHaveLength(1);
 
   stream!.destroy(new Error("Download stalled"));
   await expect(opening).rejects.toThrow("Download stalled");
   expect(manifest().items).toHaveLength(0);
   expect(serverFolders()).toHaveLength(0);
+  expect(readdirSync(cleanupRoot()).filter((name) => name.endsWith(".download"))).toHaveLength(0);
 });
 
 test("a committed upload advances the baseline and the next launch removes the unchanged folder", async () => {
@@ -446,6 +450,102 @@ test("a save during an upload leaves the old baseline and is kept at the next la
   expect(existsSync(folder)).toBe(true);
   expect(readFileSync(localPath, "utf8")).toBe("changed mid upload");
   expect(manifest().items[0]!.kept).toBe(true);
+});
+
+test("bytes swapped during an upload are not recorded as the committed baseline", async () => {
+  const matched = new Date("2026-01-02T03:04:05.000Z");
+  let swapped = false;
+  editSessions = relaunch({
+    saveDebounceMs: 20,
+    pollIntervalMs: 20,
+    uploadTimeoutMs: 60_000,
+    beforeUploadRead: (localPath) => {
+      if (swapped) return;
+      swapped = true;
+      writeFileSync(localPath, "NEW");
+      utimesSync(localPath, matched, matched);
+    },
+  });
+  const localPath = await editSessions.open("s1", REMOTE);
+  const folder = dirname(localPath);
+  const originalHash = manifest().items[0]!.baseline!.hash;
+  writeFileSync(localPath, "OLD");
+  utimesSync(localPath, matched, matched);
+  endpoint.onUpload = () => {
+    writeFileSync(localPath, "OLD");
+    utimesSync(localPath, matched, matched);
+  };
+
+  await waitFor(() => events.some((event) => event.kind === "uploaded"));
+  editSessions.beginShutdown();
+
+  expect(endpoint.files.get(REMOTE)?.toString()).toBe("NEW");
+  expect(manifest().items[0]!.baseline?.hash).toBe(originalHash);
+  const relaunched = relaunch();
+  const notice = await relaunched.recoveredNotice();
+  expect(notice?.count).toBe(1);
+  expect(existsSync(folder)).toBe(true);
+  expect(readFileSync(localPath, "utf8")).toBe("OLD");
+});
+
+test("a write during the quarantine re-check keeps the folder", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const folder = dirname(localPath);
+  await editSessions.close(localPath);
+
+  const relaunched = relaunch({
+    afterQuarantineHash: (documentPath) => appendFileSync(documentPath, " late write"),
+  });
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(existsSync(folder)).toBe(true);
+  expect(readFileSync(localPath, "utf8")).toBe("original late write");
+  expect(manifest().items[0]!.kept).toBe(true);
+});
+
+test("the quarantine re-check refuses a sticky-kept entry", async () => {
+  const entry: TestEntry = {
+    id: randomUUID(),
+    folder: "server.example/notes.txt 2026-12-08 10.00.00",
+    fileName: "notes.txt",
+    host: "server.example",
+    remotePath: REMOTE,
+    baseline: { size: 8, mtimeNs: "0", hash: "0".repeat(64) },
+    kept: true,
+    seen: false,
+  };
+  const recheck = (
+    editSessions as unknown as {
+      recheckQuarantine: (quarantine: string, entry: TestEntry) => Promise<unknown>;
+    }
+  ).recheckQuarantine.bind(editSessions);
+
+  expect(await recheck(join(userDataRoot, "unused"), entry)).toBeNull();
+});
+
+test("a file that appears during cleanup restores the folder and keeps the entry", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const folder = dirname(localPath);
+  await editSessions.close(localPath);
+
+  const relaunched = relaunch({
+    afterQuarantineHash: (documentPath) => writeFileSync(join(dirname(documentPath), "notes.txt~"), "new file"),
+  });
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(existsSync(folder)).toBe(true);
+  expect(filesIn(folder)).toEqual(["notes.txt~"]);
+  expect(manifest().items[0]!.kept).toBe(true);
+});
+
+test("a leftover .download file is removed and not surfaced", async () => {
+  mkdirSync(cleanupRoot(), { recursive: true });
+  writeFileSync(join(cleanupRoot(), `${randomUUID()}.download`), "partial");
+
+  expect(await editSessions.recoveredNotice()).toBeNull();
+  expect(readdirSync(cleanupRoot()).filter((name) => name.endsWith(".download"))).toHaveLength(0);
 });
 
 test("a pending save at Close keeps the edited file in place", async () => {
@@ -802,9 +902,9 @@ test("a manifest entry with no folder is dropped and deletes nothing", async () 
   expect(manifest().items).toHaveLength(0);
 });
 
-test("a partial download from a mid-open quit is removed at launch", async () => {
+test("a null-baseline entry with a user file at the path is kept", async () => {
   const folderName = "notes.txt 2026-12-08 10.00.00";
-  const folder = makeEditedFolder("server.example", folderName, "notes.txt", "partial");
+  const folder = makeEditedFolder("server.example", folderName, "notes.txt", "user edit");
   writeManifest([
     {
       id: randomUUID(),
@@ -818,9 +918,13 @@ test("a partial download from a mid-open quit is removed at launch", async () =>
     },
   ]);
 
-  expect(await editSessions.recoveredNotice()).toBeNull();
-  expect(existsSync(folder)).toBe(false);
-  expect(manifest().items).toHaveLength(0);
+  const notice = await editSessions.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(existsSync(folder)).toBe(true);
+  expect(readFileSync(join(folder, "notes.txt"), "utf8")).toBe("user edit");
+  expect(manifest().items).toHaveLength(1);
+  expect(manifest().items[0]!.kept).toBe(true);
 });
 
 test("an unchanged clean session is removed at launch even with a .DS_Store", async () => {
@@ -1293,6 +1397,7 @@ test("a download that finishes after shutdown starts is not registered", async (
   await expect(opening).rejects.toThrow("Crane is shutting down");
   expect(manifest().items).toHaveLength(0);
   expect(serverFolders()).toHaveLength(0);
+  expect(readdirSync(cleanupRoot()).filter((name) => name.endsWith(".download"))).toHaveLength(0);
 });
 
 test("a failed download leaves no entry or folder", async () => {
@@ -1306,6 +1411,7 @@ test("a failed download leaves no entry or folder", async () => {
   await expect(editSessions.open("s1", REMOTE)).rejects.toThrow("Download interrupted");
   expect(manifest().items).toHaveLength(0);
   expect(serverFolders()).toHaveLength(0);
+  expect(readdirSync(cleanupRoot()).filter((name) => name.endsWith(".download"))).toHaveLength(0);
   expect(endpoint.disposed).toBe(true);
 });
 
