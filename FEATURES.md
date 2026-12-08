@@ -240,8 +240,8 @@ a server is connected or an edited file has not finished uploading. Closing neve
 save: it aborts the upload, keeps a recoverable copy, cancels unfinished transfers, removes their
 partial files and disconnects. **⌘Q** asks **Quit Crane?** for the same work; Quit keeps the same
 recovery copies, cancels transfers, removes partial files and disconnects. A notice after a
-disconnect, and on the next launch, offers **Reveal in Finder**. The update auto-quit skips the
-prompt.
+disconnect, and on the next launch, offers **Reveal in Finder** and **Dismiss**, with no close
+button; Dismiss marks the copies as seen. The update auto-quit skips the prompt.
 
 ---
 

@@ -40,7 +40,6 @@ import { HostKeyDialog } from "@/components/connection/HostKeyDialog";
 import { Inspector } from "@/components/browser/Inspector";
 import { Pane } from "@/components/browser/Pane";
 import { PendingPane } from "@/components/browser/PendingPane";
-import { RecoveredEditsNotice } from "@/components/feedback/RecoveredEditsNotice";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Sidebar } from "@/components/connection/Sidebar";
 import { Toasts } from "@/components/feedback/Toasts";
@@ -315,7 +314,6 @@ function App(): React.JSX.Element {
             add/edit form, which then never closes the tab behind it. */}
         <SettingsDialog />
         <CloseWindowDialog />
-        <RecoveredEditsNotice />
         <Toasts />
       </div>
     </div>
