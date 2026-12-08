@@ -195,13 +195,13 @@ describe("updateButtonView", () => {
 });
 
 describe("ringDashOffset", () => {
-  const circumference = 2 * Math.PI * 15.25;
+  const circumference = 2 * Math.PI * 12.25;
   test("maps progress to the remaining dash and clamps invalid values", () => {
-    expect(ringDashOffset(0, 15.25)).toBeCloseTo(circumference);
-    expect(ringDashOffset(1, 15.25)).toBeCloseTo(0);
-    expect(ringDashOffset(0.5, 15.25)).toBeCloseTo(circumference / 2);
-    expect(ringDashOffset(null, 15.25)).toBeCloseTo(circumference);
-    expect(ringDashOffset(Number.NaN, 15.25)).toBeCloseTo(circumference);
-    expect(ringDashOffset(2, 15.25)).toBeCloseTo(0);
+    expect(ringDashOffset(0, 12.25)).toBeCloseTo(circumference);
+    expect(ringDashOffset(1, 12.25)).toBeCloseTo(0);
+    expect(ringDashOffset(0.5, 12.25)).toBeCloseTo(circumference / 2);
+    expect(ringDashOffset(null, 12.25)).toBeCloseTo(circumference);
+    expect(ringDashOffset(Number.NaN, 12.25)).toBeCloseTo(circumference);
+    expect(ringDashOffset(2, 12.25)).toBeCloseTo(0);
   });
 });

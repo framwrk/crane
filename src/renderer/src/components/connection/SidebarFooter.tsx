@@ -63,7 +63,7 @@ function UpdateFooterButton(): React.JSX.Element {
   const activeTransfers = transfers.jobs.some((job) => !TERMINAL_TRANSFER_STATES.includes(job.state));
   const view = updateButtonView(update, { activeTransfers });
   const Icon = UPDATE_ICONS[view.icon];
-  const radius = 15.25;
+  const radius = 12.25;
   const circumference = 2 * Math.PI * radius;
 
   return (
@@ -74,26 +74,37 @@ function UpdateFooterButton(): React.JSX.Element {
         aria-disabled={view.ariaDisabled ? true : undefined}
         onClick={activateUpdateButton}
         className={cn(
-          "relative grid size-8 place-items-center rounded-full outline-hidden transition-colors duration-[140ms]",
-          "focus-visible:outline-ring/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid active:scale-[0.97] motion-reduce:active:scale-100",
+          "group/update relative grid size-8 place-items-center rounded-full outline-hidden transition-colors duration-[140ms]",
+          "focus-visible:outline-ring/55 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-solid active:scale-[0.97] motion-reduce:active:scale-100",
           view.tone === "muted" && "text-muted-foreground hover:bg-accent hover:text-foreground",
-          view.tone === "active" && "text-foreground bg-[var(--fill)] hover:bg-[var(--fill-pressed)]",
+          view.tone === "active" && "text-foreground",
           view.tone === "downloading" && "text-foreground",
-          view.tone === "ready" && "text-foreground bg-[var(--fill-pressed)] hover:bg-[var(--fill)]",
+          view.tone === "ready" && "text-foreground",
           view.tone === "countdown" && "text-foreground",
           view.tone === "disabled" && "text-muted-foreground/40",
           view.tone === "installing" && "text-muted-foreground",
         )}
       >
+        {(view.tone === "active" || view.tone === "ready") && (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute inset-[3px] rounded-full transition-colors duration-[140ms]",
+              view.tone === "active"
+                ? "bg-[var(--fill)] group-hover/update:bg-[var(--fill-pressed)]"
+                : "bg-[var(--fill-pressed)] group-hover/update:bg-[var(--fill)]",
+            )}
+          />
+        )}
         {view.ring && (
           <svg
             aria-hidden="true"
-            viewBox="0 0 32 32"
-            className="pointer-events-none absolute inset-0 size-8 -rotate-90"
+            viewBox="0 0 26 26"
+            className="pointer-events-none absolute inset-[3px] size-[26px] -rotate-90"
           >
             <circle
-              cx="16"
-              cy="16"
+              cx="13"
+              cy="13"
               r={radius}
               fill="none"
               stroke="currentColor"
@@ -102,8 +113,8 @@ function UpdateFooterButton(): React.JSX.Element {
             />
             {view.ring.progress !== null && (
               <circle
-                cx="16"
-                cy="16"
+                cx="13"
+                cy="13"
                 r={radius}
                 fill="none"
                 stroke="currentColor"
