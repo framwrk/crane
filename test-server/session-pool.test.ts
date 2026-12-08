@@ -52,6 +52,21 @@ test("broken channel wakes pooled waiters, and release is idempotent", async () 
   assert.equal(session.pool.free.length, 2);
 });
 
+test("aborting a queued transfer channel cancels its waiter", async () => {
+  const { manager, session } = poolFixture();
+  const first = await manager.acquireTransferChannel("test");
+  const second = await manager.acquireTransferChannel("test");
+  const controller = new AbortController();
+  const waiting = manager.acquireTransferChannel("test", controller.signal);
+  const rejected = assert.rejects(waiting, /aborted/i);
+  controller.abort();
+  await rejected;
+  assert.equal(session.pool.waiters.length, 0);
+  first.release();
+  second.release();
+  assert.equal(session.pool.free.length, 2);
+});
+
 test("old-generation channel cannot enter the new connection pool", async () => {
   const { manager, session } = poolFixture();
   const old = await manager.acquireTransferChannel("test");
@@ -190,27 +205,76 @@ test("SFTP replacement never unlinks the original when atomic rename fails", asy
   assert.equal(unlinks, 0);
 });
 
+test("aborting a queued SFTP rename never issues the rename", async () => {
+  let releaseLease!: () => void;
+  let renames = 0;
+  const manager = {
+    protocol: () => "sftp",
+    acquireTransferChannel: () =>
+      new Promise((resolve) => {
+        releaseLease = () =>
+          resolve({
+            sftp: {
+              ext_openssh_rename: (_from: string, _to: string, callback: (err: Error | null) => void) => {
+                renames++;
+                callback(null);
+              },
+            },
+            release: () => {},
+          });
+      }),
+  } as unknown as SessionManager;
+  const endpoint = makeEndpoint(manager, { kind: "sftp", sessionId: "sftp" });
+  const controller = new AbortController();
+  const pending = endpoint.renameReplacing("/part", "/original", { signal: controller.signal });
+  controller.abort();
+  releaseLease();
+
+  await assert.rejects(pending, /abort/i);
+  assert.equal(renames, 0);
+});
+
+test("an abort before the fallback rename never issues it", async () => {
+  let renames = 0;
+  const controller = new AbortController();
+  const manager = {
+    protocol: () => "sftp",
+    acquireTransferChannel: async () => ({
+      sftp: {
+        ext_openssh_rename: (_from: string, _to: string, callback: (err: Error) => void) => {
+          callback(new Error("Server does not support this extended request"));
+          controller.abort();
+        },
+        rename: (_from: string, _to: string, callback: (err: Error | null) => void) => {
+          renames++;
+          callback(null);
+        },
+      },
+      release: () => {},
+    }),
+  } as unknown as SessionManager;
+  const endpoint = makeEndpoint(manager, { kind: "sftp", sessionId: "sftp" });
+
+  await assert.rejects(endpoint.renameReplacing("/part", "/original", { signal: controller.signal }), /abort/i);
+  assert.equal(renames, 0);
+});
+
 test("FTP replacement renames over the original and never removes it first", async () => {
   const calls: string[] = [];
-  const client = new Proxy(
-    {},
-    {
-      get: (_target, method) => {
-        if (method === "then") return undefined;
-        return async (...args: unknown[]) => {
-          calls.push(`${String(method)} ${args.join(" ")}`);
-          if (method === "rename") throw new Error("550 Rename failed");
-        };
-      },
+  const client = {
+    protectWhitespace: async (path: string) => path,
+    send: async (command: string) => {
+      calls.push(command);
+      return { code: 200, message: "ok" };
     },
-  );
+  };
   const manager = {
     protocol: () => "ftp",
     acquireFtpClient: async () => ({ client, release: () => {} }),
   } as unknown as SessionManager;
   const endpoint = makeEndpoint(manager, { kind: "sftp", sessionId: "ftp" });
-  await assert.rejects(endpoint.renameReplacing("/part", "/original"), /Rename failed/);
-  assert.deepEqual(calls, ["rename /part /original"]);
+  await endpoint.renameReplacing("/part", "/original");
+  assert.deepEqual(calls, ["RNFR /part", "RNTO /original"]);
 });
 
 test("SFTP upload waits for CLOSE and propagates a late server error", async () => {

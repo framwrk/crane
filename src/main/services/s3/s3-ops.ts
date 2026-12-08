@@ -314,6 +314,8 @@ export interface CopyOptions {
   /** Test seam: force the multipart path without a multi-gigabyte fixture. */
   singleCopyLimit?: number;
   partSize?: number;
+  /** Abort before the final command that replaces the destination. */
+  signal?: AbortSignal;
 }
 
 export function copyOptionsFor(target: S3Target): CopyOptions {
@@ -347,6 +349,8 @@ export async function copyObject(
   const copySource = encodeCopySource(bucket, fromKey);
 
   if (head.size <= limit) {
+    // The head request is an await; check again right before the commit.
+    options.signal?.throwIfAborted();
     await s3Call(() =>
       client.send(
         new CopyObjectCommand({
@@ -368,6 +372,7 @@ export async function copyObject(
   try {
     const parts: { ETag?: string; PartNumber: number }[] = [];
     for (let offset = 0, partNumber = 1; offset < head.size; offset += partSize, partNumber++) {
+      options.signal?.throwIfAborted();
       const end = Math.min(offset + partSize, head.size) - 1;
       const out = await s3Call(() =>
         client.send<{ CopyPartResult?: { ETag?: string } }>(
@@ -385,6 +390,8 @@ export async function copyObject(
       if (!etag) throw s3Error("EIO", `S3 did not return an ETag for copied part ${partNumber}`);
       parts.push({ ETag: etag, PartNumber: partNumber });
     }
+    // CompleteMultipartUpload is the command that replaces the destination.
+    options.signal?.throwIfAborted();
     await s3Call(() =>
       client.send(
         new CompleteMultipartUploadCommand({

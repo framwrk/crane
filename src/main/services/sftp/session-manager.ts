@@ -244,6 +244,9 @@ export class SessionManager {
   ) {}
 
   private setStatus(session: Session, status: SessionStatus, detail?: string): void {
+    // A late handshake can finish after its session left the map. Do not emit
+    // a connected status for work the user already disconnected.
+    if (status === "connected" && (session.closing || !this.sessions.has(session.id))) return;
     session.status = status;
     this.hooks.onStatus({ sessionId: session.id, status, detail });
   }
@@ -370,6 +373,12 @@ export class SessionManager {
         this.sessions.delete(id);
         throw err;
       }
+      // A disconnect during a late handshake must dispose the result instead
+      // of leaving an untracked live client behind.
+      if (session.closing || !this.sessions.has(id)) {
+        this.disposeSession(session);
+        throw new ConnectionCancelledError();
+      }
       session.client?.on("close", () => this.handleDrop(session));
       this.watchFtpDrop(session);
       const initialPath = await this.resolveInitialPath(session);
@@ -403,6 +412,12 @@ export class SessionManager {
   }
 
   private abandon(session: Session): void {
+    this.disposeSession(session);
+    if (this.sessions.delete(session.id)) this.setStatus(session, "disconnected", "Connection cancelled");
+  }
+
+  /** Release a session's clients and pools without emitting a status event. */
+  private disposeSession(session: Session): void {
     session.closing = true;
     session.client?.destroy();
     session.ftp?.close();
@@ -414,10 +429,10 @@ export class SessionManager {
     session.generation++;
     this.resetPool(session, new Error("Connection cancelled"));
     this.resetFtpPool(session, new Error("Connection cancelled"));
-    if (this.sessions.delete(session.id)) this.setStatus(session, "disconnected", "Connection cancelled");
   }
 
   private async dial(session: Session): Promise<void> {
+    if (session.closing || !this.sessions.has(session.id)) throw new ConnectionCancelledError();
     const protocol = protocolOf(session.profile);
     if (protocol === "s3") {
       await this.dialS3(session);
@@ -478,12 +493,13 @@ export class SessionManager {
     this.setStatus(session, "connected");
   }
 
-  private async openFtpClient(profile: ConnectProfile): Promise<FtpClient> {
+  private async openFtpClient(profile: ConnectProfile, onClient?: (client: FtpClient) => void): Promise<FtpClient> {
     if (profile.auth.method !== "password") {
       throw new Error("FTP and FTPS require password authentication");
     }
     const tls = ftpTlsMode(protocolOf(profile));
     const client = new FtpClient(20_000);
+    onClient?.(client);
     try {
       await client.access({
         host: profile.host,
@@ -501,7 +517,22 @@ export class SessionManager {
   }
 
   private async dialFtp(session: Session): Promise<void> {
-    session.ftp = await this.openFtpClient(session.profile);
+    // Publish the client before the greeting so a bulk disconnect can close a
+    // handshake that has no tracked client yet.
+    let pending: FtpClient | null = null;
+    const client = await this.openFtpClient(session.profile, (created) => {
+      pending = created;
+      session.ftp = created;
+    }).catch((err) => {
+      if (session.ftp === pending) session.ftp = null;
+      throw err;
+    });
+    if (session.closing || !this.sessions.has(session.id)) {
+      client.close();
+      if (session.ftp === client) session.ftp = null;
+      return;
+    }
+    session.ftp = client;
     session.reconnectAttempt = 0;
     session.dropNotified = false;
     this.resetFtpPool(session, new Error("Connection replaced"));
@@ -740,9 +771,17 @@ export class SessionManager {
     this.closeScp(session);
     try {
       await this.dial(session);
+      if (session.closing || !this.sessions.has(session.id)) {
+        this.disposeSession(session);
+        return;
+      }
       session.client?.on("close", () => this.handleDrop(session));
       this.watchFtpDrop(session);
     } catch {
+      if (session.closing || !this.sessions.has(session.id)) {
+        this.disposeSession(session);
+        return;
+      }
       this.scheduleReconnect(session);
     }
   }
@@ -776,7 +815,15 @@ export class SessionManager {
   }
 
   disconnectAll(): void {
+    // Cancel connect attempts first: their cancellation callbacks reject the
+    // pending renderer promise and dispose any session that is still opening.
+    for (const cancel of [...this.attempts.values()]) cancel();
     for (const id of [...this.sessions.keys()]) this.disconnect(id);
+  }
+
+  /** Live sessions, including ones still connecting or reconnecting. */
+  sessionCount(): number {
+    return this.sessions.size;
   }
 
   private mustGet(sessionId: string): Session {
@@ -791,6 +838,10 @@ export class SessionManager {
 
   protocol(sessionId: string): ConnectionProtocol {
     return protocolOf(this.mustGet(sessionId).profile);
+  }
+
+  host(sessionId: string): string {
+    return this.mustGet(sessionId).profile.host;
   }
 
   transferConcurrency(sessionId: string): number {
@@ -881,7 +932,11 @@ export class SessionManager {
    * Lease a transfer channel from the pool (§3.3). Callers MUST release();
    * pass broken=true if the channel errored so it gets discarded.
    */
-  async acquireTransferChannel(sessionId: string): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
+  async acquireTransferChannel(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
+    signal?.throwIfAborted();
     const session = this.mustGet(sessionId);
     if (session.status !== "connected") {
       const err: NodeJS.ErrnoException = new Error("Not connected");
@@ -920,23 +975,37 @@ export class SessionManager {
     }
 
     let waiter!: ChannelPool["waiters"][number];
+    const onAbort = (): void => {
+      const index = session.pool.waiters.indexOf(waiter);
+      if (index !== -1) session.pool.waiters.splice(index, 1);
+      const err = new Error("Transfer aborted");
+      err.name = "AbortError";
+      waiter.reject(err);
+    };
     try {
-      const sftp = await boundedAcquire(
-        new Promise<SFTPWrapper>((resolve, reject) => {
-          waiter = { resolve, reject };
-          session.pool.waiters.push(waiter);
-        }),
-        (channel) => this.releaseTransferChannel(session, channel, true, leaseGeneration),
+      const pending = new Promise<SFTPWrapper>((resolve, reject) => {
+        waiter = { resolve, reject };
+        session.pool.waiters.push(waiter);
+      });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+      const sftp = await boundedAcquire(pending, (channel) =>
+        this.releaseTransferChannel(session, channel, true, leaseGeneration),
       );
       return lease(sftp);
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       const index = session.pool.waiters.indexOf(waiter);
       if (index !== -1) session.pool.waiters.splice(index, 1);
     }
   }
 
   /** Lease an independent FTP control connection for one transfer/endpoint. */
-  async acquireFtpClient(sessionId: string): Promise<{ client: FtpClient; release: (broken?: boolean) => void }> {
+  async acquireFtpClient(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ client: FtpClient; release: (broken?: boolean) => void }> {
+    signal?.throwIfAborted();
     const session = this.mustGet(sessionId);
     if (protocolOf(session.profile) !== "ftp" && !ftpTlsMode(protocolOf(session.profile))) {
       throw new Error("Not an FTP session");
@@ -975,16 +1044,24 @@ export class SessionManager {
       }
     }
     let waiter!: FtpPool["waiters"][number];
+    const onAbort = (): void => {
+      const index = session.ftpPool.waiters.indexOf(waiter);
+      if (index !== -1) session.ftpPool.waiters.splice(index, 1);
+      const err = new Error("Transfer aborted");
+      err.name = "AbortError";
+      waiter.reject(err);
+    };
     try {
-      const client = await boundedAcquire(
-        new Promise<FtpClient>((resolve, reject) => {
-          waiter = { resolve, reject };
-          session.ftpPool.waiters.push(waiter);
-        }),
-        (late) => this.releaseFtpClient(session, late, true, generation),
-      );
+      const pending = new Promise<FtpClient>((resolve, reject) => {
+        waiter = { resolve, reject };
+        session.ftpPool.waiters.push(waiter);
+      });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+      const client = await boundedAcquire(pending, (late) => this.releaseFtpClient(session, late, true, generation));
       return makeLease(client);
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       const index = session.ftpPool.waiters.indexOf(waiter);
       if (index !== -1) session.ftpPool.waiters.splice(index, 1);
     }

@@ -15,18 +15,18 @@ import {
   UiChannels,
   WindowChannels,
 } from "@shared/ipc/ipc.constants";
+import type { ClosePromptRequest, CloseRequestPayload, CraneApi } from "@shared/ipc/ipc-api.types";
 import type { CommandId, KeybindingsState } from "@shared/keybindings/keybinding.types";
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "@shared/transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "@shared/sftp/sftp.types";
 import type { ContextMenuItem, IpcResult } from "@shared/ipc/ipc.types";
 import type { DirListing, Entry, KnownFolders, PreviewData, SizeTarget, VolumeInfo } from "@shared/fs/fs.types";
+import type { EditEventPayload, RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/terminal.types";
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
 import { contextBridge, ipcRenderer } from "electron";
 import type { AppInfo } from "@shared/app/app.types";
-import type { CraneApi } from "@shared/ipc/ipc-api.types";
-import type { EditEventPayload } from "@shared/edit/edit.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
 
 /** Error surfaced to the renderer with a stable machine-readable code. */
@@ -101,6 +101,11 @@ const crane: CraneApi = {
   edit: {
     open: (sessionId: string, remotePath: string): Promise<string> => invoke(EditChannels.open, sessionId, remotePath),
     onEvent: (cb: (event: EditEventPayload) => void): (() => void) => subscribe(EditChannels.event, cb),
+    recoveredNotice: (): Promise<RecoveredEditsNotice | null> => invoke(EditChannels.recoveredNotice),
+    onRecoveredNotice: (cb: (notice: RecoveredEditsNotice | null) => void): (() => void) =>
+      subscribe(EditChannels.recoveredNoticeChanged, cb),
+    revealRecovered: (): Promise<void> => invoke(EditChannels.revealRecovered),
+    dismissRecovered: (ids: string[]): Promise<void> => invoke(EditChannels.dismissRecovered, ids),
   },
   terminal: {
     open: (terminalId: string, sessionId: string, cols: number, rows: number): Promise<void> =>
@@ -179,7 +184,17 @@ const crane: CraneApi = {
     onChange: (cb: (state: KeybindingsState) => void): (() => void) => subscribe(KeybindingChannels.changed, cb),
   },
   window: {
-    onCloseRequest: (cb: () => void): (() => void) => subscribe(WindowChannels.closeRequest, cb),
+    onCloseRequest: (cb: (payload: CloseRequestPayload) => void): (() => void) => subscribe(WindowChannels.closeRequest, cb),
+    onConfirmCloseRequest: (cb: (request: ClosePromptRequest) => void): (() => void) =>
+      subscribe(WindowChannels.confirmCloseRequest, cb),
+    acknowledgePrompt: (requestId: string): Promise<void> => invoke(WindowChannels.acknowledgePrompt, requestId),
+    cancelPrompt: (requestId: string): Promise<void> => invoke(WindowChannels.cancelPrompt, requestId),
+    confirmClose: (requestId: string): Promise<void> => invoke(WindowChannels.confirmClose, requestId),
+    onConfirmQuitRequest: (cb: (request: ClosePromptRequest) => void): (() => void) =>
+      subscribe(WindowChannels.confirmQuitRequest, cb),
+    confirmQuit: (requestId: string): Promise<void> => invoke(WindowChannels.confirmQuit, requestId),
+    onCloseWindowRequest: (cb: () => void): (() => void) => subscribe(WindowChannels.closeWindowRequest, cb),
+    close: (): Promise<void> => invoke(WindowChannels.close),
     onSettingsOpen: (cb: () => void): (() => void) => subscribe(SettingsChannels.openRequest, cb),
     isFocused: (): Promise<boolean> => invoke(WindowChannels.isFocused),
     onFocusChange: (cb: (focused: boolean) => void): (() => void) => subscribe(WindowChannels.focusChanged, cb),

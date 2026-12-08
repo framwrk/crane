@@ -2,8 +2,10 @@ import type { ConnectionProtocol, HostKeyPrompt, SessionStatus } from "@shared/s
 import type { Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
 import type { RowDensity, TransferPanelSide } from "@shared/prefs/prefs.types";
 import { localPath, remotePath } from "@shared/path/path.utils";
+import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { Favorite } from "@shared/favorite/favorite.types";
+import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
 import { useSyncExternalStore } from "react";
 
 /** The left pane starts on the local disk but can host a second server; the right pane is the server (§3.1). */
@@ -137,6 +139,10 @@ export interface AppState {
   inspectorOpen: boolean;
   /** Pending permanent-delete confirmation for a remote pane. */
   confirmDelete: { paneId: PaneId; names: string[] } | null;
+  /** Pending window-close or quit confirmation; counts update on repeats. */
+  closePrompt: (ClosePromptRequest & { mode: "close" | "quit" }) | null;
+  /** Unseen edited files kept when an edit upload could not finish. */
+  recoveredEditsNotice: RecoveredEditsNotice | null;
   /**
    * Conflict decisions are modal: a job waits on the user, so file shortcuts
    * must idle. Mirrored from transfer.store so one guard covers every dialog.
@@ -195,6 +201,8 @@ let state: AppState = {
   toasts: [],
   inspectorOpen: false,
   confirmDelete: null,
+  closePrompt: null,
+  recoveredEditsNotice: null,
   conflictPrompts: 0,
 };
 
@@ -346,6 +354,7 @@ export function isModalOpen(): boolean {
     s.addingFavorite ||
     s.hostKeyPrompts.length > 0 ||
     s.confirmDelete !== null ||
+    s.closePrompt !== null ||
     s.conflictPrompts > 0
   );
 }
@@ -470,6 +479,14 @@ export function setInspectorOpen(open: boolean): void {
 
 export function setConfirmDelete(pending: { paneId: PaneId; names: string[] } | null): void {
   setApp({ confirmDelete: pending });
+}
+
+export function setClosePrompt(prompt: (ClosePromptRequest & { mode: "close" | "quit" }) | null): void {
+  setApp({ closePrompt: prompt });
+}
+
+export function setRecoveredEditsNotice(notice: RecoveredEditsNotice | null): void {
+  setApp({ recoveredEditsNotice: notice });
 }
 
 /** transfer.store mirrors its live conflict-prompt count here. */

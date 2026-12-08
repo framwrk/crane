@@ -230,8 +230,13 @@ export class ScpConnection {
   }
 
   /** Run a script to completion. Nonzero exit becomes an errno-coded error. */
-  async run(script: string, what: string, timeoutMs?: number): Promise<{ stdout: Buffer; stderr: string }> {
-    const exec = await this.exec();
+  async run(
+    script: string,
+    what: string,
+    timeoutMs?: number,
+    signal?: AbortSignal,
+  ): Promise<{ stdout: Buffer; stderr: string }> {
+    const exec = await this.exec(signal);
     let timer: NodeJS.Timeout | undefined;
     const timedOut = new Promise<never>((_, reject) => {
       if (!timeoutMs) return;
@@ -241,6 +246,9 @@ export class ScpConnection {
       }, timeoutMs);
     });
     try {
+      // The channel is the commit boundary: an abort while the lease or the
+      // exec channel was pending must not send the script.
+      signal?.throwIfAborted();
       exec.channel.end(`printf 'CRANE-READY\\n'\n${script}`);
       const stdout = await Promise.race([exec.reader.marker().then(() => exec.reader.rest()), timedOut]);
       const code = await Promise.race([exec.done, timedOut]);

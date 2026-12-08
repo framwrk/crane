@@ -11,6 +11,7 @@ import {
   pushToast,
   setActive,
   setBackend,
+  setRecoveredEditsNotice,
   updateSessionStatus,
 } from "./pane.store";
 import type { ConnectProfile } from "@shared/sftp/sftp.types";
@@ -43,6 +44,10 @@ export function initSftpEvents(): void {
     } else {
       pushToast(`Re-upload failed for ${name}: ${event.message ?? "unknown error"}`);
     }
+  });
+  window.crane.edit.onRecoveredNotice((notice) => setRecoveredEditsNotice(notice));
+  void window.crane.edit.recoveredNotice().then((notice) => {
+    if (notice && !getState().recoveredEditsNotice) setRecoveredEditsNotice(notice);
   });
 }
 

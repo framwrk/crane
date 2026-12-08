@@ -119,10 +119,17 @@ export class SmbEndpoint implements TransferEndpoint {
     return Promise.resolve();
   }
 
-  renameReplacing(from: string, to: string): Promise<void> {
-    return this.run((connection) =>
-      connection.run((client) => client.rename(connection.path(from), connection.path(to), { replace: true })),
-    );
+  renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
+    return this.run((connection) => {
+      options.signal?.throwIfAborted();
+      return connection.run((client) => {
+        options.signal?.throwIfAborted();
+        // smb3-client awaits its tree lookup and open before sending SET_INFO;
+        // it exports no lower-level rename or file id, so an abort after this
+        // check can still commit inside the library.
+        return client.rename(connection.path(from), connection.path(to), { replace: true });
+      });
+    });
   }
 
   removeFile(p: string): Promise<void> {

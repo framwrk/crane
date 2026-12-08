@@ -108,8 +108,8 @@ export default defineConfig(
         },
         {
           selector:
-            "ObjectExpression:has(> Property[key.name='label'][value.value='Close Window']) > Property[key.name='accelerator']",
-          message: "⌘W belongs to the remote-pane disconnect; Close Window takes no accelerator.",
+            "ObjectExpression:has(> Property[key.name='label'][value.value='Close Window']) > Property[key.name='accelerator']:not([value.callee.name='closeWindowAccelerator'])",
+          message: "Close Window's accelerator must come from closeWindowAccelerator (only when no command owns ⌘W).",
         },
       ],
     },

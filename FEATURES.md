@@ -42,7 +42,7 @@ it with a second server for [remote-to-remote transfers](#transferring-files).
 | **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Refresh, New Folder, Move to Trash, and Get Info. Acts on the **active pane**.                                                |
 | **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one to eject it), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), Favorites, and a footer with Settings (left) and Update (right). |
 | **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                            |
-| **Transfer panel** | Floating transfer queue in a bottom corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                                  |
+| **Transfer panel** | Floating transfer queue in the notification corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                          |
 | **Inspector**      | Right-hand info panel. Toggle with **⌘I**.                                                                                                                                                     |
 
 **The active pane** is marked by a faint accent-tinted hairline under its header and full-strength
@@ -229,8 +229,25 @@ and resume when the connection returns. If all five attempts fail, use **Reconne
 Transfers also retry a refused replacement connection during a short server restart, within the
 configured transfer retry limit.
 
-Disconnect with **Disconnect** in the remote pane's header, or **⌘W** / **File → Close Remote Pane**
-for the active remote pane. The window stays open; the right pane shows Quick Connect, or the left returns to disk.
+Disconnect with **Disconnect** in the remote pane's header, or **⌘W** / **File → Disconnect from Server**.
+⌘W disconnects the active server; when the active pane is local and the other pane is connected, it
+disconnects that server. With no server connected and no other command holding ⌘W, ⌘W closes the
+window. If **Disconnect from Server** is rebound away from ⌘W, **⌘W** becomes Close Window; a rebound
+Disconnect key never closes the window when nothing is connected.
+
+Closing the window with ⌘W, **Window → Close Window**, or the red button asks first when transfers run,
+a server is connected or an edited file has not finished uploading. Closing never uploads an editor
+save: it aborts the upload, keeps the edited file, cancels unfinished transfers, removes their
+partial files and disconnects. **⌘Q** asks **Quit Crane?** for the same work; Quit keeps the same
+edited files, cancels transfers, removes partial files and disconnects. A notice after a
+disconnect, and on the next launch, offers **Reveal in Finder** and **Dismiss**, with no close
+button; Dismiss marks those edits as seen. An edit that has not been uploaded stays where the editor
+saved it, under `~/Library/Application Support/Crane/Edited Files` in a folder named for the file
+and the time, and keeps that file's real name. Crane never copies it and never deletes it at close.
+On the next launch, Crane removes folders it can prove still hold exactly the downloaded file
+unchanged; anything edited, unknown or unreadable stays and is shown in the notice. **Dismiss** only
+hides the notice; kept edits stay in App Support until you delete them. The update auto-quit skips the
+prompt.
 
 ---
 
@@ -512,13 +529,13 @@ disk durability, and cannot prevent another writer changing a file after it was 
 
 ### Queue controls
 
-The transfer panel floats in the bottom-right corner of the workspace (bottom-left if you choose
-that in **Settings › Transfers**). It opens when a transfer starts; the chevron at its top collapses
-it to a summary card with the overall progress and rate, so the panes stay usable while transfers
-run. The card's own background is the progress fill: it tracks running progress and turns green
-when finished or red on failure. Click the card or the chevron to open it again, and press
-**Escape** inside it to collapse it.
-Toasts stack above the panel when they share its corner.
+The transfer panel floats in the bottom-right corner of the workspace by default; **Settings ›
+Appearance › Notification corner** moves it, along with toasts and the recovery notice, to the
+bottom-left. It opens when a transfer starts; the chevron at its top collapses it to a summary card
+with the overall progress and rate, so the panes stay usable while transfers run. The card's own
+background is the progress fill: it tracks running progress and turns green when finished or red on
+failure. Click the card or the chevron to open it again, and press **Escape** inside it to collapse
+it. Toasts and the recovery notice stack above the panel in the shared corner.
 
 The panel shows one row per selected item, each with its own progress bar, transfer rate, and
 bytes moved. Selected folders are grouped into a single row that aggregates the files beneath them.
@@ -611,10 +628,21 @@ so their permissions are read-only. Local permissions are read-only.
 
 Right-click a remote file → **Edit in External Editor**.
 
-Crane downloads the file to a temporary location, opens it in your default app for that file type,
-and polls for changes. Settled saves re-upload through `.crane-part` staging; a toast confirms
-each upload. Wait for confirmation before disconnecting or quitting: either ends monitoring and
-removes the temporary copy. Closing the editor alone does not end monitoring.
+Crane downloads the file to its application data folder, opens it in your
+default app for that file type, and polls for changes. The download is staged privately and published
+into Edited Files only when complete, so an interrupted download never leaves a copy there and a file
+already in the folder is never replaced.
+Settled saves re-upload through `.crane-part` staging; a toast confirms each upload. When you close the window, quit, or disconnect, Crane aborts
+any upload in progress and never starts a new one. If the latest local save is not confirmed
+uploaded, the edited file stays where the editor saved it: **Edited Files**
+(`~/Library/Application Support/Crane/Edited Files` on macOS), under a folder named for the server
+and one named for the file and the time, holding the original file name. Every edit gets its own
+folder. On the next launch, Crane removes folders it can prove still hold exactly the downloaded
+file unchanged. Anything edited, unknown or unreadable stays, and a notice offers **Reveal in
+Finder**, which opens Edited Files. **Dismiss** only hides the notice; kept edits stay in App
+Support until you delete them. Closing the editor alone does not end monitoring. One residual: a
+write made through a file the editor already holds open can land after Crane's final check, and
+that late write is lost.
 
 ---
 
@@ -647,6 +675,9 @@ make while Crane is running.
 
 **Row density**: Compact (the default) or Comfortable. Compact matches Finder's default row
 height; the card previews the selected density.
+
+**Notification corner** (Bottom right): places the transfer panel, toasts, and the recovery notice
+in the bottom-left or bottom-right corner of the workspace.
 
 **Window — Liquid Glass** (On): lets the desktop show through the sidebar and toolbar while the
 panes, dialogs, and transfer panel stay solid. **Strength** runs from 0 (most solid) to 100 (most
@@ -688,7 +719,6 @@ without connecting a pane.
 | **Stall timeout**                    | 60 s         | Abandon a file after this long without progress.                                                         |
 | **Retries per file**                 | 5            | Per-file retries after a dead channel before reporting failure.                                          |
 | **Speed window**                     | 30 s         | Trailing window for the transfer panel's average and median speeds.                                      |
-| **Transfer panel position**          | Bottom right | Which bottom corner of the workspace the transfer panel floats in.                                       |
 
 ### Keybindings
 
@@ -857,7 +887,7 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 | -------- | ----------------------------------------------- |
 | `⌘I`     | Toggle inspector                                |
 | `⌘K`     | Connect to server                               |
-| `⌘W`     | Disconnect active remote pane; keep window open |
+| `⌘W`     | Disconnect from server; with none connected and no other command holding ⌘W, close the window |
 | `⌃&#96;` | Toggle the terminal on the active SFTP pane     |
 | `⌘,`     | Settings                                        |
 

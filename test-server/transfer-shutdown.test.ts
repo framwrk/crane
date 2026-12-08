@@ -150,3 +150,107 @@ test("shutdown stops waiting when staging cleanup hangs", async () => {
     await f.cleanup();
   }
 });
+
+test("activeCount includes a paused local copy and clears after shutdown", async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/a`, Buffer.alloc(1024, 7));
+    const queue = harness(f.local, f.local);
+    const id = queue.enqueue({
+      from: { kind: "local" },
+      to: { kind: "local" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["a"],
+    });
+    queue.pause(id);
+
+    assert.equal(queue.activeCount(), 1, "a paused job is still unfinished");
+    assert.equal(queue.hasActiveTransfers(), true);
+    await queue.shutdown();
+    assert.equal(queue.activeCount(), 0);
+    assert.deepEqual(await fs.readdir(f.dest), [], "no staging file may survive shutdown");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("shutdown stops admitting new transfers and retries before its snapshot", async () => {
+  const f = await fixture();
+  try {
+    const queue = harness(f.local, f.local);
+    const closing = queue.shutdown();
+    assert.throws(() => enqueue(queue, f.source, f.dest), /Crane is closing/);
+    assert.throws(() => queue.retry("t1"), /Crane is closing/);
+    await closing;
+    assert.throws(() => enqueue(queue, f.source, f.dest), /Crane is closing/);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a settled window close reopens the queue and a quit keeps it sealed", async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/a`, "reopen");
+    const queue = harness(f.local, f.local);
+    await queue.shutdown();
+    assert.throws(() => enqueue(queue, f.source, f.dest), /Crane is closing/);
+
+    queue.endShutdown();
+    const id = queue.enqueue({
+      from: { kind: "local" },
+      to: { kind: "local" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["a"],
+    });
+    assert.equal(typeof id, "string");
+    assert.doesNotThrow(() => queue.retry("missing"));
+
+    queue.beginShutdown();
+    assert.throws(() => enqueue(queue, f.source, f.dest), /Crane is closing/);
+    await queue.shutdown();
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("activeCount includes a job waiting on a conflict", async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/a`, "new");
+    await fs.writeFile(`${f.dest}/a`, "old");
+    let conflictJobId: string | null = null;
+    const queue = new TransferQueue(
+      sessions,
+      {
+        onUpdate: () => {},
+        onConflict: (prompt) => {
+          conflictJobId = prompt.jobId;
+        },
+      },
+      3,
+      (_sessions, ref) => (ref.kind === "local" ? f.local : f.local),
+    );
+    queue.enqueue({
+      from: { kind: "local" },
+      to: { kind: "local" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["a"],
+    });
+
+    for (let i = 0; i < 200 && conflictJobId === null; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.ok(conflictJobId, "the conflict prompt must open");
+    assert.equal(queue.activeCount(), 1, "a conflict-waiting job is still unfinished");
+
+    queue.resolveConflict(conflictJobId, "skip", true);
+    await queue.shutdown();
+    assert.equal(queue.activeCount(), 0);
+  } finally {
+    await f.cleanup();
+  }
+});

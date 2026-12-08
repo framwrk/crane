@@ -201,6 +201,7 @@ export class TransferQueue {
   private slotWaiters: (() => void)[] = [];
   private unsettled = new Set<Promise<void>>();
   private ticker: NodeJS.Timeout | null = null;
+  private shuttingDown = false;
 
   constructor(
     private sessions: SessionManager,
@@ -437,7 +438,18 @@ export class TransferQueue {
     }
   }
 
+  /** Refuse new work and retries once Close or Quit is confirmed. */
+  beginShutdown(): void {
+    this.shuttingDown = true;
+  }
+
+  /** Reopen the queue after a window close that settled without quitting. */
+  endShutdown(): void {
+    this.shuttingDown = false;
+  }
+
   enqueue(request: TransferRequest): string {
+    if (this.shuttingDown) throw new Error("Crane is closing; new transfers are not accepted");
     const job = new Job(`t${++this.seq}`, {
       ...request,
       verification: request.verification ?? this.getOptions().verification ?? "metadata",
@@ -1247,9 +1259,14 @@ export class TransferQueue {
     if (!silent) this.emit(job, true);
   }
 
+  /** Unfinished jobs (queued, running, paused, waiting on a conflict, cleaning up). */
+  activeCount(): number {
+    return this.unsettled.size;
+  }
+
   /** True while a job is still running or cleaning up its staging files. */
   hasActiveTransfers(): boolean {
-    return this.unsettled.size > 0;
+    return this.activeCount() > 0;
   }
 
   /**
@@ -1259,6 +1276,9 @@ export class TransferQueue {
    * than block the process forever.
    */
   async shutdown(timeoutMs = SHUTDOWN_TIMEOUT_MS): Promise<{ timedOut: boolean; remaining: number }> {
+    // Seal admission before the snapshot: no new enqueue or retry can create
+    // staging work while this cleanup is running.
+    this.beginShutdown();
     for (const job of this.jobs.values()) {
       if (!TERMINAL_TRANSFER_STATES.includes(job.state)) this.cancel(job.id);
     }
@@ -1281,6 +1301,7 @@ export class TransferQueue {
    * kept when the source still matches, so a retry never copies them twice.
    */
   retry(jobId: string): void {
+    if (this.shuttingDown) throw new Error("Crane is closing; transfers cannot be retried");
     const old = this.jobs.get(jobId);
     if (!old || !["failed", "canceled"].includes(old.state)) return;
     const job = new Job(jobId, old.request);

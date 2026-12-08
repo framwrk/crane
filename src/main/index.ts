@@ -1,5 +1,7 @@
+import * as closePrompt from "./services/close-prompt-state";
 import { AppChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
-import { BrowserWindow, Menu, app, session, shell } from "electron";
+import { BrowserWindow, Menu, app, dialog, ipcMain, session, shell } from "electron";
+import { activationAction, closeWindowRoute } from "./services/window-lifecycle";
 import {
   applyNativeTheme,
   applyWindowMaterial,
@@ -7,6 +9,7 @@ import {
   refreshAccentColor,
   watchAccentColor,
 } from "./services/appearance";
+import { closeWindowAccelerator, toAccelerator } from "@shared/keybindings/keybinding.utils";
 import { editSessions, sessionManager } from "./ipc/sftp";
 import {
   getKeybindingsState,
@@ -20,18 +23,23 @@ import {
 } from "./services/keybindings-store";
 import { installCrashHandlers, log, logFilePath } from "./services/logger";
 import { isAllowedExternalUrl, isAllowedNavigation } from "./utils/navigation-policy";
-import { quitAfterTransfers, setQuitCleanup } from "./services/quit";
+import { isQuitExitReady, quitAction, quitAfterTransfers, setQuitBypass, setQuitCleanup } from "./services/quit";
 import { rememberAvailableUpdate, replayAvailableUpdate } from "./services/update-replay";
 import { restoreWindowState, trackWindowState } from "./services/window-state";
+import type { ClosePromptCounts } from "@shared/ipc/ipc-api.types";
+import type { ClosePromptMode } from "@shared/window/close-prompt";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
+import type { IpcResult } from "@shared/ipc/ipc.types";
+import { closePromptCopy } from "@shared/window/close-prompt";
 import { getPreferences } from "./services/prefs-store";
 import { is } from "@electron-toolkit/utils";
 import { join } from "path";
 import { pathToFileURL } from "url";
+import { randomUUID } from "crypto";
 import { registerIpcHandlers } from "./ipc/register";
+import { runCleanup } from "./services/cleanup";
 import { startUpdateChecks } from "./services/update-checker";
 import { terminalSessions } from "./ipc/terminal";
-import { toAccelerator } from "@shared/keybindings/keybinding.utils";
 import { transferQueue } from "./ipc/transfer";
 import { watchDevShortcuts } from "./services/dev-shortcuts";
 
@@ -53,6 +61,130 @@ function guardWindowNavigation(win: BrowserWindow, entryFile: string): void {
 
 let mainWindow: BrowserWindow | null = null;
 let stopWatchingAccent: (() => void) | null = null;
+let closeConfirmed = false;
+let quitConfirmed = false;
+let quitting = false;
+let activationPending = false;
+const prompts = new closePrompt.ClosePromptState();
+let closePromptTimer: NodeJS.Timeout | null = null;
+let quitPromptTimer: NodeJS.Timeout | null = null;
+let nativePromptOpen = false;
+
+const PROMPT_ACK_TIMEOUT_MS = 2_000;
+
+function liveCounts(): ClosePromptCounts {
+  return {
+    remote: sessionManager.sessionCount(),
+    transfers: transferQueue.activeCount(),
+    editedFiles: editSessions.pendingCount(),
+  };
+}
+
+/** Seal transfer admission and edit uploads before cleanup starts. */
+function beginShutdown(): void {
+  transferQueue.beginShutdown();
+  editSessions.beginShutdown();
+}
+
+function bringWindowForward(win: BrowserWindow): void {
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function clearClosePrompt(): void {
+  if (closePromptTimer) clearTimeout(closePromptTimer);
+  closePromptTimer = null;
+  prompts.clearClose();
+}
+
+function clearQuitPrompt(): void {
+  if (quitPromptTimer) clearTimeout(quitPromptTimer);
+  quitPromptTimer = null;
+  prompts.clearQuit();
+}
+
+function beginClosePrompt(win: BrowserWindow, counts: ClosePromptCounts): void {
+  const requestId = randomUUID();
+  // Quit stays dominant: a close request while the quit dialog is pending is
+  // ignored, so its acknowledgement cannot be orphaned by Cancel.
+  if (!prompts.request("close", requestId)) return;
+  if (closePromptTimer) clearTimeout(closePromptTimer);
+  win.webContents.send(WindowChannels.confirmCloseRequest, { ...counts, requestId });
+  closePromptTimer = setTimeout(() => {
+    closePromptTimer = null;
+    void showNativePrompt("close", requestId);
+  }, PROMPT_ACK_TIMEOUT_MS);
+  closePromptTimer.unref?.();
+}
+
+function beginQuitPrompt(counts: ClosePromptCounts): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+  const requestId = randomUUID();
+  clearClosePrompt();
+  prompts.request("quit", requestId);
+  if (quitPromptTimer) clearTimeout(quitPromptTimer);
+  bringWindowForward(mainWindow);
+  mainWindow.webContents.send(WindowChannels.confirmQuitRequest, { ...counts, requestId });
+  quitPromptTimer = setTimeout(() => {
+    quitPromptTimer = null;
+    void showNativePrompt("quit", requestId);
+  }, PROMPT_ACK_TIMEOUT_MS);
+  quitPromptTimer.unref?.();
+}
+
+async function showNativePrompt(mode: ClosePromptMode, requestId: string): Promise<void> {
+  if (mode === "close" ? prompts.closeId !== requestId : prompts.quitId !== requestId) return;
+  if (mode === "close") clearClosePrompt();
+  else clearQuitPrompt();
+  if (nativePromptOpen) return;
+
+  const win = mainWindow;
+  const counts = liveCounts();
+  const hasWork = counts.remote > 0 || counts.transfers > 0 || counts.editedFiles > 0;
+  const finish = (): void => {
+    beginShutdown();
+    if (mode === "close") {
+      closeConfirmed = true;
+      if (win && !win.isDestroyed()) win.close();
+    } else {
+      quitConfirmed = true;
+      app.quit();
+    }
+  };
+
+  if (!hasWork) {
+    finish();
+    return;
+  }
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed() || win.webContents.isCrashed()) {
+    finish();
+    return;
+  }
+
+  const copy = closePromptCopy({ ...counts, mode });
+  nativePromptOpen = true;
+  bringWindowForward(win);
+  try {
+    const options: Electron.MessageBoxOptions = {
+      type: "warning",
+      title: copy.title,
+      message: copy.title,
+      detail: copy.detail ? `${copy.body}\n\n${copy.detail}` : copy.body,
+      buttons: [copy.confirm, "Cancel"],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    };
+    const result = await dialog.showMessageBox(win, options);
+    if (result.response === 0) finish();
+  } catch (err) {
+    log("window close", `native prompt failed: ${(err as Error).message}`);
+    finish();
+  } finally {
+    nativePromptOpen = false;
+  }
+}
 
 function createWindow(): void {
   const entryFile = join(__dirname, "../renderer/index.html");
@@ -103,8 +235,23 @@ function createWindow(): void {
     win.show();
   });
 
+  // One guard for ⌘W, Window → Close Window and the red traffic-light button.
+  // Confirmation is skipped when the app is already quitting or the renderer
+  // cannot answer; a dead renderer must never trap the window open.
+  win.on("close", (event) => {
+    if (quitting || closeConfirmed || win.webContents.isDestroyed() || win.webContents.isCrashed()) return;
+    const counts = liveCounts();
+    if (counts.remote === 0 && counts.transfers === 0 && counts.editedFiles === 0) return;
+    event.preventDefault();
+    beginClosePrompt(win, counts);
+  });
+
   win.on("closed", () => {
     mainWindow = null;
+    closeConfirmed = false;
+    clearClosePrompt();
+    clearQuitPrompt();
+    if (!quitting) void cleanupWork();
   });
 
   guardWindowNavigation(win, entryFile);
@@ -145,12 +292,16 @@ function buildMenu(): void {
   };
 
   const closeItem: Electron.MenuItemConstructorOptions = {
-    label: "Close Remote Pane",
+    label: "Disconnect from Server",
     accelerator: menuAccelerator("panels.closeRemotePane"),
-    click: () => {
+    click: (_item, _window, event) => {
       const focused = BrowserWindow.getFocusedWindow();
       if (!focused || focused !== mainWindow) return;
-      focused.webContents.send(WindowChannels.closeRequest);
+      const ownsCloseKey = getKeybindingsState().effective["panels.closeRemotePane"] === "cmd+w";
+      focused.webContents.send(WindowChannels.closeRequest, {
+        triggeredByAccelerator: event.triggeredByAccelerator === true,
+        ownsCloseKey,
+      });
     },
   };
 
@@ -192,8 +343,17 @@ function buildMenu(): void {
         { type: "separator" },
         {
           label: "Close Window",
-          click: () => {
-            BrowserWindow.getFocusedWindow()?.close();
+          // ⌘W belongs to Disconnect from Server by default; this fixed
+          // fallback takes it only when no registry command owns it.
+          accelerator: closeWindowAccelerator(getKeybindingsState().effective, isKeybindingRecording()),
+          click: (_item, _window, event) => {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            const route = closeWindowRoute({
+              triggeredByAccelerator: event.triggeredByAccelerator === true,
+              rendererCrashed: mainWindow.webContents.isDestroyed() || mainWindow.webContents.isCrashed(),
+            });
+            if (route === "renderer") mainWindow.webContents.send(WindowChannels.closeWindowRequest);
+            else mainWindow.close();
           },
         },
       ],
@@ -213,6 +373,76 @@ function buildMenu(): void {
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+let cleanupRun: Promise<{ timedOut: boolean; remaining: number; editsTimedOut: boolean }> | null = null;
+
+/** Cancel transfers, recover edits, close terminals and disconnect every server. */
+function cleanupWork(): Promise<{ timedOut: boolean; remaining: number; editsTimedOut: boolean }> {
+  // Seal both queues before any cleanup await: a save debounce or transfer
+  // enqueue racing the confirmation must not start work during the pass.
+  beginShutdown();
+  cleanupRun ??= runCleanup({
+    shutdownTransfers: () => transferQueue.shutdown(),
+    closeTerminals: () => terminalSessions.closeAll(),
+    pendingEdits: () => editSessions.pendingCount(),
+    closeEdits: () => editSessions.closeAll(),
+    disconnectAll: () => sessionManager.disconnectAll(),
+    log,
+  }).finally(() => {
+    cleanupRun = null;
+    // A window close leaves the process alive. Reopen the queues only after
+    // cleanup settled, when no old disconnect pass can tear down new work.
+    // Quit keeps both sealed until the process exits.
+    if (!quitting) {
+      transferQueue.endShutdown();
+      editSessions.endShutdown();
+    }
+  });
+  return cleanupRun;
+}
+
+function handleWindow<Args extends unknown[]>(channel: string, fn: (...args: Args) => void): void {
+  ipcMain.handle(channel, (_event, ...args): IpcResult<void> => {
+    // Reply before closing/removing the frame; scheduling keeps the renderer
+    // promise from rejecting as its window goes away.
+    setImmediate(() => fn(...(args as Args)));
+    return { ok: true, value: undefined };
+  });
+}
+
+function registerWindowHandlers(): void {
+  handleWindow(WindowChannels.close, () => mainWindow?.close());
+  handleWindow(WindowChannels.acknowledgePrompt, (requestId: string) => {
+    if (requestId === prompts.closeId && closePromptTimer) {
+      clearTimeout(closePromptTimer);
+      closePromptTimer = null;
+    }
+    if (requestId === prompts.quitId && quitPromptTimer) {
+      clearTimeout(quitPromptTimer);
+      quitPromptTimer = null;
+    }
+  });
+  handleWindow(WindowChannels.cancelPrompt, (requestId: string) => {
+    if (prompts.cancel(requestId)) {
+      clearClosePrompt();
+      clearQuitPrompt();
+    }
+  });
+  handleWindow(WindowChannels.confirmClose, (requestId: string) => {
+    if (requestId !== prompts.closeId || !mainWindow || mainWindow.isDestroyed()) return;
+    clearClosePrompt();
+    beginShutdown();
+    closeConfirmed = true;
+    mainWindow.close();
+  });
+  handleWindow(WindowChannels.confirmQuit, (requestId: string) => {
+    if (requestId !== prompts.quitId) return;
+    clearQuitPrompt();
+    beginShutdown();
+    quitConfirmed = true;
+    app.quit();
+  });
 }
 
 app.whenReady().then(() => {
@@ -235,6 +465,7 @@ app.whenReady().then(() => {
 
   loadKeybindings();
   registerIpcHandlers();
+  registerWindowHandlers();
   applyNativeTheme(getPreferences().appearance);
   stopWatchingAccent = watchAccentColor();
   onKeybindingsChange(() => buildMenu());
@@ -250,8 +481,27 @@ app.whenReady().then(() => {
     }
   });
 
-  app.on("activate", function () {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  app.on("activate", () => {
+    const action = activationAction({
+      quitting,
+      cleanupPending: cleanupRun !== null,
+      windowCount: BrowserWindow.getAllWindows().length,
+    });
+    if (action === "create") {
+      createWindow();
+      return;
+    }
+    if (action !== "defer" || activationPending || !cleanupRun) return;
+
+    // Do not rebuild a window until the old one's disconnect pass settles, or
+    // the delayed disconnectAll would tear down the new window's sessions.
+    activationPending = true;
+    const pendingCleanup = cleanupRun;
+    void pendingCleanup.finally(() => {
+      activationPending = false;
+      if (quitting || BrowserWindow.getAllWindows().length > 0) return;
+      createWindow();
+    });
   });
 });
 
@@ -260,30 +510,45 @@ app.whenReady().then(() => {
 // quits the app by default.
 app.on("window-all-closed", () => {});
 
-let cleaningUp = false;
-
 app.on("before-quit", (event) => {
-  stopWatchingKeybindings();
-  if (cleaningUp) return;
-  if (!transferQueue.hasActiveTransfers()) {
-    terminalSessions.closeAll();
-    sessionManager.disconnectAll();
-    void editSessions.closeAll();
+  const counts = liveCounts();
+  const hasWork = counts.remote > 0 || counts.transfers > 0 || counts.editedFiles > 0;
+  const canPrompt =
+    !!mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && !mainWindow.webContents.isCrashed();
+  const action = quitAction({
+    exitReady: isQuitExitReady(),
+    cleanupStarted: quitting,
+    quitConfirmed,
+    hasWork,
+    canPrompt,
+  });
+
+  if (action === "allow") return;
+  event.preventDefault();
+  if (action === "wait") return;
+  if (action === "prompt") {
+    if (!prompts.quitId) beginQuitPrompt(counts);
     return;
   }
-  event.preventDefault();
-  cleaningUp = true;
+
+  stopWatchingKeybindings();
+  beginShutdown();
+  quitting = true;
   void quitAfterTransfers();
 });
 
 app.on("will-quit", () => {
+  clearClosePrompt();
+  clearQuitPrompt();
   stopWatchingAccent?.();
 });
 
-setQuitCleanup(async () => {
-  const result = await transferQueue.shutdown();
-  terminalSessions.closeAll();
-  sessionManager.disconnectAll();
-  await editSessions.closeAll();
-  return result;
+setQuitCleanup(cleanupWork);
+// The update auto-quit has already shown its own countdown; a second dialog
+// here would deadlock a headless quit.
+setQuitBypass(() => {
+  quitting = true;
+  beginShutdown();
+  clearClosePrompt();
+  clearQuitPrompt();
 });

@@ -19,6 +19,7 @@ import {
   openQuickConnect,
   refresh,
   selectAll,
+  setClosePrompt,
   setGoToOpen,
   setInspectorOpen,
   setSettingsOpen,
@@ -30,6 +31,7 @@ import { disconnectPane, initSftpEvents } from "@/store/sftp.store";
 import { getKeybindingLookup, initKeybindings } from "@/store/keybinding.store";
 import { useEffect, useState } from "react";
 import { COMMAND_BY_ID } from "@shared/keybindings/keybinding.constants";
+import { CloseWindowDialog } from "@/components/feedback/CloseWindowDialog";
 import { ConfirmDeleteDialog } from "@/components/browser/ConfirmDeleteDialog";
 import { ConflictDialog } from "@/components/transfer/ConflictDialog";
 import { ConnectDialog } from "@/components/connection/QuickConnect";
@@ -43,6 +45,7 @@ import { Sidebar } from "@/components/connection/Sidebar";
 import { Toasts } from "@/components/feedback/Toasts";
 import { Toolbar } from "@/components/browser/Toolbar";
 import { TransferPanel } from "@/components/transfer/TransferPanel";
+import { closeTarget } from "@/lib/close-window.utils";
 import { eventToKey } from "@shared/keybindings/keybinding.utils";
 import { initTerminalEvents } from "@/store/terminal.store";
 import { initTransferEvents } from "@/store/transfer.store";
@@ -225,11 +228,39 @@ function App(): React.JSX.Element {
   }, []);
 
   useEffect(() => {
-    return window.crane.window.onCloseRequest(() => {
+    return window.crane.window.onCloseRequest((payload) => {
       const state = getState();
-      if (state.panes[state.active].backend.kind === "sftp") {
-        void disconnectPane(state.active);
-      }
+      const target = closeTarget({
+        panes: state.panes,
+        active: state.active,
+        modalOpen: isModalOpen(),
+        triggeredByAccelerator: payload.triggeredByAccelerator,
+        ownsCloseKey: payload.ownsCloseKey,
+      });
+      if (target.kind === "disconnect") void disconnectPane(target.paneId);
+      else if (target.kind === "close") void window.crane.window.close();
+    });
+  }, []);
+
+  useEffect(() => {
+    return window.crane.window.onCloseWindowRequest(() => {
+      // The fixed Close Window accelerator is suppressed by an open modal;
+      // menu clicks and the red button close through the main-process guard.
+      if (!isModalOpen()) void window.crane.window.close();
+    });
+  }, []);
+
+  useEffect(() => {
+    return window.crane.window.onConfirmCloseRequest((request) => {
+      setClosePrompt({ ...request, mode: "close" });
+      void window.crane.window.acknowledgePrompt(request.requestId);
+    });
+  }, []);
+
+  useEffect(() => {
+    return window.crane.window.onConfirmQuitRequest((request) => {
+      setClosePrompt({ ...request, mode: "quit" });
+      void window.crane.window.acknowledgePrompt(request.requestId);
     });
   }, []);
 
@@ -282,6 +313,7 @@ function App(): React.JSX.Element {
             topmost dialog owns the focus trap. Settings nests the Favorites
             add/edit form, which then never closes the tab behind it. */}
         <SettingsDialog />
+        <CloseWindowDialog />
         <Toasts />
       </div>
     </div>

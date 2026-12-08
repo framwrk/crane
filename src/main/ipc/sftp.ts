@@ -78,6 +78,7 @@ export const editSessions = new EditSessions(
       uploadTimeoutMs: prefs.editorUploadTimeoutMs,
     };
   },
+  (notice) => broadcast(EditChannels.recoveredNoticeChanged, notice),
 );
 
 onSessionStatus((event) => {
@@ -98,7 +99,11 @@ function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) 
 export function registerSftpHandlers(): void {
   handle(SftpChannels.connect, (profile: ConnectProfile, attemptId?: string) => sessionManager.connect(profile, attemptId));
   handle(SftpChannels.cancelConnect, (attemptId: string) => sessionManager.cancelConnect(attemptId));
-  handle(SftpChannels.disconnect, (sessionId: string) => sessionManager.disconnect(sessionId));
+  handle(SftpChannels.disconnect, async (sessionId: string) => {
+    // Never upload on the way out: abort and keep the edited file instead.
+    await editSessions.closeSession(sessionId);
+    sessionManager.disconnect(sessionId);
+  });
   handle(SftpChannels.reconnect, (sessionId: string) => sessionManager.reconnectNow(sessionId));
   handle(SftpChannels.list, (sessionId: string, dirPath: string) => sftpService.list(sessionId, dirPath));
   handle(SftpChannels.stat, (sessionId: string, p: string) => sftpService.stat(sessionId, p));
@@ -125,6 +130,9 @@ export function registerSftpHandlers(): void {
   handle(FolderSizeChannels.cancel, (target: SizeTarget, p: string) => folderSizes.cancel(target, p));
   handle(FolderSizeChannels.invalidate, (target: SizeTarget, p: string) => folderSizes.invalidate(target, p));
   handle(EditChannels.open, (sessionId: string, remotePath: string) => editSessions.open(sessionId, remotePath));
+  handle(EditChannels.recoveredNotice, () => editSessions.recoveredNotice());
+  handle(EditChannels.revealRecovered, () => editSessions.revealRecovered());
+  handle(EditChannels.dismissRecovered, (ids: string[]) => editSessions.dismissRecovered(ids));
   handle(HostKeyChannels.respond, (requestId: string, trust: boolean) => {
     pendingPrompts.get(requestId)?.(trust);
   });
