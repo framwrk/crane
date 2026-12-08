@@ -128,9 +128,9 @@ function UpdateFooterButton(): React.JSX.Element {
           </svg>
         )}
         {view.countdownText ? (
-          <span className="text-[12px] font-normal tabular-nums">{view.countdownText}</span>
+          <span className="relative text-[12px] font-normal tabular-nums">{view.countdownText}</span>
         ) : (
-          <Icon className="size-4" />
+          <Icon className="relative size-4" />
         )}
       </TooltipTrigger>
       <TooltipContent side="top">{view.label}</TooltipContent>
