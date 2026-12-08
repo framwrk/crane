@@ -629,8 +629,9 @@ so their permissions are read-only. Local permissions are read-only.
 Right-click a remote file → **Edit in External Editor**.
 
 Crane downloads the file to its application data folder, opens it in your
-default app for that file type, and polls for changes. The download is staged privately and moved
-into Edited Files only when complete, so an interrupted download never leaves a copy there.
+default app for that file type, and polls for changes. The download is staged privately and published
+into Edited Files only when complete, so an interrupted download never leaves a copy there and a file
+already in the folder is never replaced.
 Settled saves re-upload through `.crane-part` staging; a toast confirms each upload. When you close the window, quit, or disconnect, Crane aborts
 any upload in progress and never starts a new one. If the latest local save is not confirmed
 uploaded, the edited file stays where the editor saved it: **Edited Files**
