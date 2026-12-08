@@ -29,6 +29,7 @@ class FakeEndpoint implements TransferEndpoint {
   writeStarts = 0;
   setMetaCalls = 0;
   renameCalls = 0;
+  setMetaDelayMs = 0;
   onUpload: ((data: Buffer) => void) | null = null;
 
   async statOrNull(p: string): Promise<EndpointStat | null> {
@@ -85,6 +86,7 @@ class FakeEndpoint implements TransferEndpoint {
 
   async setMeta(): Promise<void> {
     this.setMetaCalls += 1;
+    if (this.setMetaDelayMs > 0) await delay(this.setMetaDelayMs);
   }
 
   async renameReplacing(from: string, to: string): Promise<void> {
@@ -295,6 +297,21 @@ test("an in-flight upload aborted at Close never commits", async () => {
   expect(endpoint.files.get(REMOTE)?.toString()).toBe("original");
   expect(recoveredFiles()).toHaveLength(1);
   expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("stalled content");
+});
+
+test("a Close during setMeta never starts the rename commit", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  endpoint.setMetaDelayMs = 200;
+
+  writeFileSync(localPath, "commit guard");
+  await waitFor(() => endpoint.setMetaCalls === 1);
+  await editSessions.close(localPath);
+
+  expect(endpoint.setMetaCalls).toBe(1);
+  expect(endpoint.renameCalls).toBe(0);
+  expect(endpoint.files.get(REMOTE)?.toString()).toBe("original");
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("commit guard");
 });
 
 test("a save the poll has not seen yet is recovered at Close", async () => {
