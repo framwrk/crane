@@ -42,6 +42,8 @@ export interface EditSessionsOptions {
   beforeUploadRead?: (localPath: string) => void;
   /** Test seam: runs after the quarantine hash and before the final stat. */
   afterQuarantineHash?: (documentPath: string) => void | Promise<void>;
+  /** Test seam: runs after the quarantine re-check and before the final identity check. */
+  beforeQuarantineDelete?: (documentPath: string) => void | Promise<void>;
 }
 
 interface EditStat {
@@ -744,8 +746,9 @@ export class EditSessions {
 
     await fs.mkdir(this.editedRoot, { recursive: true }).catch(() => {});
     const editedRoot = await this.realPathOf(this.editedRoot);
-    await this.removeStagingLeftovers();
-    await this.restoreCleanupLeftovers(manifest);
+    const cleanupRoot = await this.scannableCleanupRoot();
+    await this.removeStagingLeftovers(cleanupRoot);
+    await this.restoreCleanupLeftovers(manifest, cleanupRoot);
 
     const survivors: EditEntry[] = [];
     for (const entry of manifest.items) {
@@ -763,13 +766,19 @@ export class EditSessions {
     return manifest;
   }
 
-  /** Interrupted downloads are private and never opened; drop them before the folder pass. */
-  private async removeStagingLeftovers(): Promise<void> {
+  /** The real Edit Cleanup directory inside userData, or null when it is a symlink or elsewhere. */
+  private async scannableCleanupRoot(): Promise<string | null> {
     const rootStat = await fs.lstat(this.cleanupRoot).catch(() => null);
-    if (!rootStat?.isDirectory()) return;
+    if (!rootStat?.isDirectory()) return null;
     const dataRoot = await this.realPathOf(this.dataRoot);
     const cleanupRoot = await this.realPathOf(this.cleanupRoot);
-    if (!dataRoot || !cleanupRoot || !this.insideDepth(dataRoot, cleanupRoot, 1)) return;
+    if (!dataRoot || !cleanupRoot || !this.insideDepth(dataRoot, cleanupRoot, 1)) return null;
+    return cleanupRoot;
+  }
+
+  /** Interrupted downloads are private and never opened; drop them before the folder pass. */
+  private async removeStagingLeftovers(cleanupRoot: string | null): Promise<void> {
+    if (!cleanupRoot) return;
     const entries = await fs.readdir(cleanupRoot, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       const id = entry.name.endsWith(DOWNLOAD_SUFFIX) ? entry.name.slice(0, -DOWNLOAD_SUFFIX.length) : "";
@@ -782,11 +791,14 @@ export class EditSessions {
   }
 
   /** Put crash leftovers back under Edited Files so the normal pass classifies them. */
-  private async restoreCleanupLeftovers(manifest: EditManifest): Promise<void> {
-    const leftovers = await fs.readdir(this.cleanupRoot, { withFileTypes: true }).catch(() => []);
+  private async restoreCleanupLeftovers(manifest: EditManifest, cleanupRoot: string | null): Promise<void> {
+    if (!cleanupRoot) return;
+    const leftovers = await fs.readdir(cleanupRoot, { withFileTypes: true }).catch(() => []);
     for (const leftover of leftovers) {
-      if (!leftover.isDirectory()) continue;
-      const quarantine = join(this.cleanupRoot, leftover.name);
+      if (!ID_PATTERN.test(leftover.name)) continue;
+      const quarantine = join(cleanupRoot, leftover.name);
+      const stat = await fs.lstat(quarantine).catch(() => null);
+      if (!stat?.isDirectory()) continue;
       const entry = manifest.items.find((item) => item.id === leftover.name);
       const segments = entry ? folderSegments(entry.folder) : null;
       const server = segments?.[0] ?? UNKNOWN_SERVER;
@@ -914,6 +926,7 @@ export class EditSessions {
 
   private async deleteQuarantined(quarantine: string, entry: EditEntry, identity: FileIdentity): Promise<boolean> {
     const documentPath = join(quarantine, entry.fileName);
+    await this.options().beforeQuarantineDelete?.(documentPath);
     const current = await fs.lstat(documentPath, { bigint: true }).catch(() => null);
     if (!current || current.dev !== identity.dev || current.ino !== identity.ino) return false;
     await fs.rm(documentPath, { force: true }).catch(() => {});
