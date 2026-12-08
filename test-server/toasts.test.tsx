@@ -52,3 +52,12 @@ test("toasts clear the transfer panel and stay below the toolbar in either corne
   expect(toastsClearTransferPanel(0)).toBe(false);
   expect(toastsClearTransferPanel(1)).toBe(true);
 });
+
+test("the scrollable toast stack itself receives pointer events", () => {
+  const markup = render("right", { count: 1, folder: "/tmp/recovered", ids: ["a"] });
+  const stack = /^<div class="([^"]*)"/.exec(markup)?.[1] ?? "";
+
+  expect(stack).toContain("overflow-y-auto");
+  expect(stack).toContain("pointer-events-auto");
+  expect(stack).not.toContain("pointer-events-none");
+});

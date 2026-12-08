@@ -18,7 +18,7 @@ export function ToastsView({
   return (
     <div
       className={cn(
-        "pointer-events-none absolute z-50 flex w-80 max-w-[calc(100%-1.5rem)] flex-col gap-2 overflow-y-auto transition-[bottom] duration-[240ms] motion-reduce:transition-none",
+        "pointer-events-auto absolute z-50 flex w-80 max-w-[calc(100%-1.5rem)] flex-col gap-2 overflow-y-auto transition-[bottom] duration-[240ms] motion-reduce:transition-none",
         side === "left" ? "left-3" : "right-5",
       )}
       style={{ bottom: TOAST_BOTTOM, maxHeight: `calc(100% - ${TOAST_BOTTOM} - 3.5rem)` }}
