@@ -1247,9 +1247,14 @@ export class TransferQueue {
     if (!silent) this.emit(job, true);
   }
 
+  /** Unfinished jobs (queued, running, paused, waiting on a conflict, cleaning up). */
+  activeCount(): number {
+    return this.unsettled.size;
+  }
+
   /** True while a job is still running or cleaning up its staging files. */
   hasActiveTransfers(): boolean {
-    return this.unsettled.size > 0;
+    return this.activeCount() > 0;
   }
 
   /**

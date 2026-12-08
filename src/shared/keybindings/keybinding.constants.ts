@@ -138,7 +138,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
   {
     id: "panels.closeRemotePane",
     group: "Panels",
-    title: "Close Remote Pane",
+    title: "Disconnect from Server",
     defaultKey: "cmd+w",
     scope: "menu",
   },

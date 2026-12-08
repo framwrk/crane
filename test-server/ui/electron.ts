@@ -298,7 +298,7 @@ export class ElectronUI {
       "osascript",
       [
         "-e",
-        `tell application "System Events"\ntell (first process whose unix id is ${this.child!.pid})\nset frontmost to true\n${script}\nend tell\nend tell`,
+        `tell application "System Events"\ntell (first process whose unix id is ${this.child!.pid})\nset frontmost to true\ndelay 0.3\n${script}\nend tell\nend tell`,
       ],
       { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] },
     );

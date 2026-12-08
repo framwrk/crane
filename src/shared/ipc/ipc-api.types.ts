@@ -11,6 +11,18 @@ import type { EditEventPayload } from "../edit/edit.types";
 import type { Preferences } from "../prefs/prefs.types";
 import type { SizeTarget } from "../fs/fs.types";
 
+/** How the File → Disconnect from Server item was invoked. */
+export interface CloseRequestPayload {
+  /** True only for the real ⌘W accelerator, never for a mouse click. */
+  viaShortcut: boolean;
+}
+
+/** Live work counts shown in the close or quit confirmation. */
+export interface ClosePromptCounts {
+  remote: number;
+  transfers: number;
+}
+
 /**
  * The contextBridge surface exposed as window.crane.
  * Pure types only — implemented in src/preload, consumed by the renderer.
@@ -165,8 +177,18 @@ export interface CraneApi {
     onChange(cb: (state: KeybindingsState) => void): () => void;
   };
   window: {
-    /** Main window only: ⌘W pressed; disconnect the active remote pane or no-op. */
-    onCloseRequest(cb: () => void): () => void;
+    /** Main window only: Disconnect from Server (⌘W or the File menu). */
+    onCloseRequest(cb: (payload: CloseRequestPayload) => void): () => void;
+    /** Main → renderer: confirm closing the window; payload has live counts. */
+    onConfirmCloseRequest(cb: (counts: ClosePromptCounts) => void): () => void;
+    /** Renderer → main: the user confirmed closing the window. */
+    confirmClose(): Promise<void>;
+    /** Main → renderer: confirm quitting Crane; payload has live counts. */
+    onConfirmQuitRequest(cb: (counts: ClosePromptCounts) => void): () => void;
+    /** Renderer → main: the user confirmed quitting. */
+    confirmQuit(): Promise<void>;
+    /** Renderer → main: close the window through its guard. */
+    close(): Promise<void>;
     /** main → renderer: open the Settings modal. */
     onSettingsOpen(cb: () => void): () => void;
     /** Current key-focus state, for the first paint. */

@@ -1,5 +1,5 @@
 import { AppChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
-import { BrowserWindow, Menu, app, session, shell } from "electron";
+import { BrowserWindow, Menu, app, ipcMain, session, shell } from "electron";
 import {
   applyNativeTheme,
   applyWindowMaterial,
@@ -7,6 +7,7 @@ import {
   refreshAccentColor,
   watchAccentColor,
 } from "./services/appearance";
+import { closeWindowAccelerator, toAccelerator } from "@shared/keybindings/keybinding.utils";
 import { editSessions, sessionManager } from "./ipc/sftp";
 import {
   getKeybindingsState,
@@ -20,10 +21,11 @@ import {
 } from "./services/keybindings-store";
 import { installCrashHandlers, log, logFilePath } from "./services/logger";
 import { isAllowedExternalUrl, isAllowedNavigation } from "./utils/navigation-policy";
-import { quitAfterTransfers, setQuitCleanup } from "./services/quit";
+import { quitAfterTransfers, setQuitBypass, setQuitCleanup } from "./services/quit";
 import { rememberAvailableUpdate, replayAvailableUpdate } from "./services/update-replay";
 import { restoreWindowState, trackWindowState } from "./services/window-state";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
+import type { IpcResult } from "@shared/ipc/ipc.types";
 import { getPreferences } from "./services/prefs-store";
 import { is } from "@electron-toolkit/utils";
 import { join } from "path";
@@ -31,7 +33,6 @@ import { pathToFileURL } from "url";
 import { registerIpcHandlers } from "./ipc/register";
 import { startUpdateChecks } from "./services/update-checker";
 import { terminalSessions } from "./ipc/terminal";
-import { toAccelerator } from "@shared/keybindings/keybinding.utils";
 import { transferQueue } from "./ipc/transfer";
 import { watchDevShortcuts } from "./services/dev-shortcuts";
 
@@ -53,6 +54,9 @@ function guardWindowNavigation(win: BrowserWindow, entryFile: string): void {
 
 let mainWindow: BrowserWindow | null = null;
 let stopWatchingAccent: (() => void) | null = null;
+let closeConfirmed = false;
+let quitConfirmed = false;
+let quitting = false;
 
 function createWindow(): void {
   const entryFile = join(__dirname, "../renderer/index.html");
@@ -103,8 +107,22 @@ function createWindow(): void {
     win.show();
   });
 
+  // One guard for ⌘W, Window → Close Window and the red traffic-light button.
+  // Confirmation is skipped when the app is already quitting or the renderer
+  // cannot answer; a dead renderer must never trap the window open.
+  win.on("close", (event) => {
+    if (quitting || closeConfirmed || win.webContents.isCrashed()) return;
+    const remote = sessionManager.sessionCount();
+    const transfers = transferQueue.activeCount();
+    if (remote === 0 && transfers === 0) return;
+    event.preventDefault();
+    win.webContents.send(WindowChannels.confirmCloseRequest, { remote, transfers });
+  });
+
   win.on("closed", () => {
     mainWindow = null;
+    closeConfirmed = false;
+    if (!quitting) void cleanupWork();
   });
 
   guardWindowNavigation(win, entryFile);
@@ -145,12 +163,15 @@ function buildMenu(): void {
   };
 
   const closeItem: Electron.MenuItemConstructorOptions = {
-    label: "Close Remote Pane",
+    label: "Disconnect from Server",
     accelerator: menuAccelerator("panels.closeRemotePane"),
-    click: () => {
+    click: (_item, _window, event) => {
       const focused = BrowserWindow.getFocusedWindow();
       if (!focused || focused !== mainWindow) return;
-      focused.webContents.send(WindowChannels.closeRequest);
+      const boundToW = getKeybindingsState().effective["panels.closeRemotePane"] === "cmd+w";
+      focused.webContents.send(WindowChannels.closeRequest, {
+        viaShortcut: event.triggeredByAccelerator === true && boundToW,
+      });
     },
   };
 
@@ -192,8 +213,11 @@ function buildMenu(): void {
         { type: "separator" },
         {
           label: "Close Window",
+          // ⌘W belongs to Disconnect from Server by default; this fixed
+          // fallback takes it only when no registry command owns it.
+          accelerator: closeWindowAccelerator(getKeybindingsState().effective, isKeybindingRecording()),
           click: () => {
-            BrowserWindow.getFocusedWindow()?.close();
+            mainWindow?.close();
           },
         },
       ],
@@ -213,6 +237,44 @@ function buildMenu(): void {
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+let cleanupRun: Promise<{ timedOut: boolean; remaining: number }> | null = null;
+
+/** Cancel transfers, close terminals/edits and disconnect every server. */
+function cleanupWork(): Promise<{ timedOut: boolean; remaining: number }> {
+  cleanupRun ??= (async () => {
+    const result = await transferQueue.shutdown();
+    terminalSessions.closeAll();
+    sessionManager.disconnectAll();
+    await editSessions.closeAll();
+    if (result.timedOut) log("window close", `${result.remaining} transfer(s) still cleaning up after the timeout`);
+    return result;
+  })().finally(() => {
+    cleanupRun = null;
+  });
+  return cleanupRun;
+}
+
+function handleWindow(channel: string, fn: () => void): void {
+  ipcMain.handle(channel, (): IpcResult<void> => {
+    // Reply before closing/removing the frame; scheduling keeps the renderer
+    // promise from rejecting as its window goes away.
+    setImmediate(fn);
+    return { ok: true, value: undefined };
+  });
+}
+
+function registerWindowHandlers(): void {
+  handleWindow(WindowChannels.close, () => mainWindow?.close());
+  handleWindow(WindowChannels.confirmClose, () => {
+    closeConfirmed = true;
+    mainWindow?.close();
+  });
+  handleWindow(WindowChannels.confirmQuit, () => {
+    quitConfirmed = true;
+    app.quit();
+  });
 }
 
 app.whenReady().then(() => {
@@ -235,6 +297,7 @@ app.whenReady().then(() => {
 
   loadKeybindings();
   registerIpcHandlers();
+  registerWindowHandlers();
   applyNativeTheme(getPreferences().appearance);
   stopWatchingAccent = watchAccentColor();
   onKeybindingsChange(() => buildMenu());
@@ -260,19 +323,31 @@ app.whenReady().then(() => {
 // quits the app by default.
 app.on("window-all-closed", () => {});
 
-let cleaningUp = false;
-
 app.on("before-quit", (event) => {
+  if (quitting) return;
+
+  if (!quitConfirmed) {
+    const remote = sessionManager.sessionCount();
+    const transfers = transferQueue.activeCount();
+    if (
+      mainWindow &&
+      !mainWindow.webContents.isDestroyed() &&
+      !mainWindow.webContents.isCrashed() &&
+      (remote > 0 || transfers > 0)
+    ) {
+      event.preventDefault();
+      mainWindow.webContents.send(WindowChannels.confirmQuitRequest, { remote, transfers });
+      return;
+    }
+  }
+
   stopWatchingKeybindings();
-  if (cleaningUp) return;
+  quitting = true;
   if (!transferQueue.hasActiveTransfers()) {
-    terminalSessions.closeAll();
-    sessionManager.disconnectAll();
-    void editSessions.closeAll();
+    void cleanupWork();
     return;
   }
   event.preventDefault();
-  cleaningUp = true;
   void quitAfterTransfers();
 });
 
@@ -280,10 +355,9 @@ app.on("will-quit", () => {
   stopWatchingAccent?.();
 });
 
-setQuitCleanup(async () => {
-  const result = await transferQueue.shutdown();
-  terminalSessions.closeAll();
-  sessionManager.disconnectAll();
-  await editSessions.closeAll();
-  return result;
+setQuitCleanup(cleanupWork);
+// The update auto-quit has already shown its own countdown; a second dialog
+// here would deadlock a headless quit.
+setQuitBypass(() => {
+  quitting = true;
 });

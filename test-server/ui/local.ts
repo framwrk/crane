@@ -466,6 +466,46 @@ export function localCases(root: string): Case[] {
   ];
 }
 
+async function pausedLocalCopy(ui: ElectronUI, dir: string): Promise<{ id: string; dest: string }> {
+  const source = join(dir, "source");
+  const dest = join(dir, "dest");
+  await mkdir(source, { recursive: true });
+  await mkdir(dest, { recursive: true });
+  await writeFile(join(source, "big.bin"), Buffer.alloc(64 * 1024 * 1024, 7));
+  const request = {
+    from: { kind: "local" },
+    to: { kind: "local" },
+    sourceBase: source,
+    destDir: dest,
+    names: ["big.bin"],
+  };
+  const enqueued = await ui.call("Runtime.evaluate", {
+    expression: `window.crane.transfer.enqueue(${JSON.stringify(request)})`,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  const id = enqueued.result?.value;
+  if (typeof id !== "string") throw new Error("transfer job id missing");
+  await ui.call("Runtime.evaluate", {
+    expression: `window.crane.transfer.pause(${JSON.stringify(id)})`,
+    awaitPromise: true,
+  });
+  await until(async () => {
+    const snapshots = await ui.call("Runtime.evaluate", {
+      expression: "window.crane.transfer.snapshots()",
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    const jobs = snapshots.result?.value as Array<{ id: string; state: string }> | undefined;
+    return !!jobs?.some((job) => job.id === id && !["completed", "failed", "canceled"].includes(job.state));
+  }, "paused local copy");
+  return { id, dest };
+}
+
+async function waitForWindowClose(ui: ElectronUI): Promise<void> {
+  await until(async () => ui.socket?.readyState !== WebSocket.OPEN, "window closed", 15000);
+}
+
 export function settingsCases(root: string): Case[] {
   return [
     [
@@ -1304,6 +1344,112 @@ export function settingsCases(root: string): Case[] {
             });
           }
         }
+      },
+    ],
+    [
+      "close window: idle ⌘W closes and reopens the app",
+      async (ui) => {
+        await ui.wait("!document.querySelector('[role=dialog]')", "no modal before ⌘W");
+        ui.native('keystroke "w" using command down');
+        await waitForWindowClose(ui);
+        assert.equal(ui.child?.exitCode, null, "Crane stays in the Dock after Close");
+        await ui.close();
+        await ui.start();
+      },
+    ],
+    [
+      "close window: paused copy confirms, Escape keeps it, Close cleans partials",
+      async (ui) => {
+        const { id, dest } = await pausedLocalCopy(ui, join(root, "close-paused"));
+        ui.native('keystroke "w" using command down');
+        await ui.wait("document.body.innerText.includes('Close the window?')", "close confirmation");
+        await ui.wait("document.body.innerText.includes('1 transfer is in progress')", "transfer close copy");
+        assert.equal(
+          await ui.read<boolean>(`document.activeElement?.innerText.trim() === "Cancel"`),
+          true,
+          "Cancel is focused",
+        );
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "close prompt canceled");
+        assert.equal(ui.child?.exitCode, null, "window stays open after Escape");
+        const afterEscape = await ui.call("Runtime.evaluate", {
+          expression: "window.crane.transfer.snapshots()",
+          awaitPromise: true,
+          returnByValue: true,
+        });
+        const escapedJob = (afterEscape.result?.value as Array<{ id: string; state: string }>).find((job) => job.id === id);
+        assert.ok(escapedJob && !["completed", "failed", "canceled"].includes(escapedJob.state), "job survives Escape");
+
+        ui.native('keystroke "w" using command down');
+        await ui.wait("document.body.innerText.includes('Close the window?')", "close confirmation again");
+        await ui.button("Close", "document.querySelector('[role=dialog]')");
+        await waitForWindowClose(ui);
+        assert.equal(ui.child?.exitCode, null, "Crane stays in the Dock after Close");
+        await until(
+          async () => !(await readdir(dest)).some((name) => name.endsWith(".crane-part")),
+          "partial transfer cleanup",
+          15000,
+        );
+        await ui.close();
+        await ui.start();
+      },
+    ],
+    [
+      "close window: rebinding Disconnect moves ⌘W to Close Window",
+      async (ui) => {
+        try {
+          await ui.call("Runtime.evaluate", {
+            expression: 'window.crane.keybindings.set("panels.closeRemotePane", "cmd+shift+w")',
+            awaitPromise: true,
+          });
+          await delay(400);
+          await ui.settings();
+          await ui.button("Keybindings");
+          await ui.wait("document.body.innerText.includes('Disconnect from Server')", "renamed keybinding row");
+          await ui.key("Escape");
+          await ui.wait("!document.querySelector('[role=dialog]')", "settings closed");
+
+          ui.native('keystroke "w" using command down');
+          await waitForWindowClose(ui);
+          assert.equal(ui.child?.exitCode, null, "Crane stays in the Dock after Close Window");
+
+          await ui.close();
+          await ui.start();
+        } finally {
+          if (ui.socket?.readyState === WebSocket.OPEN) {
+            await ui.call("Runtime.evaluate", {
+              expression: "window.crane.keybindings.resetAll()",
+              awaitPromise: true,
+            });
+            for (let i = 0; i < 3 && (await ui.read<boolean>("!!document.querySelector('[role=dialog]')")); i++) {
+              await ui.key("Escape");
+            }
+          } else {
+            await ui.close();
+            await ui.start();
+            await ui.call("Runtime.evaluate", {
+              expression: "window.crane.keybindings.resetAll()",
+              awaitPromise: true,
+            });
+          }
+        }
+      },
+    ],
+    [
+      "quit: ⌘Q confirms, Escape cancels, Quit exits",
+      async (ui) => {
+        await pausedLocalCopy(ui, join(root, "quit-paused"));
+        ui.native('keystroke "q" using command down');
+        await ui.wait("document.body.innerText.includes('Quit Crane?')", "quit confirmation");
+        await ui.wait("document.body.innerText.includes('1 transfer is in progress')", "quit transfer copy");
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "quit prompt canceled");
+        assert.equal(ui.child?.exitCode, null, "Crane stays open after Escape");
+
+        ui.native('keystroke "q" using command down');
+        await ui.wait("document.body.innerText.includes('Quit Crane?')", "quit confirmation again");
+        await ui.button("Quit", "document.querySelector('[role=dialog]')");
+        await until(async () => ui.child?.exitCode !== null, "Crane quit", 15000);
       },
     ],
   ];

@@ -8,13 +8,23 @@ import { app } from "electron";
 import { log } from "./logger";
 
 type QuitCleanup = () => Promise<{ timedOut: boolean; remaining: number }>;
+type QuitBypass = () => void;
 
 let cleanup: QuitCleanup | null = null;
+let bypass: QuitBypass | null = null;
 let pending: Promise<void> | null = null;
 
 /** Wired once at startup, after the transfer queue and sessions exist. */
 export function setQuitCleanup(fn: QuitCleanup): void {
   cleanup = fn;
+}
+
+/**
+ * Mark the quit as already confirmed. Used by the update auto-quit, which has
+ * its own countdown; `before-quit` must not ask again and deadlock it.
+ */
+export function setQuitBypass(fn: QuitBypass): void {
+  bypass = fn;
 }
 
 /**
@@ -30,6 +40,9 @@ export function quitAfterTransfers(): Promise<void> {
 }
 
 async function run(): Promise<void> {
+  // Mark the quit as confirmed before cleanup: a window close during a slow
+  // staging removal must not open the confirmation this path bypasses.
+  bypass?.();
   if (cleanup) {
     try {
       const { timedOut, remaining } = await cleanup();

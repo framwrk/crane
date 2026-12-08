@@ -229,8 +229,15 @@ and resume when the connection returns. If all five attempts fail, use **Reconne
 Transfers also retry a refused replacement connection during a short server restart, within the
 configured transfer retry limit.
 
-Disconnect with **Disconnect** in the remote pane's header, or **⌘W** / **File → Close Remote Pane**
-for the active remote pane. The window stays open; the right pane shows Quick Connect, or the left returns to disk.
+Disconnect with **Disconnect** in the remote pane's header, or **⌘W** / **File → Disconnect from Server**.
+⌘W disconnects the active server; when the active pane is local and the other pane is connected, it
+disconnects that server. With no server connected, ⌘W closes the window. If **Disconnect from Server**
+is rebound away from ⌘W, **⌘W** becomes Close Window.
+
+Closing the window with ⌘W, **Window → Close Window**, or the red button asks first when transfers run
+or a server is connected: closing cancels unfinished transfers, removes their partial files and
+disconnects. **⌘Q** asks **Quit Crane?** for the same work; Quit cancels transfers, removes partial
+files and disconnects. The update auto-quit skips that prompt.
 
 ---
 
@@ -857,7 +864,7 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 | -------- | ----------------------------------------------- |
 | `⌘I`     | Toggle inspector                                |
 | `⌘K`     | Connect to server                               |
-| `⌘W`     | Disconnect active remote pane; keep window open |
+| `⌘W`     | Disconnect from server; with none connected, close the window |
 | `⌃&#96;` | Toggle the terminal on the active SFTP pane     |
 | `⌘,`     | Settings                                        |
 

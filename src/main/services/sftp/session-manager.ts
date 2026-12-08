@@ -779,6 +779,11 @@ export class SessionManager {
     for (const id of [...this.sessions.keys()]) this.disconnect(id);
   }
 
+  /** Live sessions, including ones still connecting or reconnecting. */
+  sessionCount(): number {
+    return this.sessions.size;
+  }
+
   private mustGet(sessionId: string): Session {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error("Unknown session");

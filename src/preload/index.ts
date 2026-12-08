@@ -15,6 +15,7 @@ import {
   UiChannels,
   WindowChannels,
 } from "@shared/ipc/ipc.constants";
+import type { ClosePromptCounts, CloseRequestPayload, CraneApi } from "@shared/ipc/ipc-api.types";
 import type { CommandId, KeybindingsState } from "@shared/keybindings/keybinding.types";
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "@shared/transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "@shared/sftp/sftp.types";
@@ -25,7 +26,6 @@ import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/term
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
 import { contextBridge, ipcRenderer } from "electron";
 import type { AppInfo } from "@shared/app/app.types";
-import type { CraneApi } from "@shared/ipc/ipc-api.types";
 import type { EditEventPayload } from "@shared/edit/edit.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
 
@@ -179,7 +179,14 @@ const crane: CraneApi = {
     onChange: (cb: (state: KeybindingsState) => void): (() => void) => subscribe(KeybindingChannels.changed, cb),
   },
   window: {
-    onCloseRequest: (cb: () => void): (() => void) => subscribe(WindowChannels.closeRequest, cb),
+    onCloseRequest: (cb: (payload: CloseRequestPayload) => void): (() => void) => subscribe(WindowChannels.closeRequest, cb),
+    onConfirmCloseRequest: (cb: (counts: ClosePromptCounts) => void): (() => void) =>
+      subscribe(WindowChannels.confirmCloseRequest, cb),
+    confirmClose: (): Promise<void> => invoke(WindowChannels.confirmClose),
+    onConfirmQuitRequest: (cb: (counts: ClosePromptCounts) => void): (() => void) =>
+      subscribe(WindowChannels.confirmQuitRequest, cb),
+    confirmQuit: (): Promise<void> => invoke(WindowChannels.confirmQuit),
+    close: (): Promise<void> => invoke(WindowChannels.close),
     onSettingsOpen: (cb: () => void): (() => void) => subscribe(SettingsChannels.openRequest, cb),
     isFocused: (): Promise<boolean> => invoke(WindowChannels.isFocused),
     onFocusChange: (cb: (focused: boolean) => void): (() => void) => subscribe(WindowChannels.focusChanged, cb),

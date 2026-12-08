@@ -137,6 +137,8 @@ export interface AppState {
   inspectorOpen: boolean;
   /** Pending permanent-delete confirmation for a remote pane. */
   confirmDelete: { paneId: PaneId; names: string[] } | null;
+  /** Pending window-close or quit confirmation; counts update on repeats. */
+  closePrompt: { remote: number; transfers: number; mode: "close" | "quit" } | null;
   /**
    * Conflict decisions are modal: a job waits on the user, so file shortcuts
    * must idle. Mirrored from transfer.store so one guard covers every dialog.
@@ -195,6 +197,7 @@ let state: AppState = {
   toasts: [],
   inspectorOpen: false,
   confirmDelete: null,
+  closePrompt: null,
   conflictPrompts: 0,
 };
 
@@ -346,6 +349,7 @@ export function isModalOpen(): boolean {
     s.addingFavorite ||
     s.hostKeyPrompts.length > 0 ||
     s.confirmDelete !== null ||
+    s.closePrompt !== null ||
     s.conflictPrompts > 0
   );
 }
@@ -470,6 +474,10 @@ export function setInspectorOpen(open: boolean): void {
 
 export function setConfirmDelete(pending: { paneId: PaneId; names: string[] } | null): void {
   setApp({ confirmDelete: pending });
+}
+
+export function setClosePrompt(prompt: { remote: number; transfers: number; mode: "close" | "quit" } | null): void {
+  setApp({ closePrompt: prompt });
 }
 
 /** transfer.store mirrors its live conflict-prompt count here. */

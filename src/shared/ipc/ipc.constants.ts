@@ -80,8 +80,18 @@ export const KeybindingChannels = {
 } as const;
 
 export const WindowChannels = {
-  /** main → renderer: ⌘W pressed; the renderer disconnects the active remote pane or no-ops (never closes the window). */
+  /** main → renderer: Disconnect from Server; the renderer disconnects a remote pane or closes via the guard. */
   closeRequest: "window:closeRequest",
+  /** main → renderer: the window close guard needs confirmation. */
+  confirmCloseRequest: "window:confirmCloseRequest",
+  /** renderer → main: the user confirmed closing the window. */
+  confirmClose: "window:confirmClose",
+  /** main → renderer: ⌘Q needs confirmation because work is active. */
+  confirmQuitRequest: "window:confirmQuitRequest",
+  /** renderer → main: the user confirmed quitting. */
+  confirmQuit: "window:confirmQuit",
+  /** renderer → main: close the main window through its guard. */
+  close: "window:close",
   /** main → renderer: the window gained or lost key focus. */
   focusChanged: "window:focusChanged",
   /** renderer → main: current key-focus state, for the first paint. */

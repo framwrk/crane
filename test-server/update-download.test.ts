@@ -536,3 +536,17 @@ test("install opens the verified image once and holds the reservation until quit
   jest.advanceTimersByTime(250);
   expect(quitCalls).toBe(1);
 });
+
+test("the update auto-quit marks the quit confirmed before app.quit", async () => {
+  const quit = await import("../src/main/services/quit");
+  let bypassCalls = 0;
+  quit.setQuitCleanup(async () => ({ timedOut: false, remaining: 0 }));
+  quit.setQuitBypass(() => {
+    bypassCalls += 1;
+  });
+
+  await quit.quitAfterTransfers();
+
+  expect(bypassCalls).toBe(1);
+  expect(quitCalls).toBe(1);
+});

@@ -173,6 +173,16 @@ export function findConflict(effective: CommandBindings, commandId: CommandId, k
   return null;
 }
 
+/**
+ * The fixed Close Window accelerator. It exists only while no registry command
+ * owns ⌘W, and never while the Settings recorder is listening: recording must
+ * not close the window.
+ */
+export function closeWindowAccelerator(effective: CommandBindings, recording: boolean): string | undefined {
+  if (recording) return undefined;
+  return Object.values(effective).includes("cmd+w") ? undefined : "Cmd+W";
+}
+
 /** Canonical key for a keyboard event, or null for modifiers/unsupported codes. */
 export function eventToKey(event: {
   code: string;
