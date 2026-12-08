@@ -443,6 +443,11 @@ export class TransferQueue {
     this.shuttingDown = true;
   }
 
+  /** Reopen the queue after a window close that settled without quitting. */
+  endShutdown(): void {
+    this.shuttingDown = false;
+  }
+
   enqueue(request: TransferRequest): string {
     if (this.shuttingDown) throw new Error("Crane is closing; new transfers are not accepted");
     const job = new Job(`t${++this.seq}`, {

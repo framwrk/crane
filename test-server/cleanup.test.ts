@@ -31,6 +31,39 @@ test("cleanup caps a hung edit recovery but still disconnects", async () => {
   releaseEdits();
 });
 
+test("cleanup starts edit recovery while transfers are still cancelling", async () => {
+  const calls: string[] = [];
+  const startedAt = Date.now();
+  let closeEditsAt = 0;
+  let transfersDoneAt = 0;
+
+  await runCleanup(
+    {
+      shutdownTransfers: async () => {
+        await delay(40);
+        transfersDoneAt = Date.now();
+        return { timedOut: false, remaining: 0 };
+      },
+      closeTerminals: () => calls.push("terminals"),
+      pendingEdits: () => {
+        calls.push("pending");
+        return 1;
+      },
+      closeEdits: async () => {
+        closeEditsAt = Date.now();
+        calls.push("edits");
+      },
+      disconnectAll: () => calls.push("disconnect"),
+      log: (...parts) => calls.push(parts.join(" ")),
+    },
+    500,
+  );
+
+  expect(closeEditsAt).toBeGreaterThan(0);
+  expect(closeEditsAt - startedAt).toBeLessThan(transfersDoneAt - startedAt);
+  expect(calls.indexOf("edits")).toBeLessThan(calls.indexOf("terminals"));
+});
+
 test("cleanup spends the remaining budget on edits and logs transfer cleanup", async () => {
   const calls: string[] = [];
   const result = await runCleanup(

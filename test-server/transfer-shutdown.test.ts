@@ -189,6 +189,33 @@ test("shutdown stops admitting new transfers and retries before its snapshot", a
   }
 });
 
+test("a settled window close reopens the queue and a quit keeps it sealed", async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/a`, "reopen");
+    const queue = harness(f.local, f.local);
+    await queue.shutdown();
+    assert.throws(() => enqueue(queue, f.source, f.dest), /Crane is closing/);
+
+    queue.endShutdown();
+    const id = queue.enqueue({
+      from: { kind: "local" },
+      to: { kind: "local" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["a"],
+    });
+    assert.equal(typeof id, "string");
+    assert.doesNotThrow(() => queue.retry("missing"));
+
+    queue.beginShutdown();
+    assert.throws(() => enqueue(queue, f.source, f.dest), /Crane is closing/);
+    await queue.shutdown();
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("activeCount includes a job waiting on a conflict", async () => {
   const f = await fixture();
   try {

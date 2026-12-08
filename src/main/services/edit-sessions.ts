@@ -1,6 +1,6 @@
 import { type TransferEndpoint, makeEndpoint } from "./transfer/transfer-endpoint";
 import { app, shell } from "electron";
-import { createReadStream, createWriteStream, promises as fs } from "fs";
+import { createReadStream, createWriteStream, promises as fs, constants as fsConstants } from "fs";
 import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { SessionManager } from "./sftp/session-manager";
@@ -22,6 +22,8 @@ const DEFAULT_UPLOAD_TIMEOUT_MS = 60_000;
 const ABORT_WAIT_MS = 2_000;
 const FILE_STABLE_QUIET_MS = 200;
 const FILE_STABLE_TIMEOUT_MS = 2_000;
+/** Leave room for the timestamp and suffix in a 255-byte path component. */
+const MAX_RECOVERY_FILE_BYTES = 200;
 
 export interface EditSessionsOptions {
   saveDebounceMs?: number;
@@ -68,17 +70,38 @@ interface EditSession {
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+function truncateBytes(value: string, maxBytes: number): string {
+  if (Buffer.byteLength(value) <= maxBytes) return value;
+  let result = "";
+  let used = 0;
+  for (const character of value) {
+    const size = Buffer.byteLength(character);
+    if (used + size > maxBytes) break;
+    result += character;
+    used += size;
+  }
+  return result;
+}
+
 function safeSegment(value: string): string {
   const cleaned = [...value]
     .map((character) => (character < " " || '<>:"/\\|?*'.includes(character) ? "_" : character))
     .join("")
     .trim();
-  return cleaned || "unknown";
+  if (!cleaned) return "unknown";
+  if (cleaned === "." || cleaned === "..") return "_";
+  return cleaned;
 }
 
 function safeFileName(remotePath: string): string {
   const name = remotePath.slice(remotePath.lastIndexOf("/") + 1);
-  return safeSegment(name);
+  const safe = safeSegment(name);
+  if (Buffer.byteLength(safe) <= MAX_RECOVERY_FILE_BYTES) return safe;
+  const dot = safe.lastIndexOf(".");
+  const extension = dot > 0 && safe.length - dot <= 16 ? safe.slice(dot) : "";
+  const stem = extension ? safe.slice(0, dot) : safe;
+  const truncated = truncateBytes(stem, MAX_RECOVERY_FILE_BYTES - Buffer.byteLength(extension));
+  return truncated ? `${truncated}${extension}` : truncateBytes(safe, MAX_RECOVERY_FILE_BYTES) || "unknown";
 }
 
 function recoveryTimestamp(date: Date): string {
@@ -88,6 +111,7 @@ function recoveryTimestamp(date: Date): string {
 export class EditSessions {
   private edits = new Map<string, EditSession>();
   private closing = new Map<string, Promise<RecoveredEditEntry | null>>();
+  private shuttingDown = false;
   private recoveredManifest: RecoveredManifest | null = null;
   private manifestQueue: Promise<void> = Promise.resolve();
   private readonly options: () => EditSessionsOptions;
@@ -115,6 +139,26 @@ export class EditSessions {
 
   private get recoveryRoot(): string {
     return join(app.getPath("userData"), "Recovered Edits");
+  }
+
+  /** Stop debounce/poll timers and refuse uploads before a close/quit pass. */
+  beginShutdown(): void {
+    this.shuttingDown = true;
+    for (const edit of this.edits.values()) {
+      if (edit.saveTimer) {
+        clearTimeout(edit.saveTimer);
+        edit.saveTimer = null;
+      }
+      if (edit.pollTimer) {
+        clearTimeout(edit.pollTimer);
+        edit.pollTimer = null;
+      }
+    }
+  }
+
+  /** Allow uploads again after a window close settled without quitting. */
+  endShutdown(): void {
+    this.shuttingDown = false;
   }
 
   /** Download and open; returns the local temp path. */
@@ -189,12 +233,12 @@ export class EditSessions {
     } catch {
       // An editor may temporarily remove the path while replacing the file.
     } finally {
-      if (!edit.closed) edit.pollTimer = setTimeout(() => void this.poll(edit), this.pollIntervalMs);
+      if (!edit.closed && !this.shuttingDown) edit.pollTimer = setTimeout(() => void this.poll(edit), this.pollIntervalMs);
     }
   }
 
   private scheduleUpload(edit: EditSession, size: number, mtimeMs: number): void {
-    if (edit.closed) return;
+    if (edit.closed || this.shuttingDown) return;
     edit.pendingSize = size;
     edit.pendingMtimeMs = mtimeMs;
     edit.revision += 1;
@@ -206,7 +250,7 @@ export class EditSessions {
   }
 
   private async uploadIfSettled(edit: EditSession): Promise<void> {
-    if (edit.closed) return;
+    if (edit.closed || this.shuttingDown) return;
     let stat;
     try {
       stat = await fs.stat(edit.localPath);
@@ -221,7 +265,7 @@ export class EditSessions {
   }
 
   private async upload(edit: EditSession): Promise<void> {
-    if (edit.closed) return;
+    if (edit.closed || this.shuttingDown) return;
     if (edit.uploading) {
       edit.dirty = true;
       return;
@@ -308,6 +352,10 @@ export class EditSessions {
       edit.saveTimer = null;
     }
     edit.abort?.abort();
+    // A rename that was already sent cannot be recalled. Waiting for the
+    // tracked upload lets it settle before endpoint disposal, so its catch can
+    // still remove the staged part; a rename slower than this bound outlives
+    // the endpoint. The staged file is never renamed after the abort check.
     await this.waitForUpload(edit, ABORT_WAIT_MS);
 
     const unsaved = await this.hasUnconfirmedContent(edit);
@@ -384,30 +432,32 @@ export class EditSessions {
     const base = `${recoveryTimestamp(recoveredAt)}-${fileName}`;
     try {
       await fs.mkdir(dir, { recursive: true });
-      let destination = join(dir, base);
-      for (let suffix = 2; ; suffix += 1) {
-        const exists = await fs.stat(destination).then(
-          () => true,
-          () => false,
-        );
-        if (!exists) break;
-        destination = join(dir, `${recoveryTimestamp(recoveredAt)}-${suffix}-${fileName}`);
+      for (let suffix = 1; ; suffix += 1) {
+        const name = suffix === 1 ? base : `${recoveryTimestamp(recoveredAt)}-${suffix}-${fileName}`;
+        const destination = join(dir, name);
+        try {
+          await fs.copyFile(edit.localPath, destination, fsConstants.COPYFILE_EXCL);
+        } catch (err) {
+          // Exclusive create is the collision check: two edits with the same
+          // name in the same millisecond must not overwrite one another.
+          if ((err as NodeJS.ErrnoException).code === "EEXIST" && suffix < 1000) continue;
+          throw err;
+        }
+        const entry: RecoveredEditEntry = {
+          id: randomUUID(),
+          server: edit.host,
+          remotePath: edit.remotePath,
+          recoveredAt: recoveredAt.toISOString(),
+          fileName: name,
+          recoveryPath: destination,
+          seen: false,
+        };
+        await this.updateManifest((manifest) => {
+          manifest.items.push(entry);
+        });
+        log("edit recovery", `kept ${edit.remotePath} at ${destination}`);
+        return entry;
       }
-      await fs.copyFile(edit.localPath, destination);
-      const entry: RecoveredEditEntry = {
-        id: randomUUID(),
-        server: edit.host,
-        remotePath: edit.remotePath,
-        recoveredAt: recoveredAt.toISOString(),
-        fileName: destination.slice(destination.lastIndexOf("/") + 1),
-        recoveryPath: destination,
-        seen: false,
-      };
-      await this.updateManifest((manifest) => {
-        manifest.items.push(entry);
-      });
-      log("edit recovery", `kept ${edit.remotePath} at ${destination}`);
-      return entry;
     } catch (err) {
       log("edit recovery", `failed for ${edit.remotePath}: ${(err as Error).message}`);
       return null;
@@ -440,6 +490,13 @@ export class EditSessions {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
         log("edit recovery", `could not read manifest: ${(err as Error).message}`);
+        const corrupt = join(this.recoveryRoot, `manifest.corrupt-${recoveryTimestamp(new Date())}.json`);
+        try {
+          await fs.rename(this.manifestPath(), corrupt);
+          log("edit recovery", `moved unreadable manifest to ${corrupt}`);
+        } catch (renameErr) {
+          log("edit recovery", `could not move unreadable manifest: ${(renameErr as Error).message}`);
+        }
       }
       this.recoveredManifest = { version: 1, items: [] };
     }

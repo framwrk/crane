@@ -35,24 +35,28 @@ async function settlesWithin(promise: Promise<unknown>, timeoutMs: number): Prom
 }
 
 /**
- * Run the full shutdown in order, but never let a hung edit recovery trap
- * Quit. The edit wait uses whatever remains of the total budget; disconnect
- * still runs after the wait.
+ * Run the full shutdown, but never let a hung edit recovery trap Quit. Edit
+ * recovery starts alongside transfer cancellation so a save debounce cannot
+ * begin an upload while transfers are still being cancelled. Both share the
+ * same total budget; disconnect still runs after the wait.
  */
 export async function runCleanup(steps: CleanupSteps, budgetMs = CLEANUP_TIMEOUT_MS): Promise<CleanupResult> {
   const startedAt = Date.now();
-  const transfers = await steps.shutdownTransfers();
-  steps.closeTerminals();
-
   const pendingEdits = steps.pendingEdits();
   const closingEdits = steps.closeEdits();
   const editBudget = Math.max(0, budgetMs - (Date.now() - startedAt));
-  const editsFinished = await settlesWithin(closingEdits, editBudget);
+  const transfersPromise = steps.shutdownTransfers();
+  steps.closeTerminals();
+
+  const [transfers, editsFinished] = await Promise.all([transfersPromise, settlesWithin(closingEdits, editBudget)]);
   if (!editsFinished) {
     steps.log(
       "window close",
       `cleanup hit ${budgetMs} ms; ${pendingEdits} edited file(s) still recovering, temp copies may remain`,
     );
+    // The late recovery keeps writing after this returns. On a window close the
+    // app stays alive and it usually finishes; on Quit the process can exit
+    // first, leaving the temp copy without a manifest entry.
     void closingEdits.catch((err) => steps.log("window close", `late edit recovery failed: ${(err as Error).message}`));
   }
 

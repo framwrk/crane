@@ -80,6 +80,12 @@ function liveCounts(): ClosePromptCounts {
   };
 }
 
+/** Seal transfer admission and edit uploads before cleanup starts. */
+function beginShutdown(): void {
+  transferQueue.beginShutdown();
+  editSessions.beginShutdown();
+}
+
 function bringWindowForward(win: BrowserWindow): void {
   if (win.isMinimized()) win.restore();
   win.show();
@@ -134,7 +140,7 @@ async function showNativePrompt(mode: ClosePromptMode, requestId: string): Promi
   const counts = liveCounts();
   const hasWork = counts.remote > 0 || counts.transfers > 0 || counts.editedFiles > 0;
   const finish = (): void => {
-    transferQueue.beginShutdown();
+    beginShutdown();
     if (mode === "close") {
       closeConfirmed = true;
       if (win && !win.isDestroyed()) win.close();
@@ -370,6 +376,9 @@ let cleanupRun: Promise<{ timedOut: boolean; remaining: number; editsTimedOut: b
 
 /** Cancel transfers, recover edits, close terminals and disconnect every server. */
 function cleanupWork(): Promise<{ timedOut: boolean; remaining: number; editsTimedOut: boolean }> {
+  // Seal both queues before any cleanup await: a save debounce or transfer
+  // enqueue racing the confirmation must not start work during the pass.
+  beginShutdown();
   cleanupRun ??= runCleanup({
     shutdownTransfers: () => transferQueue.shutdown(),
     closeTerminals: () => terminalSessions.closeAll(),
@@ -379,6 +388,13 @@ function cleanupWork(): Promise<{ timedOut: boolean; remaining: number; editsTim
     log,
   }).finally(() => {
     cleanupRun = null;
+    // A window close leaves the process alive. Reopen the queues only after
+    // cleanup settled, when no old disconnect pass can tear down new work.
+    // Quit keeps both sealed until the process exits.
+    if (!quitting) {
+      transferQueue.endShutdown();
+      editSessions.endShutdown();
+    }
   });
   return cleanupRun;
 }
@@ -411,14 +427,14 @@ function registerWindowHandlers(): void {
   handleWindow(WindowChannels.confirmClose, (requestId: string) => {
     if (requestId !== closePromptId || !mainWindow || mainWindow.isDestroyed()) return;
     clearClosePrompt();
-    transferQueue.beginShutdown();
+    beginShutdown();
     closeConfirmed = true;
     mainWindow.close();
   });
   handleWindow(WindowChannels.confirmQuit, (requestId: string) => {
     if (requestId !== quitPromptId) return;
     clearQuitPrompt();
-    transferQueue.beginShutdown();
+    beginShutdown();
     quitConfirmed = true;
     app.quit();
   });
@@ -511,7 +527,7 @@ app.on("before-quit", (event) => {
   }
 
   stopWatchingKeybindings();
-  transferQueue.beginShutdown();
+  beginShutdown();
   quitting = true;
   void quitAfterTransfers();
 });
@@ -527,7 +543,7 @@ setQuitCleanup(cleanupWork);
 // here would deadlock a headless quit.
 setQuitBypass(() => {
   quitting = true;
-  transferQueue.beginShutdown();
+  beginShutdown();
   clearClosePrompt();
   clearQuitPrompt();
 });

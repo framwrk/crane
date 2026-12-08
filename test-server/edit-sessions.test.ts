@@ -6,12 +6,13 @@ import {
 } from "../src/main/services/transfer/transfer-endpoint";
 import { Readable, Writable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
-import { appendFileSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { PART_SUFFIX } from "../src/shared/transfer/transfer.constants";
 import type { RecoveredEditsNotice } from "../src/shared/edit/edit.types";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
+import { runCleanup } from "../src/main/services/cleanup";
 import { tmpdir } from "node:os";
 
 const REMOTE = "/remote/notes.txt";
@@ -445,6 +446,117 @@ test("a stalled upload times out, cleans up its part, and allows the next save",
   writeFileSync(localPath, "recovered content");
   await waitFor(() => endpoint.uploads.length === 1);
   expect(endpoint.uploads[0]?.toString()).toBe("recovered content");
+});
+
+test("shutdown during transfer cleanup never starts a pending upload and keeps the copy", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "save during shutdown");
+  await delay(100);
+
+  editSessions.beginShutdown();
+  let transfersDone = false;
+  await runCleanup(
+    {
+      shutdownTransfers: async () => {
+        await delay(300);
+        transfersDone = true;
+        return { timedOut: false, remaining: 0 };
+      },
+      closeTerminals: () => {},
+      pendingEdits: () => editSessions.pendingCount(),
+      closeEdits: () => editSessions.closeAll(),
+      disconnectAll: () => {},
+      log: () => {},
+    },
+    2_000,
+  );
+
+  expect(transfersDone).toBe(true);
+  expect(endpoint.writeStarts).toBe(0);
+  expect(endpoint.uploads).toEqual([]);
+  expect(endpoint.files.get(REMOTE)?.toString()).toBe("original");
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("save during shutdown");
+});
+
+test("endShutdown lets a reopened window upload again", async () => {
+  editSessions.beginShutdown();
+  editSessions.endShutdown();
+
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "after reopen");
+  await waitFor(() => events.some((event) => event.kind === "uploaded"));
+  expect(endpoint.files.get(REMOTE)?.toString()).toBe("after reopen");
+});
+
+test("same-named edits recover to distinct copies and manifest entries", async () => {
+  endpoint.files.set("/remote/a/config.yml", Buffer.from("a"));
+  endpoint.files.set("/remote/b/config.yml", Buffer.from("b"));
+  const first = await editSessions.open("s1", "/remote/a/config.yml");
+  const second = await editSessions.open("s1", "/remote/b/config.yml");
+  writeFileSync(first, "first copy");
+  writeFileSync(second, "second copy");
+
+  await editSessions.closeAll();
+
+  const files = recoveredFiles();
+  expect(files).toHaveLength(2);
+  expect(files.map((name) => readFileSync(join(recoveredFolder(), name), "utf8")).sort()).toEqual([
+    "first copy",
+    "second copy",
+  ]);
+  const manifest = recoveredManifest();
+  expect(manifest.items).toHaveLength(2);
+  expect(new Set(manifest.items.map((item) => item.recoveryPath)).size).toBe(2);
+});
+
+test("a corrupt manifest is kept before a new one is written", async () => {
+  const folder = join(userDataRoot, "Recovered Edits");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "manifest.json"), "{not json");
+
+  expect(await editSessions.recoveredNotice()).toBeNull();
+  const backup = readdirSync(folder).find((name) => name.startsWith("manifest.corrupt-"));
+  expect(backup).toBeTruthy();
+  expect(readFileSync(join(folder, backup!), "utf8")).toBe("{not json");
+
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "after corrupt");
+  await editSessions.close(localPath);
+
+  expect(recoveredManifest().items).toHaveLength(1);
+  expect(readdirSync(folder).filter((name) => name.startsWith("manifest.corrupt-"))).toHaveLength(1);
+});
+
+test("dot host names stay inside the recovery folder", async () => {
+  for (const host of [".", ".."]) {
+    editSessions = new EditSessions({ host: () => host } as unknown as SessionManager, (event) => events.push(event), {
+      saveDebounceMs: 250,
+      pollIntervalMs: 20,
+      uploadTimeoutMs: 300,
+    });
+    const localPath = await editSessions.open("s1", REMOTE);
+    writeFileSync(localPath, `host ${host}`);
+    await editSessions.close(localPath);
+  }
+
+  const folder = join(userDataRoot, "Recovered Edits", "_");
+  expect(readdirSync(folder)).toHaveLength(2);
+});
+
+test("long recovery names keep the extension within a path component", async () => {
+  const remote = `/remote/${"a".repeat(240)}.txt`;
+  endpoint.files.set(remote, Buffer.from("long"));
+  const localPath = await editSessions.open("s1", remote);
+  writeFileSync(localPath, "long content");
+
+  await editSessions.close(localPath);
+
+  const files = recoveredFiles();
+  expect(files).toHaveLength(1);
+  expect(Buffer.byteLength(files[0]!)).toBeLessThanOrEqual(255);
+  expect(files[0]!.endsWith(".txt")).toBe(true);
+  expect(readFileSync(join(recoveredFolder(), files[0]!), "utf8")).toBe("long content");
 });
 
 test("closeAll removes every untouched session's temp directory", async () => {
