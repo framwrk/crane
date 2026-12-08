@@ -39,7 +39,8 @@ export class ScpEndpoint implements TransferEndpoint {
     return this.sessions.scpConnection(this.sessionId);
   }
 
-  private async run(script: string, what: string): Promise<void> {
+  private async run(script: string, what: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     await this.connection.run(script, what, META_TIMEOUT_MS);
   }
 
@@ -91,7 +92,7 @@ export class ScpEndpoint implements TransferEndpoint {
 
   async renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
     options.signal?.throwIfAborted();
-    await this.run(replaceScript(from, to), "Could not replace the file");
+    await this.run(replaceScript(from, to), "Could not replace the file", options.signal);
   }
 
   async removeFile(p: string): Promise<void> {

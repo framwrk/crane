@@ -182,7 +182,7 @@ class SftpEndpoint implements TransferEndpoint {
 
   private async withMeta<T>(fn: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted();
-    const lease = await this.sessions.acquireTransferChannel(this.sessionId);
+    const lease = await this.sessions.acquireTransferChannel(this.sessionId, signal);
     try {
       signal?.throwIfAborted();
       const result = await withTimeout(fn(lease.sftp), META_TIMEOUT_MS);
@@ -400,13 +400,16 @@ class FtpEndpoint implements TransferEndpoint {
     private sessionId: string,
   ) {}
 
-  private async withMeta<T>(fn: (client: FtpClient) => Promise<T>): Promise<T> {
-    const lease = await this.sessions.acquireFtpClient(this.sessionId);
+  private async withMeta<T>(fn: (client: FtpClient) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
+    const lease = await this.sessions.acquireFtpClient(this.sessionId, signal);
     try {
+      signal?.throwIfAborted();
       const result = await withTimeout(fn(lease.client), META_TIMEOUT_MS);
       lease.release();
       return result;
     } catch (err) {
+      // An abort after RNFR leaves the control connection mid-rename.
       lease.release(true);
       throw err;
     }
@@ -475,7 +478,7 @@ class FtpEndpoint implements TransferEndpoint {
 
   async createReadStream(p: string, options: ReadOptions = {}): Promise<Readable> {
     checkFtpPath(p);
-    const lease = await this.sessions.acquireFtpClient(this.sessionId);
+    const lease = await this.sessions.acquireFtpClient(this.sessionId, options.signal);
     if (options.signal?.aborted) {
       lease.release();
       options.signal.throwIfAborted();
@@ -519,7 +522,7 @@ class FtpEndpoint implements TransferEndpoint {
 
   async createWriteStream(p: string, _mode?: number, options: WriteOptions = {}): Promise<Writable> {
     checkFtpPath(p);
-    const lease = await this.sessions.acquireFtpClient(this.sessionId);
+    const lease = await this.sessions.acquireFtpClient(this.sessionId, options.signal);
     if (options.signal?.aborted) {
       lease.release();
       options.signal.throwIfAborted();
@@ -602,10 +605,16 @@ class FtpEndpoint implements TransferEndpoint {
   renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
     checkFtpPath(from);
     checkFtpPath(to);
-    options.signal?.throwIfAborted();
+    const signal = options.signal;
     return this.withMeta(async (ftp) => {
-      await ftp.rename(from, to);
-    });
+      signal?.throwIfAborted();
+      const validFrom = await ftp.protectWhitespace(from);
+      const validTo = await ftp.protectWhitespace(to);
+      signal?.throwIfAborted();
+      await ftp.send(`RNFR ${validFrom}`);
+      signal?.throwIfAborted();
+      await ftp.send(`RNTO ${validTo}`);
+    }, signal);
   }
 
   removeFile(p: string): Promise<void> {

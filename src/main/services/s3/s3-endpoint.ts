@@ -271,12 +271,13 @@ export class S3Endpoint implements TransferEndpoint {
   }
 
   async renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
-    options.signal?.throwIfAborted();
     await this.run(async (client, target) => {
+      options.signal?.throwIfAborted();
       const fromKey = keyForPath(target.location, normalizePath(from));
       const toKey = keyForPath(target.location, normalizePath(to));
       if (fromKey === toKey) return;
       await copyObject(client, target.bucket, fromKey, toKey, copyOptionsFor(target));
+      options.signal?.throwIfAborted();
       await s3Call(() => client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: fromKey })));
     });
   }

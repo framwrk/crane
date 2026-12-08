@@ -932,7 +932,11 @@ export class SessionManager {
    * Lease a transfer channel from the pool (§3.3). Callers MUST release();
    * pass broken=true if the channel errored so it gets discarded.
    */
-  async acquireTransferChannel(sessionId: string): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
+  async acquireTransferChannel(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
+    signal?.throwIfAborted();
     const session = this.mustGet(sessionId);
     if (session.status !== "connected") {
       const err: NodeJS.ErrnoException = new Error("Not connected");
@@ -971,23 +975,37 @@ export class SessionManager {
     }
 
     let waiter!: ChannelPool["waiters"][number];
+    const onAbort = (): void => {
+      const index = session.pool.waiters.indexOf(waiter);
+      if (index !== -1) session.pool.waiters.splice(index, 1);
+      const err = new Error("Transfer aborted");
+      err.name = "AbortError";
+      waiter.reject(err);
+    };
     try {
-      const sftp = await boundedAcquire(
-        new Promise<SFTPWrapper>((resolve, reject) => {
-          waiter = { resolve, reject };
-          session.pool.waiters.push(waiter);
-        }),
-        (channel) => this.releaseTransferChannel(session, channel, true, leaseGeneration),
+      const pending = new Promise<SFTPWrapper>((resolve, reject) => {
+        waiter = { resolve, reject };
+        session.pool.waiters.push(waiter);
+      });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+      const sftp = await boundedAcquire(pending, (channel) =>
+        this.releaseTransferChannel(session, channel, true, leaseGeneration),
       );
       return lease(sftp);
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       const index = session.pool.waiters.indexOf(waiter);
       if (index !== -1) session.pool.waiters.splice(index, 1);
     }
   }
 
   /** Lease an independent FTP control connection for one transfer/endpoint. */
-  async acquireFtpClient(sessionId: string): Promise<{ client: FtpClient; release: (broken?: boolean) => void }> {
+  async acquireFtpClient(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ client: FtpClient; release: (broken?: boolean) => void }> {
+    signal?.throwIfAborted();
     const session = this.mustGet(sessionId);
     if (protocolOf(session.profile) !== "ftp" && !ftpTlsMode(protocolOf(session.profile))) {
       throw new Error("Not an FTP session");
@@ -1026,16 +1044,24 @@ export class SessionManager {
       }
     }
     let waiter!: FtpPool["waiters"][number];
+    const onAbort = (): void => {
+      const index = session.ftpPool.waiters.indexOf(waiter);
+      if (index !== -1) session.ftpPool.waiters.splice(index, 1);
+      const err = new Error("Transfer aborted");
+      err.name = "AbortError";
+      waiter.reject(err);
+    };
     try {
-      const client = await boundedAcquire(
-        new Promise<FtpClient>((resolve, reject) => {
-          waiter = { resolve, reject };
-          session.ftpPool.waiters.push(waiter);
-        }),
-        (late) => this.releaseFtpClient(session, late, true, generation),
-      );
+      const pending = new Promise<FtpClient>((resolve, reject) => {
+        waiter = { resolve, reject };
+        session.ftpPool.waiters.push(waiter);
+      });
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+      const client = await boundedAcquire(pending, (late) => this.releaseFtpClient(session, late, true, generation));
       return makeLease(client);
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       const index = session.ftpPool.waiters.indexOf(waiter);
       if (index !== -1) session.ftpPool.waiters.splice(index, 1);
     }

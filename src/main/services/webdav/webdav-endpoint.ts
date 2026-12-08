@@ -123,8 +123,10 @@ export class WebDavEndpoint implements TransferEndpoint {
   }
 
   renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
-    options.signal?.throwIfAborted();
-    return this.run((connection) => moveWebDav(connection, from, to, { dir: false, overwrite: true }));
+    return this.run((connection) => {
+      options.signal?.throwIfAborted();
+      return moveWebDav(connection, from, to, { dir: false, overwrite: true });
+    });
   }
 
   removeFile(p: string): Promise<void> {

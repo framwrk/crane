@@ -120,10 +120,13 @@ export class SmbEndpoint implements TransferEndpoint {
   }
 
   renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
-    options.signal?.throwIfAborted();
-    return this.run((connection) =>
-      connection.run((client) => client.rename(connection.path(from), connection.path(to), { replace: true })),
-    );
+    return this.run((connection) => {
+      options.signal?.throwIfAborted();
+      return connection.run((client) => {
+        options.signal?.throwIfAborted();
+        return client.rename(connection.path(from), connection.path(to), { replace: true });
+      });
+    });
   }
 
   removeFile(p: string): Promise<void> {
