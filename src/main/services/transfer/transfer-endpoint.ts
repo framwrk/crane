@@ -59,8 +59,8 @@ export interface TransferEndpoint {
   /** True when createWriteStream applies options.meta on close, so no separate setMeta is needed. */
   writesMeta?: boolean;
   setMeta(p: string, meta: { mtimeMs: number; mode?: number }): Promise<void>;
-  /** Rename, replacing an existing destination. */
-  renameReplacing(from: string, to: string): Promise<void>;
+  /** Rename, replacing an existing destination. A signal cancels before issue. */
+  renameReplacing(from: string, to: string, options?: { signal?: AbortSignal }): Promise<void>;
   removeFile(p: string): Promise<void>;
   /** Called when the queue is done with this endpoint. */
   dispose(): void;
@@ -134,7 +134,8 @@ class LocalEndpoint implements TransferEndpoint {
     if (meta.mode != null) await fs.chmod(p, meta.mode & 0o7777);
   }
 
-  async renameReplacing(from: string, to: string): Promise<void> {
+  async renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
+    options.signal?.throwIfAborted();
     await fs.rename(from, to);
   }
 
@@ -179,14 +180,17 @@ class SftpEndpoint implements TransferEndpoint {
     private sessionId: string,
   ) {}
 
-  private async withMeta<T>(fn: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
+  private async withMeta<T>(fn: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     const lease = await this.sessions.acquireTransferChannel(this.sessionId);
     try {
+      signal?.throwIfAborted();
       const result = await withTimeout(fn(lease.sftp), META_TIMEOUT_MS);
       lease.release();
       return result;
     } catch (err) {
-      lease.release(true);
+      // A queued lease cancelled before use leaves the channel healthy.
+      lease.release((err as Error)?.name === "AbortError" ? false : true);
       throw err;
     }
   }
@@ -340,17 +344,20 @@ class SftpEndpoint implements TransferEndpoint {
     });
   }
 
-  renameReplacing(from: string, to: string): Promise<void> {
+  renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
     return this.withMeta(async (sftp) => {
+      options.signal?.throwIfAborted();
       try {
         await new Promise<void>((resolve, reject) =>
           sftp.ext_openssh_rename(from, to, (err) => (err ? reject(err) : resolve())),
         );
       } catch (err) {
+        // A queued or fallback rename must not be issued after the abort.
+        options.signal?.throwIfAborted();
         if ((err as { code?: number }).code !== 8 && !/unsupported|not support/i.test((err as Error).message)) throw err;
         await new Promise<void>((resolve, reject) => sftp.rename(from, to, (error) => (error ? reject(error) : resolve())));
       }
-    });
+    }, options.signal);
   }
 
   removeFile(p: string): Promise<void> {
@@ -592,9 +599,10 @@ class FtpEndpoint implements TransferEndpoint {
     });
   }
 
-  renameReplacing(from: string, to: string): Promise<void> {
+  renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
     checkFtpPath(from);
     checkFtpPath(to);
+    options.signal?.throwIfAborted();
     return this.withMeta(async (ftp) => {
       await ftp.rename(from, to);
     });

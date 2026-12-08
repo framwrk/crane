@@ -270,7 +270,8 @@ export class S3Endpoint implements TransferEndpoint {
     return Promise.resolve();
   }
 
-  async renameReplacing(from: string, to: string): Promise<void> {
+  async renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
+    options.signal?.throwIfAborted();
     await this.run(async (client, target) => {
       const fromKey = keyForPath(target.location, normalizePath(from));
       const toKey = keyForPath(target.location, normalizePath(to));

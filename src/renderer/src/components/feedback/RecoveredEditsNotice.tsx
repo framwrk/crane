@@ -69,7 +69,8 @@ export function RecoveredEditsNotice(): React.JSX.Element {
     if (!notice) return;
     void window.crane.edit
       .dismissRecovered(notice.ids)
-      .then(() => setRecoveredEditsNotice(null))
+      .then(() => window.crane.edit.recoveredNotice())
+      .then((next) => setRecoveredEditsNotice(next))
       .catch((err) => pushToast((err as Error).message));
   };
 

@@ -1,3 +1,4 @@
+import * as closePrompt from "./services/close-prompt-state";
 import { AppChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
 import { BrowserWindow, Menu, app, dialog, ipcMain, session, shell } from "electron";
 import { activationAction, closeWindowRoute } from "./services/window-lifecycle";
@@ -64,9 +65,8 @@ let closeConfirmed = false;
 let quitConfirmed = false;
 let quitting = false;
 let activationPending = false;
-let closePromptId: string | null = null;
+const prompts = new closePrompt.ClosePromptState();
 let closePromptTimer: NodeJS.Timeout | null = null;
-let quitPromptId: string | null = null;
 let quitPromptTimer: NodeJS.Timeout | null = null;
 let nativePromptOpen = false;
 
@@ -95,18 +95,20 @@ function bringWindowForward(win: BrowserWindow): void {
 function clearClosePrompt(): void {
   if (closePromptTimer) clearTimeout(closePromptTimer);
   closePromptTimer = null;
-  closePromptId = null;
+  prompts.clearClose();
 }
 
 function clearQuitPrompt(): void {
   if (quitPromptTimer) clearTimeout(quitPromptTimer);
   quitPromptTimer = null;
-  quitPromptId = null;
+  prompts.clearQuit();
 }
 
 function beginClosePrompt(win: BrowserWindow, counts: ClosePromptCounts): void {
   const requestId = randomUUID();
-  closePromptId = requestId;
+  // Quit stays dominant: a close request while the quit dialog is pending is
+  // ignored, so its acknowledgement cannot be orphaned by Cancel.
+  if (!prompts.request("close", requestId)) return;
   if (closePromptTimer) clearTimeout(closePromptTimer);
   win.webContents.send(WindowChannels.confirmCloseRequest, { ...counts, requestId });
   closePromptTimer = setTimeout(() => {
@@ -119,7 +121,8 @@ function beginClosePrompt(win: BrowserWindow, counts: ClosePromptCounts): void {
 function beginQuitPrompt(counts: ClosePromptCounts): void {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
   const requestId = randomUUID();
-  quitPromptId = requestId;
+  clearClosePrompt();
+  prompts.request("quit", requestId);
   if (quitPromptTimer) clearTimeout(quitPromptTimer);
   bringWindowForward(mainWindow);
   mainWindow.webContents.send(WindowChannels.confirmQuitRequest, { ...counts, requestId });
@@ -131,7 +134,7 @@ function beginQuitPrompt(counts: ClosePromptCounts): void {
 }
 
 async function showNativePrompt(mode: ClosePromptMode, requestId: string): Promise<void> {
-  if (mode === "close" ? closePromptId !== requestId : quitPromptId !== requestId) return;
+  if (mode === "close" ? prompts.closeId !== requestId : prompts.quitId !== requestId) return;
   if (mode === "close") clearClosePrompt();
   else clearQuitPrompt();
   if (nativePromptOpen) return;
@@ -411,28 +414,30 @@ function handleWindow<Args extends unknown[]>(channel: string, fn: (...args: Arg
 function registerWindowHandlers(): void {
   handleWindow(WindowChannels.close, () => mainWindow?.close());
   handleWindow(WindowChannels.acknowledgePrompt, (requestId: string) => {
-    if (requestId === closePromptId && closePromptTimer) {
+    if (requestId === prompts.closeId && closePromptTimer) {
       clearTimeout(closePromptTimer);
       closePromptTimer = null;
     }
-    if (requestId === quitPromptId && quitPromptTimer) {
+    if (requestId === prompts.quitId && quitPromptTimer) {
       clearTimeout(quitPromptTimer);
       quitPromptTimer = null;
     }
   });
   handleWindow(WindowChannels.cancelPrompt, (requestId: string) => {
-    if (requestId === closePromptId) clearClosePrompt();
-    if (requestId === quitPromptId) clearQuitPrompt();
+    if (prompts.cancel(requestId)) {
+      clearClosePrompt();
+      clearQuitPrompt();
+    }
   });
   handleWindow(WindowChannels.confirmClose, (requestId: string) => {
-    if (requestId !== closePromptId || !mainWindow || mainWindow.isDestroyed()) return;
+    if (requestId !== prompts.closeId || !mainWindow || mainWindow.isDestroyed()) return;
     clearClosePrompt();
     beginShutdown();
     closeConfirmed = true;
     mainWindow.close();
   });
   handleWindow(WindowChannels.confirmQuit, (requestId: string) => {
-    if (requestId !== quitPromptId) return;
+    if (requestId !== prompts.quitId) return;
     clearQuitPrompt();
     beginShutdown();
     quitConfirmed = true;
@@ -522,7 +527,7 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (action === "wait") return;
   if (action === "prompt") {
-    if (!quitPromptId) beginQuitPrompt(counts);
+    if (!prompts.quitId) beginQuitPrompt(counts);
     return;
   }
 

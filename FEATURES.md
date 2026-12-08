@@ -241,7 +241,9 @@ save: it aborts the upload, keeps a recoverable copy, cancels unfinished transfe
 partial files and disconnects. **⌘Q** asks **Quit Crane?** for the same work; Quit keeps the same
 recovery copies, cancels transfers, removes partial files and disconnects. A notice after a
 disconnect, and on the next launch, offers **Reveal in Finder** and **Dismiss**, with no close
-button; Dismiss marks the copies as seen. The update auto-quit skips the prompt.
+button; Dismiss marks the copies as seen. If an editor is still writing when the copy is made, the
+recovery entry keeps the editor's temp path and a `.source` link beside the copy until the save
+settles. The update auto-quit skips the prompt.
 
 ---
 

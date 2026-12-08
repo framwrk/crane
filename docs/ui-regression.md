@@ -79,8 +79,8 @@ requirement. A CI runner that cannot launch Electron fails the UI step rather th
 skipping coverage.
 
 Offline edit-session regressions cover immediate saves, unchanged files, editor path replacement,
-save debouncing, staged uploads, timeouts, aborted uploads, recovery copies, the manifest and the
-unseen notice.
+save debouncing, staged uploads, timeouts, aborted uploads, recovery copies, name collisions,
+corrupt or missing manifests, retained editor sources, the manifest and the unseen notice.
 
 ## Automated coverage
 

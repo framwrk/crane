@@ -190,6 +190,60 @@ test("SFTP replacement never unlinks the original when atomic rename fails", asy
   assert.equal(unlinks, 0);
 });
 
+test("aborting a queued SFTP rename never issues the rename", async () => {
+  let releaseLease!: () => void;
+  let renames = 0;
+  const manager = {
+    protocol: () => "sftp",
+    acquireTransferChannel: () =>
+      new Promise((resolve) => {
+        releaseLease = () =>
+          resolve({
+            sftp: {
+              ext_openssh_rename: (_from: string, _to: string, callback: (err: Error | null) => void) => {
+                renames++;
+                callback(null);
+              },
+            },
+            release: () => {},
+          });
+      }),
+  } as unknown as SessionManager;
+  const endpoint = makeEndpoint(manager, { kind: "sftp", sessionId: "sftp" });
+  const controller = new AbortController();
+  const pending = endpoint.renameReplacing("/part", "/original", { signal: controller.signal });
+  controller.abort();
+  releaseLease();
+
+  await assert.rejects(pending, /abort/i);
+  assert.equal(renames, 0);
+});
+
+test("an abort before the fallback rename never issues it", async () => {
+  let renames = 0;
+  const controller = new AbortController();
+  const manager = {
+    protocol: () => "sftp",
+    acquireTransferChannel: async () => ({
+      sftp: {
+        ext_openssh_rename: (_from: string, _to: string, callback: (err: Error) => void) => {
+          callback(new Error("Server does not support this extended request"));
+          controller.abort();
+        },
+        rename: (_from: string, _to: string, callback: (err: Error | null) => void) => {
+          renames++;
+          callback(null);
+        },
+      },
+      release: () => {},
+    }),
+  } as unknown as SessionManager;
+  const endpoint = makeEndpoint(manager, { kind: "sftp", sessionId: "sftp" });
+
+  await assert.rejects(endpoint.renameReplacing("/part", "/original", { signal: controller.signal }), /abort/i);
+  assert.equal(renames, 0);
+});
+
 test("FTP replacement renames over the original and never removes it first", async () => {
   const calls: string[] = [];
   const client = new Proxy(

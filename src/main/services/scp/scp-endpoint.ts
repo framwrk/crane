@@ -89,7 +89,8 @@ export class ScpEndpoint implements TransferEndpoint {
     await this.run(script, "Could not set file info");
   }
 
-  async renameReplacing(from: string, to: string): Promise<void> {
+  async renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
+    options.signal?.throwIfAborted();
     await this.run(replaceScript(from, to), "Could not replace the file");
   }
 
