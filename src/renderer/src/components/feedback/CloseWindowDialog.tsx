@@ -47,6 +47,7 @@ export function CloseWindowDialog(): React.JSX.Element | null {
             <Button
               variant={copy.destructive ? "destructive" : "default"}
               size="sm"
+              style={copy.destructive ? { color: "var(--close-dialog-danger-text)" } : undefined}
               onClick={confirm}
             >
               {copy.confirm}

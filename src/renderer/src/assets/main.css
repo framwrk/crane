@@ -161,6 +161,8 @@
   --success-text: #248a3d;
   --danger: #ff3b30;
   --danger-text: #d70015;
+  /* Close/Quit confirmation label on the coral destructive tint. */
+  --close-dialog-danger-text: #bc261d;
   --caution: #ffcc00;
   --caution-text: #9a6700;
   --thumb: #ffffff;
@@ -273,6 +275,7 @@
   --success-text: #30d158;
   --danger: #ff453a;
   --danger-text: #ff6961;
+  --close-dialog-danger-text: #ff786b;
   --caution: #ffd60a;
   --caution-text: #ffd60a;
   --thumb: rgba(255, 255, 255, 0.12);
