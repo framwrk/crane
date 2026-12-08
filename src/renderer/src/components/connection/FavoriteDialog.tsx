@@ -42,9 +42,13 @@ export function FavoriteDialog(): React.JSX.Element {
       <DialogContent
         showCloseButton={false}
         className="max-h-[85vh] gap-4 overflow-y-auto p-5 sm:max-w-[480px]"
-        finalFocus={() =>
+        finalFocus={
+          // Base UI treats a function finalFocus as an explicit target even
+          // when it returns true, which skips its "focus already moved
+          // elsewhere" guard; pass the callback only while Settings can
+          // receive the focus back, keeping the stock restore elsewhere.
           app.settingsOpen
-            ? (document.querySelector<HTMLElement>('[role=dialog] input[aria-label="Search settings"]') ?? true)
+            ? () => document.querySelector<HTMLElement>('[role=dialog] input[aria-label="Search settings"]') ?? true
             : true
         }
       >

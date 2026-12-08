@@ -1201,17 +1201,29 @@ export function settingsCases(root: string): Case[] {
             "nested favorite dialog has focus",
           );
           // Fault injection for this close only: delay animation frames so
-          // Base UI's final-frame restore fires after any legacy timer.
+          // Base UI's final-frame restore fires after any legacy timer. Both
+          // patched functions go back in a finally right after the assertion
+          // so nothing leaks into the steps below, and while the delay is
+          // installed cancelAnimationFrame clears either the pending frame
+          // or the scheduled timer behind the id it was given.
           await ui.read(
-            "(()=>{const raf=window.requestAnimationFrame;window.requestAnimationFrame=(cb)=>raf(()=>setTimeout(()=>cb(performance.now()),100));setTimeout(()=>{window.requestAnimationFrame=raf},1500);return true})()",
+            "(()=>{const raf=window.requestAnimationFrame,cancel=window.cancelAnimationFrame,pending=new Map();window.requestAnimationFrame=(cb)=>{const handle={cancelled:false,timerId:null};const frameId=raf((now)=>{pending.delete(frameId);if(handle.cancelled)return;handle.timerId=setTimeout(()=>cb(now),100)});pending.set(frameId,handle);return frameId};window.cancelAnimationFrame=(id)=>{const handle=pending.get(id);if(handle){pending.delete(id);handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(id)}else cancel(id)};window.__craneRafDelay=()=>{window.requestAnimationFrame=raf;window.cancelAnimationFrame=cancel}})()",
           );
-          await ui.key("Escape");
-          await ui.wait("document.querySelectorAll('[role=dialog]').length===1", "nested dialog closed first");
-          await ui.wait(
-            "document.activeElement===document.querySelector('[role=dialog] input[aria-label=\"Search settings\"]')",
-            "focus returns to Search settings after the nested dialog",
-            2000,
-          );
+          try {
+            await ui.key("Escape");
+            await ui.wait("document.querySelectorAll('[role=dialog]').length===1", "nested dialog closed first");
+            await ui.wait(
+              "document.activeElement===document.querySelector('[role=dialog] input[aria-label=\"Search settings\"]')",
+              "focus returns to Search settings after the nested dialog",
+              2000,
+            );
+          } finally {
+            try {
+              await ui.read("(()=>{window.__craneRafDelay?.();delete window.__craneRafDelay;return true})()");
+            } catch {
+              // Nothing left to restore if the app already died on a failure.
+            }
+          }
 
           await ui.button("Keybindings");
           await ui.click(`[...document.querySelectorAll('[role=dialog] button[aria-label^="Shortcut "]')][0]`);
