@@ -1126,6 +1126,8 @@ export function settingsCases(root: string): Case[] {
               `(()=>{const group=document.getElementById('${groupId}');const checked=group.querySelector('[role=radio][aria-checked=true]');return JSON.stringify({label:checked?.innerText.trim()??'',focused:document.activeElement===checked})})()`,
             ),
           ) as { label: string; focused: boolean };
+        const radioSettled = (groupId: string, label: string): string =>
+          `(()=>{const group=document.getElementById('${groupId}');const checked=group?.querySelector('[role=radio][aria-checked=true]');return !!checked&&checked.innerText.trim()==='${label}'&&document.activeElement===checked})()`;
         const original = (
           await ui.call("Runtime.evaluate", {
             expression: "window.crane.prefs.get()",
@@ -1154,10 +1156,10 @@ export function settingsCases(root: string): Case[] {
             `(()=>{const radio=document.querySelector('#pref-appearance [role=radio][data-value="dark"]');radio.focus();return document.activeElement===radio})()`,
           );
           await ui.key("ArrowLeft");
-          await delay(200);
+          await ui.wait(radioSettled("pref-appearance", "Light"), "appearance radio settles on Light with focus");
           assert.deepEqual(await radioState("pref-appearance"), { label: "Light", focused: true });
           await ui.key("ArrowDown");
-          await delay(200);
+          await ui.wait(radioSettled("pref-appearance", "Dark"), "appearance radio settles on Dark with focus");
           assert.deepEqual(await radioState("pref-appearance"), { label: "Dark", focused: true });
 
           if (
@@ -1173,7 +1175,7 @@ export function settingsCases(root: string): Case[] {
             `(()=>{const radio=document.querySelector('#pref-row-density [role=radio][data-value="comfortable"]');radio.focus();return document.activeElement===radio})()`,
           );
           await ui.key("ArrowUp");
-          await delay(200);
+          await ui.wait(radioSettled("pref-row-density", "Compact"), "row density radio settles on Compact with focus");
           assert.deepEqual(await radioState("pref-row-density"), { label: "Compact", focused: true });
 
           await ui.button("Transfers");
@@ -1190,7 +1192,10 @@ export function settingsCases(root: string): Case[] {
             `(()=>{const radio=document.querySelector('#pref-transfer-panel-side [role=radio][data-value="right"]');radio.focus();return document.activeElement===radio})()`,
           );
           await ui.key("ArrowLeft");
-          await delay(200);
+          await ui.wait(
+            radioSettled("pref-transfer-panel-side", "Bottom left"),
+            "transfer panel side radio settles on Bottom left with focus",
+          );
           assert.deepEqual(await radioState("pref-transfer-panel-side"), { label: "Bottom left", focused: true });
 
           await ui.button("Favorites");
@@ -1201,13 +1206,17 @@ export function settingsCases(root: string): Case[] {
             "nested favorite dialog has focus",
           );
           // Fault injection for this close only: delay animation frames so
-          // Base UI's final-frame restore fires after any legacy timer. Both
-          // patched functions go back in a finally right after the assertion
-          // so nothing leaks into the steps below, and while the delay is
-          // installed cancelAnimationFrame clears either the pending frame
-          // or the scheduled timer behind the id it was given.
+          // Base UI's final-frame restore fires after any legacy timer.
+          // Entries live in the map until delivery or cancellation, so
+          // cancelAnimationFrame still works during the 100 ms delay and
+          // clears whichever of the pending frame or the scheduled timer
+          // sits behind the id. Both patched functions go back in a finally
+          // right after the assertion, which settles outstanding delayed
+          // work: leftovers are cancelled and handed to the original
+          // requestAnimationFrame so each callback still runs once, on a
+          // normal frame, instead of leaking into the steps below.
           await ui.read(
-            "(()=>{const raf=window.requestAnimationFrame,cancel=window.cancelAnimationFrame,pending=new Map();window.requestAnimationFrame=(cb)=>{const handle={cancelled:false,timerId:null};const frameId=raf((now)=>{pending.delete(frameId);if(handle.cancelled)return;handle.timerId=setTimeout(()=>cb(now),100)});pending.set(frameId,handle);return frameId};window.cancelAnimationFrame=(id)=>{const handle=pending.get(id);if(handle){pending.delete(id);handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(id)}else cancel(id)};window.__craneRafDelay=()=>{window.requestAnimationFrame=raf;window.cancelAnimationFrame=cancel}})()",
+            "(()=>{const raf=window.requestAnimationFrame,cancel=window.cancelAnimationFrame,pending=new Map();window.requestAnimationFrame=(cb)=>{const handle={cancelled:false,timerId:null,cb};const frameId=raf((now)=>{if(handle.cancelled){pending.delete(frameId);return}handle.timerId=setTimeout(()=>{pending.delete(frameId);cb(now)},100)});pending.set(frameId,handle);return frameId};window.cancelAnimationFrame=(id)=>{const handle=pending.get(id);if(handle){pending.delete(id);handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(id)}else cancel(id)};window.__craneRafDelay=()=>{window.requestAnimationFrame=raf;window.cancelAnimationFrame=cancel;for(const [frameId,handle] of pending){if(handle.cancelled)continue;handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(frameId);raf(handle.cb)}pending.clear()}})()",
           );
           try {
             await ui.key("Escape");
