@@ -13,6 +13,7 @@ const info: UpdateInfo = {
 
 let availableCallback: ((update: UpdateInfo) => void) | null = null;
 let downloadCallback: ((state: UpdateDownloadState) => void) | null = null;
+let subscriptionCount = 0;
 let downloadImpl: (update: UpdateInfo) => Promise<IpcResult<string>> = async () => ({
   ok: true,
   value: "/tmp/crane-0.12.0.dmg",
@@ -30,12 +31,14 @@ const fakeWindow = {
   crane: {
     app: {
       onUpdateAvailable: (callback: (update: UpdateInfo) => void): (() => void) => {
+        subscriptionCount += 1;
         availableCallback = callback;
         return () => {
           availableCallback = null;
         };
       },
       onUpdateDownloadState: (callback: (state: UpdateDownloadState) => void): (() => void) => {
+        subscriptionCount += 1;
         downloadCallback = callback;
         return () => {
           downloadCallback = null;
@@ -100,6 +103,14 @@ afterEach(() => {
 afterAll(() => {
   if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window;
   else (globalThis as unknown as { window: unknown }).window = originalWindow;
+});
+
+test("update events subscribe once even when startup runs again", () => {
+  const bound = subscriptionCount;
+  expect(bound).toBe(2);
+  store.initUpdateEvents();
+  store.initUpdateEvents();
+  expect(subscriptionCount).toBe(bound);
 });
 
 test("cancel clears the countdown interval and restart starts a single timer", async () => {

@@ -46,7 +46,6 @@ import { TransferPanel } from "@/components/transfer/TransferPanel";
 import { eventToKey } from "@shared/keybindings/keybinding.utils";
 import { initTerminalEvents } from "@/store/terminal.store";
 import { initTransferEvents } from "@/store/transfer.store";
-import { initUpdateEvents } from "@/store/update.store";
 import { loadFavorites } from "@/store/favorite.store";
 import { rememberSettingsOpener } from "@/lib/settings-focus.utils";
 import { visibleEntries } from "@/lib/entry.utils";
@@ -214,7 +213,6 @@ function App(): React.JSX.Element {
   useEffect(() => {
     initSftpEvents();
     initTransferEvents();
-    initUpdateEvents();
     initTerminalEvents();
     initKeybindings();
     void initApp();
