@@ -4,6 +4,7 @@ import { createReadStream, createWriteStream, promises as fs } from "fs";
 import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
 import type { SessionManager } from "./sftp/session-manager";
 import { join } from "path";
+import { log } from "./logger";
 import { pipeline } from "stream/promises";
 import { randomUUID } from "crypto";
 
@@ -34,6 +35,9 @@ interface EditSession {
   uploading: boolean;
   dirty: boolean;
   closed: boolean;
+  /** Local change counter; a successful upload advances uploadedRevision. */
+  revision: number;
+  uploadedRevision: number;
   pollTimer: NodeJS.Timeout | null;
   saveTimer: NodeJS.Timeout | null;
   pendingSize: number;
@@ -103,6 +107,8 @@ export class EditSessions {
       uploading: false,
       dirty: false,
       closed: false,
+      revision: 0,
+      uploadedRevision: 0,
       pollTimer: null,
       saveTimer: null,
       pendingSize: localStat.size,
@@ -140,6 +146,7 @@ export class EditSessions {
     if (edit.closed) return;
     edit.pendingSize = size;
     edit.pendingMtimeMs = mtimeMs;
+    edit.revision += 1;
     if (edit.saveTimer) clearTimeout(edit.saveTimer);
     edit.saveTimer = setTimeout(() => {
       edit.saveTimer = null;
@@ -169,6 +176,7 @@ export class EditSessions {
       return;
     }
     edit.uploading = true;
+    const revision = edit.revision;
     const remoteDir = edit.remotePath.slice(0, edit.remotePath.lastIndexOf("/") + 1);
     const partPath = `${remoteDir}.crane-${randomUUID()}${PART_SUFFIX}`;
     const abort = new AbortController();
@@ -186,6 +194,7 @@ export class EditSessions {
       await Promise.race([this.streamUpload(edit, partPath, abort.signal), stalled]);
       await edit.endpoint.setMeta(partPath, { mtimeMs: Date.now(), mode: edit.remoteMode });
       await edit.endpoint.renameReplacing(partPath, edit.remotePath);
+      edit.uploadedRevision = Math.max(edit.uploadedRevision, revision);
       this.notify({ kind: "uploaded", remotePath: edit.remotePath, localPath: edit.localPath });
     } catch (err) {
       await edit.endpoint.removeFile(partPath).catch(() => {});
@@ -215,10 +224,74 @@ export class EditSessions {
     await pipeline(src, dst, { signal });
   }
 
+  /** Edited files whose latest local save has not reached the server yet. */
+  pendingCount(): number {
+    return [...this.edits.values()].filter((edit) => !edit.closed && edit.revision > edit.uploadedRevision).length;
+  }
+
+  /** Flush every pending save for one session, bounded by `timeoutMs`. */
+  async flushSession(sessionId: string, timeoutMs = 10_000): Promise<number> {
+    return this.flush(
+      [...this.edits.values()].filter((edit) => edit.sessionId === sessionId),
+      timeoutMs,
+    );
+  }
+
+  /** Flush every pending save before a bulk disconnect, bounded by `timeoutMs`. */
+  async flushAll(timeoutMs = 10_000): Promise<number> {
+    return this.flush([...this.edits.values()], timeoutMs);
+  }
+
+  private async flush(edits: EditSession[], timeoutMs: number): Promise<number> {
+    const deadline = Date.now() + timeoutMs;
+    await Promise.all(edits.map((edit) => this.flushOne(edit, deadline)));
+    const pending = edits.filter((edit) => !edit.closed && edit.revision > edit.uploadedRevision).length;
+    if (pending > 0) log("edit flush", `${pending} edited file(s) still not uploaded`);
+    return pending;
+  }
+
+  private async flushOne(edit: EditSession, deadline: number): Promise<void> {
+    if (edit.closed) return;
+    if (edit.saveTimer) {
+      clearTimeout(edit.saveTimer);
+      edit.saveTimer = null;
+    }
+    if (!edit.uploading) {
+      try {
+        // Skip the debounce: this save is about to lose its connection. Stat
+        // even at revision 0 because the poll may not have seen the write yet.
+        const stat = await fs.stat(edit.localPath);
+        if (stat.size !== edit.pendingSize || stat.mtimeMs !== edit.pendingMtimeMs) {
+          edit.pendingSize = stat.size;
+          edit.pendingMtimeMs = stat.mtimeMs;
+          edit.revision += 1;
+        }
+        if (edit.revision > edit.uploadedRevision) await this.upload(edit);
+      } catch {
+        // The editor may be replacing the file; leave it retained below.
+      }
+    }
+    while (Date.now() < deadline) {
+      if (edit.closed || (!edit.uploading && !edit.saveTimer && !edit.dirty)) return;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+
   /** Stop watching, abort any upload, and remove the local temp copy. */
   async close(localPath: string): Promise<void> {
     const edit = this.edits.get(localPath);
     if (!edit) return;
+    let unsaved = edit.revision > edit.uploadedRevision;
+    if (!unsaved) {
+      // The poll may not have seen a save yet. A close through a dropped
+      // session must still compare the file with the downloaded baseline.
+      try {
+        const stat = await fs.stat(edit.localPath);
+        unsaved = stat.size !== edit.pendingSize || stat.mtimeMs !== edit.pendingMtimeMs;
+      } catch {
+        unsaved = true;
+      }
+    }
     edit.closed = true;
     if (edit.pollTimer) clearTimeout(edit.pollTimer);
     if (edit.saveTimer) {
@@ -228,6 +301,11 @@ export class EditSessions {
     edit.abort?.abort();
     edit.endpoint.dispose();
     this.edits.delete(localPath);
+    if (unsaved) {
+      // Never delete the only copy of a save that did not reach the server.
+      log("edit close", `kept unuploaded edit at ${edit.localPath}`);
+      return;
+    }
     await fs.rm(edit.tempDir, { recursive: true, force: true });
   }
 

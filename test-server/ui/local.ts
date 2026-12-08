@@ -471,7 +471,9 @@ async function pausedLocalCopy(ui: ElectronUI, dir: string): Promise<{ id: strin
   const dest = join(dir, "dest");
   await mkdir(source, { recursive: true });
   await mkdir(dest, { recursive: true });
-  await writeFile(join(source, "big.bin"), Buffer.alloc(64 * 1024 * 1024, 7));
+  // Large enough that the staging file is still being written when the job is
+  // paused; a started `.crane-part` must exist before the close test begins.
+  await writeFile(join(source, "big.bin"), Buffer.alloc(256 * 1024 * 1024, 7));
   const request = {
     from: { kind: "local" },
     to: { kind: "local" },
@@ -486,6 +488,11 @@ async function pausedLocalCopy(ui: ElectronUI, dir: string): Promise<{ id: strin
   });
   const id = enqueued.result?.value;
   if (typeof id !== "string") throw new Error("transfer job id missing");
+  await until(
+    async () => (await readdir(dest)).some((name) => name.endsWith(".crane-part")),
+    "staged .crane-part before pausing",
+    20000,
+  );
   await ui.call("Runtime.evaluate", {
     expression: `window.crane.transfer.pause(${JSON.stringify(id)})`,
     awaitPromise: true,
@@ -1361,6 +1368,10 @@ export function settingsCases(root: string): Case[] {
       "close window: paused copy confirms, Escape keeps it, Close cleans partials",
       async (ui) => {
         const { id, dest } = await pausedLocalCopy(ui, join(root, "close-paused"));
+        assert.ok(
+          (await readdir(dest)).some((name) => name.endsWith(".crane-part")),
+          "a staged .crane-part exists before Close",
+        );
         ui.native('keystroke "w" using command down');
         await ui.wait("document.body.innerText.includes('Close the window?')", "close confirmation");
         await ui.wait("document.body.innerText.includes('1 transfer is in progress')", "transfer close copy");
@@ -1389,6 +1400,11 @@ export function settingsCases(root: string): Case[] {
           async () => !(await readdir(dest)).some((name) => name.endsWith(".crane-part")),
           "partial transfer cleanup",
           15000,
+        );
+        assert.deepEqual(
+          (await readdir(dest)).filter((name) => !name.endsWith(".crane-part")),
+          [],
+          "the cancelled job wrote no final file",
         );
         await ui.close();
         await ui.start();
@@ -1431,6 +1447,40 @@ export function settingsCases(root: string): Case[] {
               expression: "window.crane.keybindings.resetAll()",
               awaitPromise: true,
             });
+          }
+        }
+      },
+    ],
+    [
+      "close window: fixed ⌘W is ignored while Settings is open",
+      async (ui) => {
+        try {
+          await ui.call("Runtime.evaluate", {
+            expression: 'window.crane.keybindings.set("panels.closeRemotePane", "cmd+shift+w")',
+            awaitPromise: true,
+          });
+          await delay(400);
+          await ui.settings();
+          await ui.wait("!!document.querySelector('[role=dialog]')", "settings open before fixed ⌘W");
+          ui.native('keystroke "w" using command down');
+          await delay(600);
+          assert.equal(ui.child?.exitCode, null, "fixed ⌘W must not quit the app through a modal");
+          assert.equal(
+            await ui.read<boolean>("!!document.querySelector('[role=dialog]')"),
+            true,
+            "settings stays open after fixed ⌘W",
+          );
+          await ui.key("Escape");
+          await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after suppressed ⌘W");
+        } finally {
+          if (ui.socket?.readyState === WebSocket.OPEN) {
+            await ui.call("Runtime.evaluate", {
+              expression: "window.crane.keybindings.resetAll()",
+              awaitPromise: true,
+            });
+            for (let i = 0; i < 3 && (await ui.read<boolean>("!!document.querySelector('[role=dialog]')")); i++) {
+              await ui.key("Escape");
+            }
           }
         }
       },

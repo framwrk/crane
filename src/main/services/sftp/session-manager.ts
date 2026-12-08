@@ -370,6 +370,12 @@ export class SessionManager {
         this.sessions.delete(id);
         throw err;
       }
+      // A disconnect during a late handshake must dispose the result instead
+      // of leaving an untracked live client behind.
+      if (session.closing || !this.sessions.has(id)) {
+        this.abandon(session);
+        throw new ConnectionCancelledError();
+      }
       session.client?.on("close", () => this.handleDrop(session));
       this.watchFtpDrop(session);
       const initialPath = await this.resolveInitialPath(session);
@@ -418,6 +424,7 @@ export class SessionManager {
   }
 
   private async dial(session: Session): Promise<void> {
+    if (session.closing || !this.sessions.has(session.id)) throw new ConnectionCancelledError();
     const protocol = protocolOf(session.profile);
     if (protocol === "s3") {
       await this.dialS3(session);
@@ -478,12 +485,13 @@ export class SessionManager {
     this.setStatus(session, "connected");
   }
 
-  private async openFtpClient(profile: ConnectProfile): Promise<FtpClient> {
+  private async openFtpClient(profile: ConnectProfile, onClient?: (client: FtpClient) => void): Promise<FtpClient> {
     if (profile.auth.method !== "password") {
       throw new Error("FTP and FTPS require password authentication");
     }
     const tls = ftpTlsMode(protocolOf(profile));
     const client = new FtpClient(20_000);
+    onClient?.(client);
     try {
       await client.access({
         host: profile.host,
@@ -501,7 +509,22 @@ export class SessionManager {
   }
 
   private async dialFtp(session: Session): Promise<void> {
-    session.ftp = await this.openFtpClient(session.profile);
+    // Publish the client before the greeting so a bulk disconnect can close a
+    // handshake that has no tracked client yet.
+    let pending: FtpClient | null = null;
+    const client = await this.openFtpClient(session.profile, (created) => {
+      pending = created;
+      session.ftp = created;
+    }).catch((err) => {
+      if (session.ftp === pending) session.ftp = null;
+      throw err;
+    });
+    if (session.closing || !this.sessions.has(session.id)) {
+      client.close();
+      if (session.ftp === client) session.ftp = null;
+      return;
+    }
+    session.ftp = client;
     session.reconnectAttempt = 0;
     session.dropNotified = false;
     this.resetFtpPool(session, new Error("Connection replaced"));
@@ -740,9 +763,17 @@ export class SessionManager {
     this.closeScp(session);
     try {
       await this.dial(session);
+      if (session.closing || !this.sessions.has(session.id)) {
+        this.abandon(session);
+        return;
+      }
       session.client?.on("close", () => this.handleDrop(session));
       this.watchFtpDrop(session);
     } catch {
+      if (session.closing || !this.sessions.has(session.id)) {
+        this.abandon(session);
+        return;
+      }
       this.scheduleReconnect(session);
     }
   }
@@ -776,6 +807,9 @@ export class SessionManager {
   }
 
   disconnectAll(): void {
+    // Cancel connect attempts first: their cancellation callbacks reject the
+    // pending renderer promise and dispose any session that is still opening.
+    for (const cancel of [...this.attempts.values()]) cancel();
     for (const id of [...this.sessions.keys()]) this.disconnect(id);
   }
 

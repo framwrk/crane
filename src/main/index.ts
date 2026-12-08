@@ -1,5 +1,6 @@
 import { AppChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
 import { BrowserWindow, Menu, app, ipcMain, session, shell } from "electron";
+import { activationAction, closeWindowRoute } from "./services/window-lifecycle";
 import {
   applyNativeTheme,
   applyWindowMaterial,
@@ -21,7 +22,7 @@ import {
 } from "./services/keybindings-store";
 import { installCrashHandlers, log, logFilePath } from "./services/logger";
 import { isAllowedExternalUrl, isAllowedNavigation } from "./utils/navigation-policy";
-import { quitAfterTransfers, setQuitBypass, setQuitCleanup } from "./services/quit";
+import { isQuitExitReady, quitAction, quitAfterTransfers, setQuitBypass, setQuitCleanup } from "./services/quit";
 import { rememberAvailableUpdate, replayAvailableUpdate } from "./services/update-replay";
 import { restoreWindowState, trackWindowState } from "./services/window-state";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
@@ -57,6 +58,7 @@ let stopWatchingAccent: (() => void) | null = null;
 let closeConfirmed = false;
 let quitConfirmed = false;
 let quitting = false;
+let activationPending = false;
 
 function createWindow(): void {
   const entryFile = join(__dirname, "../renderer/index.html");
@@ -111,12 +113,13 @@ function createWindow(): void {
   // Confirmation is skipped when the app is already quitting or the renderer
   // cannot answer; a dead renderer must never trap the window open.
   win.on("close", (event) => {
-    if (quitting || closeConfirmed || win.webContents.isCrashed()) return;
+    if (quitting || closeConfirmed || win.webContents.isDestroyed() || win.webContents.isCrashed()) return;
     const remote = sessionManager.sessionCount();
     const transfers = transferQueue.activeCount();
-    if (remote === 0 && transfers === 0) return;
+    const editedFiles = editSessions.pendingCount();
+    if (remote === 0 && transfers === 0 && editedFiles === 0) return;
     event.preventDefault();
-    win.webContents.send(WindowChannels.confirmCloseRequest, { remote, transfers });
+    win.webContents.send(WindowChannels.confirmCloseRequest, { remote, transfers, editedFiles });
   });
 
   win.on("closed", () => {
@@ -168,9 +171,10 @@ function buildMenu(): void {
     click: (_item, _window, event) => {
       const focused = BrowserWindow.getFocusedWindow();
       if (!focused || focused !== mainWindow) return;
-      const boundToW = getKeybindingsState().effective["panels.closeRemotePane"] === "cmd+w";
+      const ownsCloseKey = getKeybindingsState().effective["panels.closeRemotePane"] === "cmd+w";
       focused.webContents.send(WindowChannels.closeRequest, {
-        viaShortcut: event.triggeredByAccelerator === true && boundToW,
+        triggeredByAccelerator: event.triggeredByAccelerator === true,
+        ownsCloseKey,
       });
     },
   };
@@ -216,8 +220,14 @@ function buildMenu(): void {
           // ⌘W belongs to Disconnect from Server by default; this fixed
           // fallback takes it only when no registry command owns it.
           accelerator: closeWindowAccelerator(getKeybindingsState().effective, isKeybindingRecording()),
-          click: () => {
-            mainWindow?.close();
+          click: (_item, _window, event) => {
+            if (!mainWindow || mainWindow.isDestroyed()) return;
+            const route = closeWindowRoute({
+              triggeredByAccelerator: event.triggeredByAccelerator === true,
+              rendererCrashed: mainWindow.webContents.isDestroyed() || mainWindow.webContents.isCrashed(),
+            });
+            if (route === "renderer") mainWindow.webContents.send(WindowChannels.closeWindowRequest);
+            else mainWindow.close();
           },
         },
       ],
@@ -241,11 +251,14 @@ function buildMenu(): void {
 
 let cleanupRun: Promise<{ timedOut: boolean; remaining: number }> | null = null;
 
-/** Cancel transfers, close terminals/edits and disconnect every server. */
+/** Cancel transfers, flush edit uploads, close terminals/edits and disconnect every server. */
 function cleanupWork(): Promise<{ timedOut: boolean; remaining: number }> {
   cleanupRun ??= (async () => {
     const result = await transferQueue.shutdown();
     terminalSessions.closeAll();
+    // A save that is still inside the debounce window must reach the server
+    // before disconnect tears its channel down. Unsaved copies are retained.
+    await editSessions.flushAll();
     sessionManager.disconnectAll();
     await editSessions.closeAll();
     if (result.timedOut) log("window close", `${result.remaining} transfer(s) still cleaning up after the timeout`);
@@ -268,8 +281,9 @@ function handleWindow(channel: string, fn: () => void): void {
 function registerWindowHandlers(): void {
   handleWindow(WindowChannels.close, () => mainWindow?.close());
   handleWindow(WindowChannels.confirmClose, () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
     closeConfirmed = true;
-    mainWindow?.close();
+    mainWindow.close();
   });
   handleWindow(WindowChannels.confirmQuit, () => {
     quitConfirmed = true;
@@ -313,8 +327,27 @@ app.whenReady().then(() => {
     }
   });
 
-  app.on("activate", function () {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  app.on("activate", () => {
+    const action = activationAction({
+      quitting,
+      cleanupPending: cleanupRun !== null,
+      windowCount: BrowserWindow.getAllWindows().length,
+    });
+    if (action === "create") {
+      createWindow();
+      return;
+    }
+    if (action !== "defer" || activationPending || !cleanupRun) return;
+
+    // Do not rebuild a window until the old one's disconnect pass settles, or
+    // the delayed disconnectAll would tear down the new window's sessions.
+    activationPending = true;
+    const pendingCleanup = cleanupRun;
+    void pendingCleanup.finally(() => {
+      activationPending = false;
+      if (quitting || BrowserWindow.getAllWindows().length > 0) return;
+      createWindow();
+    });
   });
 });
 
@@ -323,31 +356,39 @@ app.whenReady().then(() => {
 // quits the app by default.
 app.on("window-all-closed", () => {});
 
-app.on("before-quit", (event) => {
-  if (quitting) return;
+/** Bring a minimized or background window forward before asking about quitting. */
+function sendQuitPrompt(remote: number, transfers: number, editedFiles: number): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+  mainWindow.webContents.send(WindowChannels.confirmQuitRequest, { remote, transfers, editedFiles });
+}
 
-  if (!quitConfirmed) {
-    const remote = sessionManager.sessionCount();
-    const transfers = transferQueue.activeCount();
-    if (
-      mainWindow &&
-      !mainWindow.webContents.isDestroyed() &&
-      !mainWindow.webContents.isCrashed() &&
-      (remote > 0 || transfers > 0)
-    ) {
-      event.preventDefault();
-      mainWindow.webContents.send(WindowChannels.confirmQuitRequest, { remote, transfers });
-      return;
-    }
+app.on("before-quit", (event) => {
+  const remote = sessionManager.sessionCount();
+  const transfers = transferQueue.activeCount();
+  const editedFiles = editSessions.pendingCount();
+  const canPrompt =
+    !!mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && !mainWindow.webContents.isCrashed();
+  const action = quitAction({
+    exitReady: isQuitExitReady(),
+    cleanupStarted: quitting,
+    quitConfirmed,
+    hasWork: remote > 0 || transfers > 0 || editedFiles > 0,
+    canPrompt,
+  });
+
+  if (action === "allow") return;
+  event.preventDefault();
+  if (action === "wait") return;
+  if (action === "prompt") {
+    sendQuitPrompt(remote, transfers, editedFiles);
+    return;
   }
 
   stopWatchingKeybindings();
   quitting = true;
-  if (!transferQueue.hasActiveTransfers()) {
-    void cleanupWork();
-    return;
-  }
-  event.preventDefault();
   void quitAfterTransfers();
 });
 

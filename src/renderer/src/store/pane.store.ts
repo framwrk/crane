@@ -138,7 +138,7 @@ export interface AppState {
   /** Pending permanent-delete confirmation for a remote pane. */
   confirmDelete: { paneId: PaneId; names: string[] } | null;
   /** Pending window-close or quit confirmation; counts update on repeats. */
-  closePrompt: { remote: number; transfers: number; mode: "close" | "quit" } | null;
+  closePrompt: { remote: number; transfers: number; editedFiles: number; mode: "close" | "quit" } | null;
   /**
    * Conflict decisions are modal: a job waits on the user, so file shortcuts
    * must idle. Mirrored from transfer.store so one guard covers every dialog.
@@ -476,7 +476,14 @@ export function setConfirmDelete(pending: { paneId: PaneId; names: string[] } | 
   setApp({ confirmDelete: pending });
 }
 
-export function setClosePrompt(prompt: { remote: number; transfers: number; mode: "close" | "quit" } | null): void {
+export function setClosePrompt(
+  prompt: {
+    remote: number;
+    transfers: number;
+    editedFiles: number;
+    mode: "close" | "quit";
+  } | null,
+): void {
   setApp({ closePrompt: prompt });
 }
 

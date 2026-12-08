@@ -34,6 +34,7 @@ export function CloseWindowDialog(): React.JSX.Element | null {
         </DialogHeader>
         <div className="flex flex-col gap-4 text-sm">
           <DialogDescription>{copy.body}</DialogDescription>
+          {copy.detail ? <DialogDescription>{copy.detail}</DialogDescription> : null}
           <div className="flex justify-end gap-2">
             <Button
               variant="outline"

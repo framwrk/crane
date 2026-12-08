@@ -10,9 +10,12 @@ import { log } from "./logger";
 type QuitCleanup = () => Promise<{ timedOut: boolean; remaining: number }>;
 type QuitBypass = () => void;
 
+export type QuitAction = "allow" | "prompt" | "wait" | "start";
+
 let cleanup: QuitCleanup | null = null;
 let bypass: QuitBypass | null = null;
 let pending: Promise<void> | null = null;
+let exitReady = false;
 
 /** Wired once at startup, after the transfer queue and sessions exist. */
 export function setQuitCleanup(fn: QuitCleanup): void {
@@ -27,22 +30,52 @@ export function setQuitBypass(fn: QuitBypass): void {
   bypass = fn;
 }
 
+/** True only after cleanup has finished; the final app.quit may pass. */
+export function isQuitExitReady(): boolean {
+  return exitReady;
+}
+
+/**
+ * Decide what a native quit request does. Cleanup always holds Electron open,
+ * so a second ⌘Q during a slow staging removal only waits instead of letting
+ * the process exit before `.crane-part` files are gone.
+ */
+export function quitAction(input: {
+  exitReady: boolean;
+  cleanupStarted: boolean;
+  quitConfirmed: boolean;
+  hasWork: boolean;
+  canPrompt: boolean;
+}): QuitAction {
+  if (input.exitReady) return "allow";
+  if (input.cleanupStarted) return "wait";
+  if (!input.quitConfirmed && input.hasWork && input.canPrompt) return "prompt";
+  return "start";
+}
+
 /**
  * Cancel active work, wait for its cleanup, then quit. The update auto-quit
  * calls this directly; `before-quit` calls it once the quit is held. Concurrent
  * callers share one cleanup pass.
  */
 export function quitAfterTransfers(): Promise<void> {
-  pending ??= run().finally(() => {
-    pending = null;
-  });
+  if (!pending) {
+    exitReady = false;
+    pending = run().finally(() => {
+      pending = null;
+    });
+  }
   return pending;
 }
 
 async function run(): Promise<void> {
   // Mark the quit as confirmed before cleanup: a window close during a slow
   // staging removal must not open the confirmation this path bypasses.
-  bypass?.();
+  try {
+    bypass?.();
+  } catch (err) {
+    log("quit", `quit bypass failed: ${(err as Error).message}`);
+  }
   if (cleanup) {
     try {
       const { timedOut, remaining } = await cleanup();
@@ -51,5 +84,7 @@ async function run(): Promise<void> {
       log("quit", `transfer cleanup failed: ${(err as Error).message}`);
     }
   }
+  // Only this final request may pass before-quit. Everything else is held.
+  exitReady = true;
   app.quit();
 }

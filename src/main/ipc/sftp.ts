@@ -98,7 +98,11 @@ function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) 
 export function registerSftpHandlers(): void {
   handle(SftpChannels.connect, (profile: ConnectProfile, attemptId?: string) => sessionManager.connect(profile, attemptId));
   handle(SftpChannels.cancelConnect, (attemptId: string) => sessionManager.cancelConnect(attemptId));
-  handle(SftpChannels.disconnect, (sessionId: string) => sessionManager.disconnect(sessionId));
+  handle(SftpChannels.disconnect, async (sessionId: string) => {
+    // Let a just-saved edit reach the server before its channel goes away.
+    await editSessions.flushSession(sessionId);
+    sessionManager.disconnect(sessionId);
+  });
   handle(SftpChannels.reconnect, (sessionId: string) => sessionManager.reconnectNow(sessionId));
   handle(SftpChannels.list, (sessionId: string, dirPath: string) => sftpService.list(sessionId, dirPath));
   handle(SftpChannels.stat, (sessionId: string, p: string) => sftpService.stat(sessionId, p));

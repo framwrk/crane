@@ -76,7 +76,12 @@ renderer clears it on recorder exit or unmount.
 **Window → Close Window** is not a registry command. It takes the fixed ⌘W accelerator only when no
 command's effective shortcut is ⌘W (for example after Disconnect from Server is rebound or unbound)
 and while no shortcut is being recorded. If another command owns ⌘W, Close Window has no accelerator.
-Closing through any path still runs the close confirmation when servers or transfers are active.
+The fixed accelerator is suppressed while a Settings or other in-app modal is open; choosing Window →
+Close Window with the mouse and the red traffic-light button still run the close guard.
+
+The close fallback applies only when the key pressed is ⌘W. A Disconnect from Server shortcut on
+another key never closes the window, even with nothing connected. Closing through any path still
+runs the close confirmation when servers, transfers, or pending edit uploads are active.
 
 
 ## Why there is no `watchWindowShortcuts` or stock View menu

@@ -207,7 +207,7 @@ test("waits for a slow in-place writer and uploads only the final content", asyn
   expect(endpoint.files.get(REMOTE)?.toString()).toBe("final stable content");
 });
 
-test("close removes the temp directory and cancels a pending upload", async () => {
+test("close keeps a pending save instead of deleting it", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   const tempDir = dirname(localPath);
   const uploaded: string[] = [];
@@ -217,13 +217,14 @@ test("close removes the temp directory and cancels a pending upload", async () =
   await delay(60);
   await editSessions.close(localPath);
 
-  expect(existsSync(tempDir)).toBe(false);
+  expect(existsSync(tempDir)).toBe(true);
+  expect(existsSync(localPath)).toBe(true);
   expect(endpoint.disposed).toBe(true);
   await delay(400);
   expect(uploaded).toEqual([]);
 });
 
-test("disconnect closes the session and stops uploads", async () => {
+test("disconnect keeps an unuploaded save instead of deleting it", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   const tempDir = dirname(localPath);
   const uploaded: string[] = [];
@@ -233,12 +234,13 @@ test("disconnect closes the session and stops uploads", async () => {
   await delay(60);
   await editSessions.closeSession("s1");
 
-  expect(existsSync(tempDir)).toBe(false);
+  expect(existsSync(tempDir)).toBe(true);
+  expect(existsSync(localPath)).toBe(true);
   await delay(400);
   expect(uploaded).toEqual([]);
 });
 
-test("close aborts an in-flight upload", async () => {
+test("close aborts an in-flight upload and keeps the only local copy", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   const tempDir = dirname(localPath);
   endpoint.stallNextWrite = true;
@@ -250,7 +252,48 @@ test("close aborts an in-flight upload", async () => {
   await delay(400);
   expect(endpoint.uploads).toEqual([]);
   expect(events).toEqual([]);
+  expect(existsSync(tempDir)).toBe(true);
+  expect(existsSync(localPath)).toBe(true);
+});
+
+test("close retains a save the poll has not seen yet", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const tempDir = dirname(localPath);
+
+  writeFileSync(localPath, "unseen save");
+  await editSessions.close(localPath);
+
+  expect(existsSync(tempDir)).toBe(true);
+  expect(existsSync(localPath)).toBe(true);
+});
+
+test("flushAll uploads an immediate save before the session closes", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const tempDir = dirname(localPath);
+
+  writeFileSync(localPath, "save right before close");
+  expect(editSessions.pendingCount()).toBe(0, "the poll has not seen the save yet");
+  expect(await editSessions.flushAll(2000)).toBe(0);
+  await editSessions.closeAll();
+
+  expect(endpoint.files.get(REMOTE)?.toString()).toBe("save right before close");
   expect(existsSync(tempDir)).toBe(false);
+});
+
+test("flushAll retains a save when its upload fails", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const tempDir = dirname(localPath);
+  endpoint.renameReplacing = async () => {
+    throw new Error("rename failed");
+  };
+
+  writeFileSync(localPath, "cannot upload");
+  expect(await editSessions.flushAll(2000)).toBe(1);
+  await editSessions.closeAll();
+
+  expect(existsSync(tempDir)).toBe(true);
+  expect(existsSync(localPath)).toBe(true);
+  expect(events.some((event) => event.kind === "error")).toBe(true);
 });
 
 test("a stalled upload times out, cleans up its part, and allows the next save", async () => {

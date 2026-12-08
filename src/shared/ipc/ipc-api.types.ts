@@ -13,14 +13,17 @@ import type { SizeTarget } from "../fs/fs.types";
 
 /** How the File → Disconnect from Server item was invoked. */
 export interface CloseRequestPayload {
-  /** True only for the real ⌘W accelerator, never for a mouse click. */
-  viaShortcut: boolean;
+  /** True only for a real menu accelerator, never for a mouse click. */
+  triggeredByAccelerator: boolean;
+  /** True when Disconnect from Server still holds ⌘W. */
+  ownsCloseKey: boolean;
 }
 
 /** Live work counts shown in the close or quit confirmation. */
 export interface ClosePromptCounts {
   remote: number;
   transfers: number;
+  editedFiles: number;
 }
 
 /**
@@ -189,6 +192,8 @@ export interface CraneApi {
     confirmQuit(): Promise<void>;
     /** Renderer → main: close the window through its guard. */
     close(): Promise<void>;
+    /** Main → renderer: fixed ⌘W was pressed; ignore it while a modal is open. */
+    onCloseWindowRequest(cb: () => void): () => void;
     /** main → renderer: open the Settings modal. */
     onSettingsOpen(cb: () => void): () => void;
     /** Current key-focus state, for the first paint. */

@@ -550,3 +550,50 @@ test("the update auto-quit marks the quit confirmed before app.quit", async () =
   expect(bypassCalls).toBe(1);
   expect(quitCalls).toBe(1);
 });
+
+test("a repeated quit during slow cleanup waits and exits exactly once", async () => {
+  const quit = await import("../src/main/services/quit");
+  let finishCleanup!: (result: { timedOut: boolean; remaining: number }) => void;
+  let cleanupCalls = 0;
+  quit.setQuitCleanup(() => {
+    cleanupCalls += 1;
+    return new Promise((resolve) => {
+      finishCleanup = resolve;
+    });
+  });
+  quit.setQuitBypass(() => {});
+
+  const first = quit.quitAfterTransfers();
+  const second = quit.quitAfterTransfers();
+
+  expect(cleanupCalls).toBe(1);
+  expect(quitCalls).toBe(0, "cleanup must hold the process open");
+  expect(quit.isQuitExitReady()).toBe(false);
+  expect(
+    quit.quitAction({
+      exitReady: quit.isQuitExitReady(),
+      cleanupStarted: true,
+      quitConfirmed: false,
+      hasWork: true,
+      canPrompt: true,
+    }),
+  ).toBe("wait");
+
+  finishCleanup({ timedOut: false, remaining: 0 });
+  await Promise.all([first, second]);
+
+  expect(quitCalls).toBe(1);
+  expect(quit.isQuitExitReady()).toBe(true);
+});
+
+test("quitAction prompts only before cleanup, then allows the final quit", async () => {
+  const base = { exitReady: false, cleanupStarted: false, quitConfirmed: false, hasWork: true, canPrompt: true };
+  const { quitAction } = await import("../src/main/services/quit");
+
+  expect(quitAction(base)).toBe("prompt");
+  expect(quitAction({ ...base, quitConfirmed: true })).toBe("start");
+  expect(quitAction({ ...base, hasWork: false })).toBe("start");
+  expect(quitAction({ ...base, canPrompt: false })).toBe("start");
+  expect(quitAction({ ...base, cleanupStarted: true })).toBe("wait");
+  expect(quitAction({ ...base, exitReady: true })).toBe("allow");
+});

@@ -186,6 +186,7 @@ const crane: CraneApi = {
     onConfirmQuitRequest: (cb: (counts: ClosePromptCounts) => void): (() => void) =>
       subscribe(WindowChannels.confirmQuitRequest, cb),
     confirmQuit: (): Promise<void> => invoke(WindowChannels.confirmQuit),
+    onCloseWindowRequest: (cb: () => void): (() => void) => subscribe(WindowChannels.closeWindowRequest, cb),
     close: (): Promise<void> => invoke(WindowChannels.close),
     onSettingsOpen: (cb: () => void): (() => void) => subscribe(SettingsChannels.openRequest, cb),
     isFocused: (): Promise<boolean> => invoke(WindowChannels.isFocused),

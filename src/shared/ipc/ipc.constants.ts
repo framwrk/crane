@@ -92,6 +92,8 @@ export const WindowChannels = {
   confirmQuit: "window:confirmQuit",
   /** renderer → main: close the main window through its guard. */
   close: "window:close",
+  /** main → renderer: fixed ⌘W was pressed; a modal may ignore it. */
+  closeWindowRequest: "window:closeWindowRequest",
   /** main → renderer: the window gained or lost key focus. */
   focusChanged: "window:focusChanged",
   /** renderer → main: current key-focus state, for the first paint. */

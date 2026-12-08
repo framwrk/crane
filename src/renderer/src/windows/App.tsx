@@ -234,10 +234,19 @@ function App(): React.JSX.Element {
         panes: state.panes,
         active: state.active,
         modalOpen: isModalOpen(),
-        viaShortcut: payload.viaShortcut,
+        triggeredByAccelerator: payload.triggeredByAccelerator,
+        ownsCloseKey: payload.ownsCloseKey,
       });
       if (target.kind === "disconnect") void disconnectPane(target.paneId);
       else if (target.kind === "close") void window.crane.window.close();
+    });
+  }, []);
+
+  useEffect(() => {
+    return window.crane.window.onCloseWindowRequest(() => {
+      // The fixed Close Window accelerator is suppressed by an open modal;
+      // menu clicks and the red button close through the main-process guard.
+      if (!isModalOpen()) void window.crane.window.close();
     });
   }, []);
 

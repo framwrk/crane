@@ -231,13 +231,15 @@ configured transfer retry limit.
 
 Disconnect with **Disconnect** in the remote pane's header, or **⌘W** / **File → Disconnect from Server**.
 ⌘W disconnects the active server; when the active pane is local and the other pane is connected, it
-disconnects that server. With no server connected, ⌘W closes the window. If **Disconnect from Server**
-is rebound away from ⌘W, **⌘W** becomes Close Window.
+disconnects that server. With no server connected and no other command holding ⌘W, ⌘W closes the
+window. If **Disconnect from Server** is rebound away from ⌘W, **⌘W** becomes Close Window; a rebound
+Disconnect key never closes the window when nothing is connected.
 
-Closing the window with ⌘W, **Window → Close Window**, or the red button asks first when transfers run
-or a server is connected: closing cancels unfinished transfers, removes their partial files and
-disconnects. **⌘Q** asks **Quit Crane?** for the same work; Quit cancels transfers, removes partial
-files and disconnects. The update auto-quit skips that prompt.
+Closing the window with ⌘W, **Window → Close Window**, or the red button asks first when transfers run,
+a server is connected or an edited file is still saving: closing flushes pending editor uploads,
+cancels unfinished transfers, removes their partial files and disconnects. If an edit cannot be
+uploaded, its local copy is kept. **⌘Q** asks **Quit Crane?** for the same work; Quit flushes edits,
+cancels transfers, removes partial files and disconnects. The update auto-quit skips that prompt.
 
 ---
 
@@ -620,8 +622,11 @@ Right-click a remote file → **Edit in External Editor**.
 
 Crane downloads the file to a temporary location, opens it in your default app for that file type,
 and polls for changes. Settled saves re-upload through `.crane-part` staging; a toast confirms
-each upload. Wait for confirmation before disconnecting or quitting: either ends monitoring and
-removes the temporary copy. Closing the editor alone does not end monitoring.
+each upload. When you close the window, quit, or disconnect, Crane flushes a save that is still
+waiting to upload before it tears the connection down. If that upload cannot finish, Crane keeps the
+local copy under `crane-edits` in the system temporary folder instead of deleting your changes and
+writes the exact path to the log; use **Help → Reveal Log in Finder** to find it. Closing the editor
+alone does not end monitoring.
 
 ---
 
@@ -864,7 +869,7 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 | -------- | ----------------------------------------------- |
 | `⌘I`     | Toggle inspector                                |
 | `⌘K`     | Connect to server                               |
-| `⌘W`     | Disconnect from server; with none connected, close the window |
+| `⌘W`     | Disconnect from server; with none connected and no other command holding ⌘W, close the window |
 | `⌃&#96;` | Toggle the terminal on the active SFTP pane     |
 | `⌘,`     | Settings                                        |
 
