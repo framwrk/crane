@@ -654,7 +654,7 @@ test("a stable source at reconcile refreshes the copy and stays on disk", async 
   expect(recoveredManifest().items[0]?.sourcePath).toBe(localPath);
 });
 
-test("Dismiss with a stable source refreshes the copy and removes the working folder", async () => {
+test("Dismiss hides the notice and keeps the working source on disk", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   const workingDir = dirname(localPath);
   writeFileSync(localPath, "first part");
@@ -666,17 +666,21 @@ test("Dismiss with a stable source refreshes the copy and removes the working fo
     (event) => events.push(event),
     { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
   );
+  await relaunched.recoveredNotice();
+  const started = Date.now();
   await relaunched.dismissRecovered([entry!.id]);
+  const elapsed = Date.now() - started;
 
+  expect(elapsed).toBeLessThan(500);
   expect(readFileSync(entry!.recoveryPath, "utf8")).toBe("first part final part");
-  expect(existsSync(localPath)).toBe(false);
-  expect(existsSync(workingDir)).toBe(false);
-  expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(false);
-  expect(recoveredManifest().items[0]?.sourcePath).toBeUndefined();
+  expect(existsSync(localPath)).toBe(true);
+  expect(existsSync(workingDir)).toBe(true);
+  expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(true);
+  expect(recoveredManifest().items[0]?.sourcePath).toBe(localPath);
   expect(await relaunched.recoveredNotice()).toBeNull();
 });
 
-test("Dismiss with an unstable source keeps both copies and hides the notice", async () => {
+test("Dismiss while a writer is still active keeps every copy", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   writeFileSync(localPath, "first part");
   const entry = await editSessions.close(localPath);
@@ -741,7 +745,7 @@ test("reconcile and dismiss do not collide on the manifest", async () => {
   expect(manifest.items).toHaveLength(1);
   expect(manifest.items[0]?.id).toBe(entry!.id);
   expect(manifest.items[0]?.seen).toBe(true);
-  expect(manifest.items[0]?.sourcePath).toBeUndefined();
+  expect(manifest.items[0]?.sourcePath).toBe(localPath);
   expect(readFileSync(entry!.recoveryPath, "utf8")).toBe("concurrent manifest");
 });
 
@@ -963,13 +967,21 @@ test("symlinked parents cannot reach outside the recovery or working roots", asy
   expect(existsSync(linkPath)).toBe(false);
 });
 
-test("an orphaned Edit Sessions folder is adopted and empty ones are removed", async () => {
+test("an orphaned Edit Sessions folder is adopted from its session metadata", async () => {
   const orphanDir = join(userDataRoot, "Edit Sessions", "orphan");
   const emptyDir = join(userDataRoot, "Edit Sessions", "empty");
   mkdirSync(orphanDir, { recursive: true });
   mkdirSync(emptyDir, { recursive: true });
   const orphanFile = join(orphanDir, "notes.txt");
   writeFileSync(orphanFile, "orphan content");
+  writeFileSync(
+    join(orphanDir, ".crane-session.json"),
+    JSON.stringify({
+      host: "db.example",
+      remotePath: "/srv/notes.txt",
+      fileName: "notes.txt",
+    }),
+  );
 
   const relaunched = new EditSessions(
     { host: () => "server.example" } as unknown as SessionManager,
@@ -980,14 +992,114 @@ test("an orphaned Edit Sessions folder is adopted and empty ones are removed", a
   const item = recoveredManifest().items[0];
 
   expect(notice?.count).toBe(1);
-  expect(item?.server).toBe("Unknown server");
-  expect(item?.remotePath).toBe("notes.txt");
+  expect(item?.server).toBe("db.example");
+  expect(item?.remotePath).toBe("/srv/notes.txt");
   expect(readFileSync(item!.recoveryPath, "utf8")).toBe("orphan content");
   expect(existsSync(orphanFile)).toBe(true);
   expect(existsSync(emptyDir)).toBe(false);
 });
 
-test("a deleted recovery copy also removes its working folder", async () => {
+test("adoption ignores editor backups and removes folders with only metadata", async () => {
+  const liveDir = join(userDataRoot, "Edit Sessions", "live");
+  const goneDir = join(userDataRoot, "Edit Sessions", "gone");
+  mkdirSync(liveDir, { recursive: true });
+  mkdirSync(goneDir, { recursive: true });
+  writeFileSync(join(liveDir, "notes.txt"), "document");
+  writeFileSync(join(liveDir, "notes.txt~"), "editor backup");
+  writeFileSync(
+    join(liveDir, ".crane-session.json"),
+    JSON.stringify({
+      host: "db.example",
+      remotePath: "/srv/notes.txt",
+      fileName: "notes.txt",
+    }),
+  );
+  writeFileSync(
+    join(goneDir, ".crane-session.json"),
+    JSON.stringify({
+      host: "db.example",
+      remotePath: "/srv/gone.txt",
+      fileName: "gone.txt",
+    }),
+  );
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+  const notice = await relaunched.recoveredNotice();
+  const manifest = recoveredManifest();
+
+  expect(notice?.count).toBe(1);
+  expect(manifest.items).toHaveLength(1);
+  expect(manifest.items[0]?.fileName).toMatch(/notes\.txt$/);
+  expect(readFileSync(manifest.items[0]!.recoveryPath, "utf8")).toBe("document");
+  expect(existsSync(join(liveDir, "notes.txt~"))).toBe(true);
+  expect(existsSync(goneDir)).toBe(false);
+});
+
+test("a missing recovery copy removes only the file its entry owns", async () => {
+  const folder = join(userDataRoot, "Recovered Edits", "server.example");
+  const workingDir = join(userDataRoot, "Edit Sessions", "shared");
+  mkdirSync(folder, { recursive: true });
+  mkdirSync(workingDir, { recursive: true });
+  const firstSource = join(workingDir, "first.txt");
+  const secondSource = join(workingDir, "second.txt");
+  writeFileSync(firstSource, "first draft");
+  writeFileSync(secondSource, "newer sibling");
+  const firstRecovery = join(folder, "2026-12-07T22-39-00-000Z-first.txt");
+  const secondRecovery = join(folder, "2026-12-07T22-39-01-000Z-second.txt");
+  writeFileSync(firstRecovery, "first draft");
+  writeFileSync(secondRecovery, "old sibling");
+  rmSync(firstRecovery);
+  symlinkSync(workingDir, `${firstRecovery}.source`, "dir");
+  symlinkSync(workingDir, `${secondRecovery}.source`, "dir");
+  writeFileSync(
+    join(userDataRoot, "Recovered Edits", "manifest.json"),
+    JSON.stringify({
+      version: 1,
+      items: [
+        {
+          id: "first",
+          server: "server.example",
+          remotePath: "/first.txt",
+          recoveredAt: new Date().toISOString(),
+          fileName: "first.txt",
+          recoveryPath: firstRecovery,
+          seen: false,
+          sourcePath: firstSource,
+        },
+        {
+          id: "second",
+          server: "server.example",
+          remotePath: "/second.txt",
+          recoveredAt: new Date().toISOString(),
+          fileName: "second.txt",
+          recoveryPath: secondRecovery,
+          seen: false,
+          sourcePath: secondSource,
+        },
+      ],
+    }),
+  );
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.ids).toEqual(["second"]);
+  expect(existsSync(firstSource)).toBe(false);
+  expect(readFileSync(secondSource, "utf8")).toBe("newer sibling");
+  expect(readFileSync(secondRecovery, "utf8")).toBe("newer sibling");
+  expect(existsSync(`${firstRecovery}.source`)).toBe(false);
+  expect(existsSync(`${secondRecovery}.source`)).toBe(true);
+});
+
+test("a deleted recovery copy removes its owned file and link", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   const workingDir = dirname(localPath);
   writeFileSync(localPath, "deleted by the user");
@@ -1123,6 +1235,68 @@ test("long colliding recovery names keep the extension within a path component",
     "long first",
     "long second",
   ]);
+});
+
+test("a launch reconcile skips a session that open is still downloading", async () => {
+  let stream: Readable | null = null;
+  endpoint.createReadStream = async () => {
+    stream = new Readable({ read: () => undefined });
+    return stream;
+  };
+
+  const opening = editSessions.open("s1", REMOTE);
+  await waitFor(() => workingEntries().length === 1);
+  const notice = await editSessions.recoveredNotice();
+
+  expect(notice).toBeNull();
+  stream!.push("original");
+  stream!.push(null);
+  const localPath = await opening;
+  expect(existsSync(localPath)).toBe(true);
+  expect(existsSync(dirname(localPath))).toBe(true);
+});
+
+test("a stalled download is not adopted and leaves no folder on failure", async () => {
+  let stream: Readable | null = null;
+  endpoint.createReadStream = async () => {
+    stream = new Readable({ read: () => undefined });
+    return stream;
+  };
+
+  const opening = editSessions.open("s1", REMOTE);
+  await waitFor(() => workingEntries().length === 1);
+  const notice = await editSessions.recoveredNotice();
+
+  expect(notice).toBeNull();
+  expect(workingEntries()).toHaveLength(1);
+  stream!.destroy(new Error("Download stalled"));
+  await expect(opening).rejects.toThrow("Download stalled");
+  expect(workingEntries()).toEqual([]);
+});
+
+test("ten retained files reconcile in one stability window", async () => {
+  const sessionsDir = join(userDataRoot, "Edit Sessions");
+  for (let index = 0; index < 10; index += 1) {
+    const dir = join(sessionsDir, `retained-${index}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "notes.txt"), `content ${index}`);
+    writeFileSync(
+      join(dir, ".crane-session.json"),
+      JSON.stringify({ host: "server.example", remotePath: `/retained/${index}.txt`, fileName: "notes.txt" }),
+    );
+  }
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 400, stableQuietMs: 120 },
+  );
+  const started = Date.now();
+  const notice = await relaunched.recoveredNotice();
+  const elapsed = Date.now() - started;
+
+  expect(notice?.count).toBe(10);
+  expect(recoveredManifest().items).toHaveLength(10);
+  expect(elapsed).toBeLessThan(2_000);
 });
 
 test("closeAll removes every untouched session's temp directory", async () => {

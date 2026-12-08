@@ -245,9 +245,8 @@ button; Dismiss marks the copies as seen. The editor's working file is kept ever
 not been uploaded, under `~/Library/Application Support/Crane/Edit Sessions`, with a `.source` link
 beside the recovery copy. On the next launch, Crane refreshes the provisional copy with the working
 file's final content once the save has stopped changing, and keeps the working file and link. If the
-working file is gone, the provisional copy stays. Dismiss removes the working file, folder and link,
-but only after one last stable refresh; a file that is still changing keeps them. The update
-auto-quit skips the prompt.
+working file is gone, the provisional copy stays. **Dismiss** only hides the notice; kept edits stay
+in App Support until you delete them. The update auto-quit skips the prompt.
 
 ---
 
@@ -637,11 +636,10 @@ uploaded, Crane waits up to 2 seconds for the file to settle, copies it to **Rec
 server, and keeps the editor's working file under `Edit Sessions` with a `.source` link. On the next
 launch, Crane refreshes the provisional copy from the working file once the save is stable, and keeps
 the working file and link. A missing working file leaves the provisional copy in place. **Dismiss**
-is the only action that removes the working file, folder and link, and only after one last stable
-refresh; an unstable save keeps them and still hides the notice. An unreferenced `Edit Sessions`
-folder left by a crash is adopted as a recovery entry, and an empty one is removed. A notice offers
-**Reveal in Finder**; dismissing it marks those copies as seen. Closing the editor alone does not end
-monitoring.
+only hides the notice; the working file, folder and link stay in App Support until you delete them.
+An unreferenced `Edit Sessions` folder with a saved session record is adopted as a recovery entry; a
+folder with only that record is removed. A notice offers **Reveal in Finder**; dismissing it marks
+those copies as seen. Closing the editor alone does not end monitoring.
 
 ---
 
