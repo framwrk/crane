@@ -77,6 +77,7 @@ globalThis.fetch = ((input: RequestInfo | URL) => {
 }) as typeof fetch;
 
 let quitCalls = 0;
+let quitObserver: (() => void) | null = null;
 let states: UpdateDownloadState[] = [];
 let openPathCalls: string[] = [];
 let openPath: (path: string) => Promise<string> = async () => "";
@@ -88,6 +89,7 @@ mock.module("electron", () => ({
   app: {
     quit: () => {
       quitCalls += 1;
+      quitObserver?.();
     },
     getPath: () => home,
   },
@@ -534,6 +536,9 @@ test("install opens the verified image once and holds the reservation until quit
   await pending;
   expect(quitCalls).toBe(0);
   jest.advanceTimersByTime(250);
+  // The final request is deferred a macrotask; leave fake timers to flush it.
+  jest.useRealTimers();
+  await new Promise<void>((resolve) => setImmediate(resolve));
   expect(quitCalls).toBe(1);
 });
 
@@ -548,7 +553,34 @@ test("the update auto-quit marks the quit confirmed before app.quit", async () =
   await quit.quitAfterTransfers();
 
   expect(bypassCalls).toBe(1);
+  expect(quitCalls).toBe(0, "the final request is deferred a macrotask");
+  jest.useRealTimers();
+  await new Promise<void>((resolve) => setImmediate(resolve));
   expect(quitCalls).toBe(1);
+});
+
+test("the final app.quit waits a macrotask and runs with exitReady set", async () => {
+  // Real timers so the deferred request is a real macrotask after microtasks.
+  jest.useRealTimers();
+  const quit = await import("../src/main/services/quit");
+  quit.setQuitCleanup(async () => ({ timedOut: false, remaining: 0 }));
+  quit.setQuitBypass(() => {});
+  let readyAtQuit: boolean | null = null;
+  quitObserver = () => {
+    readyAtQuit = quit.isQuitExitReady();
+  };
+
+  try {
+    await quit.quitAfterTransfers();
+    expect(quitCalls).toBe(0, "app.quit must not run inside the cleanup microtasks");
+    expect(quit.isQuitExitReady()).toBe(true);
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(quitCalls).toBe(1);
+    expect(readyAtQuit).toBe(true);
+  } finally {
+    quitObserver = null;
+  }
 });
 
 test("a repeated quit during slow cleanup waits and exits exactly once", async () => {
@@ -582,8 +614,11 @@ test("a repeated quit during slow cleanup waits and exits exactly once", async (
   finishCleanup({ timedOut: false, remaining: 0 });
   await Promise.all([first, second]);
 
-  expect(quitCalls).toBe(1);
+  expect(quitCalls).toBe(0, "the final request is deferred a macrotask");
   expect(quit.isQuitExitReady()).toBe(true);
+  jest.useRealTimers();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(quitCalls).toBe(1);
 });
 
 test("quitAction prompts only before cleanup, then allows the final quit", async () => {
