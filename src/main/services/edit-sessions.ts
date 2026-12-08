@@ -1,7 +1,7 @@
 import { type TransferEndpoint, makeEndpoint } from "./transfer/transfer-endpoint";
 import { app, shell } from "electron";
 import { createHash, randomUUID } from "crypto";
-import { createReadStream, createWriteStream, promises as fs, renameSync, statSync } from "fs";
+import { createReadStream, createWriteStream, promises as fs, linkSync, statSync, unlinkSync } from "fs";
 import { dirname, isAbsolute, join, relative, sep } from "path";
 import type { FileHandle } from "fs/promises";
 import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
@@ -363,9 +363,16 @@ export class EditSessions {
         const item = manifest.items.find((candidate) => candidate.id === id);
         if (item) item.baseline = baseline;
       });
-      // No await between the shutdown check, the move and registration.
+      // No await between the shutdown check, the publish and registration. A
+      // link never replaces an existing path, so a file that appeared in the
+      // folder during the download survives and this open fails instead.
       if (this.shuttingDown) throw new Error("Crane is shutting down");
-      renameSync(stagedPath, localPath());
+      linkSync(stagedPath, localPath());
+      try {
+        unlinkSync(stagedPath);
+      } catch {
+        // Not fatal: the launch sweep removes a leftover staged file.
+      }
       stagedPath = "";
       const localStat = statSync(localPath());
       pendingSize = localStat.size;
@@ -504,6 +511,10 @@ export class EditSessions {
       if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
       await edit.endpoint.setMeta(partPath, { mtimeMs: Date.now(), mode: edit.remoteMode });
       if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
+      // The commit may replace the server copy with bytes this file no longer
+      // holds. Clear the baseline first so a mismatch stays kept.
+      await this.setBaseline(edit.id, null);
+      if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
       await edit.endpoint.renameReplacing(partPath, edit.remotePath, { signal: abort.signal });
       // The rename may already have landed when the abort raced it. Treat the
       // result as unknown and keep the folder rather than claiming the save
@@ -552,9 +563,13 @@ export class EditSessions {
     if (stat.size !== streamed.size) return;
     const hash = await sha256File(edit.localPath);
     if (!hash || hash !== streamed.hash) return;
+    await this.setBaseline(edit.id, { size: stat.size, mtimeNs: stat.mtimeNs, hash });
+  }
+
+  private async setBaseline(id: string, baseline: EditBaseline | null): Promise<void> {
     await this.updateManifest((manifest) => {
-      const item = manifest.items.find((candidate) => candidate.id === edit.id);
-      if (item) item.baseline = { size: stat.size, mtimeNs: stat.mtimeNs, hash };
+      const item = manifest.items.find((candidate) => candidate.id === id);
+      if (item) item.baseline = baseline;
     });
   }
 
@@ -750,10 +765,19 @@ export class EditSessions {
 
   /** Interrupted downloads are private and never opened; drop them before the folder pass. */
   private async removeStagingLeftovers(): Promise<void> {
-    const entries = await fs.readdir(this.cleanupRoot, { withFileTypes: true }).catch(() => []);
+    const rootStat = await fs.lstat(this.cleanupRoot).catch(() => null);
+    if (!rootStat?.isDirectory()) return;
+    const dataRoot = await this.realPathOf(this.dataRoot);
+    const cleanupRoot = await this.realPathOf(this.cleanupRoot);
+    if (!dataRoot || !cleanupRoot || !this.insideDepth(dataRoot, cleanupRoot, 1)) return;
+    const entries = await fs.readdir(cleanupRoot, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith(DOWNLOAD_SUFFIX)) continue;
-      await fs.rm(join(this.cleanupRoot, entry.name), { force: true }).catch(() => {});
+      const id = entry.name.endsWith(DOWNLOAD_SUFFIX) ? entry.name.slice(0, -DOWNLOAD_SUFFIX.length) : "";
+      if (!ID_PATTERN.test(id)) continue;
+      const path = join(cleanupRoot, entry.name);
+      const stat = await fs.lstat(path).catch(() => null);
+      if (!stat?.isFile()) continue;
+      await fs.rm(path, { force: true }).catch(() => {});
     }
   }
 
