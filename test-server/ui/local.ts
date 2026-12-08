@@ -1212,14 +1212,15 @@ export function settingsCases(root: string): Case[] {
           // clears whichever of the pending frame or the scheduled timer
           // sits behind the id. Both patched functions go back in a finally
           // right after the assertion, which settles outstanding delayed
-          // work: leftovers are cancelled and handed to the original
-          // requestAnimationFrame so each callback still runs once, on a
-          // normal frame, instead of leaking into the steps below.
+          // work: with the real functions back in place, each leftover's
+          // frame or timer is cancelled and its callback invoked
+          // synchronously once with performance.now(), since the
+          // artificial delay already made it overdue.
           // Restore rendering before the injection: the delayed restore below
           // depends on animation frames, which a hidden window suspends.
           await ui.ensureVisible();
           await ui.read(
-            "(()=>{const raf=window.requestAnimationFrame,cancel=window.cancelAnimationFrame,pending=new Map();window.requestAnimationFrame=(cb)=>{const handle={cancelled:false,timerId:null,cb};const frameId=raf((now)=>{if(handle.cancelled){pending.delete(frameId);return}handle.timerId=setTimeout(()=>{pending.delete(frameId);cb(now)},100)});pending.set(frameId,handle);return frameId};window.cancelAnimationFrame=(id)=>{const handle=pending.get(id);if(handle){pending.delete(id);handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(id)}else cancel(id)};window.__craneRafDelay=()=>{window.requestAnimationFrame=raf;window.cancelAnimationFrame=cancel;for(const [frameId,handle] of pending){if(handle.cancelled)continue;handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(frameId);raf(handle.cb)}pending.clear()}})()",
+            "(()=>{const raf=window.requestAnimationFrame,cancel=window.cancelAnimationFrame,pending=new Map();window.requestAnimationFrame=(cb)=>{const handle={cancelled:false,timerId:null,cb};const frameId=raf((now)=>{if(handle.cancelled){pending.delete(frameId);return}handle.timerId=setTimeout(()=>{pending.delete(frameId);cb(now)},100)});pending.set(frameId,handle);return frameId};window.cancelAnimationFrame=(id)=>{const handle=pending.get(id);if(handle){pending.delete(id);handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(id)}else cancel(id)};window.__craneRafDelay=()=>{window.requestAnimationFrame=raf;window.cancelAnimationFrame=cancel;for(const [frameId,handle] of pending){if(handle.cancelled)continue;handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(frameId);handle.cb(performance.now())}pending.clear()}})()",
           );
           try {
             await ui.key("Escape");
@@ -1247,6 +1248,10 @@ export function settingsCases(root: string): Case[] {
           await ui.wait(
             `!document.querySelector('[role=dialog] button[aria-label^="Recording a shortcut"]')`,
             "recording canceled",
+          );
+          await ui.wait(
+            "document.querySelectorAll('[role=dialog]').length===1",
+            "settings dialog alone after recording canceled",
           );
           assert.equal(await ui.read("document.querySelectorAll('[role=dialog]').length"), 1);
           await ui.wait(
