@@ -1,11 +1,13 @@
 import { type TransferEndpoint, makeEndpoint } from "./transfer/transfer-endpoint";
 import { app, shell } from "electron";
 import { createHash, randomUUID } from "crypto";
-import { createReadStream, createWriteStream, promises as fs } from "fs";
+import { createReadStream, createWriteStream, promises as fs, renameSync, statSync } from "fs";
 import { dirname, isAbsolute, join, relative, sep } from "path";
+import type { FileHandle } from "fs/promises";
 import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { SessionManager } from "./sftp/session-manager";
+import { Transform } from "stream";
 import { log } from "./logger";
 import { pipeline } from "stream/promises";
 
@@ -27,6 +29,7 @@ const CLEANUP_DIR = "Edit Cleanup";
 const UNKNOWN_SERVER = "Unknown server";
 const MANIFEST_FILE = "edit-sessions.json";
 const OS_JUNK_FILE = ".DS_Store";
+const DOWNLOAD_SUFFIX = ".download";
 const ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface EditSessionsOptions {
@@ -35,12 +38,24 @@ export interface EditSessionsOptions {
   uploadTimeoutMs?: number;
   /** Test seam: runs after a folder is classified as clean and before it moves to Edit Cleanup. */
   beforeQuarantine?: (folderPath: string) => void | Promise<void>;
+  /** Test seam: runs after the upload pre-stat and before the local read starts. */
+  beforeUploadRead?: (localPath: string) => void;
+  /** Test seam: runs after the quarantine hash and before the final stat. */
+  afterQuarantineHash?: (documentPath: string) => void | Promise<void>;
 }
 
-interface EditBaseline {
+interface EditStat {
   size: number;
   mtimeNs: string;
+}
+
+interface EditBaseline extends EditStat {
   hash: string;
+}
+
+interface FileIdentity {
+  dev: bigint;
+  ino: bigint;
 }
 
 /**
@@ -157,6 +172,23 @@ async function sha256File(path: string): Promise<string | null> {
   }
 }
 
+/** A pass-through that hashes and counts the bytes as they stream. */
+function countingHash(): { transform: Transform; digest: () => { size: number; hash: string } } {
+  const hash = createHash("sha256");
+  let size = 0;
+  const transform = new Transform({
+    transform(chunk: Buffer, _encoding, callback) {
+      hash.update(chunk);
+      size += chunk.length;
+      callback(null, chunk);
+    },
+  });
+  return {
+    transform,
+    digest: () => ({ size, hash: hash.digest("hex") }),
+  };
+}
+
 function parseEntry(value: unknown): EditEntry | null {
   if (!value || typeof value !== "object") return null;
   const item = value as Record<string, unknown>;
@@ -249,11 +281,9 @@ export class EditSessions {
     return fs.realpath(path).catch(() => null);
   }
 
-  private async baselineOf(path: string): Promise<EditBaseline | null> {
+  private async statOf(path: string): Promise<EditStat | null> {
     const stat = await fs.stat(path, { bigint: true }).catch(() => null);
-    if (!stat || !stat.isFile()) return null;
-    const hash = await sha256File(path);
-    return hash ? { size: Number(stat.size), mtimeNs: stat.mtimeNs.toString(), hash } : null;
+    return stat && stat.isFile() ? { size: Number(stat.size), mtimeNs: stat.mtimeNs.toString() } : null;
   }
 
   /** Stop debounce/poll timers and refuse uploads before a close/quit pass. */
@@ -296,6 +326,7 @@ export class EditSessions {
     let remoteMode = 0;
     let pendingSize = 0;
     let pendingMtimeMs = 0;
+    let stagedPath = "";
     const endpoint = makeEndpoint(this.sessions, { kind: "sftp", sessionId });
 
     try {
@@ -312,28 +343,43 @@ export class EditSessions {
       const stat = await endpoint.statOrNull(remotePath);
       if (!stat) throw new Error("Remote file not found");
       remoteMode = stat.mode;
+      // Download privately: Edited Files only ever receives a complete file.
+      await fs.mkdir(this.cleanupRoot, { recursive: true });
+      stagedPath = join(this.cleanupRoot, `${id}${DOWNLOAD_SUFFIX}`);
       const src = await endpoint.createReadStream(remotePath);
-      await pipeline(src, createWriteStream(localPath()));
-      const baseline = await this.baselineOf(localPath());
-      if (!baseline) throw new Error("Could not read the downloaded file");
+      const meter = countingHash();
+      await pipeline(src, meter.transform, createWriteStream(stagedPath));
+      const streamed = meter.digest();
+      const stagedStat = await fs.stat(stagedPath, { bigint: true }).catch(() => null);
+      if (!stagedStat || !stagedStat.isFile() || Number(stagedStat.size) !== streamed.size) {
+        throw new Error("Download did not finish");
+      }
+      const baseline: EditBaseline = {
+        size: streamed.size,
+        mtimeNs: stagedStat.mtimeNs.toString(),
+        hash: streamed.hash,
+      };
       await this.updateManifest((manifest) => {
         const item = manifest.items.find((candidate) => candidate.id === id);
         if (item) item.baseline = baseline;
       });
-      // The stat is the last await before registration, so a shutdown that
-      // starts afterwards sees this edit and closes it.
-      const localStat = await fs.stat(localPath());
+      // No await between the shutdown check, the move and registration.
+      if (this.shuttingDown) throw new Error("Crane is shutting down");
+      renameSync(stagedPath, localPath());
+      stagedPath = "";
+      const localStat = statSync(localPath());
       pendingSize = localStat.size;
       pendingMtimeMs = localStat.mtimeMs;
-      // A download that finishes during a window close or Quit has no editor
-      // and no monitor. Remove it instead of registering it under shutdown.
-      if (this.shuttingDown) throw new Error("Crane is shutting down");
     } catch (err) {
       endpoint.dispose();
       await this.updateManifest((manifest) => {
         manifest.items = manifest.items.filter((item) => item.id !== id);
       }).catch((cleanupErr) => log("edit open", `could not remove the entry: ${(cleanupErr as Error).message}`));
-      if (folderPath && createdFolder) await this.removeOwnFolder(folderPath, localPath());
+      if (stagedPath) await fs.rm(stagedPath, { force: true }).catch(() => {});
+      if (folderPath && createdFolder) {
+        await fs.rmdir(folderPath).catch(() => {});
+        await fs.rmdir(dirname(folderPath)).catch(() => {});
+      }
       throw err;
     }
 
@@ -391,13 +437,6 @@ export class EditSessions {
     throw new Error("Could not choose a folder for the edit");
   }
 
-  /** Remove only Crane's own document and an empty folder, never recursively. */
-  private async removeOwnFolder(folderPath: string, localPath: string): Promise<void> {
-    await fs.rm(localPath, { force: true }).catch(() => {});
-    await fs.rmdir(folderPath).catch(() => {});
-    await fs.rmdir(dirname(folderPath)).catch(() => {});
-  }
-
   private async poll(edit: EditSession): Promise<void> {
     if (edit.closed) return;
     try {
@@ -451,7 +490,7 @@ export class EditSessions {
     const abort = new AbortController();
     edit.abort = abort;
     let stallTimer: NodeJS.Timeout | undefined;
-    const before = await this.baselineOf(edit.localPath);
+    const before = await this.statOf(edit.localPath);
     try {
       // Race the pipeline as well as aborting it: a dead channel may never
       // settle even after the signal is aborted.
@@ -461,7 +500,7 @@ export class EditSessions {
           reject(Object.assign(new Error("Edit upload timed out"), { code: "ETIMEDOUT" }));
         }, this.uploadTimeoutMs);
       });
-      await Promise.race([this.streamUpload(edit, partPath, abort.signal), stalled]);
+      const streamed = await Promise.race([this.streamUpload(edit, partPath, abort.signal), stalled]);
       if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
       await edit.endpoint.setMeta(partPath, { mtimeMs: Date.now(), mode: edit.remoteMode });
       if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
@@ -471,7 +510,7 @@ export class EditSessions {
       // was uploaded.
       if (edit.closed || abort.signal.aborted) throw new Error("Upload commit outcome unknown");
       if (before) {
-        await this.recordCommittedBaseline(edit, before).catch((err) => {
+        await this.recordCommittedBaseline(edit, before, streamed).catch((err) => {
           log("edit upload", `could not record the baseline for ${edit.remotePath}: ${(err as Error).message}`);
         });
       }
@@ -500,23 +539,37 @@ export class EditSessions {
   }
 
   /**
-   * Advance the baseline only when the file did not change during the upload.
-   * A stat or hash that differs leaves the old baseline, so the next launch keeps it.
+   * Advance the baseline only when the local file did not change during the
+   * upload and its bytes still equal the bytes that were streamed.
    */
-  private async recordCommittedBaseline(edit: EditSession, before: EditBaseline): Promise<void> {
-    const after = await this.baselineOf(edit.localPath);
-    if (!after || !sameBaseline(before, after)) return;
+  private async recordCommittedBaseline(
+    edit: EditSession,
+    before: EditStat,
+    streamed: { size: number; hash: string },
+  ): Promise<void> {
+    const stat = await this.statOf(edit.localPath);
+    if (!stat || stat.size !== before.size || stat.mtimeNs !== before.mtimeNs) return;
+    if (stat.size !== streamed.size) return;
+    const hash = await sha256File(edit.localPath);
+    if (!hash || hash !== streamed.hash) return;
     await this.updateManifest((manifest) => {
       const item = manifest.items.find((candidate) => candidate.id === edit.id);
-      if (item) item.baseline = after;
+      if (item) item.baseline = { size: stat.size, mtimeNs: stat.mtimeNs, hash };
     });
   }
 
-  private async streamUpload(edit: EditSession, partPath: string, signal: AbortSignal): Promise<void> {
+  private async streamUpload(
+    edit: EditSession,
+    partPath: string,
+    signal: AbortSignal,
+  ): Promise<{ size: number; hash: string }> {
     const { size } = await fs.stat(edit.localPath);
+    this.options().beforeUploadRead?.(edit.localPath);
     const src = createReadStream(edit.localPath);
     const dst = await edit.endpoint.createWriteStream(partPath, edit.remoteMode, { signal, size });
-    await pipeline(src, dst, { signal });
+    const meter = countingHash();
+    await pipeline(src, meter.transform, dst, { signal });
+    return meter.digest();
   }
 
   /** Edited files whose latest local save has not reached the server yet. */
@@ -676,6 +729,7 @@ export class EditSessions {
 
     await fs.mkdir(this.editedRoot, { recursive: true }).catch(() => {});
     const editedRoot = await this.realPathOf(this.editedRoot);
+    await this.removeStagingLeftovers();
     await this.restoreCleanupLeftovers(manifest);
 
     const survivors: EditEntry[] = [];
@@ -692,6 +746,15 @@ export class EditSessions {
     );
     this.recoveredManifest = manifest;
     return manifest;
+  }
+
+  /** Interrupted downloads are private and never opened; drop them before the folder pass. */
+  private async removeStagingLeftovers(): Promise<void> {
+    const entries = await fs.readdir(this.cleanupRoot, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isFile() || !entry.name.endsWith(DOWNLOAD_SUFFIX)) continue;
+      await fs.rm(join(this.cleanupRoot, entry.name), { force: true }).catch(() => {});
+    }
   }
 
   /** Put crash leftovers back under Edited Files so the normal pass classifies them. */
@@ -717,17 +780,14 @@ export class EditSessions {
     }
   }
 
-  /** Conservative true only for a folder holding the document (and Finder junk) unchanged. */
+  /** Names plus the baseline's size and mtime; the re-check hashes the bytes. */
   private async untouched(folderPath: string, entry: EditEntry): Promise<boolean> {
     const names = await fs.readdir(folderPath).catch(() => null);
     if (!names) return false;
     if (names.some((name) => name !== entry.fileName && name !== OS_JUNK_FILE)) return false;
-    const documentPath = join(folderPath, entry.fileName);
-    const documentStat = await fs.lstat(documentPath).catch(() => null);
-    if (!documentStat || !documentStat.isFile()) return false;
-    if (!entry.baseline) return true;
-    const current = await this.baselineOf(documentPath);
-    return !!current && sameBaseline(entry.baseline, current);
+    const documentStat = await fs.lstat(join(folderPath, entry.fileName), { bigint: true }).catch(() => null);
+    if (!documentStat || !documentStat.isFile() || !entry.baseline) return false;
+    return Number(documentStat.size) === entry.baseline.size && documentStat.mtimeNs.toString() === entry.baseline.mtimeNs;
   }
 
   /** Remove a folder only when empty; `junk` allows `.DS_Store` first for tracked entries. */
@@ -751,16 +811,13 @@ export class EditSessions {
     if (!names) return true;
     if (names.length === 0) return !(await this.removeEmptyFolder(folderPath));
     // Sticky: a surfaced folder is the user's from now on and is never deleted.
-    if (entry.kept) return true;
-    if (!(await this.untouched(folderPath, entry))) {
+    // A null baseline is an interrupted download that may have been edited in
+    // place, so it is kept too.
+    if (entry.kept || !entry.baseline) {
       entry.kept = true;
       return true;
     }
-
-    if (entry.baseline === null) {
-      // Crane's own download that never reached an editor: remove that one file.
-      await fs.rm(join(folderPath, entry.fileName), { force: true }).catch(() => {});
-      if (await this.removeEmptyFolder(folderPath, true)) return false;
+    if (!(await this.untouched(folderPath, entry))) {
       entry.kept = true;
       return true;
     }
@@ -782,24 +839,60 @@ export class EditSessions {
       entry.kept = true;
       return true;
     }
-    if ((await this.recheckQuarantine(quarantine, entry)) && (await this.deleteQuarantined(quarantine, entry))) {
-      return false;
-    }
+    const identity = await this.recheckQuarantine(quarantine, entry);
+    if (identity && (await this.deleteQuarantined(quarantine, entry, identity))) return false;
     await this.restoreQuarantined(entry, quarantine);
     return true;
   }
 
-  /** Re-check after the atomic rename: only the document, still unchanged. */
-  private async recheckQuarantine(quarantine: string, entry: EditEntry): Promise<boolean> {
-    if (entry.kept || !entry.baseline) return false;
+  /**
+   * Re-check after the atomic rename from one open handle: the document must be
+   * the same inode before and after hashing and still match the baseline.
+   */
+  private async recheckQuarantine(quarantine: string, entry: EditEntry): Promise<FileIdentity | null> {
+    if (entry.kept || !entry.baseline) return null;
     const cleanupRoot = await this.realPathOf(this.cleanupRoot);
     const realQuarantine = await this.realPathOf(quarantine);
-    if (!cleanupRoot || !realQuarantine || !this.insideDepth(cleanupRoot, realQuarantine, 1)) return false;
-    return this.untouched(quarantine, entry);
+    if (!cleanupRoot || !realQuarantine || !this.insideDepth(cleanupRoot, realQuarantine, 1)) return null;
+    const names = await fs.readdir(quarantine).catch(() => null);
+    if (!names || names.some((name) => name !== entry.fileName && name !== OS_JUNK_FILE)) return null;
+    const documentPath = join(quarantine, entry.fileName);
+    let handle: FileHandle | null = null;
+    try {
+      handle = await fs.open(documentPath, "r");
+      const before = await handle.stat({ bigint: true });
+      if (!before.isFile()) return null;
+      const hash = createHash("sha256");
+      await pipeline(handle.createReadStream({ autoClose: false }), hash);
+      await this.options().afterQuarantineHash?.(documentPath);
+      const after = await handle.stat({ bigint: true });
+      if (
+        before.dev !== after.dev ||
+        before.ino !== after.ino ||
+        before.size !== after.size ||
+        before.mtimeNs !== after.mtimeNs ||
+        before.ctimeNs !== after.ctimeNs
+      ) {
+        return null;
+      }
+      const current: EditBaseline = {
+        size: Number(after.size),
+        mtimeNs: after.mtimeNs.toString(),
+        hash: hash.digest("hex"),
+      };
+      return sameBaseline(entry.baseline, current) ? { dev: after.dev, ino: after.ino } : null;
+    } catch {
+      return null;
+    } finally {
+      await handle?.close().catch(() => {});
+    }
   }
 
-  private async deleteQuarantined(quarantine: string, entry: EditEntry): Promise<boolean> {
-    await fs.rm(join(quarantine, entry.fileName), { force: true }).catch(() => {});
+  private async deleteQuarantined(quarantine: string, entry: EditEntry, identity: FileIdentity): Promise<boolean> {
+    const documentPath = join(quarantine, entry.fileName);
+    const current = await fs.lstat(documentPath, { bigint: true }).catch(() => null);
+    if (!current || current.dev !== identity.dev || current.ino !== identity.ino) return false;
+    await fs.rm(documentPath, { force: true }).catch(() => {});
     return this.removeEmptyFolder(quarantine, true);
   }
 
