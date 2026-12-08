@@ -276,7 +276,10 @@ export class S3Endpoint implements TransferEndpoint {
       const fromKey = keyForPath(target.location, normalizePath(from));
       const toKey = keyForPath(target.location, normalizePath(to));
       if (fromKey === toKey) return;
-      await copyObject(client, target.bucket, fromKey, toKey, copyOptionsFor(target));
+      await copyObject(client, target.bucket, fromKey, toKey, {
+        ...copyOptionsFor(target),
+        signal: options.signal,
+      });
       options.signal?.throwIfAborted();
       await s3Call(() => client.send(new DeleteObjectCommand({ Bucket: target.bucket, Key: fromKey })));
     });

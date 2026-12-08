@@ -628,4 +628,57 @@ describe("copyObject", () => {
 
     expect(await errorCode(copyObject(client, "bucket", "missing.bin", "out.bin"))).toBe("ENOENT");
   });
+
+  test("aborting during HeadObject sends no CopyObject", async () => {
+    const calls: string[] = [];
+    let releaseHead: ((value: { ContentLength: number; ETag: string }) => void) | null = null;
+    const client: S3Like = {
+      send: async <T>(command: object): Promise<T> => {
+        const name = (command as { constructor: { name: string } }).constructor.name;
+        calls.push(name);
+        if (name === "HeadObjectCommand") {
+          return new Promise<T>((resolve) => {
+            releaseHead = (value) => resolve(value as T);
+          });
+        }
+        return {} as T;
+      },
+    };
+    const controller = new AbortController();
+    const pending = copyObject(client, "bucket", "from.bin", "to.bin", { signal: controller.signal });
+    while (!calls.includes("HeadObjectCommand")) await new Promise((resolve) => setImmediate(resolve));
+
+    controller.abort();
+    releaseHead!({ ContentLength: 1, ETag: '"etag"' });
+
+    await expect(pending).rejects.toThrow();
+    expect(calls).toEqual(["HeadObjectCommand"]);
+  });
+
+  test("aborting before CompleteMultipartUpload leaves the destination alone", async () => {
+    const calls: string[] = [];
+    const controller = new AbortController();
+    const client: S3Like = {
+      send: async <T>(command: object): Promise<T> => {
+        const name = (command as { constructor: { name: string } }).constructor.name;
+        calls.push(name);
+        if (name === "HeadObjectCommand") {
+          return { ContentLength: 1, ETag: '"etag"', LastModified: new Date() } as T;
+        }
+        if (name === "CreateMultipartUploadCommand") return { UploadId: "upload-1" } as T;
+        if (name === "UploadPartCopyCommand") {
+          controller.abort();
+          return { CopyPartResult: { ETag: '"part"' } } as T;
+        }
+        return {} as T;
+      },
+    };
+
+    await expect(
+      copyObject(client, "bucket", "from.bin", "to.bin", { singleCopyLimit: 0, signal: controller.signal }),
+    ).rejects.toThrow();
+
+    expect(calls).toContain("UploadPartCopyCommand");
+    expect(calls).not.toContain("CompleteMultipartUploadCommand");
+  });
 });

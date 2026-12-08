@@ -41,7 +41,7 @@ export class ScpEndpoint implements TransferEndpoint {
 
   private async run(script: string, what: string, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
-    await this.connection.run(script, what, META_TIMEOUT_MS);
+    await this.connection.run(script, what, META_TIMEOUT_MS, signal);
   }
 
   async statOrNull(p: string): Promise<EndpointStat | null> {
