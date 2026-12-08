@@ -6,6 +6,7 @@ import {
 } from "../src/main/services/transfer/transfer-endpoint";
 import { Readable, Writable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import {
   existsSync,
@@ -123,6 +124,7 @@ class FakeEndpoint implements TransferEndpoint {
 interface TestBaseline {
   size: number;
   mtimeNs: string;
+  hash: string;
 }
 
 interface TestEntry {
@@ -224,7 +226,11 @@ function singleFolder(server = "server.example"): string {
 
 function baselineOf(path: string): TestBaseline {
   const stat = statSync(path, { bigint: true });
-  return { size: Number(stat.size), mtimeNs: stat.mtimeNs.toString() };
+  return {
+    size: Number(stat.size),
+    mtimeNs: stat.mtimeNs.toString(),
+    hash: createHash("sha256").update(readFileSync(path)).digest("hex"),
+  };
 }
 
 function makeEditedFolder(server: string, name: string, fileName: string, content: string): string {
@@ -383,6 +389,26 @@ test("a committed upload advances the baseline and the next launch removes the u
   expect(manifest().items).toHaveLength(0);
 });
 
+test("a same-size edit with a copied mtime is kept because the hash differs", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const folder = dirname(localPath);
+  await editSessions.close(localPath);
+  const item = manifest().items[0]!;
+  writeFileSync(localPath, "MODIFIED");
+  const stat = statSync(localPath, { bigint: true });
+  item.baseline!.size = Number(stat.size);
+  item.baseline!.mtimeNs = stat.mtimeNs.toString();
+  writeManifest([item]);
+
+  const relaunched = relaunch();
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(existsSync(folder)).toBe(true);
+  expect(readFileSync(localPath, "utf8")).toBe("MODIFIED");
+  expect(manifest().items[0]!.kept).toBe(true);
+});
+
 test("an untouched session is kept at close and removed at the next launch", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   const folder = dirname(localPath);
@@ -395,6 +421,31 @@ test("an untouched session is kept at close and removed at the next launch", asy
   const relaunched = relaunch();
   expect(await relaunched.recoveredNotice()).toBeNull();
   expect(existsSync(folder)).toBe(false);
+});
+
+test("a save during an upload leaves the old baseline and is kept at the next launch", async () => {
+  const options = { saveDebounceMs: 20, pollIntervalMs: 20, uploadTimeoutMs: 60_000 };
+  editSessions = relaunch(options);
+  const localPath = await editSessions.open("s1", REMOTE);
+  const folder = dirname(localPath);
+  const oldHash = manifest().items[0]!.baseline!.hash;
+  endpoint.onUpload = () => writeFileSync(localPath, "changed mid upload");
+
+  writeFileSync(localPath, "uploaded save");
+  await waitFor(() => endpoint.writeStarts === 1);
+  // Slow any later save so only the first committed upload is observed.
+  options.saveDebounceMs = 60_000;
+  await waitFor(() => events.some((event) => event.kind === "uploaded"));
+  editSessions.beginShutdown();
+
+  expect(manifest().items[0]!.baseline?.hash).toBe(oldHash);
+  const relaunched = relaunch();
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(existsSync(folder)).toBe(true);
+  expect(readFileSync(localPath, "utf8")).toBe("changed mid upload");
+  expect(manifest().items[0]!.kept).toBe(true);
 });
 
 test("a pending save at Close keeps the edited file in place", async () => {
@@ -642,6 +693,21 @@ test("same-named edits get distinct folders and entries", async () => {
   expect(new Set(manifest().items.map((item) => item.folder)).size).toBe(2);
 });
 
+test("concurrent same-name and case-variant opens get distinct folders", async () => {
+  endpoint.files.set("/remote/Notes.txt", Buffer.from("upper original"));
+
+  const paths = await Promise.all([
+    editSessions.open("s1", REMOTE),
+    editSessions.open("s2", REMOTE),
+    editSessions.open("s3", "/remote/Notes.txt"),
+    editSessions.open("s4", "/remote/Notes.txt"),
+  ]);
+
+  expect(new Set(paths.map((localPath) => dirname(localPath))).size).toBe(4);
+  expect(serverFolders()).toHaveLength(4);
+  expect(manifest().items).toHaveLength(4);
+});
+
 test("closeAll awaits a recovery already started by Disconnect", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   writeFileSync(localPath, "disconnect race");
@@ -721,7 +787,7 @@ test("a manifest entry with no folder is dropped and deletes nothing", async () 
   const folderName = "notes.txt 2026-12-08 10.00.00";
   writeManifest([
     {
-      id: "missing-folder",
+      id: randomUUID(),
       folder: `server.example/${folderName}`,
       fileName: "notes.txt",
       host: "server.example",
@@ -741,7 +807,7 @@ test("a partial download from a mid-open quit is removed at launch", async () =>
   const folder = makeEditedFolder("server.example", folderName, "notes.txt", "partial");
   writeManifest([
     {
-      id: "partial",
+      id: randomUUID(),
       folder: `server.example/${folderName}`,
       fileName: "notes.txt",
       host: "server.example",
@@ -767,6 +833,17 @@ test("an unchanged clean session is removed at launch even with a .DS_Store", as
   expect(await relaunched.recoveredNotice()).toBeNull();
   expect(existsSync(folder)).toBe(false);
   expect(manifest().items).toHaveLength(0);
+});
+
+test("an unknown folder holding only a document named .DS_Store is kept", async () => {
+  const folder = makeEditedFolder("server.example", "notes 2026-12-08 10.00.00", ".DS_Store", "real document");
+
+  const notice = await editSessions.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(existsSync(folder)).toBe(true);
+  expect(readFileSync(join(folder, ".DS_Store"), "utf8")).toBe("real document");
+  expect(manifest().items).toHaveLength(1);
 });
 
 test("a late save after a clean close survives the next launch", async () => {
@@ -836,7 +913,7 @@ test("an empty folder is removed and its entry dropped", async () => {
   mkdirSync(folder, { recursive: true });
   writeManifest([
     {
-      id: "empty",
+      id: randomUUID(),
       folder: `server.example/${folderName}`,
       fileName: "empty.txt",
       host: "server.example",
@@ -902,12 +979,13 @@ test("a write between the clean check and the quarantine rename is kept", async 
 
 test("a clean leftover in Edit Cleanup is deleted at launch", async () => {
   const folderName = "notes.txt 2026-12-08 10.00.00";
-  const quarantine = join(cleanupRoot(), "cleanup-1");
+  const id = randomUUID();
+  const quarantine = join(cleanupRoot(), id);
   mkdirSync(quarantine, { recursive: true });
   writeFileSync(join(quarantine, "notes.txt"), "clean content");
   writeManifest([
     {
-      id: "cleanup-1",
+      id,
       folder: `server.example/${folderName}`,
       fileName: "notes.txt",
       host: "server.example",
@@ -970,9 +1048,10 @@ test("the manifest drops invalid folder paths without touching anything", async 
   const outside = join(userDataRoot, "outside-folder");
   mkdirSync(outside, { recursive: true });
   writeFileSync(join(outside, "outside.txt"), "outside");
+  const goodId = randomUUID();
   writeManifest([
     {
-      id: "outside",
+      id: randomUUID(),
       folder: "../outside-folder",
       fileName: "outside.txt",
       host: "server.example",
@@ -982,7 +1061,7 @@ test("the manifest drops invalid folder paths without touching anything", async 
       seen: false,
     },
     {
-      id: "deep",
+      id: randomUUID(),
       folder: "server.example/a/b",
       fileName: "b.txt",
       host: "server.example",
@@ -992,7 +1071,7 @@ test("the manifest drops invalid folder paths without touching anything", async 
       seen: false,
     },
     {
-      id: "absolute",
+      id: randomUUID(),
       folder: "/tmp/absolute",
       fileName: "absolute.txt",
       host: "server.example",
@@ -1002,7 +1081,7 @@ test("the manifest drops invalid folder paths without touching anything", async 
       seen: false,
     },
     {
-      id: "good",
+      id: goodId,
       folder: `server.example/${folderName}`,
       fileName: "good.txt",
       host: "server.example",
@@ -1018,7 +1097,32 @@ test("the manifest drops invalid folder paths without touching anything", async 
   expect(notice?.count).toBe(1);
   expect(readFileSync(join(folder, "good.txt"), "utf8")).toBe("good");
   expect(readFileSync(join(outside, "outside.txt"), "utf8")).toBe("outside");
-  expect(manifest().items.map((item) => item.id)).toEqual(["good"]);
+  expect(manifest().items.map((item) => item.id)).toEqual([goodId]);
+});
+
+test("an entry whose id is not a generated id is treated as an unknown folder", async () => {
+  const folderName = "id.txt 2026-12-08 10.00.00";
+  const folder = makeEditedFolder("server.example", folderName, "id.txt", "id content");
+  writeManifest([
+    {
+      id: "../escape",
+      folder: `server.example/${folderName}`,
+      fileName: "id.txt",
+      host: "server.example",
+      remotePath: "/remote/id.txt",
+      baseline: baselineOf(join(folder, "id.txt")),
+      kept: false,
+      seen: false,
+    },
+  ]);
+
+  const notice = await editSessions.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(readFileSync(join(folder, "id.txt"), "utf8")).toBe("id content");
+  expect(manifest().items).toHaveLength(1);
+  expect(manifest().items[0]!.kept).toBe(true);
+  expect(manifest().items[0]!.id).not.toBe("../escape");
 });
 
 test("a symlinked server directory outside the root is left alone", async () => {
@@ -1031,7 +1135,7 @@ test("a symlinked server directory outside the root is left alone", async () => 
   symlinkSync(outside, join(editedRoot(), "server.example"), "dir");
   writeManifest([
     {
-      id: "symlink",
+      id: randomUUID(),
       folder: `server.example/${folderName}`,
       fileName: "notes.txt",
       host: "server.example",
@@ -1121,7 +1225,7 @@ test("fifty known and unknown folders all surface in one fast pass", async () =>
     const folderName = `known-${index}.txt 2026-12-08 10.00.00`;
     const folder = makeEditedFolder("server.example", folderName, "notes.txt", `known ${index}`);
     items.push({
-      id: `known-${index}`,
+      id: randomUUID(),
       folder: `server.example/${folderName}`,
       fileName: "notes.txt",
       host: "server.example",
@@ -1168,6 +1272,27 @@ test("a missing remote file leaves no entry or folder", async () => {
   expect(manifest().items).toHaveLength(0);
   expect(serverFolders()).toHaveLength(0);
   expect(endpoint.disposed).toBe(true);
+});
+
+test("a download that finishes after shutdown starts is not registered", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = endpoint.createReadStream.bind(endpoint);
+  endpoint.createReadStream = async (remotePath: string) => {
+    await gate;
+    return original(remotePath);
+  };
+
+  const opening = editSessions.open("s1", REMOTE);
+  await waitFor(() => manifest().items.length === 1);
+  editSessions.beginShutdown();
+  release();
+
+  await expect(opening).rejects.toThrow("Crane is shutting down");
+  expect(manifest().items).toHaveLength(0);
+  expect(serverFolders()).toHaveLength(0);
 });
 
 test("a failed download leaves no entry or folder", async () => {
