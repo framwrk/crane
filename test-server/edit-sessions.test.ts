@@ -4,7 +4,7 @@ import {
   type TransferEndpoint,
   type TransferWriteStream,
 } from "../src/main/services/transfer/transfer-endpoint";
-import { Readable, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import {
   appendFileSync,
@@ -427,12 +427,11 @@ test("an untouched session is kept at close and removed at the next launch", asy
   expect(existsSync(folder)).toBe(false);
 });
 
-test("a save during an upload leaves the old baseline and is kept at the next launch", async () => {
+test("a save during an upload clears the baseline and is kept at the next launch", async () => {
   const options = { saveDebounceMs: 20, pollIntervalMs: 20, uploadTimeoutMs: 60_000 };
   editSessions = relaunch(options);
   const localPath = await editSessions.open("s1", REMOTE);
   const folder = dirname(localPath);
-  const oldHash = manifest().items[0]!.baseline!.hash;
   endpoint.onUpload = () => writeFileSync(localPath, "changed mid upload");
 
   writeFileSync(localPath, "uploaded save");
@@ -442,7 +441,7 @@ test("a save during an upload leaves the old baseline and is kept at the next la
   await waitFor(() => events.some((event) => event.kind === "uploaded"));
   editSessions.beginShutdown();
 
-  expect(manifest().items[0]!.baseline?.hash).toBe(oldHash);
+  expect(manifest().items[0]!.baseline).toBeNull();
   const relaunched = relaunch();
   const notice = await relaunched.recoveredNotice();
 
@@ -452,7 +451,7 @@ test("a save during an upload leaves the old baseline and is kept at the next la
   expect(manifest().items[0]!.kept).toBe(true);
 });
 
-test("bytes swapped during an upload are not recorded as the committed baseline", async () => {
+test("a local restore after a committed upload keeps the cleared baseline", async () => {
   const matched = new Date("2026-01-02T03:04:05.000Z");
   let swapped = false;
   editSessions = relaunch({
@@ -468,7 +467,6 @@ test("bytes swapped during an upload are not recorded as the committed baseline"
   });
   const localPath = await editSessions.open("s1", REMOTE);
   const folder = dirname(localPath);
-  const originalHash = manifest().items[0]!.baseline!.hash;
   writeFileSync(localPath, "OLD");
   utimesSync(localPath, matched, matched);
   endpoint.onUpload = () => {
@@ -480,7 +478,7 @@ test("bytes swapped during an upload are not recorded as the committed baseline"
   editSessions.beginShutdown();
 
   expect(endpoint.files.get(REMOTE)?.toString()).toBe("NEW");
-  expect(manifest().items[0]!.baseline?.hash).toBe(originalHash);
+  expect(manifest().items[0]!.baseline).toBeNull();
   const relaunched = relaunch();
   const notice = await relaunched.recoveredNotice();
   expect(notice?.count).toBe(1);
@@ -540,12 +538,48 @@ test("a file that appears during cleanup restores the folder and keeps the entry
   expect(manifest().items[0]!.kept).toBe(true);
 });
 
+test("a document replaced at the final check restores the folder with the new bytes", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const folder = dirname(localPath);
+  await editSessions.close(localPath);
+  const replacement = join(userDataRoot, "replacement.txt");
+  writeFileSync(replacement, "replaced bytes");
+
+  const relaunched = relaunch({
+    afterQuarantineHash: (documentPath) => renameSync(replacement, documentPath),
+  });
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(existsSync(folder)).toBe(true);
+  expect(readFileSync(localPath, "utf8")).toBe("replaced bytes");
+  expect(manifest().items[0]!.kept).toBe(true);
+});
+
 test("a leftover .download file is removed and not surfaced", async () => {
   mkdirSync(cleanupRoot(), { recursive: true });
   writeFileSync(join(cleanupRoot(), `${randomUUID()}.download`), "partial");
 
   expect(await editSessions.recoveredNotice()).toBeNull();
   expect(readdirSync(cleanupRoot()).filter((name) => name.endsWith(".download"))).toHaveLength(0);
+});
+
+test("an unrelated .download file in Edit Cleanup is left alone", async () => {
+  mkdirSync(cleanupRoot(), { recursive: true });
+  writeFileSync(join(cleanupRoot(), "report.download"), "user data");
+
+  expect(await editSessions.recoveredNotice()).toBeNull();
+  expect(readFileSync(join(cleanupRoot(), "report.download"), "utf8")).toBe("user data");
+});
+
+test("a symlinked Edit Cleanup root is left alone", async () => {
+  const outside = mkdtempSync(join(tempRoot, "outside-"));
+  const leftover = join(outside, `${randomUUID()}.download`);
+  writeFileSync(leftover, "outside");
+  symlinkSync(outside, cleanupRoot());
+
+  expect(await editSessions.recoveredNotice()).toBeNull();
+  expect(readFileSync(leftover, "utf8")).toBe("outside");
 });
 
 test("a pending save at Close keeps the edited file in place", async () => {
@@ -1413,6 +1447,26 @@ test("a failed download leaves no entry or folder", async () => {
   expect(serverFolders()).toHaveLength(0);
   expect(readdirSync(cleanupRoot()).filter((name) => name.endsWith(".download"))).toHaveLength(0);
   expect(endpoint.disposed).toBe(true);
+});
+
+test("a file dropped into the reserved folder during the download survives and fails the open", async () => {
+  const stream = new PassThrough();
+  endpoint.createReadStream = async () => stream;
+
+  const opening = editSessions.open("s1", REMOTE);
+  await waitFor(() => manifest().items.length === 1 && serverFolders().length === 1);
+  const item = manifest().items[0]!;
+  const destination = join(folderPath(item.folder), "notes.txt");
+  writeFileSync(destination, "user file");
+  stream.end(Buffer.from("original"));
+
+  await expect(opening).rejects.toThrow();
+  expect(readFileSync(destination, "utf8")).toBe("user file");
+  expect(manifest().items).toHaveLength(0);
+
+  const relaunched = relaunch();
+  expect((await relaunched.recoveredNotice())?.count).toBe(1);
+  expect(readFileSync(destination, "utf8")).toBe("user file");
 });
 
 test("saving an edit preserves an unrelated .crane-part file", async () => {
