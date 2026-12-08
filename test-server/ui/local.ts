@@ -1215,12 +1215,18 @@ export function settingsCases(root: string): Case[] {
           // work: leftovers are cancelled and handed to the original
           // requestAnimationFrame so each callback still runs once, on a
           // normal frame, instead of leaking into the steps below.
+          // Restore rendering before the injection: the delayed restore below
+          // depends on animation frames, which a hidden window suspends.
+          await ui.ensureVisible();
           await ui.read(
             "(()=>{const raf=window.requestAnimationFrame,cancel=window.cancelAnimationFrame,pending=new Map();window.requestAnimationFrame=(cb)=>{const handle={cancelled:false,timerId:null,cb};const frameId=raf((now)=>{if(handle.cancelled){pending.delete(frameId);return}handle.timerId=setTimeout(()=>{pending.delete(frameId);cb(now)},100)});pending.set(frameId,handle);return frameId};window.cancelAnimationFrame=(id)=>{const handle=pending.get(id);if(handle){pending.delete(id);handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(id)}else cancel(id)};window.__craneRafDelay=()=>{window.requestAnimationFrame=raf;window.cancelAnimationFrame=cancel;for(const [frameId,handle] of pending){if(handle.cancelled)continue;handle.cancelled=true;if(handle.timerId!==null)clearTimeout(handle.timerId);else cancel(frameId);raf(handle.cb)}pending.clear()}})()",
           );
           try {
             await ui.key("Escape");
-            await ui.wait("document.querySelectorAll('[role=dialog]').length===1", "nested dialog closed first");
+            await ui.wait(
+              "[...document.querySelectorAll('[role=dialog]')].filter((d)=>!d.hasAttribute('data-closed')).length===1",
+              "nested dialog closed first",
+            );
             await ui.wait(
               "document.activeElement===document.querySelector('[role=dialog] input[aria-label=\"Search settings\"]')",
               "focus returns to Search settings after the nested dialog",
@@ -1279,6 +1285,15 @@ export function settingsCases(root: string): Case[] {
             true,
           );
           await ui.key("Escape");
+          // A hidden window pauses the exit animation, so a closed dialog can
+          // stay mounted with no way to finish (see ElectronUI.ensureVisible).
+          // Assert the logical close first, restore rendering, then keep the
+          // strict DOM-removal check for the visible case.
+          await ui.wait(
+            "[...document.querySelectorAll('[role=dialog]')].every((d)=>d.hasAttribute('data-closed'))",
+            "settings closed after search cleared",
+          );
+          await ui.ensureVisible();
           await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after search cleared");
 
           await ui.settings();

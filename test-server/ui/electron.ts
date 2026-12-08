@@ -238,7 +238,7 @@ export class ElectronUI {
    * animation, so the closed dialog can stay mounted with no way to finish.
    * Restore the window before waiting on dialog removal.
    */
-  private async ensureVisible(): Promise<void> {
+  async ensureVisible(): Promise<void> {
     if ((await this.read<string>("document.visibilityState")) !== "hidden") return;
     try {
       execFileSync(
