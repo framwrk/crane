@@ -380,6 +380,56 @@ test("recovery files, manifest and notice data agree", async () => {
   expect(recoveredManifest().items[0].seen).toBe(true);
 });
 
+test("a save made just before shutdown never starts an upload and returns within the bound", async () => {
+  editSessions = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 60_000, pollIntervalMs: 60_000, uploadTimeoutMs: 60_000 },
+  );
+  const localPath = await editSessions.open("s1", REMOTE);
+  endpoint.stallNextWrite = true;
+
+  writeFileSync(localPath, "save before shutdown");
+  const started = Date.now();
+  const recovered = await editSessions.closeAll();
+  const elapsed = Date.now() - started;
+
+  expect(elapsed).toBeLessThan(3_000);
+  expect(endpoint.writeStarts).toBe(0);
+  expect(endpoint.uploads).toEqual([]);
+  expect(endpoint.files.get(REMOTE)?.toString()).toBe("original");
+  expect(recovered).toHaveLength(1);
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("save before shutdown");
+});
+
+test("concurrent disconnect and shutdown close recover exactly once", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "single recovery");
+
+  const [sessionEntries, allEntries] = await Promise.all([editSessions.closeSession("s1"), editSessions.closeAll()]);
+
+  expect(sessionEntries.length + allEntries.length).toBe(1);
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(recoveredManifest().items).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("single recovery");
+  expect(existsSync(dirname(localPath))).toBe(false);
+  expect(endpoint.disposed).toBe(true);
+});
+
+test("concurrent shutdown and disconnect close recover exactly once", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "single recovery reversed");
+
+  const [allEntries, sessionEntries] = await Promise.all([editSessions.closeAll(), editSessions.closeSession("s1")]);
+
+  expect(allEntries.length + sessionEntries.length).toBe(1);
+  expect(recoveredFiles()).toHaveLength(1);
+  expect(recoveredManifest().items).toHaveLength(1);
+  expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("single recovery reversed");
+  expect(existsSync(dirname(localPath))).toBe(false);
+});
+
 test("a stalled upload times out, cleans up its part, and allows the next save", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   endpoint.stallNextWrite = true;

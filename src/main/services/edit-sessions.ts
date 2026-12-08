@@ -291,14 +291,17 @@ export class EditSessions {
     const existing = this.closing.get(localPath);
     if (existing) return existing;
     const edit = this.edits.get(localPath);
-    if (!edit) return null;
+    if (!edit || edit.closed) return null;
+    // Detach synchronously, before the first await, so a concurrent
+    // closeSession/closeAll cannot start a second finalize for this edit.
+    edit.closed = true;
+    this.edits.delete(localPath);
     const promise = this.finalizeClose(edit).finally(() => this.closing.delete(localPath));
     this.closing.set(localPath, promise);
     return promise;
   }
 
   private async finalizeClose(edit: EditSession): Promise<RecoveredEditEntry | null> {
-    edit.closed = true;
     if (edit.pollTimer) clearTimeout(edit.pollTimer);
     if (edit.saveTimer) {
       clearTimeout(edit.saveTimer);
@@ -316,7 +319,6 @@ export class EditSessions {
     }
 
     edit.endpoint.dispose();
-    this.edits.delete(edit.localPath);
 
     // Never remove the editor's path until the recovery copy exists. If the
     // copy failed, the temp path is the only copy and stays where it is.
