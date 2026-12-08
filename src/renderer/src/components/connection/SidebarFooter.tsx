@@ -74,10 +74,11 @@ function UpdateFooterButton(): React.JSX.Element {
         aria-disabled={view.ariaDisabled ? true : undefined}
         onClick={activateUpdateButton}
         className={cn(
-          "relative grid size-8 place-items-center rounded-full transition-colors duration-[140ms] outline-none",
-          "focus-visible:ring-ring/55 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent active:scale-[0.97] motion-reduce:active:scale-100",
+          "relative grid size-8 place-items-center rounded-full outline-hidden transition-colors duration-[140ms]",
+          "focus-visible:outline-ring/55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid active:scale-[0.97] motion-reduce:active:scale-100",
           view.tone === "muted" && "text-muted-foreground hover:bg-accent hover:text-foreground",
           view.tone === "active" && "text-foreground bg-[var(--fill)] hover:bg-[var(--fill-pressed)]",
+          view.tone === "downloading" && "text-foreground",
           view.tone === "ready" && "text-foreground bg-[var(--fill-pressed)] hover:bg-[var(--fill)]",
           view.tone === "countdown" && "text-foreground",
           view.tone === "disabled" && "text-muted-foreground/40",

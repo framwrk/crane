@@ -51,10 +51,17 @@ export function useUpdateState(): UpdateUiState {
   );
 }
 
-function downloadFailed(version: string, error: string): void {
+function downloadFailed(version: string, error: string, code?: string): void {
   if (state.status !== "downloading" || state.info.version !== version) return;
   apply({ type: "download-error", version, error });
-  pushToast(`Update failed: ${error}`, "error");
+  const prefix = code === UPDATE_ERROR_CODES.busy ? "Couldn't start the download" : "Update failed";
+  pushToast(`${prefix}: ${error}`, "error");
+}
+
+function installFailed(error: string, code?: string): void {
+  const downloadRequired = code === UPDATE_ERROR_CODES.downloadRequired;
+  apply({ type: "install-error", error, downloadRequired });
+  pushToast(downloadRequired ? `Update failed: ${error}` : `Couldn't open the installer: ${error}`, "error");
 }
 
 export function initUpdateEvents(): void {
@@ -102,7 +109,8 @@ export async function startDownload(): Promise<void> {
   }
   apply({ type: "download-start" });
   try {
-    await window.crane.app.downloadUpdate(info);
+    const result = await window.crane.app.downloadUpdate(info);
+    if (!result.ok) downloadFailed(info.version, result.error.message, result.error.code);
   } catch (err) {
     downloadFailed(info.version, err instanceof Error ? err.message : String(err));
   }
@@ -121,12 +129,15 @@ function beginInstall(info: UpdateInfo): void {
     if (state.secondsLeft === 1) {
       clearCountdown();
       apply({ type: "install-start" });
-      void window.crane.app.installUpdate(info.version).catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        const downloadRequired = (err as { code?: unknown }).code === UPDATE_ERROR_CODES.downloadRequired;
-        apply({ type: "install-error", error: message, downloadRequired });
-        pushToast(downloadRequired ? `Update failed: ${message}` : `Couldn't open the installer: ${message}`, "error");
-      });
+      void window.crane.app.installUpdate(info.version).then(
+        (result) => {
+          if (!result.ok) installFailed(result.error.message, result.error.code);
+        },
+        (err: unknown) => {
+          const message = err instanceof Error ? err.message : String(err);
+          installFailed(message, (err as { code?: unknown } | null)?.code as string | undefined);
+        },
+      );
       return;
     }
     apply({ type: "countdown-tick" });

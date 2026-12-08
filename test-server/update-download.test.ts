@@ -115,8 +115,8 @@ beforeEach(() => {
   openPathCalls = [];
   handler = defaultHandler;
   openPath = async () => "";
-  rmSync(dest, { force: true });
-  rmSync(part, { force: true });
+  rmSync(dest, { recursive: true, force: true });
+  rmSync(part, { recursive: true, force: true });
   writeFileSync(dest, image);
   jest.useFakeTimers();
 });
@@ -182,6 +182,17 @@ test("a file changed after download reports download required", async () => {
   writeFileSync(dest, "tampered");
   const error = await rejection(installUpdate(version));
   expect(error.code).toBe(UPDATE_ERROR_CODES.downloadRequired);
+  expect(openPathCalls).toEqual([]);
+  expect(quitCalls).toBe(0);
+});
+
+test("a verified path that becomes a directory reports download required", async () => {
+  await primeVerified();
+  rmSync(dest, { force: true });
+  mkdirSync(dest);
+  const error = await rejection(installUpdate(version));
+  expect(error.code).toBe(UPDATE_ERROR_CODES.downloadRequired);
+  expect(error.message).toContain("can't be read");
   expect(openPathCalls).toEqual([]);
   expect(quitCalls).toBe(0);
 });
@@ -345,6 +356,17 @@ test("a corrupt existing disk image is re-downloaded and verified", async () => 
   expect(fetchCalls).toContain(dmgUrl);
   expect(readFileSync(dest)).toEqual(image);
   expect(openPathCalls).toEqual([]);
+});
+
+test("an existing directory at the download path fails with a recovery message", async () => {
+  rmSync(dest, { force: true });
+  mkdirSync(dest);
+  const error = await rejection(downloadUpdate(info));
+  expect(error.code).toBeUndefined();
+  expect(error.message).toContain("can't be read");
+  expect(error.message).toContain("Remove it and try again");
+  expect(fetchCalls).toEqual([apiUrl]);
+  expect(states.at(-1)?.status).toBe("error");
 });
 
 test("a checksum mismatch is discarded without mounting", async () => {

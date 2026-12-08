@@ -1,6 +1,7 @@
 import type { UpdateDownloadState, UpdateInfo } from "../src/shared/update/update.types";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "bun:test";
 import { dismissToast, getState } from "../src/renderer/src/store/pane.store";
+import type { IpcResult } from "../src/shared/ipc/ipc.types";
 import { UPDATE_ERROR_CODES } from "../src/shared/update/update.types";
 
 const info: UpdateInfo = {
@@ -12,8 +13,11 @@ const info: UpdateInfo = {
 
 let availableCallback: ((update: UpdateInfo) => void) | null = null;
 let downloadCallback: ((state: UpdateDownloadState) => void) | null = null;
-let downloadImpl: (update: UpdateInfo) => Promise<string> = async () => "/tmp/crane-0.12.0.dmg";
-let installImpl: (version: string) => Promise<void> = async () => {};
+let downloadImpl: (update: UpdateInfo) => Promise<IpcResult<string>> = async () => ({
+  ok: true,
+  value: "/tmp/crane-0.12.0.dmg",
+});
+let installImpl: (version: string) => Promise<IpcResult<void>> = async () => ({ ok: true, value: undefined });
 let openExternalImpl: (url: string) => Promise<void> = async () => {};
 const calls = {
   checkForUpdate: 0,
@@ -41,11 +45,11 @@ const fakeWindow = {
         calls.checkForUpdate += 1;
         return null;
       },
-      downloadUpdate: (update: UpdateInfo): Promise<string> => {
+      downloadUpdate: (update: UpdateInfo): Promise<IpcResult<string>> => {
         calls.downloadUpdate.push(update);
         return downloadImpl(update);
       },
-      installUpdate: (version: string): Promise<void> => {
+      installUpdate: (version: string): Promise<IpcResult<void>> => {
         calls.installUpdate.push(version);
         return installImpl(version);
       },
@@ -78,8 +82,8 @@ beforeEach(() => {
   jest.useFakeTimers();
   jest.setSystemTime(0);
   store.previewUpdateState(null);
-  downloadImpl = async () => "/tmp/crane-0.12.0.dmg";
-  installImpl = async () => {};
+  downloadImpl = async () => ({ ok: true, value: "/tmp/crane-0.12.0.dmg" });
+  installImpl = async () => ({ ok: true, value: undefined });
   openExternalImpl = async () => {};
   calls.checkForUpdate = 0;
   calls.downloadUpdate = [];
@@ -156,11 +160,13 @@ test("a download failure shows exactly one toast across broadcast and rejection"
 
 test("an install error that needs a new download returns to available", async () => {
   await reachReady();
-  installImpl = async () => {
-    const error = new Error("The downloaded update is missing. Download it again.") as NodeJS.ErrnoException;
-    error.code = UPDATE_ERROR_CODES.downloadRequired;
-    throw error;
-  };
+  installImpl = async () => ({
+    ok: false,
+    error: {
+      code: UPDATE_ERROR_CODES.downloadRequired,
+      message: "The downloaded update is missing. Download it again.",
+    },
+  });
   const before = getState().toasts.length;
 
   store.activateUpdateButton();
@@ -175,6 +181,19 @@ test("an install error that needs a new download returns to available", async ()
     error: "The downloaded update is missing. Download it again.",
   });
   expect(getState().toasts.length - before).toBe(1);
+});
+
+test("a busy download result surfaces the message and returns to available", async () => {
+  availableCallback?.(info);
+  const message = "Crane 0.13.0 is already downloading. Wait for it to finish before trying 0.12.0.";
+  downloadImpl = async () => ({ ok: false, error: { code: UPDATE_ERROR_CODES.busy, message } });
+  const before = getState().toasts.length;
+
+  await store.startDownload();
+
+  expect(store.getUpdateState()).toEqual({ status: "available", info, error: message });
+  expect(getState().toasts.length - before).toBe(1);
+  expect(getState().toasts.at(-1)?.message).toBe(`Couldn't start the download: ${message}`);
 });
 
 test("a failed release-page open shows one error toast and stays available", async () => {

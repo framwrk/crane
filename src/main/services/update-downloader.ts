@@ -209,7 +209,13 @@ async function run(info: UpdateInfo): Promise<string> {
     const release = await resolveUpdateRelease(version);
 
     if (await exists(dest)) {
-      if ((await sha256File(dest)) === release.checksum) {
+      let existingChecksum: string;
+      try {
+        existingChecksum = await sha256File(dest);
+      } catch {
+        throw new Error(`The existing download at ${dest} can't be read. Remove it and try again.`);
+      }
+      if (existingChecksum === release.checksum) {
         verified = { version, path: dest, checksum: release.checksum };
         emit({ status: "done", version, receivedBytes: 0, totalBytes: 0, path: dest });
         return dest;
@@ -256,11 +262,21 @@ export async function installUpdate(versionInput: unknown): Promise<void> {
     if (!record || record.version !== version) {
       throw updateError(UPDATE_ERROR_CODES.downloadRequired, "Download the update first");
     }
-    if (!(await exists(record.path))) {
+    let currentChecksum: string;
+    try {
+      if (!(await exists(record.path))) {
+        throw updateError(UPDATE_ERROR_CODES.downloadRequired, "The downloaded update is missing. Download it again.");
+      }
+      currentChecksum = await sha256File(record.path);
+    } catch (err) {
       verified = null;
-      throw updateError(UPDATE_ERROR_CODES.downloadRequired, "The downloaded update is missing. Download it again.");
+      if ((err as NodeJS.ErrnoException).code === UPDATE_ERROR_CODES.downloadRequired) throw err;
+      throw updateError(
+        UPDATE_ERROR_CODES.downloadRequired,
+        "The downloaded update can't be read. Remove it and download it again.",
+      );
     }
-    if ((await sha256File(record.path)) !== record.checksum) {
+    if (currentChecksum !== record.checksum) {
       verified = null;
       throw updateError(
         UPDATE_ERROR_CODES.downloadRequired,

@@ -93,7 +93,7 @@ export function reduceUpdateState(state: UpdateUiState, event: UpdateEvent): Upd
 }
 
 export type UpdateIcon = "refresh" | "download" | "apply";
-export type UpdateTone = "muted" | "active" | "ready" | "disabled" | "countdown" | "installing";
+export type UpdateTone = "muted" | "active" | "downloading" | "ready" | "disabled" | "countdown" | "installing";
 
 export interface UpdateButtonView {
   icon: UpdateIcon;
@@ -104,8 +104,9 @@ export interface UpdateButtonView {
   countdownText: string | null;
 }
 
-function betaSuffix(info: UpdateInfo): string {
-  return info.prerelease ? " (beta)" : "";
+/** Version text shared by the footer and Settings, including the beta suffix. */
+export function versionLabel(info: Pick<UpdateInfo, "version" | "prerelease">): string {
+  return `${info.version}${info.prerelease ? " (beta)" : ""}`;
 }
 
 function progressText(received: number, total: number): string {
@@ -147,8 +148,8 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
         label: state.error
           ? `Update failed: ${state.error}. Click to try again.`
           : state.info.dmgUrl
-            ? `Crane ${state.info.version}${betaSuffix(state.info)} is available. Click to download.`
-            : `Crane ${state.info.version}${betaSuffix(state.info)} is available. Click to open the release page.`,
+            ? `Crane ${versionLabel(state.info)} is available. Click to download.`
+            : `Crane ${versionLabel(state.info)} is available. Click to open the release page.`,
         ariaDisabled: false,
         ring: null,
         countdownText: null,
@@ -156,8 +157,8 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
     case "downloading":
       return {
         icon: "download",
-        tone: "active",
-        label: `Downloading Crane ${state.info.version}${betaSuffix(state.info)}${progressText(state.received, state.total)}`,
+        tone: "downloading",
+        label: `Downloading Crane ${versionLabel(state.info)}${progressText(state.received, state.total)}`,
         ariaDisabled: true,
         ring: { progress: state.total > 0 ? state.received / state.total : null },
         countdownText: null,
@@ -168,7 +169,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
         tone: "ready",
         label: state.error
           ? `Couldn't open the installer: ${state.error}. Click to try again.`
-          : `Crane ${state.info.version}${betaSuffix(state.info)} is ready. Click to ${
+          : `Crane ${versionLabel(state.info)} is ready. Click to ${
               context.activeTransfers
                 ? "cancel active transfers, close Crane and open the installer."
                 : "close Crane and open the installer."

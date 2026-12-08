@@ -93,7 +93,7 @@ function createWindow(): void {
   win.webContents.on("did-finish-load", () => {
     broadcastWindowFocus(win);
     refreshAccentColor();
-    replayAvailableUpdate(getPreferences().automaticallyCheckForUpdates, (info) => {
+    replayAvailableUpdate(getPreferences(), (info) => {
       win.webContents.send(AppChannels.updateAvailable, info);
     });
   });

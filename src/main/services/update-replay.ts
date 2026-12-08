@@ -6,10 +6,21 @@ import type { UpdateInfo } from "@shared/update/update.types";
  */
 let lastAvailable: UpdateInfo | null = null;
 
+export interface ReplayPreferences {
+  automaticallyCheckForUpdates: boolean;
+  receivePrereleaseUpdates: boolean;
+}
+
 export function rememberAvailableUpdate(info: UpdateInfo): void {
   lastAvailable = info;
 }
 
-export function replayAvailableUpdate(allowAutomaticChecks: boolean, send: (info: UpdateInfo) => void): void {
-  if (allowAutomaticChecks && lastAvailable) send(lastAvailable);
+export function replayAvailableUpdate(preferences: ReplayPreferences, send: (info: UpdateInfo) => void): void {
+  if (!preferences.automaticallyCheckForUpdates) return;
+  if (!lastAvailable) return;
+  if (lastAvailable.prerelease && !preferences.receivePrereleaseUpdates) {
+    lastAvailable = null;
+    return;
+  }
+  send(lastAvailable);
 }

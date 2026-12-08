@@ -1,12 +1,12 @@
 import type { CommandId, KeybindingsState } from "../keybindings/keybinding.types";
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "../transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "../sftp/sftp.types";
+import type { ContextMenuItem, IpcResult } from "./ipc.types";
 import type { DirListing, Entry, KnownFolders, PreviewData, VolumeInfo } from "../fs/fs.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "../favorite/favorite.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "../terminal/terminal.types";
 import type { UpdateDownloadState, UpdateInfo } from "../update/update.types";
 import type { AppInfo } from "../app/app.types";
-import type { ContextMenuItem } from "./ipc.types";
 import type { EditEventPayload } from "../edit/edit.types";
 import type { Preferences } from "../prefs/prefs.types";
 import type { SizeTarget } from "../fs/fs.types";
@@ -113,10 +113,16 @@ export interface CraneApi {
     info(): Promise<AppInfo>;
     /** Manual check; resolves with info when an update exists, else null. */
     checkForUpdate(): Promise<UpdateInfo | null>;
-    /** Download and verify the release DMG; resolves with its path but does not open it. */
-    downloadUpdate(info: UpdateInfo): Promise<string>;
-    /** Open the verified installer for `version` and quit Crane. */
-    installUpdate(version: string): Promise<void>;
+    /**
+     * Download and verify the release DMG; resolves with the IPC envelope so
+     * the renderer can read the error code across contextBridge.
+     */
+    downloadUpdate(info: UpdateInfo): Promise<IpcResult<string>>;
+    /**
+     * Open the verified installer for `version` and quit Crane. Returns the
+     * IPC envelope so busy/download-required codes survive contextBridge.
+     */
+    installUpdate(version: string): Promise<IpcResult<void>>;
     openExternal(url: string): Promise<void>;
     revealLog(): Promise<void>;
     /** Absolute path of the SQLite file, so it can be opened outside Crane. */

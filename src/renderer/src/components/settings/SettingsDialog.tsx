@@ -94,6 +94,7 @@ import { formatBytes } from "@renderer/lib/format.utils";
 import { glassMapping } from "@shared/appearance/glass.utils";
 import { glassPlateFor } from "@/lib/glass-plates";
 import { restoreSettingsOpener } from "@/lib/settings-focus.utils";
+import { versionLabel } from "@/lib/update-state.utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
 
@@ -3370,14 +3371,6 @@ export function SettingsDialog(): React.JSX.Element {
     });
   }
 
-  const updateVersion =
-    update.status === "available" ||
-    update.status === "downloading" ||
-    update.status === "ready" ||
-    update.status === "countdown" ||
-    update.status === "installing"
-      ? update.info.version
-      : null;
   const updateError = update.status === "available" || update.status === "ready" ? update.error : undefined;
   const progress =
     update.status === "downloading" && update.total > 0
@@ -3398,7 +3391,7 @@ export function SettingsDialog(): React.JSX.Element {
             : update.status === "available"
               ? updateError
                 ? `Download failed: ${updateError}. Try again.`
-                : `Crane ${updateVersion} is available.`
+                : `Crane ${versionLabel(update.info)} is available.`
               : update.status === "downloading"
                 ? update.total > 0
                   ? `Downloading ${formatBytes(update.received)} of ${formatBytes(update.total)}…`
@@ -3406,7 +3399,7 @@ export function SettingsDialog(): React.JSX.Element {
                 : update.status === "ready"
                   ? updateError
                     ? `Couldn’t open the installer: ${updateError}. Try again.`
-                    : `Crane ${updateVersion} is downloaded. Click Install Update to open the installer and quit Crane.`
+                    : `Crane ${versionLabel(update.info)} is downloaded. Click Install Update to open the installer and quit Crane.`
                   : update.status === "countdown"
                     ? `Closing Crane in ${update.secondsLeft}s. Click Cancel to stop.`
                     : "Opening the installer…";

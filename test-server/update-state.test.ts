@@ -153,7 +153,7 @@ describe("updateButtonView", () => {
 
   test("downloading exposes clamped ring progress and a percent label", () => {
     const view = updateButtonView({ status: "downloading", info: info(), received: 42, total: 100 }, context);
-    expect(view).toMatchObject({ icon: "download", ring: { progress: 0.42 }, ariaDisabled: true });
+    expect(view).toMatchObject({ icon: "download", tone: "downloading", ring: { progress: 0.42 }, ariaDisabled: true });
     expect(view.label).toContain("42%");
     expect(updateButtonView({ status: "downloading", info: info(), received: 10, total: 0 }, context).ring).toEqual({
       progress: null,
