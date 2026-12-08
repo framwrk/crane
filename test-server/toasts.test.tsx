@@ -41,9 +41,12 @@ test("the right corner keeps the panel-aligned inset", () => {
   expect(markup).not.toContain("left-3");
 });
 
-test("toasts clear the transfer panel in either corner while it is visible", () => {
+test("toasts clear the transfer panel and stay below the toolbar in either corner", () => {
   for (const side of ["left", "right"] as const) {
-    expect(render(side, null)).toContain("var(--transfer-panel-clearance,0px)");
+    const markup = render(side, null);
+    expect(markup).toContain("--transfer-panel-clearance, 2rem");
+    expect(markup).toContain("max-height:calc");
+    expect(markup).toContain("overflow-y-auto");
   }
 
   expect(toastsClearTransferPanel(0)).toBe(false);

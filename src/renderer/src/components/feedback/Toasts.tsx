@@ -4,6 +4,8 @@ import { RecoveredEditsNotice } from "@/components/feedback/RecoveredEditsNotice
 import type { TransferPanelSide } from "@shared/prefs/prefs.types";
 import { cn } from "@/lib/utils";
 
+const TOAST_BOTTOM = "min(calc(0.75rem + var(--transfer-panel-clearance, 2rem)), calc(100% - 3.5rem - 10rem))";
+
 export function ToastsView({
   side,
   toasts,
@@ -16,9 +18,10 @@ export function ToastsView({
   return (
     <div
       className={cn(
-        "pointer-events-none absolute bottom-[calc(0.75rem+var(--transfer-panel-clearance,0px))] z-50 flex w-80 max-w-[calc(100%-1.5rem)] flex-col gap-2 transition-[bottom] duration-[240ms] motion-reduce:transition-none",
+        "pointer-events-none absolute z-50 flex w-80 max-w-[calc(100%-1.5rem)] flex-col gap-2 overflow-y-auto transition-[bottom] duration-[240ms] motion-reduce:transition-none",
         side === "left" ? "left-3" : "right-5",
       )}
+      style={{ bottom: TOAST_BOTTOM, maxHeight: `calc(100% - ${TOAST_BOTTOM} - 3.5rem)` }}
     >
       {notice}
       {/* The live region stays mounted so screen readers announce toasts as they arrive. */}

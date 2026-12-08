@@ -78,6 +78,7 @@ import { displayParts, eventToKey, findConflict, validateKey } from "@shared/key
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
 import { pushToast, setAddingFavorite, setEditingFavorite, setSettingsOpen, useAppState } from "@/store/pane.store";
 import { removeFavorite, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
+import { APPEARANCE_SETTINGS_KEYWORDS } from "@/lib/settings-search.constants";
 import type { AppInfo } from "@shared/app/app.types";
 import { Button } from "@renderer/components/ui/button";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
@@ -93,6 +94,7 @@ import { cn } from "@renderer/lib/utils";
 import { formatBytes } from "@renderer/lib/format.utils";
 import { glassMapping } from "@shared/appearance/glass.utils";
 import { glassPlateFor } from "@/lib/glass-plates";
+import { matchesSettingsSearch } from "@/lib/settings-search.utils";
 import { restoreSettingsOpener } from "@/lib/settings-focus.utils";
 import { versionLabel } from "@/lib/update-state.utils";
 
@@ -126,7 +128,7 @@ const TABS: { id: TabId; label: string; icon: LucideIcon; keywords?: string[] }[
     id: "appearance",
     label: "Appearance",
     icon: Contrast,
-    keywords: ["notification", "notifications", "corner", "toast", "toasts", "transfer panel", "position"],
+    keywords: [...APPEARANCE_SETTINGS_KEYWORDS],
   },
   { id: "favorites", label: "Favorites", icon: Star },
   { id: "transfers", label: "Transfers", icon: ArrowUpDown },
@@ -2998,9 +3000,7 @@ function SettingsSidebarNav({
 
   const trimmed = query.trim().toLowerCase();
   const searching = trimmed.length > 0;
-  const results = searching
-    ? TABS.filter((t) => [t.label, ...(t.keywords ?? [])].join(" ").toLowerCase().includes(trimmed))
-    : [];
+  const results = searching ? TABS.filter((t) => matchesSettingsSearch(t.label, t.keywords, trimmed)) : [];
   const maxResultIndex = Math.max(results.length - 1, 0);
   if (activeResultIndex > maxResultIndex) {
     setActiveResultIndex(maxResultIndex);
