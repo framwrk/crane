@@ -86,5 +86,9 @@ async function run(): Promise<void> {
   }
   // Only this final request may pass before-quit. Everything else is held.
   exitReady = true;
-  app.quit();
+  // A cleanup that settles in microtasks calls this inside the cancelled
+  // before-quit emit; Electron then resets its quitting state as the emit
+  // unwinds and the nested quit becomes a plain window close. Defer the final
+  // request a macrotask so that emit has fully returned first.
+  setImmediate(() => app.quit());
 }
