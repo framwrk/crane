@@ -174,6 +174,7 @@ function recoveredManifest(): {
     fileName: string;
     recoveryPath: string;
     seen: boolean;
+    sourcePath?: string;
   }>;
 } {
   return JSON.parse(readFileSync(join(userDataRoot, "Recovered Edits", "manifest.json"), "utf8"));
@@ -197,6 +198,8 @@ beforeEach(() => {
       saveDebounceMs: 250,
       pollIntervalMs: 20,
       uploadTimeoutMs: 300,
+      stableTimeoutMs: 200,
+      stableQuietMs: 120,
     },
     (notice) => notices.push(notice),
   );
@@ -397,7 +400,7 @@ test("recovery files, manifest and notice data agree", async () => {
   const relaunched = new EditSessions(
     { host: () => "server.example" } as unknown as SessionManager,
     (event) => events.push(event),
-    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300 },
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
   );
   expect((await relaunched.recoveredNotice())?.ids).toEqual(notice?.ids);
 
@@ -565,19 +568,19 @@ test("closeAll awaits a recovery already started by Disconnect", async () => {
   expect(recoveredManifest().items).toHaveLength(1);
 });
 
-test("a paused writer keeps its working source and the next launch finalizes it", async () => {
+test("a paused writer keeps its source and the next launch refreshes the copy", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
   const workingDir = dirname(localPath);
   writeFileSync(localPath, "first part");
 
   void (async () => {
-    await delay(900);
+    await delay(120);
     appendFileSync(localPath, " second part");
-    await delay(1600);
+    await delay(180);
     appendFileSync(localPath, " final part");
   })();
   const entry = await editSessions.close(localPath);
-  await delay(500);
+  await delay(400);
 
   expect(entry?.sourcePath).toBe(localPath);
   expect(existsSync(localPath)).toBe(true);
@@ -587,7 +590,7 @@ test("a paused writer keeps its working source and the next launch finalizes it"
   const relaunched = new EditSessions(
     { host: () => "server.example" } as unknown as SessionManager,
     (event) => events.push(event),
-    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300 },
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
   );
   const notice = await relaunched.recoveredNotice();
 
@@ -596,11 +599,110 @@ test("a paused writer keeps its working source and the next launch finalizes it"
   expect(manifest.items).toHaveLength(1);
   expect(manifest.items[0]?.id).toBe(entry!.id);
   expect(manifest.items[0]?.recoveryPath).toBe(entry!.recoveryPath);
-  expect(manifest.items[0]?.sourcePath).toBeUndefined();
+  expect(manifest.items[0]?.sourcePath).toBe(localPath);
   expect(readFileSync(entry!.recoveryPath, "utf8")).toBe("first part second part final part");
+  expect(existsSync(localPath)).toBe(true);
+  expect(existsSync(workingDir)).toBe(true);
+  expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(true);
+});
+
+test("a writer still appending at reconcile keeps its source and provisional copy", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "first part");
+  const entry = await editSessions.close(localPath);
+  expect(entry?.recoveryPath).toBeTruthy();
+
+  let appending = true;
+  const writer = (async () => {
+    while (appending) {
+      await delay(40);
+      if (appending) appendFileSync(localPath, ".");
+    }
+  })();
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+  const notice = await relaunched.recoveredNotice();
+  appending = false;
+  await writer;
+
+  expect(notice?.count).toBe(1);
+  expect(readFileSync(entry!.recoveryPath, "utf8")).toBe("first part");
+  expect(existsSync(localPath)).toBe(true);
+  expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(true);
+});
+
+test("a stable source at reconcile refreshes the copy and stays on disk", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "first part");
+  const entry = await editSessions.close(localPath);
+  appendFileSync(localPath, " final part");
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+  await relaunched.recoveredNotice();
+
+  expect(readFileSync(entry!.recoveryPath, "utf8")).toBe("first part final part");
+  expect(existsSync(localPath)).toBe(true);
+  expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(true);
+  expect(recoveredManifest().items[0]?.sourcePath).toBe(localPath);
+});
+
+test("Dismiss with a stable source refreshes the copy and removes the working folder", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const workingDir = dirname(localPath);
+  writeFileSync(localPath, "first part");
+  const entry = await editSessions.close(localPath);
+  appendFileSync(localPath, " final part");
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+  await relaunched.dismissRecovered([entry!.id]);
+
+  expect(readFileSync(entry!.recoveryPath, "utf8")).toBe("first part final part");
   expect(existsSync(localPath)).toBe(false);
   expect(existsSync(workingDir)).toBe(false);
   expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(false);
+  expect(recoveredManifest().items[0]?.sourcePath).toBeUndefined();
+  expect(await relaunched.recoveredNotice()).toBeNull();
+});
+
+test("Dismiss with an unstable source keeps both copies and hides the notice", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "first part");
+  const entry = await editSessions.close(localPath);
+
+  let appending = true;
+  const writer = (async () => {
+    while (appending) {
+      await delay(40);
+      if (appending) appendFileSync(localPath, ".");
+    }
+  })();
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+  await relaunched.dismissRecovered([entry!.id]);
+  appending = false;
+  await writer;
+
+  expect(existsSync(localPath)).toBe(true);
+  expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(true);
+  expect(await relaunched.recoveredNotice()).toBeNull();
+  expect(recoveredManifest().items[0]?.seen).toBe(true);
+  expect(recoveredManifest().items[0]?.sourcePath).toBe(localPath);
 });
 
 test("a purged working source falls back to the provisional recovery copy", async () => {
@@ -613,7 +715,7 @@ test("a purged working source falls back to the provisional recovery copy", asyn
   const relaunched = new EditSessions(
     { host: () => "server.example" } as unknown as SessionManager,
     (event) => events.push(event),
-    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300 },
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
   );
   const notice = await relaunched.recoveredNotice();
 
@@ -631,7 +733,7 @@ test("reconcile and dismiss do not collide on the manifest", async () => {
   const relaunched = new EditSessions(
     { host: () => "server.example" } as unknown as SessionManager,
     (event) => events.push(event),
-    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300 },
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
   );
   await Promise.all([relaunched.recoveredNotice(), relaunched.dismissRecovered([entry!.id])]);
 
@@ -747,6 +849,164 @@ test("manifest rejects directories, paths outside the recovery root, and foreign
   expect(existsSync(directoryPath)).toBe(true);
 });
 
+test("a 200-byte recovery name reconciles through a short temporary", async () => {
+  const folder = join(userDataRoot, "Recovered Edits");
+  const serverDir = join(folder, "server.example");
+  const workingDir = join(userDataRoot, "Edit Sessions", "edit-200");
+  mkdirSync(serverDir, { recursive: true });
+  mkdirSync(workingDir, { recursive: true });
+  const source = join(workingDir, "notes.txt");
+  writeFileSync(source, "final content");
+  const fileName = `2026-12-07T22-39-00-000Z-${"a".repeat(196)}.txt`;
+  const recoveryPath = join(serverDir, fileName);
+  writeFileSync(recoveryPath, "old content");
+  symlinkSync(workingDir, `${recoveryPath}.source`, "dir");
+  writeFileSync(
+    join(folder, "manifest.json"),
+    JSON.stringify({
+      version: 1,
+      items: [
+        {
+          id: "long-name",
+          server: "server.example",
+          remotePath: "/notes.txt",
+          recoveredAt: new Date().toISOString(),
+          fileName,
+          recoveryPath,
+          seen: false,
+          sourcePath: source,
+        },
+      ],
+    }),
+  );
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(readFileSync(recoveryPath, "utf8")).toBe("final content");
+  expect(existsSync(source)).toBe(true);
+  expect(readdirSync(serverDir).some((name) => name.startsWith(".reconcile-"))).toBe(false);
+});
+
+test("symlinked parents cannot reach outside the recovery or working roots", async () => {
+  const folder = join(userDataRoot, "Recovered Edits");
+  const workingRoot = join(userDataRoot, "Edit Sessions");
+  mkdirSync(folder, { recursive: true });
+  mkdirSync(workingRoot, { recursive: true });
+
+  const outsideRecovery = join(userDataRoot, "outside-recovery");
+  mkdirSync(outsideRecovery, { recursive: true });
+  const outsideCopy = join(outsideRecovery, "outside.txt");
+  writeFileSync(outsideCopy, "outside copy");
+  symlinkSync(outsideRecovery, join(folder, "server.example"), "dir");
+
+  const outsideWork = join(userDataRoot, "outside-work");
+  mkdirSync(outsideWork, { recursive: true });
+  const outsideSource = join(outsideWork, "notes.txt");
+  writeFileSync(outsideSource, "outside source");
+  symlinkSync(outsideWork, join(workingRoot, "edit-1"), "dir");
+
+  const goodDir = join(folder, "good");
+  mkdirSync(goodDir, { recursive: true });
+  const goodPath = join(goodDir, "2026-12-07T22-39-00-000Z-good.txt");
+  writeFileSync(goodPath, "provisional");
+  const linkPath = `${goodPath}.source`;
+  symlinkSync(join(workingRoot, "edit-1"), linkPath, "dir");
+
+  writeFileSync(
+    join(folder, "manifest.json"),
+    JSON.stringify({
+      version: 1,
+      items: [
+        {
+          id: "outside-recovery",
+          server: "server.example",
+          remotePath: "/outside.txt",
+          recoveredAt: new Date().toISOString(),
+          fileName: "outside.txt",
+          recoveryPath: join(folder, "server.example", "outside.txt"),
+          seen: false,
+        },
+        {
+          id: "outside-source",
+          server: "good",
+          remotePath: "/notes.txt",
+          recoveredAt: new Date().toISOString(),
+          fileName: "good.txt",
+          recoveryPath: goodPath,
+          seen: false,
+          sourcePath: join(workingRoot, "edit-1", "notes.txt"),
+        },
+      ],
+    }),
+  );
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+  const notice = await relaunched.recoveredNotice();
+  const manifest = recoveredManifest();
+
+  expect(notice?.ids).toEqual(["outside-source"]);
+  expect(manifest.items).toHaveLength(1);
+  expect(manifest.items[0]?.sourcePath).toBeUndefined();
+  expect(readFileSync(outsideSource, "utf8")).toBe("outside source");
+  expect(readFileSync(outsideCopy, "utf8")).toBe("outside copy");
+  expect(readFileSync(goodPath, "utf8")).toBe("provisional");
+  expect(existsSync(linkPath)).toBe(false);
+});
+
+test("an orphaned Edit Sessions folder is adopted and empty ones are removed", async () => {
+  const orphanDir = join(userDataRoot, "Edit Sessions", "orphan");
+  const emptyDir = join(userDataRoot, "Edit Sessions", "empty");
+  mkdirSync(orphanDir, { recursive: true });
+  mkdirSync(emptyDir, { recursive: true });
+  const orphanFile = join(orphanDir, "notes.txt");
+  writeFileSync(orphanFile, "orphan content");
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+  const notice = await relaunched.recoveredNotice();
+  const item = recoveredManifest().items[0];
+
+  expect(notice?.count).toBe(1);
+  expect(item?.server).toBe("Unknown server");
+  expect(item?.remotePath).toBe("notes.txt");
+  expect(readFileSync(item!.recoveryPath, "utf8")).toBe("orphan content");
+  expect(existsSync(orphanFile)).toBe(true);
+  expect(existsSync(emptyDir)).toBe(false);
+});
+
+test("a deleted recovery copy also removes its working folder", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  const workingDir = dirname(localPath);
+  writeFileSync(localPath, "deleted by the user");
+  const entry = await editSessions.close(localPath);
+  rmSync(entry!.recoveryPath);
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300, stableTimeoutMs: 200, stableQuietMs: 120 },
+  );
+
+  expect(await relaunched.recoveredNotice()).toBeNull();
+  expect(existsSync(localPath)).toBe(false);
+  expect(existsSync(workingDir)).toBe(false);
+  expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(false);
+  expect(recoveredManifest().items).toHaveLength(0);
+});
+
 test("a corrupt manifest is rebuilt from recovery files still on disk", async () => {
   const folder = join(userDataRoot, "Recovered Edits");
   const serverDir = join(folder, "server.example");
@@ -828,6 +1088,8 @@ test("dot host names stay inside the recovery folder", async () => {
       saveDebounceMs: 250,
       pollIntervalMs: 20,
       uploadTimeoutMs: 300,
+      stableTimeoutMs: 200,
+      stableQuietMs: 120,
     });
     const localPath = await editSessions.open("s1", REMOTE);
     writeFileSync(localPath, `host ${host}`);

@@ -243,9 +243,11 @@ recovery copies, cancels transfers, removes partial files and disconnects. A not
 disconnect, and on the next launch, offers **Reveal in Finder** and **Dismiss**, with no close
 button; Dismiss marks the copies as seen. The editor's working file is kept every time an edit has
 not been uploaded, under `~/Library/Application Support/Crane/Edit Sessions`, with a `.source` link
-beside the recovery copy. On the next launch, Crane replaces the provisional copy with the working
-file's final content and removes the working file and link; if the working file is gone, the
-provisional copy stays. The update auto-quit skips the prompt.
+beside the recovery copy. On the next launch, Crane refreshes the provisional copy with the working
+file's final content once the save has stopped changing, and keeps the working file and link. If the
+working file is gone, the provisional copy stays. Dismiss removes the working file, folder and link,
+but only after one last stable refresh; a file that is still changing keeps them. The update
+auto-quit skips the prompt.
 
 ---
 
@@ -633,8 +635,11 @@ any upload in progress and never starts a new one. If the latest local save is n
 uploaded, Crane waits up to 2 seconds for the file to settle, copies it to **Recovered Edits**
 (`~/Library/Application Support/Crane/Recovered Edits` on macOS) under a folder named for the
 server, and keeps the editor's working file under `Edit Sessions` with a `.source` link. On the next
-launch, Crane replaces the provisional copy with the working file's final content, then removes the
-working file and link; a missing working file leaves the provisional copy in place. A notice offers
+launch, Crane refreshes the provisional copy from the working file once the save is stable, and keeps
+the working file and link. A missing working file leaves the provisional copy in place. **Dismiss**
+is the only action that removes the working file, folder and link, and only after one last stable
+refresh; an unstable save keeps them and still hides the notice. An unreferenced `Edit Sessions`
+folder left by a crash is adopted as a recovery entry, and an empty one is removed. A notice offers
 **Reveal in Finder**; dismissing it marks those copies as seen. Closing the editor alone does not end
 monitoring.
 
