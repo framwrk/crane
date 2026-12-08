@@ -8,7 +8,7 @@ import { Readable, Writable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import { appendFileSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { PART_SUFFIX } from "../src/shared/transfer/transfer.constants";
 import type { RecoveredEditsNotice } from "../src/shared/edit/edit.types";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
@@ -123,7 +123,7 @@ mock.module("electron", () => ({
   },
   shell: {
     openPath: async (localPath: string) => {
-      if (localPath.startsWith(tempRoot)) onOpen?.(localPath);
+      if (localPath.startsWith(userDataRoot)) onOpen?.(localPath);
       return "";
     },
   },
@@ -150,7 +150,15 @@ function recoveredFolder(): string {
 
 function recoveredFiles(): string[] {
   try {
-    return readdirSync(recoveredFolder());
+    return readdirSync(recoveredFolder()).filter((name) => !name.endsWith(".source"));
+  } catch {
+    return [];
+  }
+}
+
+function workingEntries(): string[] {
+  try {
+    return readdirSync(join(userDataRoot, "Edit Sessions"));
   } catch {
     return [];
   }
@@ -264,11 +272,12 @@ test("a pending save at Close is recovered and never uploaded", async () => {
 
   writeFileSync(localPath, "pending change");
   await delay(60);
-  await editSessions.close(localPath);
+  const entry = await editSessions.close(localPath);
 
   expect(endpoint.uploads).toEqual([]);
   expect(endpoint.files.get(REMOTE)?.toString()).toBe("original");
-  expect(existsSync(tempDir)).toBe(false);
+  expect(existsSync(tempDir)).toBe(true);
+  expect(entry?.sourcePath).toBe(localPath);
   expect(recoveredFiles()).toHaveLength(1);
   expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("pending change");
 });
@@ -392,8 +401,8 @@ test("recovery files, manifest and notice data agree", async () => {
   );
   expect((await relaunched.recoveredNotice())?.ids).toEqual(notice?.ids);
 
-  await editSessions.dismissRecovered(notice!.ids);
-  expect(await editSessions.recoveredNotice()).toBeNull();
+  await relaunched.dismissRecovered(notice!.ids);
+  expect(await relaunched.recoveredNotice()).toBeNull();
   expect(recoveredManifest().items[0].seen).toBe(true);
 });
 
@@ -430,7 +439,7 @@ test("concurrent disconnect and shutdown close recover exactly once", async () =
   expect(recoveredFiles()).toHaveLength(1);
   expect(recoveredManifest().items).toHaveLength(1);
   expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("single recovery");
-  expect(existsSync(dirname(localPath))).toBe(false);
+  expect(existsSync(dirname(localPath))).toBe(true);
   expect(endpoint.disposed).toBe(true);
 });
 
@@ -444,7 +453,7 @@ test("concurrent shutdown and disconnect close recover exactly once", async () =
   expect(recoveredFiles()).toHaveLength(1);
   expect(recoveredManifest().items).toHaveLength(1);
   expect(readFileSync(join(recoveredFolder(), recoveredFiles()[0]), "utf8")).toBe("single recovery reversed");
-  expect(existsSync(dirname(localPath))).toBe(false);
+  expect(existsSync(dirname(localPath))).toBe(true);
 });
 
 test("a stalled upload times out, cleans up its part, and allows the next save", async () => {
@@ -556,27 +565,82 @@ test("closeAll awaits a recovery already started by Disconnect", async () => {
   expect(recoveredManifest().items).toHaveLength(1);
 });
 
-test("a writer that pauses mid-save keeps its temp source and a linked copy", async () => {
+test("a paused writer keeps its working source and the next launch finalizes it", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
-  const tempDir = dirname(localPath);
-  writeFileSync(localPath, "partial");
+  const workingDir = dirname(localPath);
+  writeFileSync(localPath, "first part");
 
-  const writing = (async () => {
-    for (let i = 0; i < 8; i++) {
-      await delay(300);
-      appendFileSync(localPath, ` chunk${i}`);
-    }
+  void (async () => {
+    await delay(900);
+    appendFileSync(localPath, " second part");
+    await delay(1600);
+    appendFileSync(localPath, " final part");
   })();
-  await delay(100);
-  const closing = editSessions.close(localPath);
-  await writing;
-  const entry = await closing;
+  const entry = await editSessions.close(localPath);
+  await delay(500);
 
-  expect(entry?.sourcePath).toBe(tempDir);
-  expect(existsSync(tempDir)).toBe(true);
+  expect(entry?.sourcePath).toBe(localPath);
+  expect(existsSync(localPath)).toBe(true);
   expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(true);
-  expect(recoveredManifest().items[0]?.sourcePath).toBe(tempDir);
-  rmSync(tempDir, { recursive: true, force: true });
+  expect(recoveredManifest().items[0]?.sourcePath).toBe(localPath);
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300 },
+  );
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  const manifest = recoveredManifest();
+  expect(manifest.items).toHaveLength(1);
+  expect(manifest.items[0]?.id).toBe(entry!.id);
+  expect(manifest.items[0]?.recoveryPath).toBe(entry!.recoveryPath);
+  expect(manifest.items[0]?.sourcePath).toBeUndefined();
+  expect(readFileSync(entry!.recoveryPath, "utf8")).toBe("first part second part final part");
+  expect(existsSync(localPath)).toBe(false);
+  expect(existsSync(workingDir)).toBe(false);
+  expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(false);
+});
+
+test("a purged working source falls back to the provisional recovery copy", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "provisional content");
+  const entry = await editSessions.close(localPath);
+  expect(entry).not.toBeNull();
+  rmSync(dirname(localPath), { recursive: true, force: true });
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300 },
+  );
+  const notice = await relaunched.recoveredNotice();
+
+  expect(notice?.count).toBe(1);
+  expect(recoveredManifest().items[0]?.sourcePath).toBeUndefined();
+  expect(readFileSync(entry!.recoveryPath, "utf8")).toBe("provisional content");
+  expect(existsSync(`${entry!.recoveryPath}.source`)).toBe(false);
+});
+
+test("reconcile and dismiss do not collide on the manifest", async () => {
+  const localPath = await editSessions.open("s1", REMOTE);
+  writeFileSync(localPath, "concurrent manifest");
+  const entry = await editSessions.close(localPath);
+
+  const relaunched = new EditSessions(
+    { host: () => "server.example" } as unknown as SessionManager,
+    (event) => events.push(event),
+    { saveDebounceMs: 250, pollIntervalMs: 20, uploadTimeoutMs: 300 },
+  );
+  await Promise.all([relaunched.recoveredNotice(), relaunched.dismissRecovered([entry!.id])]);
+
+  const manifest = recoveredManifest();
+  expect(manifest.items).toHaveLength(1);
+  expect(manifest.items[0]?.id).toBe(entry!.id);
+  expect(manifest.items[0]?.seen).toBe(true);
+  expect(manifest.items[0]?.sourcePath).toBeUndefined();
+  expect(readFileSync(entry!.recoveryPath, "utf8")).toBe("concurrent manifest");
 });
 
 test("the notice ignores catalog entries whose recovery file is gone", async () => {
@@ -616,6 +680,71 @@ test("the notice ignores catalog entries whose recovery file is gone", async () 
   expect(notice?.count).toBe(1);
   expect(notice?.ids).toEqual(["kept"]);
   expect(recoveredManifest().items).toHaveLength(1);
+});
+
+test("manifest rejects directories, paths outside the recovery root, and foreign sources", async () => {
+  const folder = join(userDataRoot, "Recovered Edits");
+  const serverDir = join(folder, "server.example");
+  const workingDir = join(userDataRoot, "Edit Sessions", "edit-1");
+  mkdirSync(serverDir, { recursive: true });
+  mkdirSync(workingDir, { recursive: true });
+  const goodPath = join(serverDir, "2026-12-07T22-39-00-000Z-good.txt");
+  writeFileSync(goodPath, "provisional");
+  const sourcePath = join(userDataRoot, "outside-source.txt");
+  writeFileSync(sourcePath, "outside");
+  symlinkSync(sourcePath, `${goodPath}.source`);
+  const outsidePath = join(userDataRoot, "outside.txt");
+  writeFileSync(outsidePath, "outside recovery");
+  const directoryPath = join(serverDir, "directory.txt");
+  mkdirSync(directoryPath);
+  writeFileSync(
+    join(folder, "manifest.json"),
+    JSON.stringify({
+      version: 1,
+      items: [
+        {
+          id: "good",
+          server: "server.example",
+          remotePath: "/good.txt",
+          recoveredAt: new Date().toISOString(),
+          fileName: "good.txt",
+          recoveryPath: goodPath,
+          seen: false,
+          sourcePath,
+        },
+        {
+          id: "outside",
+          server: "server.example",
+          remotePath: "/outside.txt",
+          recoveredAt: new Date().toISOString(),
+          fileName: "outside.txt",
+          recoveryPath: outsidePath,
+          seen: false,
+        },
+        {
+          id: "directory",
+          server: "server.example",
+          remotePath: "/directory.txt",
+          recoveredAt: new Date().toISOString(),
+          fileName: "directory.txt",
+          recoveryPath: directoryPath,
+          seen: false,
+        },
+      ],
+    }),
+  );
+
+  const notice = await editSessions.recoveredNotice();
+
+  expect(notice?.ids).toEqual(["good"]);
+  const manifest = recoveredManifest();
+  expect(manifest.items).toHaveLength(1);
+  expect(manifest.items[0]?.sourcePath).toBeUndefined();
+  expect(readFileSync(goodPath, "utf8")).toBe("provisional");
+  expect(existsSync(`${goodPath}.source`)).toBe(false);
+  expect(readFileSync(sourcePath, "utf8")).toBe("outside");
+  expect(readFileSync(outsidePath, "utf8")).toBe("outside recovery");
+  expect(existsSync(directoryPath)).toBe(true);
 });
 
 test("a corrupt manifest is rebuilt from recovery files still on disk", async () => {
@@ -706,7 +835,7 @@ test("dot host names stay inside the recovery folder", async () => {
   }
 
   const folder = join(userDataRoot, "Recovered Edits", "_");
-  expect(readdirSync(folder)).toHaveLength(2);
+  expect(readdirSync(folder).filter((name) => !name.endsWith(".source"))).toHaveLength(2);
 });
 
 test("long colliding recovery names keep the extension within a path component", async () => {
@@ -745,15 +874,15 @@ test("closeAll removes every untouched session's temp directory", async () => {
   expect(existsSync(dirname(second))).toBe(false);
 });
 
-test("a missing remote file leaves no local temp directory or endpoint", async () => {
-  const before = readdirSync(join(tempRoot, "crane-edits"));
+test("a missing remote file leaves no local working directory or endpoint", async () => {
+  const before = workingEntries();
   await expect(editSessions.open("s1", "/remote/missing.txt")).rejects.toThrow("Remote file not found");
-  expect(readdirSync(join(tempRoot, "crane-edits"))).toEqual(before);
+  expect(workingEntries()).toEqual(before);
   expect(endpoint.disposed).toBe(true);
 });
 
-test("a failed download leaves no local temp directory or endpoint", async () => {
-  const before = readdirSync(join(tempRoot, "crane-edits"));
+test("a failed download leaves no local working directory or endpoint", async () => {
+  const before = workingEntries();
   endpoint.createReadStream = async () =>
     Readable.from(
       (async function* () {
@@ -762,7 +891,7 @@ test("a failed download leaves no local temp directory or endpoint", async () =>
       })(),
     );
   await expect(editSessions.open("s1", REMOTE)).rejects.toThrow("Download interrupted");
-  expect(readdirSync(join(tempRoot, "crane-edits"))).toEqual(before);
+  expect(workingEntries()).toEqual(before);
   expect(endpoint.disposed).toBe(true);
 });
 

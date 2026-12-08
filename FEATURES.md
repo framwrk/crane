@@ -241,9 +241,11 @@ save: it aborts the upload, keeps a recoverable copy, cancels unfinished transfe
 partial files and disconnects. **⌘Q** asks **Quit Crane?** for the same work; Quit keeps the same
 recovery copies, cancels transfers, removes partial files and disconnects. A notice after a
 disconnect, and on the next launch, offers **Reveal in Finder** and **Dismiss**, with no close
-button; Dismiss marks the copies as seen. If an editor is still writing when the copy is made, the
-recovery entry keeps the editor's temp path and a `.source` link beside the copy until the save
-settles. The update auto-quit skips the prompt.
+button; Dismiss marks the copies as seen. The editor's working file is kept every time an edit has
+not been uploaded, under `~/Library/Application Support/Crane/Edit Sessions`, with a `.source` link
+beside the recovery copy. On the next launch, Crane replaces the provisional copy with the working
+file's final content and removes the working file and link; if the working file is gone, the
+provisional copy stays. The update auto-quit skips the prompt.
 
 ---
 
@@ -624,14 +626,17 @@ so their permissions are read-only. Local permissions are read-only.
 
 Right-click a remote file → **Edit in External Editor**.
 
-Crane downloads the file to a temporary location, opens it in your default app for that file type,
-and polls for changes. Settled saves re-upload through `.crane-part` staging; a toast confirms
-each upload. When you close the window, quit, or disconnect, Crane aborts any upload in progress and
-never starts a new one. If the latest local save is not confirmed uploaded, Crane copies it to
-**Recovered Edits** in its application data folder (`~/Library/Application Support/Crane/Recovered
-Edits` on macOS) under a folder named for the server, with a manifest of the server, remote path and
-time. A notice offers **Reveal in Finder**; dismissing it marks those copies as seen. Closing the
-editor alone does not end monitoring.
+Crane downloads the file to a working folder in its application data folder, opens it in your
+default app for that file type, and polls for changes. Settled saves re-upload through `.crane-part`
+staging; a toast confirms each upload. When you close the window, quit, or disconnect, Crane aborts
+any upload in progress and never starts a new one. If the latest local save is not confirmed
+uploaded, Crane waits up to 2 seconds for the file to settle, copies it to **Recovered Edits**
+(`~/Library/Application Support/Crane/Recovered Edits` on macOS) under a folder named for the
+server, and keeps the editor's working file under `Edit Sessions` with a `.source` link. On the next
+launch, Crane replaces the provisional copy with the working file's final content, then removes the
+working file and link; a missing working file leaves the provisional copy in place. A notice offers
+**Reveal in Finder**; dismissing it marks those copies as seen. Closing the editor alone does not end
+monitoring.
 
 ---
 
