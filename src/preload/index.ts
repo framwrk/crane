@@ -15,7 +15,7 @@ import {
   UiChannels,
   WindowChannels,
 } from "@shared/ipc/ipc.constants";
-import type { ClosePromptRequest, CloseRequestPayload, CraneApi } from "@shared/ipc/ipc-api.types";
+import type { ClosePromptRequest, CloseRequestPayload, CraneApi, LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import type { CommandId, KeybindingsState } from "@shared/keybindings/keybinding.types";
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "@shared/transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "@shared/sftp/sftp.types";
@@ -134,6 +134,8 @@ const crane: CraneApi = {
     resolveConflict: (id: string, action: ConflictAction, applyToAll: boolean): Promise<void> =>
       invoke(TransferChannels.resolveConflict, id, action, applyToAll),
     snapshots: (): Promise<TransferJobSnapshot[]> => invoke(TransferChannels.snapshots),
+    localDropIdentity: (paths: string[], destDir: string): Promise<LocalDropIdentity> =>
+      invoke(TransferChannels.localDropIdentity, paths, destDir),
     onUpdate: (cb: (snapshot: TransferJobSnapshot) => void): (() => void) => subscribe(TransferChannels.update, cb),
     onConflict: (cb: (prompt: ConflictPrompt) => void): (() => void) => subscribe(TransferChannels.conflict, cb),
     pathForFile: (file: File): string => webUtils.getPathForFile(file),

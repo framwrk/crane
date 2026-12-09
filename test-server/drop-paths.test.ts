@@ -22,10 +22,20 @@ describe("planFinderDrop", () => {
   });
 
   test("ignores a local drop into the source folder but not a remote drop", () => {
-    expect(planFinderDrop(["/Users/me/a.txt"], "/Users/me", true).groups).toEqual([]);
-    expect(planFinderDrop(["/Users/me/a.txt"], "/Users/me", false).groups).toEqual([
-      { sourceBase: "/Users/me", names: ["a.txt"] },
-    ]);
+    const local = planFinderDrop(["/Users/me/a.txt"], "/Users/me", true);
+    expect(local.groups).toEqual([]);
+    expect(local.skippedSameFolder).toEqual(["/Users/me/a.txt"]);
+    expect(planFinderDrop(["/Users/me/a.txt"], "/Users/me", false)).toEqual({
+      groups: [{ sourceBase: "/Users/me", names: ["a.txt"] }],
+      skippedSelf: [],
+      skippedSameFolder: [],
+    });
+  });
+
+  test("does not treat a shared name prefix as an ancestor", () => {
+    const plan = planFinderDrop(["/a/b"], "/a/bc", true);
+    expect(plan.skippedSelf).toEqual([]);
+    expect(plan.groups).toEqual([{ sourceBase: "/a", names: ["b"] }]);
   });
 
   test("refuses a local folder dropped into itself or a descendant", () => {

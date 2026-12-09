@@ -164,6 +164,7 @@ export const TransferChannels = {
   remove: "transfer:remove",
   resolveConflict: "transfer:resolveConflict",
   snapshots: "transfer:snapshots",
+  localDropIdentity: "transfer:localDropIdentity",
   /** main → renderer job snapshots. */
   update: "transfer:update",
   /** main → renderer conflict prompts. */

@@ -166,14 +166,38 @@ export async function enqueueLocalPaths(toPane: PaneId, paths: string[], destDir
   const pane = getState().panes[toPane];
   if (paths.length === 0 || !isUsable(pane)) return;
   const destDir = destDirOverride ?? pane.cwd;
-  const plan = planFinderDrop(paths, destDir, pane.backend.kind === "local");
-  if (plan.skippedSelf.length > 0) pushToast("Can't copy a folder into itself");
-  if (plan.groups.length === 0) return;
+  const to = endpointFor(toPane);
+  const destIsLocal = pane.backend.kind === "local";
+
+  let sameFolder: string[] = [];
+  let containers: string[] = [];
+  if (destIsLocal) {
+    try {
+      const identity = await window.crane.transfer.localDropIdentity(paths, destDir);
+      sameFolder = identity.sameFolder;
+      containers = identity.containers;
+    } catch {
+      // Identity is best-effort; the textual checks below still apply.
+    }
+  }
+
+  const ignored = new Set(sameFolder);
+  const refused = new Set(containers);
+  const candidates = paths.filter((path) => !ignored.has(path) && !refused.has(path));
+  const plan = planFinderDrop(candidates, destDir, destIsLocal);
+  const skippedSelf = [...new Set([...plan.skippedSelf, ...containers])];
+  if (skippedSelf.length > 0) pushToast("Can't copy a folder into itself");
+  if (plan.groups.length === 0) {
+    if (paths.length > 0 && skippedSelf.length === 0 && plan.skippedSameFolder.length === 0 && sameFolder.length === 0) {
+      pushToast("Only files and folders from Finder can be dropped here", "info");
+    }
+    return;
+  }
   try {
     for (const group of plan.groups) {
       await window.crane.transfer.enqueue({
         from: { kind: "local" },
-        to: endpointFor(toPane),
+        to,
         sourceBase: group.sourceBase,
         names: group.names,
         destDir,

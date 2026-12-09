@@ -6,6 +6,7 @@ import { TransferQueue } from "../services/transfer/transfer-queue";
 import { broadcast } from "../utils/broadcast";
 import { getPreferences } from "../services/prefs-store";
 import { ipcMain } from "electron";
+import { localDropIdentity } from "../services/transfer/local-drop-identity";
 import { recordTransferHistory } from "../services/transfer/transfer-history";
 
 export const transferQueue = new TransferQueue(
@@ -55,4 +56,5 @@ export function registerTransferHandlers(): void {
     transferQueue.resolveConflict(id, action, applyToAll),
   );
   handle(TransferChannels.snapshots, () => transferQueue.snapshots());
+  handle(TransferChannels.localDropIdentity, (paths: string[], destDir: string) => localDropIdentity(paths, destDir));
 }

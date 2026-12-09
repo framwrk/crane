@@ -43,6 +43,10 @@ function readDragPayload(e: React.DragEvent): DragPayload | null {
   }
 }
 
+function canAcceptFinderDrop(pane: PaneState): boolean {
+  return isUsable(pane) && (pane.backend.kind !== "sftp" || pane.backend.status === "connected");
+}
+
 function RenameInput({ paneId, entry }: { paneId: PaneId; entry: Entry }): React.JSX.Element {
   const ref = useRef<HTMLInputElement>(null);
   const committed = useRef(false);
@@ -113,7 +117,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
     const types = [...e.dataTransfer.types];
     const finder = types.includes("Files");
     if (!types.includes(DND_MIME) && !finder) return false;
-    if (finder && !isUsable(pane)) {
+    if (finder && !canAcceptFinderDrop(pane)) {
       // Not cancelling the event makes the OS show the not-allowed cursor.
       e.dataTransfer.dropEffect = "none";
       return false;
@@ -136,7 +140,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
       return;
     }
     // A refused Finder drop stays silent: no toast, no job.
-    if (!isUsable(pane)) return;
+    if (!canAcceptFinderDrop(pane)) return;
     const paths = [...e.dataTransfer.files]
       .map((file) => window.crane.transfer.pathForFile(file))
       .filter((path) => path.length > 0);
