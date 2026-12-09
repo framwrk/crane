@@ -98,6 +98,7 @@ import { glassMapping } from "@shared/appearance/glass.utils";
 import { glassPlateFor } from "@/lib/glass-plates";
 import { matchesSettingsSearch } from "@/lib/settings-search.utils";
 import { restoreSettingsOpener } from "@/lib/settings-focus.utils";
+import { speedLimitStep } from "@/lib/transfer-speed-limit.utils";
 import { versionLabel } from "@/lib/update-state.utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
@@ -390,6 +391,7 @@ function NumberField({
   min,
   max,
   step = 1,
+  stepDown,
   decimals,
   subject,
   describedBy,
@@ -402,6 +404,8 @@ function NumberField({
   min: number;
   max: number;
   step?: number;
+  /** Stepper size when decreasing; defaults to `step`. */
+  stepDown?: number;
   /** Allow fractional values with this many decimal places; omit for integers. */
   decimals?: number;
   subject: string;
@@ -449,7 +453,7 @@ function NumberField({
       />
       <Stepper
         subject={subject}
-        onStep={(delta) => onChange(clamp(round(value + delta * step)))}
+        onStep={(delta) => onChange(clamp(round(value + delta * (delta < 0 ? (stepDown ?? step) : step))))}
         canDecrement={value > min}
         canIncrement={value < max}
       />
@@ -2105,7 +2109,8 @@ function TransfersPanel({
               value={prefs.speedLimitMBps}
               min={MIN_SPEED_LIMIT_MBPS}
               max={MAX_SPEED_LIMIT_MBPS}
-              step={prefs.speedLimitMBps < 1 ? 0.1 : 1}
+              step={speedLimitStep(prefs.speedLimitMBps, 1)}
+              stepDown={speedLimitStep(prefs.speedLimitMBps, -1)}
               decimals={1}
               subject="speed limit"
               describedBy="pref-speed-limit-desc"

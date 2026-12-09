@@ -692,6 +692,11 @@ export function localCases(root: string): Case[] {
         await ui.wait(`${value}==='0.5'`, "out-of-range typed value reverts on blur");
         await ui.button("Increase speed limit");
         await ui.wait(`${value}==='0.6'`, "stepper uses 0.1 below 1 MB/s");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "1");
+        await ui.key("Tab");
+        await ui.wait(`${value}==='1'`, "limit set to exactly 1 MB/s");
+        await ui.button("Decrease speed limit");
+        await ui.wait(`${value}==='0.9'`, "decrement from 1 MB/s uses 0.1");
         await ui.fill("document.getElementById('pref-speed-limit-value')", "2");
         await ui.key("Tab");
         await ui.wait(`${value}==='2'`, "limit set to 2 MB/s");

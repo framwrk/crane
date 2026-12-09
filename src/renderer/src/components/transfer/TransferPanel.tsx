@@ -36,11 +36,11 @@ import {
   formatTransferSizePair,
   transferPercentOf as percentOf,
 } from "@/lib/transfer-summary.utils";
+import { showsHalfSpeedNote, speedLimitTooltip } from "@/lib/transfer-speed-limit.utils";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { cn } from "@/lib/utils";
 import { formatBytes } from "@/lib/format.utils";
-import { speedLimitTooltip } from "@/lib/transfer-speed-limit.utils";
 import { useAppState } from "@/store/pane.store";
 
 const LIST_ID = "transfer-panel-jobs";
@@ -1093,10 +1093,7 @@ export function TransferPanel(): React.JSX.Element {
     ...finished.filter((job) => job.state !== "failed" && job.state !== "completed"),
   ];
   const toggleLabel = panelExpanded ? "Collapse transfers" : "Expand transfers";
-  const speedLimitLabel = speedLimitTooltip(
-    speedLimitMBps,
-    active.some((job) => job.direction === "remote"),
-  );
+  const speedLimitLabel = speedLimitTooltip(speedLimitMBps, showsHalfSpeedNote(active));
 
   return (
     <>
