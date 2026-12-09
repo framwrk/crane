@@ -220,6 +220,8 @@ try {
   const read = Buffer.alloc(16 * MB, 6);
   const many = Buffer.alloc(1 * MB, 7);
   const manyNames = Array.from({ length: 20 }, (_, i) => `many-${String(i).padStart(2, "0")}.bin`);
+  const four = Buffer.alloc(2 * MB, 8);
+  const fourNames = Array.from({ length: 4 }, (_, i) => `four-${String(i).padStart(2, "0")}.bin`);
   for (const [name, data] of Object.entries({
     "up.bin": up,
     "down.bin": down,
@@ -232,6 +234,8 @@ try {
   }
   await fs.mkdir(join(root, "many"));
   await Promise.all(manyNames.map((name) => fs.writeFile(join(root, "many", name), many)));
+  await fs.mkdir(join(root, "four"));
+  await Promise.all(fourNames.map((name) => fs.writeFile(join(root, "four", name), four)));
 
   clearContainer(
     "sftp",
@@ -240,6 +244,7 @@ try {
     "/home/crane/t15-slow",
     "/home/crane/t15-read",
     "/home/crane/t15-many",
+    "/home/crane/t15-four",
   );
   clearContainer("ftp", "/home/crane/t15-s2s", "/home/crane/t15-s2s-dst");
   execFileSync("docker", ["compose", "cp", join(root, "down.bin"), "ftp:/home/crane/t15-down.bin"], {
@@ -255,6 +260,10 @@ try {
     stdio: "ignore",
   });
   execFileSync("docker", ["compose", "cp", join(root, "many"), "sftp:/home/crane/t15-many"], {
+    cwd: process.cwd(),
+    stdio: "ignore",
+  });
+  execFileSync("docker", ["compose", "cp", join(root, "four"), "sftp:/home/crane/t15-four"], {
     cwd: process.cwd(),
     stdio: "ignore",
   });
@@ -314,6 +323,45 @@ try {
       sourceBase: "/home/crane/t15-many",
       destDir: `${root}/many-down`,
       names: manyNames,
+    },
+    2 * MB,
+    true,
+  );
+  await scenario(
+    "SFTP 1 MB 0.1 MB/s",
+    1 * MB,
+    {
+      from: sftpRef,
+      to: local,
+      sourceBase: "/home/crane/t15-many",
+      destDir: `${root}/slow-one`,
+      names: [manyNames[0]],
+    },
+    0.1 * MB,
+    true,
+  );
+  await scenario(
+    "SFTP 4 x 1 MB 0.1 MB/s",
+    4 * MB,
+    {
+      from: sftpRef,
+      to: local,
+      sourceBase: "/home/crane/t15-many",
+      destDir: `${root}/slow-four`,
+      names: manyNames.slice(0, 4),
+    },
+    0.1 * MB,
+    true,
+  );
+  await scenario(
+    "SFTP 4 x 2 MB 2 MB/s",
+    8 * MB,
+    {
+      from: sftpRef,
+      to: local,
+      sourceBase: "/home/crane/t15-four",
+      destDir: `${root}/four-down`,
+      names: fourNames,
     },
     2 * MB,
     true,
