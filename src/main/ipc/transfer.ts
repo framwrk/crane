@@ -42,11 +42,10 @@ function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) 
   });
 }
 
-transferRateLimiter.setRate(speedLimitBytesPerSecond(getPreferences()));
-
 onSessionStatus((event) => transferQueue.handleSessionStatus(event));
 
 export function registerTransferHandlers(): void {
+  transferRateLimiter.setRate(speedLimitBytesPerSecond(getPreferences()));
   handle(TransferChannels.enqueue, (request: TransferRequest) => transferQueue.enqueue(request));
   handle(TransferChannels.pause, (id: string) => transferQueue.pause(id));
   handle(TransferChannels.resume, (id: string) => transferQueue.resume(id));
