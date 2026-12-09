@@ -829,7 +829,7 @@ Crane checks GitHub Releases on launch and once a day unless automatic checks ar
 [Settings](#settings). When a newer version is available, the **Update** button in the sidebar
 footer replaces the old update toast; Settings → Updates shows the same status. Click the Update
 button to check again at any time; each click runs a fresh check. The icon turns for about two
-seconds while it checks (it stays still with Reduce Motion) and switches to Download as soon as an
+seconds while it checks (it stands still at 70% opacity with Reduce Motion) and switches to Download as soon as an
 update is found. A check that never returns stops after 15 seconds and reports the failure. When
 GitHub's hourly request limit is reached, the error names the time the limit resets; with
 prereleases off and only prereleases published, the check reads "up to date" instead of an error.

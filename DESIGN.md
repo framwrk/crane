@@ -303,7 +303,7 @@ One-pixel hairlines define joined regions. Avoid double borders where two panels
 
 Motion explains state or spatial continuity: panel reveal, selection movement, transfer progress, connection status, and mode change. Never animate routine file-row entry. Respect Reduce Motion by removing transforms and using immediate or short opacity/state changes.
 
-Exception, user-requested: the sidebar Update button's refresh icon rotates only while a user-started check runs (at least 2 s, stopping on a whole turn); Reduce Motion removes the rotation. No other spinners.
+Exception, user-requested: the sidebar Update button's refresh icon rotates (1 s per turn, linear) only while a user-started check runs (at least 2 s, ending on a whole turn; an update found stops it at once). Reduce Motion replaces the rotation with a static dim. No other spinners.
 
 #### Timing
 

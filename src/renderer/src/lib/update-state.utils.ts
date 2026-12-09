@@ -113,6 +113,26 @@ export function versionLabel(info: Pick<UpdateInfo, "version" | "prerelease">): 
 }
 
 /**
+ * Live-region text for a status transition, or null to keep the previous
+ * text. A starting check clears the region so a repeated identical result is
+ * announced again; a failed check is left to the toast's own role=status.
+ */
+export function updateAnnouncement(previous: UpdateUiState["status"], next: UpdateUiState): string | null {
+  if (next.status === "countdown" && previous !== "countdown") {
+    return `Closing Crane in ${COUNTDOWN_SECONDS} seconds to update. Press the Update button to cancel.`;
+  }
+  if (previous === "countdown" && next.status === "ready") return "Update cancelled.";
+  if (next.status === "checking") return "";
+  if (previous === "checking" && next.status === "idle") {
+    return next.result === "failed" ? "" : "Crane is up to date.";
+  }
+  if (previous === "checking" && next.status === "available") {
+    return `Crane ${versionLabel(next.info)} is available.`;
+  }
+  return null;
+}
+
+/**
  * Remaining delay before a non-update check result may be shown: at least
  * MIN_CHECK_SPIN_MS, rounded up to a whole icon turn so the spin never snaps
  * back from a half turn.

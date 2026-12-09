@@ -515,10 +515,11 @@ export function localCases(root: string): Case[] {
         const status = `document.querySelector('[data-update-status]')?.dataset.updateStatus`;
         const spinProbe =
           `(()=>{const b=document.querySelector('[data-spinning]');const svg=b?.querySelector('svg');` +
-          `return JSON.stringify({spinning:!!b,animation:svg?getComputedStyle(svg).animationName:null})})()`;
+          `const style=svg?getComputedStyle(svg):null;const anim=svg?.getAnimations()[0];` +
+          `return JSON.stringify({spinning:!!b,animation:style?style.animationName:null,opacity:style?style.opacity:null,time:anim?Math.round(anim.currentTime??-1):-1})})()`;
         await ui.wait(`!!document.querySelector('[data-update-status]')`, "update button");
-        // A genuinely newer release than the built app leaves the button in
-        // the Download state, where clicking would start a download.
+        // run.ts fakes every check (result current after 5 s), so the button
+        // always settles on idle here no matter what GitHub really serves.
         await ui.wait(`${status}==='idle'`, "update button idle before the first check", 20000);
 
         // Pin no-preference first so the rotation check cannot inherit a
@@ -526,33 +527,57 @@ export function localCases(root: string): Case[] {
         await ui.call("Emulation.setEmulatedMedia", {
           features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
         });
+        let clickedAt = 0;
         try {
+          clickedAt = Date.now();
           await ui.click(`document.querySelector('[data-update-status]')`);
           await ui.wait(`${status}==='checking'`, "first check starts the spin", 2000);
-          const spinning = JSON.parse(await ui.read<string>(spinProbe)) as { spinning: boolean; animation: string | null };
+          const spinning = JSON.parse(await ui.read<string>(spinProbe)) as {
+            spinning: boolean;
+            animation: string | null;
+            opacity: string | null;
+            time: number;
+          };
           assert.ok(spinning.spinning, "the click marks the button spinning");
           assert.notEqual(spinning.animation, "none", "the refresh icon rotates while checking");
+          // Real rotation, not just an assigned rule: the running animation's
+          // own clock must advance between two samples.
+          await delay(400);
+          const later = JSON.parse(await ui.read<string>(spinProbe)) as typeof spinning;
+          assert.ok(later.time > spinning.time, `the spin animation advances (${spinning.time} -> ${later.time})`);
+
           await ui.call("Emulation.setEmulatedMedia", {
             features: [{ name: "prefers-reduced-motion", value: "reduce" }],
           });
           await ui.wait(`matchMedia('(prefers-reduced-motion: reduce)').matches===true`, "Reduce Motion emulated");
-          const frozen = JSON.parse(await ui.read<string>(spinProbe)) as { spinning: boolean; animation: string | null };
+          const frozen = JSON.parse(await ui.read<string>(spinProbe)) as typeof spinning;
           assert.ok(frozen.spinning, "still checking under Reduce Motion");
           assert.equal(frozen.animation, "none", "Reduce Motion freezes the refresh icon");
+          assert.ok(Math.abs(Number(frozen.opacity) - 0.7) < 0.01, `Reduce Motion dims the icon to 70%, got ${frozen.opacity}`);
         } finally {
           await ui.call("Emulation.setEmulatedMedia", { features: [] });
         }
-        await delay(1500);
-        const midSpin = await ui.read<string>(status);
-        assert.ok(midSpin === "checking" || midSpin === "available", `still mid-spin 1.5 s after the click, got ${midSpin}`);
-        await ui.wait(`['idle','available'].includes(${status})`, "first check settles", 4000);
+        // A healthy request may use the checker's full 15 s timeout plus the
+        // hold, so the settle wait allows both.
+        await ui.wait(`['idle','available'].includes(${status})`, "first check settles", 18000);
+        const settledAt = Date.now();
+        assert.ok(
+          settledAt - clickedAt >= 2000,
+          `the checking look is held at least 2 s from the click, was ${settledAt - clickedAt} ms`,
+        );
 
         // A found update leaves the button in the Download state, where a
-        // second click would start a download instead of a recheck.
+        // second click would start a download; only recheck from idle.
         if ((await ui.read<string>(status)) === "idle") {
+          const secondClick = Date.now();
           await ui.click(`document.querySelector('[data-update-status]')`);
           await ui.wait(`${status}==='checking'`, "second check starts", 2000);
-          await ui.wait(`['idle','available'].includes(${status})`, "second check settles", 4000);
+          await ui.wait(`['idle','available'].includes(${status})`, "second check settles", 18000);
+          const secondSettled = Date.now();
+          assert.ok(
+            secondSettled - secondClick >= 2000,
+            `the recheck is held at least 2 s from the click, was ${secondSettled - secondClick} ms`,
+          );
         }
       },
     ],

@@ -134,6 +134,21 @@ test("a rate-limited 403 and 429 name the hour the limit resets", async () => {
   }
 });
 
+test("an unusable rate-limit reset drops the try-again suffix", async () => {
+  receivePrereleaseUpdates = false;
+  mockStatus = 403;
+  mockHeaders = {
+    "x-ratelimit-remaining": "0",
+    "x-ratelimit-reset": "1e20",
+  };
+  try {
+    await expect(checker.checkForUpdate()).rejects.toThrow(/^GitHub rate limit reached$/);
+  } finally {
+    mockStatus = 200;
+    mockHeaders = {};
+  }
+});
+
 test("a plain 403 keeps the generic GitHub API error", async () => {
   mockStatus = 403;
   mockHeaders = {};

@@ -8,11 +8,39 @@ const REPO = "framwrk/crane";
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 15_000;
 
+interface FakeUpdateCheck {
+  result: "current" | "available" | "failed";
+  delayMs: number;
+}
+
+/**
+ * Test-only seam for the UI suites: CRANE_TEST_UPDATE_FAKE as
+ * {"result":"current","delayMs":5000} replaces the GitHub request with a
+ * deterministic delayed answer. "available" carries dmgUrl null, so a UI test
+ * must not click the Download state (it would open the release page).
+ */
+function fakeUpdateCheck(): FakeUpdateCheck | null {
+  const raw = process.env["CRANE_TEST_UPDATE_FAKE"];
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<FakeUpdateCheck>;
+    if (parsed.result === "current" || parsed.result === "available" || parsed.result === "failed") {
+      return { result: parsed.result, delayMs: Math.max(0, Number(parsed.delayMs) || 0) };
+    }
+  } catch {
+    // Malformed value: fall through to the real check.
+  }
+  return null;
+}
+
 /** "…; try again after HH:MM" from the reset header, or "" when unusable. */
 function rateLimitRetryTime(headers: Headers): string {
   const reset = Number(headers.get("x-ratelimit-reset"));
   if (!Number.isFinite(reset) || reset <= 0) return "";
   const at = new Date(reset * 1000);
+  // A finite but absurd reset lands outside the Date range; drop the suffix
+  // instead of printing NaN:NaN.
+  if (Number.isNaN(at.getTime())) return "";
   const pad = (value: number): string => String(value).padStart(2, "0");
   return `; try again after ${pad(at.getHours())}:${pad(at.getMinutes())}`;
 }
@@ -26,6 +54,20 @@ export interface GithubRelease {
 }
 
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
+  const fake = fakeUpdateCheck();
+  if (fake) {
+    if (fake.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, fake.delayMs));
+    if (fake.result === "failed") throw new Error("GitHub API 500");
+    if (fake.result === "available") {
+      return {
+        version: "999.0.0",
+        url: "https://github.com/framwrk/crane/releases/tag/v999.0.0",
+        prerelease: false,
+        dmgUrl: null,
+      };
+    }
+    return null;
+  }
   const includePrerelease = getPreferences().receivePrereleaseUpdates;
   const url = includePrerelease
     ? `https://api.github.com/repos/${REPO}/releases?per_page=10`

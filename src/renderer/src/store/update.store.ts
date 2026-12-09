@@ -30,6 +30,13 @@ function clearCountdown(): void {
   }
 }
 
+function clearCheckHold(): void {
+  if (checkHoldTimer !== null) {
+    clearTimeout(checkHoldTimer);
+    checkHoldTimer = null;
+  }
+}
+
 function apply(event: UpdateEvent): UpdateUiState {
   const previous = state;
   const next = reduceUpdateState(previous, event);
@@ -76,7 +83,11 @@ export function initUpdateEvents(): void {
   if (bound) return;
   bound = true;
   window.crane.app.onUpdateAvailable((info: UpdateInfo) => {
-    if (!previewing) apply({ type: "available", info });
+    if (previewing) return;
+    // The auto result owns the button now; a pending manual hold would only
+    // surface its overdue failure over the fresh update.
+    clearCheckHold();
+    apply({ type: "available", info });
   });
   window.crane.app.onUpdateDownloadState((download: UpdateDownloadState) => {
     if (previewing) return;
@@ -114,7 +125,9 @@ export async function checkForUpdates(): Promise<void> {
   checkHoldTimer = setTimeout(
     () => {
       checkHoldTimer = null;
-      if (token !== checkToken) return;
+      // Only a still-running check may land its result; anything that moved
+      // the state on (an auto update, a preview) already owns the outcome.
+      if (token !== checkToken || getUpdateState().status !== "checking") return;
       apply({ type: "check-result", info: null, error });
       if (error) pushToast(`Couldn't check for updates: ${error}`, "error");
     },
@@ -206,10 +219,7 @@ export function activateUpdateButton(): void {
 export function previewUpdateState(next: UpdateUiState | null): void {
   previewing = next !== null;
   checkToken += 1;
-  if (checkHoldTimer !== null) {
-    clearTimeout(checkHoldTimer);
-    checkHoldTimer = null;
-  }
+  clearCheckHold();
   clearCountdown();
   state = next ?? initialUpdateState;
   emit();

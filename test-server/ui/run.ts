@@ -11,7 +11,13 @@ if (!["local", "integration", "native"].includes(mode))
 const root = await mkdtemp("/tmp/crane-ui-");
 console.log(`UI fixtures: ${root} (${mode})`);
 const servers = mode === "integration" ? new Servers(root) : undefined;
-const ui = new ElectronUI(root, { ...process.env, SSH_AUTH_SOCK: servers?.socket ?? join(root, "no-user-agent") });
+const ui = new ElectronUI(root, {
+  ...process.env,
+  SSH_AUTH_SOCK: servers?.socket ?? join(root, "no-user-agent"),
+  // Deterministic update answers for the local suite's update case; real
+  // GitHub results would depend on the outside world.
+  ...(mode === "local" ? { CRANE_TEST_UPDATE_FAKE: JSON.stringify({ result: "current", delayMs: 5000 }) } : {}),
+});
 let cleanupPromise: Promise<void> | undefined;
 function cleanup(): Promise<void> {
   return (cleanupPromise ??= (async () => {

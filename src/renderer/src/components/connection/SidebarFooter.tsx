@@ -1,12 +1,6 @@
-import {
-  COUNTDOWN_SECONDS,
-  type UpdateButtonView,
-  ringDashOffset,
-  updateButtonView,
-  versionLabel,
-} from "@/lib/update-state.utils";
 import { CircleArrowUp, Download, RefreshCw, Settings } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { type UpdateButtonView, ringDashOffset, updateAnnouncement, updateButtonView } from "@/lib/update-state.utils";
 import { activateUpdateButton, useUpdateState } from "@/store/update.store";
 import { useEffect, useRef, useState } from "react";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
@@ -139,7 +133,7 @@ function UpdateFooterButton(): React.JSX.Element {
         {view.countdownText ? (
           <span className="relative text-[12px] font-normal tabular-nums">{view.countdownText}</span>
         ) : (
-          <Icon className={cn("relative size-4", view.spinning && "crane-update-spin")} />
+          <Icon className={cn("relative size-4", view.spinning && "crane-update-spin motion-reduce:opacity-70")} />
         )}
       </TooltipTrigger>
       <TooltipContent side="top">{view.label}</TooltipContent>
@@ -156,16 +150,8 @@ export function SidebarFooter(): React.JSX.Element {
   const [announcement, setAnnouncement] = useState("");
 
   useEffect(() => {
-    const previous = previousStatus.current;
-    if (update.status === "countdown" && previous !== "countdown") {
-      setAnnouncement(`Closing Crane in ${COUNTDOWN_SECONDS} seconds to update. Press the Update button to cancel.`);
-    } else if (previous === "countdown" && update.status === "ready") {
-      setAnnouncement("Update cancelled.");
-    } else if (previous === "checking" && update.status === "idle") {
-      setAnnouncement(update.result === "failed" ? "Couldn't check for updates." : "Crane is up to date.");
-    } else if (previous === "checking" && update.status === "available") {
-      setAnnouncement(`Crane ${versionLabel(update.info)} is available.`);
-    }
+    const message = updateAnnouncement(previousStatus.current, update);
+    if (message !== null) setAnnouncement(message);
     previousStatus.current = update.status;
   }, [update]);
 

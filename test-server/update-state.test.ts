@@ -5,6 +5,7 @@ import {
   initialUpdateState,
   reduceUpdateState,
   ringDashOffset,
+  updateAnnouncement,
   updateButtonView,
 } from "../src/renderer/src/lib/update-state.utils";
 import { describe, expect, test } from "bun:test";
@@ -229,6 +230,36 @@ describe("updateButtonView", () => {
     );
     expect(updateButtonView({ status: "ready", info: beta }, context).label).toContain("Crane 0.12.0 (beta) is ready");
     expect(updateButtonView({ status: "idle", result: "unknown" }, context).label).not.toContain("beta");
+  });
+});
+
+describe("updateAnnouncement", () => {
+  const checking: UpdateUiState = { status: "checking", startedAt: 0 };
+
+  test("two identical completions are each announced after the cleared check start", () => {
+    // First check: idle -> checking -> idle(current).
+    expect(updateAnnouncement("idle", checking)).toBe("");
+    expect(updateAnnouncement("checking", idle("current"))).toBe("Crane is up to date.");
+    // A second check with the same outcome clears and announces again.
+    expect(updateAnnouncement("idle", checking)).toBe("");
+    expect(updateAnnouncement("checking", idle("current"))).toBe("Crane is up to date.");
+  });
+
+  test("a failed check is left to the toast, an update is named once", () => {
+    expect(updateAnnouncement("checking", idle("failed", "offline"))).toBe("");
+    expect(updateAnnouncement("checking", { status: "available", info: info("0.13.0") })).toBe("Crane 0.13.0 is available.");
+  });
+
+  test("countdown transitions keep their announcements", () => {
+    expect(updateAnnouncement("ready", { status: "countdown", info: info(), secondsLeft: COUNTDOWN_SECONDS })).toBe(
+      "Closing Crane in 5 seconds to update. Press the Update button to cancel.",
+    );
+    expect(updateAnnouncement("countdown", { status: "ready", info: info() })).toBe("Update cancelled.");
+  });
+
+  test("unrelated transitions keep the previous text", () => {
+    expect(updateAnnouncement("available", { status: "available", info: info("0.13.0") })).toBeNull();
+    expect(updateAnnouncement("countdown", { status: "countdown", info: info(), secondsLeft: 4 })).toBeNull();
   });
 });
 

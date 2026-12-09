@@ -338,6 +338,24 @@ test("an auto update arriving during the hold wins over the pending result", asy
   expect(store.getUpdateState()).toEqual({ status: "available", info });
 });
 
+test("an auto update during the hold suppresses the rejected check's toast", async () => {
+  let reject!: (error: Error) => void;
+  checkResultImpl = () => new Promise<UpdateInfo | null>((_resolve, rejectFn) => (reject = rejectFn));
+  const before = getState().toasts.length;
+
+  const pending = store.checkForUpdates();
+  jest.advanceTimersByTime(100);
+  reject(new Error("offline"));
+  await pending;
+
+  expect(store.getUpdateState()).toEqual({ status: "checking", startedAt: 0 });
+  availableCallback?.(info);
+  expect(store.getUpdateState()).toEqual({ status: "available", info });
+  jest.advanceTimersByTime(3000);
+  expect(store.getUpdateState()).toEqual({ status: "available", info });
+  expect(getState().toasts.length - before).toBe(0);
+});
+
 test("previewing during the hold invalidates the pending result", async () => {
   let release!: (result: UpdateInfo | null) => void;
   checkResultImpl = () => new Promise<UpdateInfo | null>((resolve) => (release = resolve));
