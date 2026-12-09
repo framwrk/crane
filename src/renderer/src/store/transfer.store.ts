@@ -1,6 +1,7 @@
 import type { ConflictAction, ConflictPrompt, EndpointRef, TransferJobSnapshot } from "@shared/transfer/transfer.types";
-import { type PaneId, getState, isModalOpen, pushToast, refresh, setConflictPromptCount } from "./pane.store";
+import { type PaneId, getState, isModalOpen, isUsable, pushToast, refresh, setConflictPromptCount } from "./pane.store";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
+import { planFinderDrop } from "@/lib/drop-paths.utils";
 import { useSyncExternalStore } from "react";
 
 interface TransferUiState {
@@ -154,6 +155,30 @@ export async function enqueuePaneCopy(
       names,
       destDir: destDirOverride ?? panes[toPane].cwd,
     });
+    set({ panelExpanded: true });
+  } catch (err) {
+    pushToast((err as Error).message);
+  }
+}
+
+/** Queue Finder-dropped absolute paths into a pane's folder. */
+export async function enqueueLocalPaths(toPane: PaneId, paths: string[], destDirOverride?: string): Promise<void> {
+  const pane = getState().panes[toPane];
+  if (paths.length === 0 || !isUsable(pane)) return;
+  const destDir = destDirOverride ?? pane.cwd;
+  const plan = planFinderDrop(paths, destDir, pane.backend.kind === "local");
+  if (plan.skippedSelf.length > 0) pushToast("Can't copy a folder into itself");
+  if (plan.groups.length === 0) return;
+  try {
+    for (const group of plan.groups) {
+      await window.crane.transfer.enqueue({
+        from: { kind: "local" },
+        to: endpointFor(toPane),
+        sourceBase: group.sourceBase,
+        names: group.names,
+        destDir,
+      });
+    }
     set({ panelExpanded: true });
   } catch (err) {
     pushToast((err as Error).message);

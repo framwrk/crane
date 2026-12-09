@@ -1,0 +1,49 @@
+import { localPath } from "@shared/path/path.utils";
+
+export interface FinderDropGroup {
+  sourceBase: string;
+  names: string[];
+}
+
+export interface FinderDropPlan {
+  groups: FinderDropGroup[];
+  skippedSelf: string[];
+}
+
+/**
+ * Group absolute Finder paths by their parent folder. Local targets follow the
+ * in-app drag rules: same-folder drops are ignored and a folder dropped into
+ * itself is reported. Remote targets never skip; the server gets the copy.
+ */
+export function planFinderDrop(paths: string[], destDir: string, destIsLocal: boolean): FinderDropPlan {
+  const destination = localPath.normalize(destDir);
+  const groups = new Map<string, string[]>();
+  const skippedSelf: string[] = [];
+
+  for (const raw of paths) {
+    const path = localPath.normalize(raw);
+    if (!path || path === "." || path === "/") continue;
+
+    if (destIsLocal) {
+      const prefix = path.endsWith("/") ? path : `${path}/`;
+      if (destination === path || destination.startsWith(prefix)) {
+        skippedSelf.push(path);
+        continue;
+      }
+    }
+
+    const sourceBase = localPath.dirname(path);
+    const name = localPath.basename(path);
+    if (!name || name === "/") continue;
+    if (destIsLocal && sourceBase === destination) continue;
+
+    const names = groups.get(sourceBase) ?? [];
+    if (!names.includes(name)) names.push(name);
+    groups.set(sourceBase, names);
+  }
+
+  return {
+    groups: [...groups].map(([sourceBase, names]) => ({ sourceBase, names })),
+    skippedSelf,
+  };
+}

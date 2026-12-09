@@ -116,6 +116,8 @@ export interface CraneApi {
     snapshots(): Promise<TransferJobSnapshot[]>;
     onUpdate(cb: (snapshot: TransferJobSnapshot) => void): () => void;
     onConflict(cb: (prompt: ConflictPrompt) => void): () => void;
+    /** Absolute path of a Finder-dragged file, or "" when it has none. */
+    pathForFile(file: File): string;
   };
   favorites: {
     list(): Promise<Favorite[]>;

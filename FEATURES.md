@@ -479,6 +479,12 @@ else in the pane to drop at the current directory. The drop target highlights. B
 remote, so the same copy paths (F5, ⌘C/⌘V, drag and drop, and the row context menu) work between
 two servers.
 
+You can also drag files and folders from Finder onto either pane. A remote pane uploads them
+into its current folder, or into the folder row you drop on; a local pane makes a local copy.
+Finder drops always copy, and ⌘/⌥ are ignored. A local drop into the folder the items came from is
+ignored, a folder dropped into itself is refused with a toast, and items without a Finder path
+(such as an image dragged from a browser) are ignored.
+
 Use the keyboard instead: **F5** to copy to the other pane, **F6** to move (local only),
 or **⌘C** and **⌘V** to copy and paste.
 

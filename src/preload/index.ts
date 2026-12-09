@@ -25,7 +25,7 @@ import type { EditEventPayload, RecoveredEditsNotice } from "@shared/edit/edit.t
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/terminal.types";
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AppInfo } from "@shared/app/app.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
 
@@ -136,6 +136,7 @@ const crane: CraneApi = {
     snapshots: (): Promise<TransferJobSnapshot[]> => invoke(TransferChannels.snapshots),
     onUpdate: (cb: (snapshot: TransferJobSnapshot) => void): (() => void) => subscribe(TransferChannels.update, cb),
     onConflict: (cb: (prompt: ConflictPrompt) => void): (() => void) => subscribe(TransferChannels.conflict, cb),
+    pathForFile: (file: File): string => webUtils.getPathForFile(file),
   },
   favorites: {
     list: (): Promise<Favorite[]> => invoke(FavoriteChannels.list),
