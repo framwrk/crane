@@ -1130,7 +1130,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       const paths = [join(source, "alpha.txt"), join(source, "beta.txt"), nested];
       const backgroundPoint = (id: "left" | "right"): Promise<{ x: number; y: number }> =>
         ui.read<{ x: number; y: number }>(
-          `(() => { const r = ${grid(id)}.getBoundingClientRect(); return { x: r.left + 30, y: r.bottom - 20 }; })()`,
+          `(() => { const r = ${grid(id)}.getBoundingClientRect(); return { x: r.left + 30, y: r.top + r.height / 2 }; })()`,
         );
       const rowPoint = (name: string, id: "left" | "right"): Promise<{ x: number; y: number }> =>
         ui.read<{ x: number; y: number }>(
