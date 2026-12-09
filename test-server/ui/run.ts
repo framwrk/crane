@@ -15,8 +15,10 @@ const ui = new ElectronUI(root, {
   ...process.env,
   SSH_AUTH_SOCK: servers?.socket ?? join(root, "no-user-agent"),
   // Deterministic update answers for the local suite's update case; real
-  // GitHub results would depend on the outside world.
-  ...(mode === "local" ? { CRANE_TEST_UPDATE_FAKE: JSON.stringify({ result: "current", delayMs: 5000 }) } : {}),
+  // GitHub results would depend on the outside world. The 400 ms delay is
+  // shorter than the store's 2 s manual-check hold, so the checking window
+  // the case probes and measures comes from the hold, not the fake.
+  ...(mode === "local" ? { CRANE_TEST_UPDATE_FAKE: JSON.stringify({ result: "current", delayMs: 400 }) } : {}),
 });
 let cleanupPromise: Promise<void> | undefined;
 function cleanup(): Promise<void> {

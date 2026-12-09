@@ -518,7 +518,7 @@ export function localCases(root: string): Case[] {
           `const style=svg?getComputedStyle(svg):null;const anim=svg?.getAnimations()[0];` +
           `return JSON.stringify({spinning:!!b,animation:style?style.animationName:null,opacity:style?style.opacity:null,play:anim?anim.playState:null,time:anim?Math.round(anim.currentTime??-1):-1})})()`;
         await ui.wait(`!!document.querySelector('[data-update-status]')`, "update button");
-        // run.ts fakes every check (result current after 5 s), so the button
+        // run.ts fakes every check (result current after 400 ms), so the button
         // always settles on idle here no matter what GitHub really serves.
         await ui.wait(`${status}==='idle'`, "update button idle before the first check", 20000);
 
