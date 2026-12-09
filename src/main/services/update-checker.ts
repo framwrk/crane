@@ -53,6 +53,12 @@ export interface GithubRelease {
   assets?: Array<{ name: string; browser_download_url: string }>;
 }
 
+/** Map the request timeout to the plan's user-facing message; pass the rest through. */
+function asCheckError(err: unknown): Error {
+  if (err instanceof Error && err.name === "TimeoutError") return new Error("GitHub didn't respond");
+  return err instanceof Error ? err : new Error(String(err));
+}
+
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   const fake = fakeUpdateCheck();
   if (fake) {
@@ -72,12 +78,17 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
   const url = includePrerelease
     ? `https://api.github.com/repos/${REPO}/releases?per_page=10`
     : `https://api.github.com/repos/${REPO}/releases/latest`;
-  const res = await fetch(url, {
-    // No HTTP cache: every explicit recheck must reach GitHub again.
-    cache: "no-store",
-    signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
-    headers: { Accept: "application/vnd.github+json", "User-Agent": "crane-update-check" },
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      // No HTTP cache: every explicit recheck must reach GitHub again.
+      cache: "no-store",
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+      headers: { Accept: "application/vnd.github+json", "User-Agent": "crane-update-check" },
+    });
+  } catch (err) {
+    throw asCheckError(err);
+  }
   if (!includePrerelease && res.status === 404) {
     // Every Crane release is a prerelease, so /releases/latest answers 404
     // when prereleases are hidden: that is up to date, not a failure.
@@ -88,7 +99,12 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     throw new Error(`GitHub rate limit reached${rateLimitRetryTime(res.headers)}`);
   }
   if (!res.ok) throw new Error(`GitHub API ${res.status}`);
-  const body = (await res.json()) as GithubRelease | GithubRelease[];
+  let body: GithubRelease | GithubRelease[];
+  try {
+    body = (await res.json()) as GithubRelease | GithubRelease[];
+  } catch (err) {
+    throw asCheckError(err);
+  }
   const releases = Array.isArray(body) ? body : [body];
   setPreferenceRow("updates.lastCheck", String(Date.now()));
 

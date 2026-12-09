@@ -516,7 +516,7 @@ export function localCases(root: string): Case[] {
         const spinProbe =
           `(()=>{const b=document.querySelector('[data-spinning]');const svg=b?.querySelector('svg');` +
           `const style=svg?getComputedStyle(svg):null;const anim=svg?.getAnimations()[0];` +
-          `return JSON.stringify({spinning:!!b,animation:style?style.animationName:null,opacity:style?style.opacity:null,time:anim?Math.round(anim.currentTime??-1):-1})})()`;
+          `return JSON.stringify({spinning:!!b,animation:style?style.animationName:null,opacity:style?style.opacity:null,play:anim?anim.playState:null,time:anim?Math.round(anim.currentTime??-1):-1})})()`;
         await ui.wait(`!!document.querySelector('[data-update-status]')`, "update button");
         // run.ts fakes every check (result current after 5 s), so the button
         // always settles on idle here no matter what GitHub really serves.
@@ -536,10 +536,12 @@ export function localCases(root: string): Case[] {
             spinning: boolean;
             animation: string | null;
             opacity: string | null;
+            play: string | null;
             time: number;
           };
           assert.ok(spinning.spinning, "the click marks the button spinning");
           assert.notEqual(spinning.animation, "none", "the refresh icon rotates while checking");
+          assert.equal(spinning.play, "running", "the spin animation is actually running");
           // Real rotation, not just an assigned rule: the running animation's
           // own clock must advance between two samples.
           await delay(400);

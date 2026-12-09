@@ -182,9 +182,39 @@ test("a hung request rejects on the checker's timeout", async () => {
       caught = err;
     }
     expect(requestedMs).toBe(15_000);
-    expect((caught as Error | undefined)?.name).toBe("TimeoutError");
+    expect((caught as Error | undefined)?.message).toBe("GitHub didn't respond");
   } finally {
     AbortSignal.timeout = realTimeout;
+    globalThis.fetch = mockedFetch;
+  }
+});
+
+test("a fetch that rejects with a TimeoutError reads as no response", async () => {
+  const mockedFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+  }) as unknown as typeof fetch;
+  try {
+    await expect(checker.checkForUpdate()).rejects.toThrow("GitHub didn't respond");
+  } finally {
+    globalThis.fetch = mockedFetch;
+  }
+});
+
+test("a response body that times out mid-read reads as no response", async () => {
+  const mockedFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      json: async () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      },
+    }) as unknown as Response) as typeof fetch;
+  try {
+    await expect(checker.checkForUpdate()).rejects.toThrow("GitHub didn't respond");
+  } finally {
     globalThis.fetch = mockedFetch;
   }
 });
