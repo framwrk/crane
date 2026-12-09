@@ -3,6 +3,7 @@ import { PassThrough, type Readable, Writable } from "stream";
 import {
   createPipelinedReadStream,
   createPipelinedWriteStream,
+  pipelinedLeadBytes,
   pipelinedReadLength,
   pipelinedReadWindow,
 } from "../sftp/pipelined-streams";
@@ -164,6 +165,11 @@ const META_TIMEOUT_MS = 20_000;
  */
 let activePacedReads = 0;
 
+/** Test seam: paced reads currently holding a share of the read-ahead. */
+export function activePacedReadCount(): number {
+  return activePacedReads;
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -295,18 +301,21 @@ class SftpEndpoint implements TransferEndpoint {
         start: options.start,
         end: options.end,
         window: paced ? () => pipelinedReadWindow(transferRateLimiter.rate, activePacedReads) : undefined,
-        readLength: paced ? () => pipelinedReadLength(transferRateLimiter.rate) : undefined,
+        readLength: paced ? () => pipelinedReadLength(transferRateLimiter.rate, activePacedReads) : undefined,
+        leadBytes: paced ? () => pipelinedLeadBytes(transferRateLimiter.rate, activePacedReads) : undefined,
       });
-      if (paced) {
-        activePacedReads++;
-        stream.once("close", () => {
-          activePacedReads = Math.max(0, activePacedReads - 1);
-        });
-      }
+      if (paced) activePacedReads++;
       let released = false;
+      let pacedReleased = !paced;
       const finish = (broken: boolean): void => {
         if (released) return;
         released = true;
+        // A dropped channel never calls sftp.close back, so "close" may never
+        // fire. Release the share here, on abort/error/close, exactly once.
+        if (!pacedReleased) {
+          pacedReleased = true;
+          activePacedReads = Math.max(0, activePacedReads - 1);
+        }
         options.signal?.removeEventListener("abort", abort);
         lease.release(broken);
       };
