@@ -39,6 +39,7 @@ import { randomUUID } from "crypto";
 import { registerIpcHandlers } from "./ipc/register";
 import { runCleanup } from "./services/cleanup";
 import { startUpdateChecks } from "./services/update-checker";
+import { stopAllWatchers } from "./services/local-watch";
 import { terminalSessions } from "./ipc/terminal";
 import { transferQueue } from "./ipc/transfer";
 import { watchDevShortcuts } from "./services/dev-shortcuts";
@@ -532,6 +533,7 @@ app.on("before-quit", (event) => {
   }
 
   stopWatchingKeybindings();
+  stopAllWatchers();
   beginShutdown();
   quitting = true;
   void quitAfterTransfers();

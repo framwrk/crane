@@ -463,6 +463,52 @@ export function localCases(root: string): Case[] {
         assert.ok((await ui.read<string>("document.activeElement?.innerText ?? ''")).includes("Connect to Server"));
       },
     ],
+    [
+      "local pane refreshes itself without a manual Refresh",
+      async (ui) => {
+        const dir = join(root, "live-refresh");
+        await mkdir(dir);
+        await writeFile(join(dir, "existing.txt"), "x");
+        await ui.go(dir);
+        await ui.wait(`!!(${row("existing.txt")})`, "initial live folder");
+
+        let busy = false;
+        await writeFile(join(dir, "appeared.txt"), "x");
+        await until(
+          async () => {
+            busy ||= await ui.read<boolean>(`!!document.querySelector('[data-pane="left"][aria-busy="true"]')`);
+            return ui.read<boolean>(`!!(${row("appeared.txt")})`);
+          },
+          "new row appears without Refresh",
+          3000,
+        );
+        assert.equal(busy, false, "a quiet refresh must not mark the pane busy");
+
+        for (let i = 0; i < 60; i++) await writeFile(join(dir, `item-${String(i).padStart(2, "0")}.txt`), "x");
+        await ui.button("Refresh");
+        await ui.select("item-50.txt");
+        await ui.call("Runtime.evaluate", { expression: `${grid()}.scrollTop = 0` });
+        await delay(100);
+        const scrollTop = await ui.read<number>(`${grid()}.scrollTop`);
+
+        await writeFile(join(dir, "aaa-added.txt"), "x");
+        await ui.wait(`${grid()}.getAttribute('aria-rowcount')==='63'`, "auto refresh picked up the new row", 3000);
+        assert.equal(await ui.read<number>(`${grid()}.scrollTop`), scrollTop, "scroll position kept");
+
+        // The selected row was scrolled out of view; bring it back and check
+        // that the refresh above did not drop its selection.
+        const point = await ui.read<{ x: number; y: number }>(
+          `(()=>{const r=${grid()}.getBoundingClientRect();return {x:r.x+20,y:r.y+20}})()`,
+        );
+        await ui.call("Input.dispatchMouseEvent", { type: "mouseWheel", ...point, deltaX: 0, deltaY: 100000 });
+        await until(async () => ui.read<boolean>(`!!(${row("item-50.txt")})`), "scroll to the selected row");
+        assert.equal(
+          await ui.read<boolean>(`(${row("item-50.txt")})?.getAttribute('aria-selected')==='true'`),
+          true,
+          "selection kept",
+        );
+      },
+    ],
   ];
 }
 

@@ -6,6 +6,7 @@ import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
+import { sameEntries } from "../lib/live-refresh.utils";
 import { useSyncExternalStore } from "react";
 
 /** The left pane starts on the local disk but can host a second server; the right pane is the server (§3.1). */
@@ -210,6 +211,9 @@ const listeners = new Set<() => void>();
 
 function emit(): void {
   for (const l of listeners) l();
+  if (typeof window === "undefined" || !window.crane?.fs?.watch) return;
+  syncWatch("left");
+  syncWatch("right");
 }
 
 function subscribe(listener: () => void): () => void {
@@ -241,25 +245,66 @@ function setApp(patch: Partial<AppState>): void {
 
 const generation: Record<PaneId, number> = { left: 0, right: 0 };
 
+const AUTO_REFRESH_DEBOUNCE_MS = 250;
+const AUTO_REFRESH_MAX_WAIT_MS = 1000;
+const FOCUS_REFRESH_MIN_AGE_MS = 5000;
+
+interface AutoRefreshState {
+  timer: NodeJS.Timeout | null;
+  firstRequestAt: number | null;
+  lastFiredAt: number;
+  minIntervalMs: number;
+  dirty: boolean;
+  /** A quiet listing is running; requests collapse into one follow-up. */
+  inFlight: boolean;
+  /** Bumped by a reset, so a stale listing cannot clear a newer run. */
+  epoch: number;
+}
+
+const autoRefresh: Record<PaneId, AutoRefreshState> = {
+  left: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false, inFlight: false, epoch: 0 },
+  right: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false, inFlight: false, epoch: 0 },
+};
+const lastListedAt: Record<PaneId, number> = { left: 0, right: 0 };
+const watchedPath: Record<PaneId, string | null> = { left: null, right: null };
+
 export type NavigateMode = "push" | "replace" | "none";
+
+export interface NavigateOptions {
+  /** Auto refresh: keep loading/error/ops untouched and swallow failures. */
+  quiet?: boolean;
+}
 
 /**
  * Resolves to true only when the listing committed (cwd/history updated).
  * `toIndex` is the history slot a Back/Forward is moving to; it moves with
  * the commit, so a vanished destination leaves the index armed for a retry.
  */
-export async function navigate(id: PaneId, path: string, mode: NavigateMode = "push", toIndex?: number): Promise<boolean> {
+export async function navigate(
+  id: PaneId,
+  path: string,
+  mode: NavigateMode = "push",
+  toIndex?: number,
+  opts: NavigateOptions = {},
+): Promise<boolean> {
   const pane = state.panes[id];
   if (pane.backend.kind === "none") return false;
   const gen = ++generation[id];
+  if (!opts.quiet) resetAutoRefresh(id);
   const samePath = pane.cwd === path;
-  setPane(id, { loading: true, ...(samePath ? {} : { error: null }) });
+  if (!opts.quiet) setPane(id, { loading: true, ...(samePath ? {} : { error: null }) });
   try {
     const backend = pane.backend;
     const listing =
       backend.kind === "sftp" ? await window.crane.sftp.list(backend.sessionId, path) : await window.crane.fs.list(path);
     if (gen !== generation[id]) return false;
     const prev = state.panes[id];
+    if (opts.quiet && samePath && prev.availBytes === listing.availBytes && sameEntries(prev.entries, listing.entries)) {
+      lastListedAt[id] = Date.now();
+      // A successful re-list also retries a watcher that main could not arm.
+      syncWatch(id);
+      return true;
+    }
     let history = prev.history;
     let historyIndex = prev.historyIndex;
     if (mode === "push" && prev.cwd !== path) {
@@ -270,23 +315,23 @@ export async function navigate(id: PaneId, path: string, mode: NavigateMode = "p
       historyIndex = history.length - 1;
     }
     const keepSelection = samePath;
+    const names = keepSelection ? new Set(listing.entries.map((e) => e.name)) : null;
     setPane(id, {
       cwd: listing.path,
       entries: listing.entries,
       availBytes: listing.availBytes,
-      loading: false,
-      error: null,
+      ...(opts.quiet ? {} : { loading: false, error: null }),
       history,
       historyIndex: toIndex ?? historyIndex,
-      ...(keepSelection
-        ? {
-            selected: new Set([...prev.selected].filter((n) => listing.entries.some((e) => e.name === n))),
-          }
+      ...(names
+        ? { selected: new Set([...prev.selected].filter((n) => names.has(n))) }
         : { selected: new Set<string>(), focused: null, anchor: null, renaming: null }),
     });
+    lastListedAt[id] = Date.now();
     return true;
   } catch (err) {
     if (gen !== generation[id]) return false;
+    if (opts.quiet) return false;
     setPane(id, { loading: false, error: { path, message: (err as Error).message } });
     return false;
   }
@@ -302,6 +347,152 @@ export function refresh(id: PaneId): void {
   if (!pane.cwd) return;
   void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
   void navigate(id, pane.cwd, "none");
+}
+
+/**
+ * Drop any pending or running quiet refresh for a pane. Used when the pane's
+ * identity changes, or a user navigation supersedes it: a listing that never
+ * settles must not leave the pane unable to refresh again.
+ */
+function resetAutoRefresh(id: PaneId): void {
+  const auto = autoRefresh[id];
+  auto.epoch++;
+  if (auto.timer) clearTimeout(auto.timer);
+  auto.timer = null;
+  auto.firstRequestAt = null;
+  auto.lastFiredAt = 0;
+  auto.minIntervalMs = 0;
+  auto.dirty = false;
+  auto.inFlight = false;
+}
+
+/**
+ * Ask a pane to quietly re-list its visible folder. Calls coalesce into one
+ * trailing refresh; `minIntervalMs` caps the rate for busy folder copies.
+ */
+export function requestAutoRefresh(id: PaneId, opts: { minIntervalMs?: number } = {}): void {
+  const auto = autoRefresh[id];
+  if (opts.minIntervalMs !== undefined) auto.minIntervalMs = Math.max(auto.minIntervalMs, opts.minIntervalMs);
+  if (auto.inFlight) {
+    auto.dirty = true;
+    return;
+  }
+  auto.firstRequestAt ??= Date.now();
+  scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
+}
+
+function scheduleAutoRefresh(id: PaneId, delayMs: number): void {
+  const auto = autoRefresh[id];
+  if (auto.timer) clearTimeout(auto.timer);
+  const now = Date.now();
+  const minDue = auto.lastFiredAt + auto.minIntervalMs;
+  const deadline = (auto.firstRequestAt ?? now) + Math.max(AUTO_REFRESH_MAX_WAIT_MS, auto.minIntervalMs);
+  const when = Math.max(now, minDue, Math.min(now + delayMs, deadline));
+  auto.timer = setTimeout(() => {
+    auto.timer = null;
+    void fireAutoRefresh(id);
+  }, when - now);
+}
+
+async function fireAutoRefresh(id: PaneId): Promise<void> {
+  const auto = autoRefresh[id];
+  if (auto.inFlight) {
+    auto.dirty = true;
+    return;
+  }
+  const pane = state.panes[id];
+  const hidden = typeof document !== "undefined" && document.hidden;
+  if (pane.view === "terminal" || pane.backend.kind === "none" || !pane.cwd || hidden) {
+    auto.dirty = true;
+    auto.firstRequestAt = null;
+    auto.minIntervalMs = 0;
+    return;
+  }
+  if (pane.loading || pane.renaming !== null) {
+    auto.dirty = true;
+    // A busy pane retries at a real 250 ms cadence. Resetting the window keeps
+    // that delay separate from the burst deadline, which would otherwise be in
+    // the past and turn every retry into an immediate one.
+    auto.firstRequestAt = Date.now();
+    scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
+    return;
+  }
+  auto.dirty = false;
+  auto.firstRequestAt = null;
+  auto.lastFiredAt = Date.now();
+  auto.minIntervalMs = 0;
+  lastListedAt[id] = Date.now();
+  auto.inFlight = true;
+  const epoch = auto.epoch;
+  try {
+    void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
+    await navigate(id, pane.cwd, "none", undefined, { quiet: true });
+  } finally {
+    // A reset (backend swap or user navigation) already handed this pane to a
+    // newer run; a late settle must not clear that run's in-flight flag.
+    if (auto.epoch === epoch) {
+      auto.inFlight = false;
+      if (auto.dirty) {
+        auto.dirty = false;
+        auto.firstRequestAt = Date.now();
+        scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
+      }
+    }
+  }
+}
+
+let liveRefreshBound = false;
+
+/** Bind local-folder notifications, window focus and tab visibility once. */
+export function initLiveRefresh(): void {
+  if (liveRefreshBound) return;
+  liveRefreshBound = true;
+  window.crane.fs.onChanged(({ path, closed }) => {
+    for (const id of ["left", "right"] as const) {
+      const pane = state.panes[id];
+      if (pane.backend.kind !== "local" || pane.cwd !== path) continue;
+      // Main lost or closed the watcher: forget it so the next listing arms a
+      // fresh one instead of trusting a watch that no longer exists.
+      if (closed && watchedPath[id] === path) watchedPath[id] = null;
+      requestAutoRefresh(id);
+    }
+  });
+  window.addEventListener("focus", () => {
+    for (const id of ["left", "right"] as const) {
+      if (state.panes[id].backend.kind !== "sftp") continue;
+      if (Date.now() - lastListedAt[id] < FOCUS_REFRESH_MIN_AGE_MS) continue;
+      requestAutoRefresh(id);
+    }
+  });
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      for (const id of ["left", "right"] as const) {
+        if (autoRefresh[id].dirty) requestAutoRefresh(id);
+      }
+    });
+  }
+}
+
+/** Point main's watcher at exactly the folder each local pane shows. */
+function syncWatch(id: PaneId): void {
+  if (!window.crane?.fs?.watch) return;
+  const pane = state.panes[id];
+  const desired = pane.backend.kind === "local" && pane.cwd ? pane.cwd : null;
+  if (desired === watchedPath[id]) return;
+  watchedPath[id] = desired;
+  try {
+    void window.crane.fs
+      .watch(id, desired)
+      .then((armed) => {
+        // Main could not arm the watcher (typically the folder vanished before
+        // setup). Forget the path so the next listing tries again.
+        if (armed === false && watchedPath[id] === desired) watchedPath[id] = null;
+      })
+      .catch(() => {});
+  } catch {
+    // A test harness or an old preload without the watch bridge: stay quiet.
+  }
 }
 
 export function goBack(id: PaneId): void {
@@ -497,6 +688,7 @@ export function setConflictPromptCount(count: number): void {
 /** Swap a pane's backend; the listing, history, and shell belong to the old one. */
 export function setBackend(id: PaneId, backend: PaneBackend): void {
   generation[id]++;
+  resetAutoRefresh(id);
   setPane(id, {
     backend,
     loading: false,
@@ -518,6 +710,7 @@ export function setBackend(id: PaneId, backend: PaneBackend): void {
 /** Which view the pane shows, and the shell it owns (set by terminal.store). */
 export function setPaneTerminal(id: PaneId, patch: Partial<Pick<PaneState, "view" | "terminalId">>): void {
   setPane(id, patch);
+  if (patch.view === "files" && autoRefresh[id].dirty) requestAutoRefresh(id);
 }
 
 export function updateSessionStatus(sessionId: string, status: SessionStatus, detail?: string): void {
@@ -629,6 +822,7 @@ export function moveFocus(id: PaneId, delta: number, extend: boolean, visible: r
 }
 
 export async function initApp(): Promise<void> {
+  initLiveRefresh();
   const [home, folders, vols, prefs] = await Promise.all([
     window.crane.fs.homeDir(),
     window.crane.fs.knownFolders(),

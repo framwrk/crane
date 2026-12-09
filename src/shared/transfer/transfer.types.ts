@@ -88,6 +88,8 @@ export interface TransferJobSnapshot {
   startedAt: number;
   /** When the job reached a terminal state, so elapsed time stays fixed. */
   finishedAt?: number;
+  /** Destination endpoint, so a pane can tell whether a job writes into it. */
+  to: EndpointRef;
   destDir: string;
   totalFiles: number;
   doneFiles: number;

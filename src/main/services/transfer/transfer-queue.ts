@@ -328,6 +328,7 @@ export class TransferQueue {
       label: job.label,
       startedAt: job.startedAt,
       finishedAt: job.finishedAt,
+      to: job.request.to,
       destDir: job.request.destDir,
       totalFiles: job.planFiles.length,
       doneFiles: job.doneFiles,

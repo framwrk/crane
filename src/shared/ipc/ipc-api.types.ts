@@ -67,6 +67,12 @@ export interface CraneApi {
     reveal(p: string): Promise<void>;
     open(p: string): Promise<void>;
     readPreview(p: string, maxBytes: number): Promise<PreviewData>;
+    /** Watch one pane's visible folder; null stops watching that pane.
+     *  Resolves false when the folder could not be watched. */
+    watch(owner: "left" | "right", path: string | null): Promise<boolean>;
+    /** Local filesystem changes for a watched folder; returns unsubscribe.
+     *  `closed` marks a watcher main lost, so the renderer can arm a new one. */
+    onChanged(cb: (e: { path: string; closed?: boolean }) => void): () => void;
   };
   sftp: {
     connect(profile: ConnectProfile, attemptId?: string): Promise<ConnectResult>;
