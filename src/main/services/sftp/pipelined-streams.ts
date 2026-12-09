@@ -15,10 +15,23 @@ import type { SFTPWrapper } from "ssh2";
 const WINDOW = 32;
 const CHUNK = 128 * 1024;
 
+/**
+ * Concurrent reads to keep in flight. A limited download must not read ahead
+ * faster than the shared budget, or the wire would burst at each file start.
+ * 0.25 s of budget (2 reads at the 0.1 MB/s minimum) leaves room for RTTs up to
+ * 250 ms while keeping the lead small.
+ */
+export function pipelinedReadWindow(bytesPerSecond: number | null): number {
+  if (bytesPerSecond === null) return WINDOW;
+  return Math.min(WINDOW, Math.max(2, Math.ceil((bytesPerSecond * 0.25) / CHUNK)));
+}
+
 export interface PipelinedReadOptions {
   start?: number;
   /** Inclusive end offset, matching ssh2's createReadStream. */
   end?: number;
+  /** Re-read on each pump so turning the limit off restores the full window. */
+  window?: () => number;
 }
 
 export interface PipelinedWriteOptions {
@@ -83,6 +96,7 @@ class ReadStream extends Readable {
   private nextPush: number;
   private needPush = false;
   private sawEof = false;
+  private window: () => number;
 
   constructor(
     private sftp: SFTPWrapper,
@@ -92,6 +106,7 @@ class ReadStream extends Readable {
     super({ highWaterMark: CHUNK });
     this.handle = handle;
     this.nextPush = options.start ?? 0;
+    this.window = options.window ?? (() => WINDOW);
     this.ranges.push({ start: this.nextPush, end: options.end !== undefined ? options.end + 1 : Infinity });
   }
 
@@ -103,7 +118,8 @@ class ReadStream extends Readable {
 
   private pump(): void {
     if (this.destroyed || this.needPush) return;
-    while (this.outstanding < WINDOW && this.ranges.length > 0) {
+    const window = this.window();
+    while (this.outstanding < window && this.ranges.length > 0) {
       const range = this.ranges.shift()!;
       const offset = range.start;
       const length = Math.min(CHUNK, range.end - offset);

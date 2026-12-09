@@ -1,6 +1,6 @@
 import { type FileInfo, FileType, type Client as FtpClient } from "basic-ftp";
 import { PassThrough, type Readable, Writable } from "stream";
-import { createPipelinedReadStream, createPipelinedWriteStream } from "../sftp/pipelined-streams";
+import { createPipelinedReadStream, createPipelinedWriteStream, pipelinedReadWindow } from "../sftp/pipelined-streams";
 import { createReadStream, createWriteStream, promises as fs } from "fs";
 import { ftpTlsMode, isWebDav } from "@shared/sftp/sftp.utils";
 import { isDirMode, isSymlinkMode } from "../../utils/file-mode";
@@ -11,6 +11,7 @@ import type { SessionManager } from "../sftp/session-manager";
 import { SmbEndpoint } from "../smb/smb-endpoint";
 import { TLSSocket } from "tls";
 import { WebDavEndpoint } from "../webdav/webdav-endpoint";
+import { transferRateLimiter } from "./transfer-rate-limiter";
 
 export interface EndpointStat {
   size: number;
@@ -276,7 +277,11 @@ class SftpEndpoint implements TransferEndpoint {
     options.signal?.addEventListener("abort", abortOpen, { once: true });
     try {
       options.signal?.throwIfAborted();
-      const stream = await createPipelinedReadStream(lease.sftp, p, { start: options.start, end: options.end });
+      const stream = await createPipelinedReadStream(lease.sftp, p, {
+        start: options.start,
+        end: options.end,
+        window: () => pipelinedReadWindow(transferRateLimiter.rate),
+      });
       let released = false;
       const finish = (broken: boolean): void => {
         if (released) return;

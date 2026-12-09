@@ -8,6 +8,8 @@ import { getPreferences } from "../services/prefs-store";
 import { ipcMain } from "electron";
 import { localDropIdentity } from "../services/transfer/local-drop-identity";
 import { recordTransferHistory } from "../services/transfer/transfer-history";
+import { speedLimitBytesPerSecond } from "@shared/prefs/prefs.utils";
+import { transferRateLimiter } from "../services/transfer/transfer-rate-limiter";
 
 export const transferQueue = new TransferQueue(
   sessionManager,
@@ -39,6 +41,8 @@ function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) 
     }
   });
 }
+
+transferRateLimiter.setRate(speedLimitBytesPerSecond(getPreferences()));
 
 onSessionStatus((event) => transferQueue.handleSessionStatus(event));
 
