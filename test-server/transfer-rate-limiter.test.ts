@@ -133,6 +133,19 @@ describe("transfer rate limiter", () => {
     }
   });
 
+  test("R1: the throttle keeps one byte of writable buffer", () => {
+    const limiter = new TransferRateLimiter(new ManualClock());
+    const controller = new AbortController();
+    const throttle = createThrottle({
+      limiter,
+      weight: 1,
+      signal: controller.signal,
+      onWait: () => undefined,
+      onResume: () => undefined,
+    });
+    expect(throttle.writableHighWaterMark).toBe(1);
+  });
+
   test("T3: weight-2 payload runs at about half the budget", async () => {
     const clock = new ManualClock();
     const limiter = new TransferRateLimiter(clock);

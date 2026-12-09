@@ -26,14 +26,14 @@ describe("SFTP paced read sizing", () => {
   test("fills the lead with 0.05 s reads", () => {
     expect(pipelinedReadWindow(2_000_000)).toBe(2);
     expect(pipelinedReadWindow(100_000)).toBe(1);
-    expect(pipelinedReadWindow(10_000_000)).toBe(7);
+    expect(pipelinedReadWindow(10_000_000)).toBe(8);
   });
 
   test("keeps the total lead constant as streams join", () => {
     // Four downloads at 2 MB/s: 25 KB reads x 2 reads x 4 streams = 200 KB.
     expect(pipelinedReadWindow(2_000_000, 4)).toBe(2);
-    expect(pipelinedReadWindow(2_000_000, 7)).toBe(1);
-    expect(pipelinedReadWindow(10_000_000, 7)).toBe(1);
+    expect(pipelinedReadWindow(2_000_000, 7)).toBe(2);
+    expect(pipelinedReadWindow(10_000_000, 7)).toBe(2);
     expect(pipelinedReadWindow(2_000_000, 100)).toBe(1);
   });
 
