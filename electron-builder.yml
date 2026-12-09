@@ -5,6 +5,13 @@ directories:
 files:
   - out/**
   - package.json
+  # node-pty's build-time weight: prebuilt binaries for every platform, the
+  # Windows/Unix C sources it compiles from, and bundled third-party sources.
+  # Runtime needs only lib/ and build/Release, which asarUnpack covers.
+  - "!node_modules/node-pty/prebuilds/**"
+  - "!node_modules/node-pty/deps/**"
+  - "!node_modules/node-pty/third_party/**"
+  - "!node_modules/node-pty/src/**"
 # node-pty's spawn-helper must be executable from disk; it cannot run inside app.asar.
 asarUnpack:
   - node_modules/node-pty/**

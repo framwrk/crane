@@ -41,8 +41,51 @@ test("macOS app is ad-hoc signed with library validation disabled", async () => 
   expect(entitlements).toContain("<key>com.apple.security.cs.disable-library-validation</key>");
 });
 
-test("node-pty unpacks from the asar so its spawn-helper can execute", () => {
+test("node-pty unpacks from the asar so its spawn-helper can execute", async () => {
+  const pkg = await Bun.file(join(root, "package.json")).json();
   expect(config.asarUnpack).toContain("node_modules/node-pty/**");
+  expect(String(pkg.scripts.rebuild)).toContain("node-pty");
+  expect(pkg.trustedDependencies).toContain("node-pty");
+});
+
+test("node-pty ships only its runtime pieces, not its build-time weight", () => {
+  const patterns = config.files as string[];
+  const ignorePatterns = [
+    "!node_modules/node-pty/prebuilds/**",
+    "!node_modules/node-pty/deps/**",
+    "!node_modules/node-pty/third_party/**",
+    "!node_modules/node-pty/src/**",
+  ];
+  for (const pattern of ignorePatterns) {
+    expect(patterns).toContain(pattern);
+  }
+  // electron-builder's node_modules matcher carries only the ignore patterns,
+  // prepended with **/*; model it the same way.
+  const matcher = new FileMatcher(root, root, (pattern) => pattern);
+  matcher.prependPattern("**/*");
+  for (const pattern of patterns) {
+    if (typeof pattern === "string" && pattern.startsWith("!")) matcher.addPattern(pattern);
+  }
+  const filter = matcher.createFilter();
+  const fileStat = statSync(join(root, "package.json"));
+
+  // Runtime pieces stay packable (lib) and unpackable (native binaries).
+  for (const file of [
+    "node_modules/node-pty/lib/index.js",
+    "node_modules/node-pty/build/Release/pty.node",
+    "node_modules/node-pty/build/Release/spawn-helper",
+  ]) {
+    expect(filter(join(root, file), fileStat), file).toBe(true);
+  }
+
+  for (const file of [
+    "node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper",
+    "node_modules/node-pty/deps/winpty/misc/SetFont.cc",
+    "node_modules/node-pty/third_party/conpty/1.23.251008001/win10-x64/conpty.dll",
+    "node_modules/node-pty/src/unix/pty.cc",
+  ]) {
+    expect(filter(join(root, file), fileStat), file).toBe(false);
+  }
 });
 
 test("packaging includes runtime output and excludes project-only files", () => {
