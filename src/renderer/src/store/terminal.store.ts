@@ -27,7 +27,7 @@ export function canUseTerminal(paneId: PaneId): boolean {
 
 function hostLabel(paneId: PaneId): string {
   const backend = getState().panes[paneId].backend;
-  return backend.kind === "sftp" ? backend.host : "this Mac";
+  return backend.kind === "sftp" ? backend.host : "";
 }
 
 /** Return keyboard focus to the pane's file grid, once the files are rendered. */
@@ -105,12 +105,16 @@ export function initTerminalEvents(): void {
     if (!paneId) return;
     const host = hostLabel(paneId);
     const local = getState().panes[paneId].backend.kind === "local";
+    // A shell can end while its terminal is not the focus target (hidden
+    // terminal, the other pane active, a dialog open, a background SSH drop),
+    // so only take focus back when the exiting terminal actually had it.
+    const hadFocus = !!document.activeElement?.closest(`[data-pane="${paneId}"] [data-terminal-id]`);
     setPaneTerminal(paneId, { view: "files", terminalId: null });
-    focusPaneFiles(paneId);
+    if (hadFocus && !isModalOpen()) focusPaneFiles(paneId);
     if (event.reason === "exit") {
       pushToast(local ? "Terminal session ended" : `Terminal session on ${host} ended`, "info");
     } else {
-      pushToast(`Terminal on ${host} disconnected: ${event.message}`);
+      pushToast(local ? `Terminal closed: ${event.message}` : `Terminal on ${host} disconnected: ${event.message}`);
     }
   });
 
