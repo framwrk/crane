@@ -104,13 +104,18 @@ export function initTerminalEvents(): void {
     const paneId = paneWithTerminal(event.terminalId);
     if (!paneId) return;
     const host = hostLabel(paneId);
-    const local = getState().panes[paneId].backend.kind === "local";
-    // A shell can end while its terminal is not the focus target (hidden
-    // terminal, the other pane active, a dialog open, a background SSH drop),
-    // so only take focus back when the exiting terminal actually had it.
-    const hadFocus = !!document.activeElement?.closest(`[data-pane="${paneId}"] [data-terminal-id]`);
+    const pane = getState().panes[paneId];
+    const local = pane.backend.kind === "local";
+    // A shell can end while the pane shows files, or while the user is in the
+    // other pane (a rename input, the path editor, a dialog). Moving focus then
+    // would blur that editor and commit a half-typed name, so take focus back
+    // only when this terminal was the visible view and focus was in its pane
+    // (or nowhere, on <body>).
+    const wasShown = pane.view === "terminal";
+    const active = document.activeElement;
+    const focusInPane = !active || active === document.body || !!active.closest(`[data-pane="${paneId}"]`);
     setPaneTerminal(paneId, { view: "files", terminalId: null });
-    if (hadFocus && !isModalOpen()) focusPaneFiles(paneId);
+    if (wasShown && focusInPane && !isModalOpen()) focusPaneFiles(paneId);
     if (event.reason === "exit") {
       pushToast(local ? "Terminal session ended" : `Terminal session on ${host} ended`, "info");
     } else {
