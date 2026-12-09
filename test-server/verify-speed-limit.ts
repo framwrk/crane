@@ -210,6 +210,8 @@ try {
   const slow = Buffer.alloc(7 * MB, 4);
   const big = Buffer.alloc(64 * MB, 5);
   const read = Buffer.alloc(16 * MB, 6);
+  const many = Buffer.alloc(1 * MB, 7);
+  const manyNames = Array.from({ length: 20 }, (_, i) => `many-${String(i).padStart(2, "0")}.bin`);
   for (const [name, data] of Object.entries({
     "up.bin": up,
     "down.bin": down,
@@ -220,8 +222,17 @@ try {
   })) {
     await fs.writeFile(join(root, name), data);
   }
+  await fs.mkdir(join(root, "many"));
+  await Promise.all(manyNames.map((name) => fs.writeFile(join(root, "many", name), many)));
 
-  clearContainer("sftp", "/home/crane/t15-up", "/home/crane/t15-s2s-src", "/home/crane/t15-slow", "/home/crane/t15-read");
+  clearContainer(
+    "sftp",
+    "/home/crane/t15-up",
+    "/home/crane/t15-s2s-src",
+    "/home/crane/t15-slow",
+    "/home/crane/t15-read",
+    "/home/crane/t15-many",
+  );
   clearContainer("ftp", "/home/crane/t15-s2s", "/home/crane/t15-s2s-dst");
   execFileSync("docker", ["compose", "cp", join(root, "down.bin"), "ftp:/home/crane/t15-down.bin"], {
     cwd: process.cwd(),
@@ -232,6 +243,10 @@ try {
     stdio: "ignore",
   });
   execFileSync("docker", ["compose", "cp", join(root, "read.bin"), "sftp:/home/crane/t15-read.bin"], {
+    cwd: process.cwd(),
+    stdio: "ignore",
+  });
+  execFileSync("docker", ["compose", "cp", join(root, "many"), "sftp:/home/crane/t15-many"], {
     cwd: process.cwd(),
     stdio: "ignore",
   });
@@ -278,6 +293,20 @@ try {
     "SFTP download 2 MB/s (R1)",
     16 * MB,
     { from: sftpRef, to: local, sourceBase: "/home/crane", destDir: `${root}/read`, names: ["t15-read.bin"] },
+    2 * MB,
+    true,
+  );
+  // Default concurrency is 4 (prefs.constants.ts), matching this queue.
+  await scenario(
+    "SFTP 20 x 1 MB 2 MB/s",
+    20 * MB,
+    {
+      from: sftpRef,
+      to: local,
+      sourceBase: "/home/crane/t15-many",
+      destDir: `${root}/many-down`,
+      names: manyNames,
+    },
     2 * MB,
     true,
   );
