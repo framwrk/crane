@@ -112,6 +112,8 @@ const crane: CraneApi = {
   terminal: {
     open: (terminalId: string, sessionId: string, cols: number, rows: number): Promise<void> =>
       invoke(TerminalChannels.open, terminalId, sessionId, cols, rows),
+    openLocal: (terminalId: string, cwd: string, cols: number, rows: number): Promise<void> =>
+      invoke(TerminalChannels.openLocal, terminalId, cwd, cols, rows),
     write: (terminalId: string, data: string): void => {
       ipcRenderer.send(TerminalChannels.write, terminalId, data);
     },

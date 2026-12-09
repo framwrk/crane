@@ -10,7 +10,7 @@ to send it to the other pane. The rest of this document covers the details.
 - [Selecting files](#selecting-files)
 - [Local file management](#local-file-management)
 - [Connecting to a server](#connecting-to-a-server)
-- [SSH terminal](#ssh-terminal)
+- [Terminal](#terminal)
 - [S3 connections](#s3-connections)
 - [SMB connections](#smb-connections)
 - [SCP connections](#scp-connections)
@@ -260,33 +260,45 @@ prompt.
 
 ---
 
-## SSH terminal
+## Terminal
 
-Crane's SFTP and SCP panes include an interactive terminal on the same server. Click the
+Crane's local and SFTP/SCP panes include an interactive terminal. Click the
 **Terminal** segment in the pane's header, or press **⌃&#96;** (Control-backtick), to swap that pane's
 file browser for a login shell. Click the **Files** segment (or press **⌃&#96;** again) to return to
 the files. The path row stays visible above the terminal.
 
-- The shell starts in your login home, exactly like `ssh user@host`. Crane injects no commands or
-  environment.
-- It keeps running while the file browser is visible. Switching back and forth preserves the
-  scrollback and any running program.
+- The shell keeps running while the file browser is visible. Switching back and forth preserves
+  the scrollback and any running program.
+- **⌘C**, **⌘V**, and **⌘A** work through the Edit menu; **⌘K** clears the terminal. Every other key,
+  including **Tab**, goes to the shell.
+- If the shell exits, the pane returns to the files and a toast reports it. Crane never reconnects
+  the shell automatically; open a new one with the button or **⌃&#96;**.
+- While a pane shows its terminal it is not a copy source or destination. **F5**, **F6**,
+  pasting into it, drag and drop, New Folder, Move to Trash, Refresh, and Back/Forward do nothing.
+  Transfers that were already queued or running continue.
+- FTP, explicit FTPS, implicit FTPS, S3, SMB, and WebDAV panes show no terminal button.
+
+### Local terminal
+
+- The local shell is your login shell with `-l`, started in the pane's current folder at the
+  moment you open it. If that account shell is missing or not executable, a plain `zsh` starts
+  instead. It never follows later navigation, and Crane types nothing into it.
+- If it cannot start, the pane stays on the files with an error toast. A shell that fails while
+  open reports "Terminal closed: …". Quitting Crane or replacing
+  the pane's backend (connecting the left pane to a server) closes it without a prompt.
+
+### SSH terminal
+
+- The SSH shell starts in your login home, exactly like `ssh user@host`. Crane injects no commands
+  or environment.
 - It reuses the connection's host, port, user, and authentication (password, private key and
   passphrase, or SSH agent) over a **second SSH connection of its own**. Credentials never reach the
   renderer. Because it is a separate connection, servers with a per-user connection limit or
   `MaxStartups` see one more while the terminal is open.
-- **⌘C**, **⌘V**, and **⌘A** work through the Edit menu; **⌘K** clears the terminal. Every other key,
-  including **Tab**, goes to the shell. **⌘W** still disconnects the active remote pane, ending its
-  shell.
-- If the shell exits or its SSH connection drops, the pane returns to the files and a toast reports
-  it. Crane never reconnects the shell automatically; open a new one with the button or **⌃&#96;**.
-- While a pane shows its terminal it is not a copy source or destination. **F5**, **F6**,
-  pasting into it, drag and drop, New Folder, Move to Trash, Refresh, and Back/Forward do nothing.
-  Transfers that were already queued or running continue.
+- **⌘W** still disconnects the active remote pane, ending its shell.
 - A file-session reconnect does not interrupt the shell, because the terminal has its own
   connection. Disconnecting the file session (the **×**, **⌘W**, or exhausted reconnect attempts)
   closes the shell too. Quitting Crane closes every shell.
-- FTP, explicit FTPS, implicit FTPS, S3, SMB, and WebDAV panes show no terminal button.
 
 ---
 
@@ -911,7 +923,7 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 | `⌘I`     | Toggle inspector                                |
 | `⌘K`     | Connect to server                               |
 | `⌘W`     | Disconnect from server; with none connected and no other command holding ⌘W, close the window |
-| `⌃&#96;` | Toggle the terminal on the active SFTP pane     |
+| `⌃&#96;` | Toggle the terminal on the active pane        |
 | `⌘,`     | Settings                                        |
 
 ---

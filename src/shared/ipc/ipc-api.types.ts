@@ -109,6 +109,8 @@ export interface CraneApi {
   terminal: {
     /** Dial a shell for the pane's file session; output arrives via onData. */
     open(terminalId: string, sessionId: string, cols: number, rows: number): Promise<void>;
+    /** Dial the local pane's login shell in cwd; output arrives via onData. */
+    openLocal(terminalId: string, cwd: string, cols: number, rows: number): Promise<void>;
     write(terminalId: string, data: string): void;
     resize(terminalId: string, cols: number, rows: number): void;
     /** Ends the shell; no exit event follows. */

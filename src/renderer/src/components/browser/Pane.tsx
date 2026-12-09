@@ -48,6 +48,73 @@ function endpointHost(endpoint: string): string {
   }
 }
 
+/** Files | Terminal segmented control, shared by local and SSH panes. */
+function PaneViewToggle({
+  paneId,
+  terminalView,
+  shortcut,
+  disabled = false,
+}: {
+  paneId: PaneId;
+  terminalView: boolean;
+  shortcut: string;
+  disabled?: boolean;
+}): React.JSX.Element {
+  return (
+    <div
+      role="group"
+      aria-label="Pane view"
+      className={cn("mr-1 flex h-[22px] shrink-0 items-center rounded-full bg-[var(--fill)] p-0.5", disabled && "opacity-45")}
+    >
+      <button
+        type="button"
+        aria-label="Show Files"
+        aria-pressed={!terminalView}
+        disabled={disabled}
+        onClick={() => {
+          if (terminalView) toggleTerminal(paneId);
+        }}
+        className={cn(
+          "focus-visible:ring-ring/55 flex h-[18px] items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
+          !terminalView
+            ? "text-foreground bg-[var(--thumb)] shadow-[0_0.5px_1px_rgba(0,0,0,0.2)]"
+            : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <Folder className="size-3" />
+        <span className="hidden @min-[360px]:inline">Files</span>
+      </button>
+      <Tooltip>
+        <TooltipTrigger
+          type="button"
+          aria-label="Open Terminal"
+          aria-pressed={terminalView}
+          disabled={disabled}
+          onClick={() => {
+            if (!terminalView) toggleTerminal(paneId);
+          }}
+          className={cn(
+            "focus-visible:ring-ring/55 flex h-[18px] items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
+            terminalView
+              ? "text-foreground bg-[var(--thumb)] shadow-[0_0.5px_1px_rgba(0,0,0,0.2)]"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <SquareTerminal className="size-3" />
+          <span className="hidden @min-[360px]:inline">Terminal</span>
+        </TooltipTrigger>
+        <TooltipContent
+          side="bottom"
+          className="flex items-center gap-2"
+        >
+          Toggle Terminal
+          {shortcut && <kbd className="text-muted-foreground text-[11px] tracking-[0.04em]">{shortcut}</kbd>}
+        </TooltipContent>
+      </Tooltip>
+    </div>
+  );
+}
+
 function SortHeader({
   paneId,
   label,
@@ -413,9 +480,11 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
   const statusLeft =
     pane.view === "terminal" && pane.backend.kind === "sftp"
       ? `Terminal — ${pane.backend.username}@${pane.backend.host}`
-      : pane.loading
-        ? "Loading…"
-        : counts;
+      : pane.view === "terminal" && local
+        ? "Terminal — This Mac"
+        : pane.loading
+          ? "Loading…"
+          : counts;
 
   const failed = pane.error;
   const remote = pane.backend.kind === "sftp" ? pane.backend : null;
@@ -462,6 +531,11 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
               </span>
             </div>
             <div className="flex-1" />
+            <PaneViewToggle
+              paneId={paneId}
+              terminalView={terminalView}
+              shortcut={terminalShortcut}
+            />
             {isLeft && (
               <PaneIconButton
                 label="Replace Local Pane with Remote…"
@@ -495,62 +569,12 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
             </div>
             <div className="flex-1" />
             {remote && isSsh(remote.protocol) && !s3 && (
-              <div
-                role="group"
-                aria-label="Pane view"
-                className={cn(
-                  "mr-1 flex h-[22px] shrink-0 items-center rounded-full bg-[var(--fill)] p-0.5",
-                  remote.status !== "connected" && !pane.terminalId && "opacity-45",
-                )}
-              >
-                <button
-                  type="button"
-                  aria-label="Show Files"
-                  aria-pressed={!terminalView}
-                  disabled={remote.status !== "connected" && !pane.terminalId}
-                  onClick={() => {
-                    if (terminalView) toggleTerminal(paneId);
-                  }}
-                  className={cn(
-                    "focus-visible:ring-ring/55 flex h-[18px] items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
-                    !terminalView
-                      ? "text-foreground bg-[var(--thumb)] shadow-[0_0.5px_1px_rgba(0,0,0,0.2)]"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Folder className="size-3" />
-                  <span className="hidden @min-[360px]:inline">Files</span>
-                </button>
-                <Tooltip>
-                  <TooltipTrigger
-                    type="button"
-                    aria-label="Open Terminal"
-                    aria-pressed={terminalView}
-                    disabled={remote.status !== "connected" && !pane.terminalId}
-                    onClick={() => {
-                      if (!terminalView) toggleTerminal(paneId);
-                    }}
-                    className={cn(
-                      "focus-visible:ring-ring/55 flex h-[18px] items-center gap-1 rounded-full px-2 text-[11px] font-medium transition-colors duration-[120ms] outline-none focus-visible:ring-2",
-                      terminalView
-                        ? "text-foreground bg-[var(--thumb)] shadow-[0_0.5px_1px_rgba(0,0,0,0.2)]"
-                        : "text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    <SquareTerminal className="size-3" />
-                    <span className="hidden @min-[360px]:inline">Terminal</span>
-                  </TooltipTrigger>
-                  <TooltipContent
-                    side="bottom"
-                    className="flex items-center gap-2"
-                  >
-                    Toggle Terminal
-                    {terminalShortcut && (
-                      <kbd className="text-muted-foreground text-[11px] tracking-[0.04em]">{terminalShortcut}</kbd>
-                    )}
-                  </TooltipContent>
-                </Tooltip>
-              </div>
+              <PaneViewToggle
+                paneId={paneId}
+                terminalView={terminalView}
+                shortcut={terminalShortcut}
+                disabled={remote.status !== "connected" && !pane.terminalId}
+              />
             )}
             <PaneIconButton
               label="More"
@@ -684,12 +708,12 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
         )}
       </div>
 
-      {pane.backend.kind === "sftp" && pane.terminalId && (
+      {pane.terminalId && (
         <div className={cn("relative flex min-h-0 flex-1 flex-col", !terminalView && "hidden")}>
           <TerminalView
             paneId={paneId}
             terminalId={pane.terminalId}
-            sessionId={pane.backend.sessionId}
+            sessionId={pane.backend.kind === "sftp" ? pane.backend.sessionId : undefined}
             visible={terminalView}
           />
         </div>

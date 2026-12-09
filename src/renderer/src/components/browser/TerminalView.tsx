@@ -66,7 +66,8 @@ export function TerminalView({
 }: {
   paneId: "left" | "right";
   terminalId: string;
-  sessionId: string;
+  /** Only SSH shells have a file session; local shells pass nothing. */
+  sessionId?: string;
   visible: boolean;
 }): React.JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);

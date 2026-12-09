@@ -73,6 +73,13 @@ Verify that:
   preload entry points, renderer HTML, JavaScript, CSS, fonts, and other built assets exist.
 - Production dependencies remain present, including `better-sqlite3`, `ssh2`, and
   `basic-ftp`. Native binaries have matching files in `app.asar.unpacked`.
+- `node-pty` (the local terminal) is a second native dependency: `bun run rebuild` compiles
+  `better-sqlite3,node-pty`, and `asarUnpack` covers `node_modules/node-pty/**`. Its
+  `spawn-helper` must exist unpacked, be executable, and pass `codesign -v`; node-pty 1.1.0's
+  published `prebuilds/**/spawn-helper` ships without its execute bit, so the rebuild's
+  `build/Release/spawn-helper` is the copy that works. The package excludes node-pty's
+  build-time weight (`prebuilds`, `deps`, `third_party`, `src`), so the published prebuild
+  helpers never reach the app and only `lib/` and `build/Release` ship.
 - The distributable ZIP contains the same `Info.plist` and `app.asar` as the inspected
   app. Run `unzip -tq` on the ZIP and `hdiutil verify` on the DMG to check their integrity.
 

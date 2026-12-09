@@ -121,7 +121,9 @@ export function Toolbar(): React.JSX.Element {
   const context = terminalView
     ? pane.backend.kind === "sftp"
       ? `${pane.backend.username}@${pane.backend.host}`
-      : ""
+      : pane.backend.kind === "local"
+        ? "This Mac"
+        : ""
     : pane.backend.kind === "sftp"
       ? pane.backend.s3
         ? `${pane.backend.s3.bucket}${pane.backend.s3.endpoint ? ` — ${pane.backend.s3.endpoint}` : ""}`

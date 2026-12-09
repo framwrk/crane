@@ -1,5 +1,5 @@
 import { type ElectronUI, button, delay, dialogInput, grid, pane, row, until } from "./electron";
-import { cp, mkdir, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -584,6 +584,86 @@ export function localCases(root: string): Case[] {
             `the recheck is held at least 2 s from the click, was ${secondSettled - secondClick} ms`,
           );
         }
+      },
+    ],
+    [
+      "local terminal opens in the pane folder, survives hiding and exits cleanly",
+      async (ui) => {
+        const dir = join(root, "terminal-dir");
+        await mkdir(dir, { recursive: true });
+        await writeFile(join(dir, "marker.txt"), "still here");
+        await ui.go(dir);
+        await ui.button("Open Terminal", pane());
+        await ui.wait(`!!${pane()}.querySelector('.xterm')`, "terminal surface");
+        await ui.wait(`${pane()}.querySelector('.xterm-rows')?.innerText.trim().length>0`, "shell prompt", 20000);
+        await ui.wait("document.activeElement?.classList.contains('xterm-helper-textarea')", "terminal focus");
+        await ui.call("Input.insertText", { text: "pwd" });
+        await ui.key("Enter");
+        // pwd prints the shell's own spelling; /var and /tmp differ from the
+        // node spelling, so accept either.
+        const real = await realpath(dir);
+        const pwdRows = `${pane()}.querySelector('.xterm-rows')?.innerText.replaceAll('\\n',' ')`;
+        await ui.wait(
+          `${pwdRows}.includes(${JSON.stringify(dir)}) || ${pwdRows}.includes(${JSON.stringify(real)})`,
+          "pwd shows the pane folder",
+          10000,
+        );
+
+        // The same shell process must survive hiding: tag its pid in the buffer.
+        const pidRows = `(${pane()}.querySelector('.xterm-rows')?.innerText ?? '')`;
+        const lastPid = `(()=>{const m=[...(${pidRows}).matchAll(/crane-pid=(\\d+)/g)];return m.length?m[m.length-1][1]:''})()`;
+        // Typing while the previous command's output is still rendering drops
+        // characters, so type only once the buffer has gone quiet, and confirm
+        // the whole line landed before running it.
+        const typeCommand = async (text: string): Promise<void> => {
+          await ui.click(`${pane()}.querySelector('.xterm')`);
+          await until(
+            async () => {
+              const first = await ui.read<string>(`${pane()}.querySelector('.xterm-rows')?.innerText ?? ''`);
+              await delay(150);
+              const second = await ui.read<string>(`${pane()}.querySelector('.xterm-rows')?.innerText ?? ''`);
+              return first === second && second.trim().length > 0;
+            },
+            "shell quiet before typing",
+            5000,
+          );
+          await ui.call("Input.insertText", { text });
+          await ui.wait(`${pidRows}.includes(${JSON.stringify(text)})`, "typed line complete", 3000);
+          await delay(100);
+          await ui.key("Enter");
+        };
+        await typeCommand("echo crane-scrollback-marker");
+        await typeCommand("echo crane-pid=$$");
+        await ui.wait(
+          `${pidRows}.includes('crane-scrollback-marker') && /crane-pid=\\d+/.test(${pidRows})`,
+          "pid tagged in scrollback",
+          10000,
+        );
+        const pidBefore = await ui.read<string>(lastPid);
+        assert.ok(/^\d+$/.test(pidBefore), "echo $$ printed the shell pid");
+
+        await ui.button("Show Files", pane());
+        await ui.wait(`${pane()}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "file list returns");
+        // ⌃` is a native File-menu accelerator; deliver it as a desktop keystroke.
+        ui.native('keystroke "`" using control down');
+        await ui.wait(
+          `!${pane()}.querySelector('[role=grid]').getBoundingClientRect().height && ${pidRows}.includes('crane-scrollback-marker')`,
+          "terminal returns with scrollback",
+        );
+
+        await typeCommand("echo crane-pid=$$");
+        await ui.wait(`(${pidRows}).match(/crane-pid=\\d+/g)?.length>=2`, "second pid echo", 10000);
+        const pidAfter = await ui.read<string>(lastPid);
+        assert.equal(pidAfter, pidBefore, "the same shell process survived hiding");
+
+        await typeCommand("exit");
+        await ui.wait("document.body.innerText.includes('Terminal session ended')", "ended toast", 15000);
+        await ui.wait(`${pane()}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "files after shell exit");
+        await until(
+          async () =>
+            (await ui.read<boolean>(`${pane()}.querySelector('[role=grid]').contains(document.activeElement)`)) === true,
+          "focus back in the pane grid after exit",
+        );
       },
     ],
   ];

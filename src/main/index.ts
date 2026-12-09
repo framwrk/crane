@@ -30,6 +30,7 @@ import type { ClosePromptCounts } from "@shared/ipc/ipc-api.types";
 import type { ClosePromptMode } from "@shared/window/close-prompt";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
 import type { IpcResult } from "@shared/ipc/ipc.types";
+import { closeAllTerminals } from "./ipc/terminal";
 import { closePromptCopy } from "@shared/window/close-prompt";
 import { getPreferences } from "./services/prefs-store";
 import { is } from "@electron-toolkit/utils";
@@ -40,7 +41,6 @@ import { registerIpcHandlers } from "./ipc/register";
 import { runCleanup } from "./services/cleanup";
 import { startUpdateChecks } from "./services/update-checker";
 import { stopAllWatchers } from "./services/local-watch";
-import { terminalSessions } from "./ipc/terminal";
 import { transferQueue } from "./ipc/transfer";
 import { watchDevShortcuts } from "./services/dev-shortcuts";
 
@@ -385,7 +385,7 @@ function cleanupWork(): Promise<{ timedOut: boolean; remaining: number; editsTim
   beginShutdown();
   cleanupRun ??= runCleanup({
     shutdownTransfers: () => transferQueue.shutdown(),
-    closeTerminals: () => terminalSessions.closeAll(),
+    closeTerminals: () => closeAllTerminals(),
     pendingEdits: () => editSessions.pendingCount(),
     closeEdits: () => editSessions.closeAll(),
     disconnectAll: () => sessionManager.disconnectAll(),
