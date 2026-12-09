@@ -1214,5 +1214,37 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await disconnect(ui);
     },
   ]);
+  cases.push([
+    "sftp: destination pane fills in per item without a manual Refresh",
+    async (ui) => {
+      await connect(ui, s, "sftp");
+      const count = (): Promise<number> => ui.read<number>(`Number(${grid("right")}.getAttribute('aria-rowcount'))`);
+      const base = await count();
+
+      const dir = join(source, "live-upload");
+      await mkdir(dir);
+      for (let i = 0; i < 43; i++)
+        await writeFile(join(dir, `live-${String(i).padStart(2, "0")}.bin`), Buffer.alloc(4 * 1024 * 1024, i));
+      await ui.go(dir);
+      await clear(ui);
+      await ui.key("a", 4);
+      await ui.key("F5");
+      await ui.wait(`!!(${job})`, "live refresh upload enqueued");
+
+      let grewWhileRunning = false;
+      const deadline = Date.now() + 60000;
+      while (Date.now() < deadline) {
+        if ((await count()) > base) {
+          grewWhileRunning = await ui.read<boolean>(`!(${job}).querySelector('[aria-label="Remove transfer from list"]')`);
+          if (grewWhileRunning) break;
+        }
+        await delay(100);
+      }
+      assert.equal(grewWhileRunning, true, "destination rows grow while the job is still running");
+
+      await terminal(ui, "Completed", 120000);
+      await ui.wait(`Number(${grid("right")}.getAttribute('aria-rowcount'))===${base + 43}`, "full destination count", 30000);
+    },
+  ]);
   return cases;
 }

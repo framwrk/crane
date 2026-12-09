@@ -91,6 +91,14 @@ the setting across launches, and it is the same setting as the one in [Settings]
 **Status line.** Each pane's footer shows item count and free space (`19 items, 42.39 GB
 available`). With a selection, it switches to `3 of 19 selected`.
 
+**Live refresh.** A local folder updates itself when another app creates, renames, or deletes
+something in it. A remote folder fills in as each transferred item finishes, and refreshes when you
+switch back to Crane if it was listed more than five seconds earlier. These automatic refreshes
+never show **Loading…**, never block file operations, and keep your selection, focus, and scroll
+position. **⌘R** still refreshes on demand, which is the way to see other people's remote changes
+immediately. Network volumes (SMB or AFP mounts in Finder) may not report local changes: use **⌘R**
+there. Transfer staging files are never listed, even with hidden files shown.
+
 **Large directories** are virtualized: Crane renders only the visible rows, so a 10,000-file
 directory opens and scrolls without stalling.
 
@@ -138,7 +146,8 @@ discards its totals.
 | Clear selection | **Escape**, or click empty space       |
 
 Selection survives a refresh of the same directory: if you re-list a folder, whatever still exists
-stays selected.
+stays selected. This includes automatic refreshes, which also keep the focused row and scroll
+position.
 
 ---
 
@@ -490,7 +499,8 @@ Use the keyboard instead: **F5** to copy to the other pane, **F6** to move (loca
 or **⌘C** and **⌘V** to copy and paste.
 
 Copies go through the **transfer queue** in the floating transfer panel, including local copies.
-Local moves run directly and support undo.
+The destination pane fills in item by item as each file or folder finishes, without a manual
+refresh. Local moves run directly and support undo.
 
 ### How a transfer runs
 

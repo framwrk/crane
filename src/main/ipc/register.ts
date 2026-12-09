@@ -4,9 +4,12 @@ import { AppChannels, FsChannels, UiChannels } from "@shared/ipc/ipc.constants";
 import type { ContextMenuItem, IpcResult } from "@shared/ipc/ipc.types";
 import { app, ipcMain, shell } from "electron";
 import { downloadUpdate, installUpdate } from "../services/update-downloader";
+import { stopAllWatchers, watchDir } from "../services/local-watch";
 import type { UpdateInfo } from "@shared/update/update.types";
+import { broadcast } from "../utils/broadcast";
 import { checkForUpdate } from "../services/update-checker";
 import { databasePath } from "../services/database";
+import { isAbsolute } from "path";
 import { isAllowedExternalUrl } from "../utils/navigation-policy";
 import { logFilePath } from "../services/logger";
 import { popupContextMenu } from "../services/context-menu";
@@ -52,6 +55,13 @@ export function registerIpcHandlers(): void {
   handle(FsChannels.move, localOps.moveMany);
   handle(FsChannels.reveal, localOps.revealInFinder);
   handle(FsChannels.open, localOps.openWithDefault);
+  handle(FsChannels.watch, (owner: unknown, path: unknown) => {
+    if (owner !== "left" && owner !== "right") throw new Error("Unknown pane for watch");
+    if (path !== null && (typeof path !== "string" || !isAbsolute(path))) {
+      throw new Error("Watch path must be absolute");
+    }
+    watchDir(owner, path, (changed) => broadcast(FsChannels.changed, { path: changed }));
+  });
   handle(FsChannels.readPreview, async (p: string, maxBytes: number) => {
     const entry = await localFs.statEntry(p);
     const buf = await localFs.readBytes(p, maxBytes);
@@ -68,6 +78,10 @@ export function registerIpcHandlers(): void {
   registerPrefHandlers();
   registerKeybindingHandlers();
   registerTerminalHandlers();
+
+  // Watchers belong to the window that asked for them; a reload or crash
+  // must not leave one watching a folder nobody displays.
+  app.on("web-contents-created", (_event, contents) => contents.once("destroyed", stopAllWatchers));
 
   handle(AppChannels.version, () => app.getVersion());
   handle(AppChannels.info, () => ({

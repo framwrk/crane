@@ -14,6 +14,8 @@ export const FsChannels = {
   move: "fs:move",
   reveal: "fs:reveal",
   open: "fs:open",
+  watch: "fs:watch",
+  changed: "fs:changed",
 } as const;
 
 export const FolderSizeChannels = {

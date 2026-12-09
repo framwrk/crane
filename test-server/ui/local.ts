@@ -463,6 +463,44 @@ export function localCases(root: string): Case[] {
         assert.ok((await ui.read<string>("document.activeElement?.innerText ?? ''")).includes("Connect to Server"));
       },
     ],
+    [
+      "local pane refreshes itself without a manual Refresh",
+      async (ui) => {
+        const dir = join(root, "live-refresh");
+        await mkdir(dir);
+        await writeFile(join(dir, "existing.txt"), "x");
+        await ui.go(dir);
+        await ui.wait(`!!(${row("existing.txt")})`, "initial live folder");
+
+        let busy = false;
+        await writeFile(join(dir, "appeared.txt"), "x");
+        await until(
+          async () => {
+            busy ||= await ui.read<boolean>(`!!document.querySelector('[data-pane="left"][aria-busy="true"]')`);
+            return ui.read<boolean>(`!!(${row("appeared.txt")})`);
+          },
+          "new row appears without Refresh",
+          3000,
+        );
+        assert.equal(busy, false, "a quiet refresh must not mark the pane busy");
+
+        for (let i = 0; i < 60; i++) await writeFile(join(dir, `item-${String(i).padStart(2, "0")}.txt`), "x");
+        await ui.button("Refresh");
+        await ui.select("item-010.txt");
+        await ui.call("Runtime.evaluate", { expression: `${grid()}.scrollTop = 200` });
+        await delay(100);
+        const scrollTop = await ui.read<number>(`${grid()}.scrollTop`);
+
+        await writeFile(join(dir, "zzz-added.txt"), "x");
+        await ui.wait(`${grid()}.getAttribute('aria-rowcount')==='63'`, "auto refresh picked up the new row", 3000);
+        assert.equal(await ui.read<number>(`${grid()}.scrollTop`), scrollTop, "scroll position kept");
+        assert.equal(
+          await ui.read<boolean>(`(${row("item-010.txt")})?.getAttribute('aria-selected')==='true'`),
+          true,
+          "selection kept",
+        );
+      },
+    ],
   ];
 }
 

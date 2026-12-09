@@ -1,0 +1,81 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { stopAllWatchers, watchDir } from "../src/main/services/local-watch";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+const dirs: string[] = [];
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "crane-watch-"));
+  dirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  stopAllWatchers();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+test("a file created in the folder produces one debounced notify", async () => {
+  const dir = tempDir();
+  let calls = 0;
+  watchDir("left", dir, () => calls++);
+  writeFileSync(join(dir, "a.txt"), "a");
+  await wait(700);
+  expect(calls).toBe(1);
+  await wait(500);
+  expect(calls).toBe(1);
+});
+
+test("a burst of writes stays bounded by the max wait", async () => {
+  const dir = tempDir();
+  let calls = 0;
+  watchDir("left", dir, () => calls++);
+  for (let i = 0; i < 200; i++) writeFileSync(join(dir, `f-${i}.txt`), "x");
+  await wait(1500);
+  expect(calls).toBeGreaterThanOrEqual(1);
+  expect(calls).toBeLessThanOrEqual(3);
+});
+
+test(".DS_Store is ignored", async () => {
+  const dir = tempDir();
+  let calls = 0;
+  watchDir("left", dir, () => calls++);
+  writeFileSync(join(dir, ".DS_Store"), "x");
+  await wait(500);
+  expect(calls).toBe(0);
+});
+
+test("watching the same path twice keeps one watcher", async () => {
+  const dir = tempDir();
+  let calls = 0;
+  watchDir("left", dir, () => calls++);
+  watchDir("left", dir, () => calls++);
+  writeFileSync(join(dir, "a.txt"), "a");
+  await wait(700);
+  expect(calls).toBe(1);
+});
+
+test("stopping a watcher ends notifications", async () => {
+  const dir = tempDir();
+  let calls = 0;
+  watchDir("right", dir, () => calls++);
+  watchDir("right", null, () => calls++);
+  writeFileSync(join(dir, "a.txt"), "a");
+  await wait(500);
+  expect(calls).toBe(0);
+});
+
+test("a folder that is already gone notifies once instead of throwing", async () => {
+  const dir = join(tempDir(), "missing");
+  let calls = 0;
+  watchDir("left", dir, () => calls++);
+  await wait(50);
+  expect(calls).toBe(1);
+});
+
+// Bun's macOS fs.watch never reports a watched directory being deleted (Node
+// and Electron do, and local-watch closes and notifies on the next event).
+// That branch stays covered in the app rather than here.

@@ -67,6 +67,10 @@ export interface CraneApi {
     reveal(p: string): Promise<void>;
     open(p: string): Promise<void>;
     readPreview(p: string, maxBytes: number): Promise<PreviewData>;
+    /** Watch one pane's visible folder; null stops watching that pane. */
+    watch(owner: "left" | "right", path: string | null): Promise<void>;
+    /** Local filesystem changes for a watched folder; returns unsubscribe. */
+    onChanged(cb: (e: { path: string }) => void): () => void;
   };
   sftp: {
     connect(profile: ConnectProfile, attemptId?: string): Promise<ConnectResult>;

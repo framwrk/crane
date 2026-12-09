@@ -11,6 +11,7 @@ function failedJob(id: string): TransferJobSnapshot {
     label: "1 item → /home/crane",
     startedAt: now - 1000,
     finishedAt: now,
+    to: { kind: "sftp", sessionId: "s1" },
     destDir: "/home/crane",
     totalFiles: 1,
     doneFiles: 0,

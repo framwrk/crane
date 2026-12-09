@@ -1,8 +1,24 @@
-import type { ConflictAction, ConflictPrompt, EndpointRef, TransferJobSnapshot } from "@shared/transfer/transfer.types";
-import { type PaneId, getState, isModalOpen, isUsable, pushToast, refresh, setConflictPromptCount } from "./pane.store";
+import type {
+  ConflictAction,
+  ConflictPrompt,
+  EndpointRef,
+  TransferItemState,
+  TransferJobSnapshot,
+} from "@shared/transfer/transfer.types";
+import {
+  type PaneId,
+  getState,
+  isModalOpen,
+  isUsable,
+  pushToast,
+  refresh,
+  requestAutoRefresh,
+  setConflictPromptCount,
+} from "./pane.store";
 import type { LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { planFinderDrop } from "@/lib/drop-paths.utils";
+import { liveRefreshTargets } from "../lib/live-refresh.utils";
 import { useSyncExternalStore } from "react";
 
 interface TransferUiState {
@@ -14,6 +30,8 @@ interface TransferUiState {
 
 let state: TransferUiState = { jobs: [], prompts: [], panelExpanded: false, announcement: "" };
 const removedIds = new Set<string>();
+/** Last item states per job, so only newly finished items trigger a refresh. */
+const jobItems = new Map<string, Map<string, TransferItemState>>();
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<TransferUiState>): void {
@@ -45,41 +63,52 @@ export function getTransferJobs(): TransferJobSnapshot[] {
   return state.jobs;
 }
 
+/** One job update from main: panel state plus per-item live refresh. */
+export function handleTransferUpdate(snapshot: TransferJobSnapshot): void {
+  if (removedIds.has(snapshot.id)) return;
+  const existing = state.jobs.find((j) => j.id === snapshot.id);
+  const wasTerminal = existing && TERMINAL_TRANSFER_STATES.includes(existing.state);
+  const jobs = existing ? state.jobs.map((j) => (j.id === snapshot.id ? snapshot : j)) : [...state.jobs, snapshot];
+  const finished = !wasTerminal && TERMINAL_TRANSFER_STATES.includes(snapshot.state);
+  const failed = finished && snapshot.state === "failed";
+  // Compute this once for the event: a modal changes which live region owns
+  // the failure for its whole lifetime. Base UI keeps both regions in the
+  // accessibility tree, so writing to both would announce twice.
+  const modalOpen = failed && isModalOpen();
+  const failure = failed ? `Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}` : "";
+  set({
+    jobs,
+    panelExpanded: state.panelExpanded || !existing,
+    // Failures announce from one region only. A trailing zero-width space
+    // alternates so a repeat still changes the live region.
+    ...(finished &&
+      (!failed || !modalOpen) && {
+        announcement: nextAnnouncement(failed ? failure : `${snapshot.label} ${snapshot.state}`),
+      }),
+  });
+  const panes = (["left", "right"] as const).map((id) => {
+    const pane = getState().panes[id];
+    return { id, backend: pane.backend, cwd: pane.cwd };
+  });
+  const targets = liveRefreshTargets(jobItems.get(snapshot.id), snapshot, panes);
+  jobItems.set(snapshot.id, new Map(snapshot.items.map((item) => [item.name, item.state])));
+  for (const id of targets.now) requestAutoRefresh(id);
+  for (const id of targets.throttled) requestAutoRefresh(id, { minIntervalMs: 2000 });
+  if (finished) {
+    requestAutoRefresh("left");
+    requestAutoRefresh("right");
+    if (failed && modalOpen) {
+      // The panel is covered; the toast is the only live announcement.
+      pushToast(failure);
+    }
+  }
+}
+
 let bound = false;
 export function initTransferEvents(): void {
   if (bound) return;
   bound = true;
-  window.crane.transfer.onUpdate((snapshot) => {
-    if (removedIds.has(snapshot.id)) return;
-    const existing = state.jobs.find((j) => j.id === snapshot.id);
-    const wasTerminal = existing && TERMINAL_TRANSFER_STATES.includes(existing.state);
-    const jobs = existing ? state.jobs.map((j) => (j.id === snapshot.id ? snapshot : j)) : [...state.jobs, snapshot];
-    const finished = !wasTerminal && TERMINAL_TRANSFER_STATES.includes(snapshot.state);
-    const failed = finished && snapshot.state === "failed";
-    // Compute this once for the event: a modal changes which live region owns
-    // the failure for its whole lifetime. Base UI keeps both regions in the
-    // accessibility tree, so writing to both would announce twice.
-    const modalOpen = failed && isModalOpen();
-    const failure = failed ? `Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}` : "";
-    set({
-      jobs,
-      panelExpanded: state.panelExpanded || !existing,
-      // Failures announce from one region only. A trailing zero-width space
-      // alternates so a repeat still changes the live region.
-      ...(finished &&
-        (!failed || !modalOpen) && {
-          announcement: nextAnnouncement(failed ? failure : `${snapshot.label} ${snapshot.state}`),
-        }),
-    });
-    if (finished) {
-      refresh("left");
-      refresh("right");
-      if (failed && modalOpen) {
-        // The panel is covered; the toast is the only live announcement.
-        pushToast(failure);
-      }
-    }
-  });
+  window.crane.transfer.onUpdate(handleTransferUpdate);
   window.crane.transfer.onConflict((prompt) => {
     set({ prompts: [...state.prompts, prompt] });
     setConflictPromptCount(state.prompts.length);
@@ -117,6 +146,7 @@ export function itemAction(id: string, name: string, action: "pause" | "resume" 
 
 export function removeJob(id: string): void {
   removedIds.add(id);
+  jobItems.delete(id);
   void window.crane.transfer.remove(id);
   set({ jobs: state.jobs.filter((j) => j.id !== id), announcement: "" });
 }
@@ -124,6 +154,7 @@ export function removeJob(id: string): void {
 export function clearFinishedJobs(): void {
   for (const job of state.jobs.filter((j) => TERMINAL_TRANSFER_STATES.includes(j.state))) {
     removedIds.add(job.id);
+    jobItems.delete(job.id);
     void window.crane.transfer.remove(job.id);
   }
   set({ jobs: state.jobs.filter((j) => !TERMINAL_TRANSFER_STATES.includes(j.state)), announcement: "" });

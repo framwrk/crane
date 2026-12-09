@@ -6,6 +6,7 @@ import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
+import { sameEntries } from "../lib/live-refresh.utils";
 import { useSyncExternalStore } from "react";
 
 /** The left pane starts on the local disk but can host a second server; the right pane is the server (§3.1). */
@@ -210,6 +211,9 @@ const listeners = new Set<() => void>();
 
 function emit(): void {
   for (const l of listeners) l();
+  if (typeof window === "undefined" || !window.crane?.fs?.watch) return;
+  syncWatch("left");
+  syncWatch("right");
 }
 
 function subscribe(listener: () => void): () => void {
@@ -241,25 +245,59 @@ function setApp(patch: Partial<AppState>): void {
 
 const generation: Record<PaneId, number> = { left: 0, right: 0 };
 
+const AUTO_REFRESH_DEBOUNCE_MS = 250;
+const AUTO_REFRESH_MAX_WAIT_MS = 1000;
+const FOCUS_REFRESH_MIN_AGE_MS = 5000;
+
+interface AutoRefreshState {
+  timer: NodeJS.Timeout | null;
+  firstRequestAt: number | null;
+  lastFiredAt: number;
+  minIntervalMs: number;
+  dirty: boolean;
+}
+
+const autoRefresh: Record<PaneId, AutoRefreshState> = {
+  left: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false },
+  right: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false },
+};
+const lastListedAt: Record<PaneId, number> = { left: 0, right: 0 };
+const watchedPath: Record<PaneId, string | null> = { left: null, right: null };
+
 export type NavigateMode = "push" | "replace" | "none";
+
+export interface NavigateOptions {
+  /** Auto refresh: keep loading/error/ops untouched and swallow failures. */
+  quiet?: boolean;
+}
 
 /**
  * Resolves to true only when the listing committed (cwd/history updated).
  * `toIndex` is the history slot a Back/Forward is moving to; it moves with
  * the commit, so a vanished destination leaves the index armed for a retry.
  */
-export async function navigate(id: PaneId, path: string, mode: NavigateMode = "push", toIndex?: number): Promise<boolean> {
+export async function navigate(
+  id: PaneId,
+  path: string,
+  mode: NavigateMode = "push",
+  toIndex?: number,
+  opts: NavigateOptions = {},
+): Promise<boolean> {
   const pane = state.panes[id];
   if (pane.backend.kind === "none") return false;
   const gen = ++generation[id];
   const samePath = pane.cwd === path;
-  setPane(id, { loading: true, ...(samePath ? {} : { error: null }) });
+  if (!opts.quiet) setPane(id, { loading: true, ...(samePath ? {} : { error: null }) });
   try {
     const backend = pane.backend;
     const listing =
       backend.kind === "sftp" ? await window.crane.sftp.list(backend.sessionId, path) : await window.crane.fs.list(path);
     if (gen !== generation[id]) return false;
     const prev = state.panes[id];
+    if (opts.quiet && samePath && prev.availBytes === listing.availBytes && sameEntries(prev.entries, listing.entries)) {
+      lastListedAt[id] = Date.now();
+      return true;
+    }
     let history = prev.history;
     let historyIndex = prev.historyIndex;
     if (mode === "push" && prev.cwd !== path) {
@@ -274,8 +312,7 @@ export async function navigate(id: PaneId, path: string, mode: NavigateMode = "p
       cwd: listing.path,
       entries: listing.entries,
       availBytes: listing.availBytes,
-      loading: false,
-      error: null,
+      ...(opts.quiet ? {} : { loading: false, error: null }),
       history,
       historyIndex: toIndex ?? historyIndex,
       ...(keepSelection
@@ -284,9 +321,11 @@ export async function navigate(id: PaneId, path: string, mode: NavigateMode = "p
           }
         : { selected: new Set<string>(), focused: null, anchor: null, renaming: null }),
     });
+    lastListedAt[id] = Date.now();
     return true;
   } catch (err) {
     if (gen !== generation[id]) return false;
+    if (opts.quiet) return false;
     setPane(id, { loading: false, error: { path, message: (err as Error).message } });
     return false;
   }
@@ -302,6 +341,96 @@ export function refresh(id: PaneId): void {
   if (!pane.cwd) return;
   void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
   void navigate(id, pane.cwd, "none");
+}
+
+/**
+ * Ask a pane to quietly re-list its visible folder. Calls coalesce into one
+ * trailing refresh; `minIntervalMs` caps the rate for busy folder copies.
+ */
+export function requestAutoRefresh(id: PaneId, opts: { minIntervalMs?: number } = {}): void {
+  const auto = autoRefresh[id];
+  if (opts.minIntervalMs !== undefined) auto.minIntervalMs = Math.max(auto.minIntervalMs, opts.minIntervalMs);
+  auto.firstRequestAt ??= Date.now();
+  scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
+}
+
+function scheduleAutoRefresh(id: PaneId, delayMs: number): void {
+  const auto = autoRefresh[id];
+  if (auto.timer) clearTimeout(auto.timer);
+  const now = Date.now();
+  const minDue = auto.lastFiredAt + auto.minIntervalMs;
+  const deadline = (auto.firstRequestAt ?? now) + Math.max(AUTO_REFRESH_MAX_WAIT_MS, auto.minIntervalMs);
+  const when = Math.max(now, minDue, Math.min(now + delayMs, deadline));
+  auto.timer = setTimeout(() => {
+    auto.timer = null;
+    void fireAutoRefresh(id);
+  }, when - now);
+}
+
+async function fireAutoRefresh(id: PaneId): Promise<void> {
+  const auto = autoRefresh[id];
+  const pane = state.panes[id];
+  const hidden = typeof document !== "undefined" && document.hidden;
+  if (pane.view === "terminal" || pane.backend.kind === "none" || !pane.cwd || hidden) {
+    auto.dirty = true;
+    auto.firstRequestAt = null;
+    auto.minIntervalMs = 0;
+    return;
+  }
+  if (pane.loading || pane.renaming !== null) {
+    auto.dirty = true;
+    scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
+    return;
+  }
+  auto.dirty = false;
+  auto.firstRequestAt = null;
+  auto.lastFiredAt = Date.now();
+  auto.minIntervalMs = 0;
+  lastListedAt[id] = Date.now();
+  void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
+  await navigate(id, pane.cwd, "none", undefined, { quiet: true });
+}
+
+let liveRefreshBound = false;
+
+/** Bind local-folder notifications, window focus and tab visibility once. */
+export function initLiveRefresh(): void {
+  if (liveRefreshBound) return;
+  liveRefreshBound = true;
+  window.crane.fs.onChanged(({ path }) => {
+    for (const id of ["left", "right"] as const) {
+      const pane = state.panes[id];
+      if (pane.backend.kind === "local" && pane.cwd === path) requestAutoRefresh(id);
+    }
+  });
+  window.addEventListener("focus", () => {
+    for (const id of ["left", "right"] as const) {
+      if (state.panes[id].backend.kind !== "sftp") continue;
+      if (Date.now() - lastListedAt[id] < FOCUS_REFRESH_MIN_AGE_MS) continue;
+      requestAutoRefresh(id);
+    }
+  });
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      for (const id of ["left", "right"] as const) {
+        if (autoRefresh[id].dirty) requestAutoRefresh(id);
+      }
+    });
+  }
+}
+
+/** Point main's watcher at exactly the folder each local pane shows. */
+function syncWatch(id: PaneId): void {
+  const pane = state.panes[id];
+  const desired = pane.backend.kind === "local" && pane.cwd ? pane.cwd : null;
+  if (desired === watchedPath[id]) return;
+  watchedPath[id] = desired;
+  try {
+    void window.crane.fs.watch(id, desired).catch(() => {});
+  } catch {
+    // A test harness or an old preload without the watch bridge: stay quiet.
+  }
 }
 
 export function goBack(id: PaneId): void {
@@ -518,6 +647,7 @@ export function setBackend(id: PaneId, backend: PaneBackend): void {
 /** Which view the pane shows, and the shell it owns (set by terminal.store). */
 export function setPaneTerminal(id: PaneId, patch: Partial<Pick<PaneState, "view" | "terminalId">>): void {
   setPane(id, patch);
+  if (patch.view === "files" && autoRefresh[id].dirty) requestAutoRefresh(id);
 }
 
 export function updateSessionStatus(sessionId: string, status: SessionStatus, detail?: string): void {
@@ -629,6 +759,7 @@ export function moveFocus(id: PaneId, delta: number, extend: boolean, visible: r
 }
 
 export async function initApp(): Promise<void> {
+  initLiveRefresh();
   const [home, folders, vols, prefs] = await Promise.all([
     window.crane.fs.homeDir(),
     window.crane.fs.knownFolders(),

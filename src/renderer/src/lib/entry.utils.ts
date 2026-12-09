@@ -1,4 +1,5 @@
 import type { Entry, SortDir, SortKey } from "@shared/fs/fs.types";
+import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
@@ -14,7 +15,9 @@ export function visibleEntries(
   showHidden: boolean,
   foldersFirst = true,
 ): Entry[] {
-  const filtered = showHidden ? [...entries] : entries.filter((e) => !e.hidden);
+  // Staging files are an implementation detail: a live refresh would make
+  // them flash in and out, so they stay hidden even with Show Hidden on.
+  const filtered = entries.filter((e) => !e.name.endsWith(PART_SUFFIX) && (showHidden || !e.hidden));
   const sign = sortDir === "asc" ? 1 : -1;
   filtered.sort((a, b) => {
     const da = isDirLike(a);
