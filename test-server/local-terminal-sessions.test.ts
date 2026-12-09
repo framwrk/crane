@@ -14,6 +14,7 @@ class FakePty implements PtyProcess {
   written: string[] = [];
   resized: Array<[number, number]> = [];
   killed: string | null = null;
+  resizeThrows: Error | null = null;
   private dataListener: ((chunk: Buffer) => void) | null = null;
   private exitListener: ((event: { exitCode: number }) => void) | null = null;
 
@@ -26,6 +27,7 @@ class FakePty implements PtyProcess {
   }
 
   resize(cols: number, rows: number): void {
+    if (this.resizeThrows) throw this.resizeThrows;
     this.resized.push([cols, rows]);
   }
 
@@ -175,6 +177,58 @@ test("unknown ids are no-ops", async () => {
   expect(() => h.sessions.resize("nope", 80, 24)).not.toThrow();
   expect(() => h.sessions.close("nope")).not.toThrow();
   expect(h.calls).toHaveLength(0);
+});
+
+test("a resize racing the PTY close is a no-op until onExit lands", async () => {
+  const h = harness();
+  await h.sessions.open("t1", tmpdir(), 80, 24);
+  const pty = h.ptys[0]!;
+  pty.resizeThrows = new Error("ioctl(2) failed, EBADF");
+  expect(() => h.sessions.resize("t1", 100, 30)).not.toThrow();
+  expect(h.exits).toEqual([]);
+  pty.emitExit(0);
+  expect(h.exits).toEqual([{ terminalId: "t1", reason: "exit", exitCode: 0 }]);
+  expect(() => h.sessions.resize("t1", 100, 30)).not.toThrow();
+  expect(h.exits).toHaveLength(1);
+});
+
+test("an unexpected resize failure takes the error path instead of escaping", async () => {
+  const h = harness();
+  await h.sessions.open("t1", tmpdir(), 80, 24);
+  h.ptys[0]!.resizeThrows = new Error("boom");
+  h.sessions.resize("t1", 100, 30);
+  expect(h.exits).toEqual([{ terminalId: "t1", reason: "error", message: "boom" }]);
+  expect(() => h.sessions.resize("t1", 100, 30)).not.toThrow();
+  expect(h.exits).toHaveLength(1);
+});
+
+test("an unusable account shell falls back to plain zsh", () => {
+  expect(loginShell("/nonexistent-crane-shell")).toBe("/bin/zsh");
+  expect(loginShell("/bin/zsh")).toBe("/bin/zsh");
+  expect(loginShell("")).toBe(loginShell());
+});
+
+test("closeAll kills every shell and emits no exit events", async () => {
+  const h = harness();
+  await h.sessions.open("t1", tmpdir(), 80, 24);
+  await h.sessions.open("t2", tmpdir(), 80, 24);
+  h.sessions.closeAll();
+  expect(h.ptys[0]?.killed).not.toBeNull();
+  expect(h.ptys[1]?.killed).not.toBeNull();
+  expect(h.exits).toEqual([]);
+  h.ptys[0]?.emitExit(0);
+  h.ptys[1]?.emitExit(0);
+  expect(h.exits).toEqual([]);
+});
+
+test("closeAllTerminals ends both the SSH and the local sessions", async () => {
+  const source = await Bun.file(join(import.meta.dir, "../src/main/ipc/terminal.ts")).text();
+  const body = source.slice(
+    source.indexOf("export function closeAllTerminals"),
+    source.indexOf("export function registerTerminalHandlers"),
+  );
+  expect(body).toContain("terminalSessions.closeAll()");
+  expect(body).toContain("localTerminals.closeAll()");
 });
 
 test("a duplicate id reuses the shell for the same folder and is EEXIST for another", async () => {

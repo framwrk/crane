@@ -281,7 +281,8 @@ the files. The path row stays visible above the terminal.
 ### Local terminal
 
 - The local shell is your login shell with `-l`, started in the pane's current folder at the
-  moment you open it. It never follows later navigation, and Crane types nothing into it.
+  moment you open it. If that account shell is missing or not executable, a plain `zsh` starts
+  instead. It never follows later navigation, and Crane types nothing into it.
 - If it cannot start, the pane stays on the files with an error toast. Quitting Crane or replacing
   the pane's backend (connecting the left pane to a server) closes it without a prompt.
 

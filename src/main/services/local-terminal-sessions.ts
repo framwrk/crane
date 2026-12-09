@@ -34,13 +34,25 @@ interface LocalTerminal {
   finished: boolean;
 }
 
-/** The user's login shell; userInfo can fail in stripped-down environments. */
-export function loginShell(): string {
+/**
+ * The user's login shell, or plain zsh when the account's shell is missing or
+ * not executable: that spawn would exit 1 and only toast "Terminal session
+ * ended". Tests may pass an account shell explicitly.
+ */
+export function loginShell(accountShell?: string | null): string {
+  const fallback = "/bin/zsh";
+  let shell: string;
   try {
-    return userInfo().shell || "/bin/zsh";
+    shell = accountShell || userInfo().shell || fallback;
   } catch {
-    return "/bin/zsh";
+    shell = fallback;
   }
+  try {
+    accessSync(shell, constants.X_OK);
+  } catch {
+    return fallback;
+  }
+  return shell;
 }
 
 function dimension(value: number): number {
@@ -49,6 +61,12 @@ function dimension(value: number): number {
 
 function codedError(code: string, message: string): NodeJS.ErrnoException {
   return Object.assign(new Error(message), { code });
+}
+
+/** node-pty reports a PTY fd that is already closed as a failed ioctl. */
+function ptyClosing(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.includes("ioctl") || message.includes("EBADF");
 }
 
 function existingDir(cwd: string): string {
@@ -113,9 +131,19 @@ export class LocalTerminalSessions {
   }
 
   resize(terminalId: string, cols: number, rows: number): void {
-    const process = this.terminals.get(terminalId)?.process;
-    if (!process) return;
-    process.resize(dimension(cols), dimension(rows));
+    const terminal = this.terminals.get(terminalId);
+    if (!terminal) return;
+    try {
+      terminal.process.resize(dimension(cols), dimension(rows));
+    } catch (err) {
+      // A resize can race the PTY's own close: the fd is already gone (EBADF)
+      // and onExit lands a moment later, so that case stays a no-op. Anything
+      // else is unexpected and takes the one-shot error/cleanup path instead of
+      // escaping into the ipcMain handler.
+      if (ptyClosing(err)) return;
+      const message = err instanceof Error && err.message ? err.message : String(err);
+      this.release(terminal, { terminalId, reason: "error", message });
+    }
   }
 
   /** User-initiated close: the renderer already knows, so emit no exit. */
