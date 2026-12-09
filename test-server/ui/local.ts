@@ -610,10 +610,30 @@ export function localCases(root: string): Case[] {
         );
 
         // The same shell process must survive hiding: tag its pid in the buffer.
-        const pidRows = `${pane()}.querySelector('.xterm-rows')?.innerText ?? ''`;
+        const pidRows = `(${pane()}.querySelector('.xterm-rows')?.innerText ?? '')`;
         const lastPid = `(()=>{const m=[...(${pidRows}).matchAll(/crane-pid=(\\d+)/g)];return m.length?m[m.length-1][1]:''})()`;
-        await ui.call("Input.insertText", { text: "echo crane-scrollback-marker; echo crane-pid=$$" });
-        await ui.key("Enter");
+        // Typing while the previous command's output is still rendering drops
+        // characters, so type only once the buffer has gone quiet, and confirm
+        // the whole line landed before running it.
+        const typeCommand = async (text: string): Promise<void> => {
+          await ui.click(`${pane()}.querySelector('.xterm')`);
+          await until(
+            async () => {
+              const first = await ui.read<string>(`${pane()}.querySelector('.xterm-rows')?.innerText ?? ''`);
+              await delay(150);
+              const second = await ui.read<string>(`${pane()}.querySelector('.xterm-rows')?.innerText ?? ''`);
+              return first === second && second.trim().length > 0;
+            },
+            "shell quiet before typing",
+            5000,
+          );
+          await ui.call("Input.insertText", { text });
+          await ui.wait(`${pidRows}.includes(${JSON.stringify(text)})`, "typed line complete", 3000);
+          await delay(100);
+          await ui.key("Enter");
+        };
+        await typeCommand("echo crane-scrollback-marker");
+        await typeCommand("echo crane-pid=$$");
         await ui.wait(
           `${pidRows}.includes('crane-scrollback-marker') && /crane-pid=\\d+/.test(${pidRows})`,
           "pid tagged in scrollback",
@@ -631,15 +651,12 @@ export function localCases(root: string): Case[] {
           "terminal returns with scrollback",
         );
 
-        await ui.click(`${pane()}.querySelector('.xterm')`);
-        await ui.call("Input.insertText", { text: "echo crane-pid=$$" });
-        await ui.key("Enter");
+        await typeCommand("echo crane-pid=$$");
         await ui.wait(`(${pidRows}).match(/crane-pid=\\d+/g)?.length>=2`, "second pid echo", 10000);
         const pidAfter = await ui.read<string>(lastPid);
         assert.equal(pidAfter, pidBefore, "the same shell process survived hiding");
 
-        await ui.call("Input.insertText", { text: "exit" });
-        await ui.key("Enter");
+        await typeCommand("exit");
         await ui.wait("document.body.innerText.includes('Terminal session ended')", "ended toast", 15000);
         await ui.wait(`${pane()}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "files after shell exit");
         await until(
