@@ -167,6 +167,32 @@ test("an exit for a hidden terminal does not pull focus, even on <body>", () => 
   expect(focused).toEqual([]);
 });
 
+test("an exit with focus on <body> returns focus to the grid", () => {
+  spot = "body";
+  installDocument();
+  exitCallback?.({ terminalId: "t-left", reason: "exit", exitCode: 0 });
+  expect(focused).toEqual(["grid:true"]);
+  expect(getState().panes.left.view).toBe("files");
+});
+
+test("a failed open while focus is in this pane's terminal returns focus to the grid", async () => {
+  spot = "left-terminal";
+  installDocument();
+  openLocalError = new Error("timed out");
+  await terminal.openTerminal("left", "t-left", 80, 24);
+  expect(focused).toEqual(["grid:true"]);
+  expect(getState().panes.left.view).toBe("files");
+});
+
+test("a failed open while focus is on <body> returns focus to the grid", async () => {
+  spot = "body";
+  installDocument();
+  openLocalError = new Error("timed out");
+  await terminal.openTerminal("left", "t-left", 80, 24);
+  expect(focused).toEqual(["grid:true"]);
+  expect(getState().panes.left.view).toBe("files");
+});
+
 test("a local shell error reads as a closed terminal, not a disconnected host", () => {
   spot = "left-terminal";
   installDocument();
