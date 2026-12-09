@@ -1,6 +1,12 @@
 import { Readable, Writable } from "node:stream";
 import { type TransferEndpoint, activePacedReadCount, makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { afterEach, describe, expect, test } from "bun:test";
+import {
+  createPipelinedReadStream,
+  pipelinedLeadBytes,
+  pipelinedReadLength,
+  pipelinedReadWindow,
+} from "../src/main/services/sftp/pipelined-streams";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { digestEndpoint } from "../src/main/services/transfer/transfer-verification";
 import { pipeline } from "node:stream/promises";
@@ -21,7 +27,16 @@ interface FakeSftp {
   close: (handle: Buffer, cb: (err: Error | null) => void) => void;
 }
 
-function fakeSftp(options: { size?: number; closeNever?: boolean; failRead?: boolean } = {}): {
+function fakeSftp(
+  options: {
+    size?: number;
+    closeNever?: boolean;
+    failRead?: boolean;
+    onIssue?: (outstanding: number, length: number) => void;
+    delayFor?: (position: number) => number;
+    onFirstReadDone?: (issued: number) => void;
+  } = {},
+): {
   sftp: FakeSftp;
   lengths: number[];
   maxOutstanding: () => number;
@@ -29,6 +44,8 @@ function fakeSftp(options: { size?: number; closeNever?: boolean; failRead?: boo
   const size = options.size ?? 256 * 1024;
   const handle = Buffer.from("handle");
   let outstanding = 0;
+  let issued = 0;
+  let firstDone = false;
   let max = 0;
   const lengths: number[] = [];
   const sftp: FakeSftp = {
@@ -37,10 +54,17 @@ function fakeSftp(options: { size?: number; closeNever?: boolean; failRead?: boo
     },
     read(_h, buffer, offset, length, position, cb) {
       outstanding++;
+      issued++;
       max = Math.max(max, outstanding);
       lengths.push(length);
+      options.onIssue?.(outstanding, length);
+      const delay = options.delayFor ? options.delayFor(position) : 2;
       setTimeout(() => {
         outstanding--;
+        if (position === 0 && !firstDone) {
+          firstDone = true;
+          options.onFirstReadDone?.(issued);
+        }
         if (options.failRead) {
           cb(new Error("channel dropped"), 0, buffer.subarray(offset, offset));
           return;
@@ -52,7 +76,7 @@ function fakeSftp(options: { size?: number; closeNever?: boolean; failRead?: boo
         }
         buffer.fill(7, offset, offset + bytesRead);
         cb(null, bytesRead, buffer.subarray(offset, offset + bytesRead));
-      }, 2);
+      }, delay);
     },
     close(_h, cb) {
       if (!options.closeNever) setImmediate(() => cb(null));
@@ -118,6 +142,80 @@ describe("SFTP endpoint pacing", () => {
     await Promise.all(streams.map((stream) => pipeline(stream, sink(3))));
     for (const wallet of wallets) expect(Math.max(...wallet.lengths)).toBeLessThanOrEqual(34_000);
     expect(activePacedReadCount()).toBe(0);
+  });
+
+  test("S1: three endpoint paced streams keep each read within its share", async () => {
+    const rate = 2_000_000;
+    transferRateLimiter.setRate(rate);
+    const holders: { stream: Readable | null }[] = [];
+    const budgets: number[] = [];
+    const wallets = [];
+    for (let i = 0; i < 3; i++) {
+      const holder: { stream: Readable | null } = { stream: null };
+      holders.push(holder);
+      budgets.push(0);
+      const index = i;
+      wallets.push(
+        fakeSftp({
+          size: 4 * 1024 * 1024,
+          onIssue: (outstanding, length) => {
+            const buffered = holder.stream?.readableLength ?? 0;
+            budgets[index] = Math.max(budgets[index], outstanding * length + buffered);
+          },
+        }),
+      );
+    }
+    const streams = await Promise.all(
+      wallets.map(({ sftp }) => endpointFor(sftp).endpoint.createReadStream("/file", { paced: true })),
+    );
+    streams.forEach((stream, i) => {
+      holders[i].stream = stream;
+    });
+    await Promise.all(streams.map((stream) => pipeline(stream, sink(3))));
+    const share = rate / 3;
+    const lead = share * 0.1;
+    const length = Math.min(CHUNK, Math.max(16 * 1024, Math.round(share * 0.05)));
+    for (const budget of budgets) expect(budget).toBeLessThanOrEqual(lead + length + 1);
+    expect(activePacedReadCount()).toBe(0);
+  });
+
+  test("S1: an unpaced stream finishing does not release a paced share", async () => {
+    transferRateLimiter.setRate(2_000_000);
+    const pacedWallet = fakeSftp({ size: 4 * 1024 * 1024 });
+    const paced = await endpointFor(pacedWallet.sftp).endpoint.createReadStream("/file", { paced: true });
+    expect(activePacedReadCount()).toBe(1);
+
+    const unpacedWallet = fakeSftp();
+    const unpaced = await endpointFor(unpacedWallet.sftp).endpoint.createReadStream("/file", { paced: false });
+    await pipeline(unpaced, sink());
+    expect(activePacedReadCount()).toBe(1);
+
+    const closed = new Promise<void>((resolve) => paced.once("close", () => resolve()));
+    paced.destroy();
+    await closed;
+    expect(activePacedReadCount()).toBe(0);
+  });
+
+  test("S1: out-of-order buffered bytes count against the lead", async () => {
+    const rate = 320_000;
+    transferRateLimiter.setRate(rate);
+    let issuedAtFirstDone = 0;
+    const { sftp } = fakeSftp({
+      size: 256 * 1024,
+      delayFor: (position) => (position === 0 ? 100 : 1),
+      onFirstReadDone: (issued) => {
+        issuedAtFirstDone = issued;
+      },
+    });
+    const stream = await createPipelinedReadStream(sftp as never, "/file", {
+      window: () => pipelinedReadWindow(rate, 1),
+      readLength: () => pipelinedReadLength(rate, 1),
+      leadBytes: () => pipelinedLeadBytes(rate, 1),
+    });
+    await pipeline(stream, sink(2));
+    // The second read finishes first and waits in the ready map; the lead must
+    // stop the pump until the first read lands, so only two reads are issued.
+    expect(issuedAtFirstDone).toBe(2);
   });
 
   test("a read error releases the share", async () => {
