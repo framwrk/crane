@@ -25,9 +25,11 @@ export interface LimiterClock {
   clearTimeout(handle: unknown): void;
 }
 
+export type AcquireResult = "granted" | "retry";
+
 interface Waiter {
   bytes: number;
-  resolve(): void;
+  resolve(result: AcquireResult): void;
   reject(reason: unknown): void;
   signal: AbortSignal;
   onAbort(): void;
@@ -72,34 +74,39 @@ export class TransferRateLimiter {
   }
 
   setRate(bytesPerSecond: number | null): void {
+    const nextRate = bytesPerSecond !== null && Number.isFinite(bytesPerSecond) && bytesPerSecond > 0 ? bytesPerSecond : null;
+    if (nextRate === this.rateBytesPerSec) return;
     const now = this.clock.now();
-    const wasOff = this.rateBytesPerSec === null;
-    this.refill(this.rateBytesPerSec, now);
-    this.rateBytesPerSec =
-      bytesPerSecond !== null && Number.isFinite(bytesPerSecond) && bytesPerSecond > 0 ? bytesPerSecond : null;
+    const previous = this.rateBytesPerSec;
+    const wasOff = previous === null;
+    this.refill(previous, now);
+    this.rateBytesPerSec = nextRate;
     this.lastRefill = now;
-    if (this.rateBytesPerSec === null) {
+    if (nextRate === null) {
       this.tokens = 0;
       this.clearTimer();
       this.resolveAll();
       return;
     }
-    const capacity = this.rateBytesPerSec * CAPACITY_SECONDS;
+    const capacity = nextRate * CAPACITY_SECONDS;
     this.tokens = wasOff ? capacity : Math.min(capacity, Math.max(-this.sliceBytes(), this.tokens));
+    // A queued grant sized at the old rate would burst through the new one.
+    // Wake it with retry so the throttle re-slices to the smaller piece.
+    if (previous !== null && nextRate < previous) this.retryWaiters();
     this.schedule();
   }
 
-  /** Resolves when the bucket can afford `bytes`; rejects with the signal's reason on abort. */
-  acquire(bytes: number, signal: AbortSignal): Promise<void> {
+  /** Resolves when the bucket can afford `bytes`, or "retry" after a rate drop. */
+  acquire(bytes: number, signal: AbortSignal): Promise<AcquireResult> {
     if (signal.aborted) return Promise.reject(signal.reason);
     const rate = this.rateBytesPerSec;
-    if (rate === null) return Promise.resolve();
+    if (rate === null) return Promise.resolve("granted");
     this.refill(rate, this.clock.now());
     if (this.waiters.length === 0 && this.tokens >= 0) {
       this.tokens -= bytes;
-      return Promise.resolve();
+      return Promise.resolve("granted");
     }
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<AcquireResult>((resolve, reject) => {
       const waiter: Waiter = {
         bytes,
         resolve,
@@ -145,7 +152,7 @@ export class TransferRateLimiter {
       const waiter = this.waiters.shift()!;
       this.detach(waiter);
       this.tokens -= waiter.bytes;
-      waiter.resolve();
+      waiter.resolve("granted");
     }
     this.schedule();
   }
@@ -180,7 +187,17 @@ export class TransferRateLimiter {
     this.waiters = [];
     for (const waiter of waiters) {
       this.detach(waiter);
-      waiter.resolve();
+      waiter.resolve("granted");
+    }
+  }
+
+  /** Releases queued waiters without charging, so a throttle can re-slice them. */
+  private retryWaiters(): void {
+    const waiters = this.waiters;
+    this.waiters = [];
+    for (const waiter of waiters) {
+      this.detach(waiter);
+      waiter.resolve("retry");
     }
   }
 }
@@ -211,7 +228,7 @@ export function createThrottle(opts: ThrottleOptions): Transform {
           const size = Math.min(chunk.length - offset, limiter.sliceBytes());
           const piece = chunk.subarray(offset, offset + size);
           onWait();
-          await limiter.acquire(piece.length * weight, signal);
+          if ((await limiter.acquire(piece.length * weight, signal)) === "retry") continue;
           onResume();
           offset += size;
           this.push(piece);

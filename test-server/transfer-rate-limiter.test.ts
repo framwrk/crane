@@ -204,14 +204,58 @@ describe("transfer rate limiter", () => {
     const controller = new AbortController();
     await limiter.acquire(100, controller.signal);
     const aborted = limiter.acquire(100, controller.signal);
-    const next = limiter.acquire(100, new AbortController().signal);
+    let nextGranted = false;
+    const next = limiter.acquire(100, new AbortController().signal).then(() => {
+      nextGranted = true;
+    });
     expect(limiter.pending).toBe(2);
     controller.abort(reason);
     await expect(aborted).rejects.toBe(reason);
     expect(limiter.pending).toBe(1);
-    clock.advance(200);
+    // 50 ms of budget must be enough: an aborted waiter must not be charged.
+    clock.advance(60);
     await flush();
+    expect(nextGranted).toBe(true);
     await next;
     expect(limiter.pending).toBe(0);
+  });
+
+  test("G: queued waiters are granted strictly in FIFO order", async () => {
+    const clock = new ManualClock();
+    const limiter = new TransferRateLimiter(clock);
+    limiter.setRate(1_000);
+    await limiter.acquire(100, new AbortController().signal);
+    const order: string[] = [];
+    const wait = (name: string): Promise<void> =>
+      limiter.acquire(100, new AbortController().signal).then(() => {
+        order.push(name);
+      });
+    const all = [wait("first"), wait("second"), wait("third")];
+    await drive(clock, 500);
+    await Promise.all(all);
+    expect(order).toEqual(["first", "second", "third"]);
+  });
+
+  test("H: lowering the rate re-slices a queued grant instead of releasing it whole", async () => {
+    const clock = new ManualClock();
+    const limiter = new TransferRateLimiter(clock);
+    limiter.setRate(100_000_000);
+    await limiter.acquire(6_000_000, new AbortController().signal);
+    const waiter = limiter.acquire(2_000_000, new AbortController().signal);
+    expect(limiter.pending).toBe(1);
+    limiter.setRate(100_000);
+    await expect(waiter).resolves.toBe("retry");
+    expect(limiter.pending).toBe(0);
+    const slice = limiter.sliceBytes();
+    expect(slice).toBe(4 * 1024);
+    let granted = false;
+    void limiter.acquire(slice, new AbortController().signal).then(() => {
+      granted = true;
+    });
+    await flush();
+    expect(granted).toBe(false);
+    clock.advance(60);
+    await flush();
+    expect(granted).toBe(true);
   });
 });
