@@ -89,7 +89,7 @@ export async function openTerminal(paneId: PaneId, terminalId: string, cols: num
   } catch (err) {
     if (getState().panes[paneId].terminalId === terminalId) {
       setPaneTerminal(paneId, { view: "files", terminalId: null });
-      focusPaneFiles(paneId);
+      if (canTakeFocus(paneId)) focusPaneFiles(paneId);
     }
     const message = (err as Error).message;
     if (local) pushToast(`Couldn’t open a terminal: ${message}`);

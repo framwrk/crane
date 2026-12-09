@@ -3,6 +3,8 @@ import { dismissToast, getState, setPaneTerminal } from "../src/renderer/src/sto
 import type { TerminalExitEvent } from "../src/shared/terminal/terminal.types";
 
 let exitCallback: ((event: TerminalExitEvent) => void) | null = null;
+/** When set, opening a local terminal rejects with it, as a slow open can. */
+let openLocalError: Error | null = null;
 const fakeWindow = {
   crane: {
     terminal: {
@@ -14,6 +16,7 @@ const fakeWindow = {
         };
       },
       onToggleRequest: () => () => {},
+      openLocal: (): Promise<void> => (openLocalError ? Promise.reject(openLocalError) : Promise.resolve()),
     },
   },
 };
@@ -86,6 +89,7 @@ beforeEach(() => {
   for (const toast of getState().toasts) dismissToast(toast.id);
   focused.length = 0;
   renameInput.focused = true;
+  openLocalError = null;
   spot = "left-terminal";
   installDocument();
   setPaneTerminal("left", { view: "terminal", terminalId: "t-left" });
@@ -132,6 +136,17 @@ test("an exit while this pane's path editor has focus leaves the path editor alo
   expect(focused).toEqual([]);
   expect(activeElement()).toBe(activeBefore);
   expect(getState().panes.left.view).toBe("files");
+});
+
+test("a failed open does not pull focus from an editor in the other pane", async () => {
+  spot = "right-rename";
+  installDocument();
+  openLocalError = new Error("timed out");
+  await terminal.openTerminal("left", "t-left", 80, 24);
+  expect(focused).toEqual([]);
+  expect(renameInput.focused).toBe(true);
+  expect(getState().panes.left.view).toBe("files");
+  expect(getState().toasts.map((toast) => toast.message)).toContain("Couldn’t open a terminal: timed out");
 });
 
 test("an exit for a hidden terminal does not pull focus, even on <body>", () => {
