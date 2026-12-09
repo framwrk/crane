@@ -782,7 +782,8 @@ period key and **⌥** combinations match their position on non-US keyboards.
 ### Updates
 
 The tab starts with an update card for the running version. **Check Now** / **Check Again** runs a
-check immediately; an available release shows **Update** (or **View Release** when Crane cannot
+check immediately; the button reads **Checking…** for at least two seconds while it runs. An
+available release shows **Update** (or **View Release** when Crane cannot
 install it), and downloading shows progress in the card. Once the disk image is verified, the card
 shows **Install Update**: clicking it starts the same five-second countdown as the sidebar button,
 and **Cancel** stops it. The two switches below control automatic checks.
@@ -826,7 +827,12 @@ Preferences live in the same local SQLite database as your favorites.
 
 Crane checks GitHub Releases on launch and once a day unless automatic checks are off in
 [Settings](#settings). When a newer version is available, the **Update** button in the sidebar
-footer replaces the old update toast; Settings → Updates shows the same status.
+footer replaces the old update toast; Settings → Updates shows the same status. Click the Update
+button to check again at any time; each click runs a fresh check. The icon turns for about two
+seconds while it checks (it stands still at 70% opacity with Reduce Motion) and switches to Download as soon as an
+update is found. A check that never returns stops after 15 seconds and reports the failure. When
+GitHub's hourly request limit is reached, the error names the time the limit resets; with
+prereleases off and only prereleases published, the check reads "up to date" instead of an error.
 
 GitHub prereleases are included by default; turn them off in [Settings](#settings). Version numbers
 are plain `MAJOR.MINOR.PATCH`; Crane does not ship versions like `0.1.0-beta.1`.

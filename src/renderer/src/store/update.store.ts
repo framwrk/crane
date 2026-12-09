@@ -1,5 +1,11 @@
 import { UPDATE_ERROR_CODES, type UpdateDownloadState, type UpdateInfo } from "@shared/update/update.types";
-import { type UpdateEvent, type UpdateUiState, initialUpdateState, reduceUpdateState } from "@/lib/update-state.utils";
+import {
+  type UpdateEvent,
+  type UpdateUiState,
+  checkHoldMs,
+  initialUpdateState,
+  reduceUpdateState,
+} from "@/lib/update-state.utils";
 import { pushToast } from "./pane.store";
 import { useSyncExternalStore } from "react";
 
@@ -8,6 +14,8 @@ let bound = false;
 let previewing = false;
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 let countdownStartedAt = 0;
+let checkToken = 0;
+let checkHoldTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
 const CANCEL_GRACE_MS = 300;
 
@@ -19,6 +27,13 @@ function clearCountdown(): void {
   if (countdownTimer !== null) {
     clearInterval(countdownTimer);
     countdownTimer = null;
+  }
+}
+
+function clearCheckHold(): void {
+  if (checkHoldTimer !== null) {
+    clearTimeout(checkHoldTimer);
+    checkHoldTimer = null;
   }
 }
 
@@ -68,7 +83,11 @@ export function initUpdateEvents(): void {
   if (bound) return;
   bound = true;
   window.crane.app.onUpdateAvailable((info: UpdateInfo) => {
-    if (!previewing) apply({ type: "available", info });
+    if (previewing) return;
+    // The auto result owns the button now; a pending manual hold would only
+    // surface its overdue failure over the fresh update.
+    clearCheckHold();
+    apply({ type: "available", info });
   });
   window.crane.app.onUpdateDownloadState((download: UpdateDownloadState) => {
     if (previewing) return;
@@ -84,15 +103,36 @@ export function initUpdateEvents(): void {
 
 export async function checkForUpdates(): Promise<void> {
   if (previewing || state.status !== "idle") return;
-  apply({ type: "check-start" });
+  const token = ++checkToken;
+  const startedAt = Date.now();
+  apply({ type: "check-start", at: startedAt });
+  let info: UpdateInfo | null = null;
+  let error: string | undefined;
   try {
-    const info = await window.crane.app.checkForUpdate();
-    apply({ type: "check-result", info });
+    info = await window.crane.app.checkForUpdate();
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    apply({ type: "check-result", info: null, error: message });
-    pushToast(`Couldn't check for updates: ${message}`, "error");
+    error = err instanceof Error ? err.message : String(err);
   }
+  // Superseded by a later click or preview, or an auto check already moved
+  // the state on: drop this result entirely.
+  if (token !== checkToken || getUpdateState().status !== "checking") return;
+  // An update found stops the spin at once; otherwise hold the checking look
+  // for at least two whole-turn seconds before showing the outcome.
+  if (info) {
+    apply({ type: "check-result", info });
+    return;
+  }
+  checkHoldTimer = setTimeout(
+    () => {
+      checkHoldTimer = null;
+      // Only a still-running check may land its result; anything that moved
+      // the state on (an auto update, a preview) already owns the outcome.
+      if (token !== checkToken || getUpdateState().status !== "checking") return;
+      apply({ type: "check-result", info: null, error });
+      if (error) pushToast(`Couldn't check for updates: ${error}`, "error");
+    },
+    checkHoldMs(startedAt, Date.now()),
+  );
 }
 
 export async function startDownload(): Promise<void> {
@@ -178,6 +218,8 @@ export function activateUpdateButton(): void {
  */
 export function previewUpdateState(next: UpdateUiState | null): void {
   previewing = next !== null;
+  checkToken += 1;
+  clearCheckHold();
   clearCountdown();
   state = next ?? initialUpdateState;
   emit();

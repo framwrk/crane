@@ -20,6 +20,7 @@ let downloadImpl: (update: UpdateInfo) => Promise<IpcResult<string>> = async () 
 });
 let installImpl: (version: string) => Promise<IpcResult<void>> = async () => ({ ok: true, value: undefined });
 let openExternalImpl: (url: string) => Promise<void> = async () => {};
+let checkResultImpl: () => Promise<UpdateInfo | null> = async () => null;
 const calls = {
   checkForUpdate: 0,
   downloadUpdate: [] as UpdateInfo[],
@@ -46,7 +47,7 @@ const fakeWindow = {
       },
       checkForUpdate: async (): Promise<UpdateInfo | null> => {
         calls.checkForUpdate += 1;
-        return null;
+        return checkResultImpl();
       },
       downloadUpdate: (update: UpdateInfo): Promise<IpcResult<string>> => {
         calls.downloadUpdate.push(update);
@@ -88,6 +89,7 @@ beforeEach(() => {
   downloadImpl = async () => ({ ok: true, value: "/tmp/crane-0.12.0.dmg" });
   installImpl = async () => ({ ok: true, value: undefined });
   openExternalImpl = async () => {};
+  checkResultImpl = async () => null;
   calls.checkForUpdate = 0;
   calls.downloadUpdate = [];
   calls.installUpdate = [];
@@ -234,4 +236,136 @@ test("preview mode ignores real update events and blocks checks", async () => {
   expect(store.getUpdateState()).toEqual({ status: "ready", info });
   expect(calls.checkForUpdate).toBe(0);
   expect(calls.downloadUpdate).toEqual([]);
+});
+
+test("a current result holds the checking state for the two-second minimum", async () => {
+  let release!: (result: UpdateInfo | null) => void;
+  checkResultImpl = () => new Promise<UpdateInfo | null>((resolve) => (release = resolve));
+
+  const pending = store.checkForUpdates();
+  expect(store.getUpdateState()).toEqual({ status: "checking", startedAt: 0 });
+  jest.advanceTimersByTime(100);
+  release(null);
+  await pending;
+
+  jest.advanceTimersByTime(1899);
+  expect(store.getUpdateState()).toEqual({ status: "checking", startedAt: 0 });
+  jest.advanceTimersByTime(1);
+  expect(store.getUpdateState()).toEqual({ status: "idle", result: "current" });
+});
+
+test("an update found during the check stops the spin at once", async () => {
+  let release!: (result: UpdateInfo | null) => void;
+  checkResultImpl = () => new Promise<UpdateInfo | null>((resolve) => (release = resolve));
+
+  const pending = store.checkForUpdates();
+  jest.advanceTimersByTime(100);
+  release(info);
+  await pending;
+
+  expect(store.getUpdateState()).toEqual({ status: "available", info });
+  jest.advanceTimersByTime(3000);
+  expect(store.getUpdateState()).toEqual({ status: "available", info });
+});
+
+test("a late current result still lands after its rounded-up hold", async () => {
+  let release!: (result: UpdateInfo | null) => void;
+  checkResultImpl = () => new Promise<UpdateInfo | null>((resolve) => (release = resolve));
+
+  const pending = store.checkForUpdates();
+  jest.advanceTimersByTime(2300);
+  release(null);
+  await pending;
+
+  expect(store.getUpdateState()).toEqual({ status: "checking", startedAt: 0 });
+  jest.advanceTimersByTime(699);
+  expect(store.getUpdateState().status).toBe("checking");
+  jest.advanceTimersByTime(1);
+  expect(store.getUpdateState()).toEqual({ status: "idle", result: "current" });
+});
+
+test("a rejected check shows the failure toast once, after the hold", async () => {
+  let reject!: (error: Error) => void;
+  checkResultImpl = () => new Promise<UpdateInfo | null>((_resolve, rejectFn) => (reject = rejectFn));
+  const before = getState().toasts.length;
+
+  const pending = store.checkForUpdates();
+  jest.advanceTimersByTime(100);
+  reject(new Error("offline"));
+  await pending;
+
+  expect(store.getUpdateState()).toEqual({ status: "checking", startedAt: 0 });
+  expect(getState().toasts.length - before).toBe(0);
+  jest.advanceTimersByTime(1900);
+  expect(store.getUpdateState()).toEqual({ status: "idle", result: "failed", error: "offline" });
+  expect(getState().toasts.length - before).toBe(1);
+  expect(getState().toasts.at(-1)?.message).toBe("Couldn't check for updates: offline");
+});
+
+test("every settled click runs a new check and clicks during the spin are ignored", async () => {
+  let release!: (result: UpdateInfo | null) => void;
+  checkResultImpl = () => new Promise<UpdateInfo | null>((resolve) => (release = resolve));
+
+  const first = store.checkForUpdates();
+  store.activateUpdateButton();
+  expect(calls.checkForUpdate).toBe(1);
+  jest.advanceTimersByTime(100);
+  release(null);
+  await first;
+  jest.advanceTimersByTime(2000);
+  expect(store.getUpdateState()).toEqual({ status: "idle", result: "current" });
+
+  const second = store.checkForUpdates();
+  release(null);
+  await second;
+  jest.advanceTimersByTime(2000);
+  expect(store.getUpdateState()).toEqual({ status: "idle", result: "current" });
+  expect(calls.checkForUpdate).toBe(2);
+});
+
+test("an auto update arriving during the hold wins over the pending result", async () => {
+  let release!: (result: UpdateInfo | null) => void;
+  checkResultImpl = () => new Promise<UpdateInfo | null>((resolve) => (release = resolve));
+
+  const pending = store.checkForUpdates();
+  jest.advanceTimersByTime(100);
+  release(null);
+  await pending;
+
+  availableCallback?.(info);
+  expect(store.getUpdateState()).toEqual({ status: "available", info });
+  jest.advanceTimersByTime(3000);
+  expect(store.getUpdateState()).toEqual({ status: "available", info });
+});
+
+test("an auto update during the hold suppresses the rejected check's toast", async () => {
+  let reject!: (error: Error) => void;
+  checkResultImpl = () => new Promise<UpdateInfo | null>((_resolve, rejectFn) => (reject = rejectFn));
+  const before = getState().toasts.length;
+
+  const pending = store.checkForUpdates();
+  jest.advanceTimersByTime(100);
+  reject(new Error("offline"));
+  await pending;
+
+  expect(store.getUpdateState()).toEqual({ status: "checking", startedAt: 0 });
+  availableCallback?.(info);
+  expect(store.getUpdateState()).toEqual({ status: "available", info });
+  jest.advanceTimersByTime(3000);
+  expect(store.getUpdateState()).toEqual({ status: "available", info });
+  expect(getState().toasts.length - before).toBe(0);
+});
+
+test("previewing during the hold invalidates the pending result", async () => {
+  let release!: (result: UpdateInfo | null) => void;
+  checkResultImpl = () => new Promise<UpdateInfo | null>((resolve) => (release = resolve));
+
+  const pending = store.checkForUpdates();
+  jest.advanceTimersByTime(100);
+  release(null);
+  await pending;
+
+  store.previewUpdateState({ status: "ready", info });
+  jest.advanceTimersByTime(5000);
+  expect(store.getUpdateState()).toEqual({ status: "ready", info });
 });

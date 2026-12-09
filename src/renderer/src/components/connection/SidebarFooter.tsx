@@ -1,6 +1,6 @@
-import { COUNTDOWN_SECONDS, type UpdateButtonView, ringDashOffset, updateButtonView } from "@/lib/update-state.utils";
 import { CircleArrowUp, Download, RefreshCw, Settings } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { type UpdateButtonView, ringDashOffset, updateAnnouncement, updateButtonView } from "@/lib/update-state.utils";
 import { activateUpdateButton, useUpdateState } from "@/store/update.store";
 import { useEffect, useRef, useState } from "react";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
@@ -72,6 +72,8 @@ function UpdateFooterButton(): React.JSX.Element {
         type="button"
         aria-label={view.label}
         aria-disabled={view.ariaDisabled ? true : undefined}
+        data-update-status={update.status}
+        data-spinning={view.spinning ? true : undefined}
         onClick={activateUpdateButton}
         className={cn(
           "group/update relative grid size-8 place-items-center rounded-full outline-hidden transition-colors duration-[140ms]",
@@ -83,6 +85,7 @@ function UpdateFooterButton(): React.JSX.Element {
           view.tone === "countdown" && "text-foreground",
           view.tone === "disabled" && "text-muted-foreground/40",
           view.tone === "installing" && "text-muted-foreground",
+          view.spinning && "text-muted-foreground",
         )}
       >
         {(view.tone === "active" || view.tone === "ready") && (
@@ -130,7 +133,7 @@ function UpdateFooterButton(): React.JSX.Element {
         {view.countdownText ? (
           <span className="relative text-[12px] font-normal tabular-nums">{view.countdownText}</span>
         ) : (
-          <Icon className="relative size-4" />
+          <Icon className={cn("relative size-4", view.spinning && "crane-update-spin motion-reduce:opacity-70")} />
         )}
       </TooltipTrigger>
       <TooltipContent side="top">{view.label}</TooltipContent>
@@ -147,14 +150,10 @@ export function SidebarFooter(): React.JSX.Element {
   const [announcement, setAnnouncement] = useState("");
 
   useEffect(() => {
-    const previous = previousStatus.current;
-    if (update.status === "countdown" && previous !== "countdown") {
-      setAnnouncement(`Closing Crane in ${COUNTDOWN_SECONDS} seconds to update. Press the Update button to cancel.`);
-    } else if (previous === "countdown" && update.status === "ready") {
-      setAnnouncement("Update cancelled.");
-    }
+    const message = updateAnnouncement(previousStatus.current, update);
+    if (message !== null) setAnnouncement(message);
     previousStatus.current = update.status;
-  }, [update.status]);
+  }, [update]);
 
   return (
     <div
