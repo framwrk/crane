@@ -1098,12 +1098,14 @@ export function integrationCases(root: string, s: Servers): Case[] {
       const nested = join(source, "nested");
       const localTarget = join(root, "finder-local");
       const remoteRow = "finder-row";
+      const remoteEmpty = "finder-empty";
       await mkdir(nested, { recursive: true });
       await mkdir(localTarget, { recursive: true });
       await writeFile(join(source, "alpha.txt"), "alpha\n");
       await writeFile(join(source, "beta.txt"), "beta\n");
       await writeFile(join(nested, "gamma.txt"), "gamma\n");
       await mkdir(join(s.path("sftp"), remoteRow), { recursive: true });
+      await mkdir(join(s.path("sftp"), remoteEmpty), { recursive: true });
 
       const paths = [join(source, "alpha.txt"), join(source, "beta.txt"), nested];
       const backgroundPoint = (id: "left" | "right"): Promise<{ x: number; y: number }> =>
@@ -1118,15 +1120,30 @@ export function integrationCases(root: string, s: Servers): Case[] {
         ui.read<{ x: number; y: number }>(
           `(() => { const r = ${pane(id)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
         );
+      const expectNoJobs = async (message: string): Promise<void> => {
+        const deadline = Date.now() + 600;
+        await until(
+          async () => {
+            assert.equal(
+              await ui.read<number>("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length"),
+              0,
+              message,
+            );
+            return Date.now() >= deadline;
+          },
+          message,
+          3000,
+        );
+      };
 
       await connect(ui, s, "sftp");
-      await ui.go(s.remote("sftp"), "right");
+      await ui.go(`${s.remote("sftp")}/${remoteEmpty}`, "right");
       let point = await backgroundPoint("right");
       await dropFinderPaths(ui, point.x, point.y, paths);
       await terminal(ui);
-      assert.equal(await hash(join(s.path("sftp"), "alpha.txt")), await hash(join(source, "alpha.txt")));
-      assert.equal(await hash(join(s.path("sftp"), "beta.txt")), await hash(join(source, "beta.txt")));
-      assert.equal(await hash(join(s.path("sftp"), "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
+      assert.equal(await hash(join(s.path("sftp"), remoteEmpty, "alpha.txt")), await hash(join(source, "alpha.txt")));
+      assert.equal(await hash(join(s.path("sftp"), remoteEmpty, "beta.txt")), await hash(join(source, "beta.txt")));
+      assert.equal(await hash(join(s.path("sftp"), remoteEmpty, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
 
       await clear(ui);
       await ui.go(s.remote("sftp"), "right");
@@ -1134,6 +1151,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await dropFinderPaths(ui, point.x, point.y, paths);
       await terminal(ui);
       assert.equal(await hash(join(s.path("sftp"), remoteRow, "alpha.txt")), await hash(join(source, "alpha.txt")));
+      assert.equal(await hash(join(s.path("sftp"), remoteRow, "beta.txt")), await hash(join(source, "beta.txt")));
       assert.equal(await hash(join(s.path("sftp"), remoteRow, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
 
       await clear(ui);
@@ -1142,18 +1160,14 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await dropFinderPaths(ui, point.x, point.y, paths);
       await terminal(ui);
       assert.equal(await hash(join(localTarget, "alpha.txt")), await hash(join(source, "alpha.txt")));
+      assert.equal(await hash(join(localTarget, "beta.txt")), await hash(join(source, "beta.txt")));
       assert.equal(await hash(join(localTarget, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
 
       await clear(ui);
       await ui.go(source);
       point = await backgroundPoint("left");
       await dropFinderPaths(ui, point.x, point.y, paths);
-      await delay(500);
-      assert.equal(
-        await ui.read<number>("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length"),
-        0,
-        "same-folder Finder drop is ignored",
-      );
+      await expectNoJobs("same-folder Finder drop is ignored");
 
       await ui.go(nested);
       point = await backgroundPoint("left");
@@ -1165,12 +1179,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await ui.wait(`!!${pane("right")}.querySelector('.xterm')`, "terminal surface");
       point = await paneCenter("right");
       await dropFinderPaths(ui, point.x, point.y, paths);
-      await delay(500);
-      assert.equal(
-        await ui.read<number>("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length"),
-        0,
-        "Finder drop onto a terminal-view pane enqueued a transfer",
-      );
+      await expectNoJobs("Finder drop onto a terminal-view pane enqueued a transfer");
       assert.equal(
         await ui.read("document.body.innerText.includes('Only files and folders from Finder')"),
         false,
