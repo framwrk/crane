@@ -79,8 +79,8 @@ const crane: CraneApi = {
     reveal: (p: string): Promise<void> => invoke(FsChannels.reveal, p),
     open: (p: string): Promise<void> => invoke(FsChannels.open, p),
     readPreview: (p: string, maxBytes: number): Promise<PreviewData> => invoke(FsChannels.readPreview, p, maxBytes),
-    watch: (owner: "left" | "right", path: string | null): Promise<void> => invoke(FsChannels.watch, owner, path),
-    onChanged: (cb: (e: { path: string }) => void): (() => void) => subscribe(FsChannels.changed, cb),
+    watch: (owner: "left" | "right", path: string | null): Promise<boolean> => invoke(FsChannels.watch, owner, path),
+    onChanged: (cb: (e: { path: string; closed?: boolean }) => void): (() => void) => subscribe(FsChannels.changed, cb),
   },
   sftp: {
     connect: (profile: ConnectProfile, attemptId?: string): Promise<ConnectResult> =>

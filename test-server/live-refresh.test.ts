@@ -1,5 +1,13 @@
 import type { EndpointRef, TransferItemState, TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
-import { type PaneTarget, endpointMatches, liveRefreshTargets, sameEntries } from "../src/renderer/src/lib/live-refresh.utils";
+import {
+  type PaneTarget,
+  type TrackedItem,
+  endpointMatches,
+  focusMoved,
+  isInside,
+  liveRefreshTargets,
+  sameEntries,
+} from "../src/renderer/src/lib/live-refresh.utils";
 import { expect, test } from "bun:test";
 import type { Entry } from "../src/shared/fs/fs.types";
 
@@ -92,7 +100,10 @@ function item(name: string, state: TransferItemState, doneFiles = 0): TransferJo
   };
 }
 
-const states = (entries: Record<string, TransferItemState>): Map<string, TransferItemState> => new Map(Object.entries(entries));
+const states = (entries: Record<string, TransferItemState>): Map<string, TrackedItem> =>
+  new Map(Object.entries(entries).map(([name, state]) => [name, { state, doneFiles: 0 }]));
+
+const progress = (entries: Record<string, TrackedItem>): Map<string, TrackedItem> => new Map(Object.entries(entries));
 
 test("an item reaching a terminal state refreshes only its destination pane", () => {
   const panes = [remotePane("right", "s1", "/dest"), remotePane("left", "s2", "/dest"), remotePane("left", "s1", "/elsewhere")];
@@ -129,7 +140,7 @@ test("a first snapshot with terminal items is not treated as new progress", () =
 
 test("a pane inside a folder still being copied refreshes on a throttle", () => {
   const next = snapshot({ items: [item("folder", "running", 2)] });
-  const targets = liveRefreshTargets(states({ folder: "running" }), next, [
+  const targets = liveRefreshTargets(progress({ folder: { state: "running", doneFiles: 1 } }), next, [
     remotePane("right", "s1", "/dest/folder"),
     remotePane("left", "s1", "/dest/folder/nested"),
     remotePane("left", "s1", "/dest"),
@@ -141,25 +152,75 @@ test("a pane inside a folder still being copied refreshes on a throttle", () => 
 test("throttled targets require observed progress and a running item", () => {
   const next = snapshot({ items: [item("folder", "running", 2)] });
   expect(liveRefreshTargets(undefined, next, [remotePane("right", "s1", "/dest/folder")]).throttled).toEqual([]);
-  // A pane inside the finished folder is no longer "inside a running item";
-  // the job-finished pass still refreshes both panes.
+
+  // Identical repeated snapshots must not keep refreshing a stalled folder.
   expect(
-    liveRefreshTargets(states({ folder: "running" }), snapshot({ items: [item("folder", "completed", 2)] }), [
+    liveRefreshTargets(progress({ folder: { state: "running", doneFiles: 2 } }), next, [
       remotePane("right", "s1", "/dest/folder"),
-    ]),
-  ).toEqual({ now: [], throttled: [] });
+    ]).throttled,
+  ).toEqual([]);
+
+  // The first snapshot establishes the baseline; the second one grew.
+  const first = liveRefreshTargets(progress({ folder: { state: "running", doneFiles: 0 } }), next, [
+    remotePane("right", "s1", "/dest/folder"),
+  ]);
+  expect(first.throttled).toEqual(["right"]);
 });
 
-test("sameEntries compares name, kind, size, mtime and order", () => {
+test("a finished folder item refreshes panes at or inside it", () => {
+  const next = snapshot({ items: [item("folder", "completed", 2), item("other", "running", 1)] });
+  const targets = liveRefreshTargets(states({ folder: "running", other: "running" }), next, [
+    remotePane("right", "s1", "/dest/folder/sub"),
+    remotePane("left", "s1", "/dest/folder"),
+    remotePane("left", "s1", "/dest/folderish"),
+    remotePane("left", "s2", "/dest/folder/sub"),
+  ]);
+  expect(targets.now).toEqual(["right", "left"]);
+  // Nothing is still copying, so there is no throttle pass.
+  expect(targets.throttled).toEqual([]);
+});
+
+test("sameEntries compares every visible field and keeps order", () => {
   const a = [entry("a", { size: 1, mtimeMs: 10 }), entry("b", { kind: "dir", size: 0, mtimeMs: 20 })];
-  expect(
-    sameEntries(
-      a,
-      a.map((e) => ({ ...e })),
-    ),
-  ).toBe(true);
-  expect(sameEntries(a, [a[0], { ...a[1], size: 1 }])).toBe(false);
-  expect(sameEntries(a, [a[0], { ...a[1], mtimeMs: 21 }])).toBe(false);
+  const copy = a.map((e) => ({ ...e }));
+  expect(sameEntries(a, copy)).toBe(true);
+  for (const patch of [
+    { size: 1 },
+    { mtimeMs: 21 },
+    { mode: 0o600 },
+    { hidden: true },
+    { path: "/dest/other" },
+    { kind: "symlink" as const, targetKind: "dir" as const },
+  ]) {
+    expect(sameEntries(a, [a[0], { ...a[1], ...patch }])).toBe(false);
+  }
   expect(sameEntries(a, [a[1], a[0]])).toBe(false);
   expect(sameEntries(a, [a[0]])).toBe(false);
+});
+
+test("sameEntries ignores transfer staging files", () => {
+  const a = [entry("a.txt"), entry("b.txt")];
+  const withStaging = [...a, entry(".crane-1234.crane-part", { hidden: true, size: 10 })];
+  expect(sameEntries(a, withStaging)).toBe(true);
+  expect(
+    sameEntries(
+      [...a, entry(".crane-1234.crane-part", { hidden: true, size: 10 })],
+      [...a, entry(".crane-1234.crane-part", { hidden: true, size: 900 })],
+    ),
+  ).toBe(true);
+  expect(sameEntries(a, [entry("a.txt"), entry("b.txt"), entry("c.txt")])).toBe(false);
+});
+
+test("isInside matches folders on a path boundary", () => {
+  expect(isInside("/a/b", "/a/b")).toBe(true);
+  expect(isInside("/a/b/c", "/a/b")).toBe(true);
+  expect(isInside("/a/bc", "/a/b")).toBe(false);
+  expect(isInside("/a/b", "/a/b/")).toBe(true);
+});
+
+test("focusMoved ignores an index shift from a new listing", () => {
+  expect(focusMoved(null, { cwd: "/a", focused: "x" })).toBe(true);
+  expect(focusMoved({ cwd: "/a", focused: "x" }, { cwd: "/a", focused: "x" })).toBe(false);
+  expect(focusMoved({ cwd: "/a", focused: "x" }, { cwd: "/a", focused: "y" })).toBe(true);
+  expect(focusMoved({ cwd: "/a", focused: "x" }, { cwd: "/a/b", focused: "x" })).toBe(true);
 });

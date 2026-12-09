@@ -255,11 +255,13 @@ interface AutoRefreshState {
   lastFiredAt: number;
   minIntervalMs: number;
   dirty: boolean;
+  /** A quiet listing is running; requests collapse into one follow-up. */
+  inFlight: boolean;
 }
 
 const autoRefresh: Record<PaneId, AutoRefreshState> = {
-  left: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false },
-  right: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false },
+  left: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false, inFlight: false },
+  right: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false, inFlight: false },
 };
 const lastListedAt: Record<PaneId, number> = { left: 0, right: 0 };
 const watchedPath: Record<PaneId, string | null> = { left: null, right: null };
@@ -296,6 +298,8 @@ export async function navigate(
     const prev = state.panes[id];
     if (opts.quiet && samePath && prev.availBytes === listing.availBytes && sameEntries(prev.entries, listing.entries)) {
       lastListedAt[id] = Date.now();
+      // A successful re-list also retries a watcher that main could not arm.
+      syncWatch(id);
       return true;
     }
     let history = prev.history;
@@ -308,6 +312,7 @@ export async function navigate(
       historyIndex = history.length - 1;
     }
     const keepSelection = samePath;
+    const names = keepSelection ? new Set(listing.entries.map((e) => e.name)) : null;
     setPane(id, {
       cwd: listing.path,
       entries: listing.entries,
@@ -315,10 +320,8 @@ export async function navigate(
       ...(opts.quiet ? {} : { loading: false, error: null }),
       history,
       historyIndex: toIndex ?? historyIndex,
-      ...(keepSelection
-        ? {
-            selected: new Set([...prev.selected].filter((n) => listing.entries.some((e) => e.name === n))),
-          }
+      ...(names
+        ? { selected: new Set([...prev.selected].filter((n) => names.has(n))) }
         : { selected: new Set<string>(), focused: null, anchor: null, renaming: null }),
     });
     lastListedAt[id] = Date.now();
@@ -350,6 +353,10 @@ export function refresh(id: PaneId): void {
 export function requestAutoRefresh(id: PaneId, opts: { minIntervalMs?: number } = {}): void {
   const auto = autoRefresh[id];
   if (opts.minIntervalMs !== undefined) auto.minIntervalMs = Math.max(auto.minIntervalMs, opts.minIntervalMs);
+  if (auto.inFlight) {
+    auto.dirty = true;
+    return;
+  }
   auto.firstRequestAt ??= Date.now();
   scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
 }
@@ -369,6 +376,10 @@ function scheduleAutoRefresh(id: PaneId, delayMs: number): void {
 
 async function fireAutoRefresh(id: PaneId): Promise<void> {
   const auto = autoRefresh[id];
+  if (auto.inFlight) {
+    auto.dirty = true;
+    return;
+  }
   const pane = state.panes[id];
   const hidden = typeof document !== "undefined" && document.hidden;
   if (pane.view === "terminal" || pane.backend.kind === "none" || !pane.cwd || hidden) {
@@ -379,6 +390,10 @@ async function fireAutoRefresh(id: PaneId): Promise<void> {
   }
   if (pane.loading || pane.renaming !== null) {
     auto.dirty = true;
+    // A busy pane retries at a real 250 ms cadence. Resetting the window keeps
+    // that delay separate from the burst deadline, which would otherwise be in
+    // the past and turn every retry into an immediate one.
+    auto.firstRequestAt = Date.now();
     scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
     return;
   }
@@ -387,8 +402,18 @@ async function fireAutoRefresh(id: PaneId): Promise<void> {
   auto.lastFiredAt = Date.now();
   auto.minIntervalMs = 0;
   lastListedAt[id] = Date.now();
-  void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
-  await navigate(id, pane.cwd, "none", undefined, { quiet: true });
+  auto.inFlight = true;
+  try {
+    void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
+    await navigate(id, pane.cwd, "none", undefined, { quiet: true });
+  } finally {
+    auto.inFlight = false;
+    if (auto.dirty) {
+      auto.dirty = false;
+      auto.firstRequestAt = Date.now();
+      scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
+    }
+  }
 }
 
 let liveRefreshBound = false;
@@ -397,10 +422,14 @@ let liveRefreshBound = false;
 export function initLiveRefresh(): void {
   if (liveRefreshBound) return;
   liveRefreshBound = true;
-  window.crane.fs.onChanged(({ path }) => {
+  window.crane.fs.onChanged(({ path, closed }) => {
     for (const id of ["left", "right"] as const) {
       const pane = state.panes[id];
-      if (pane.backend.kind === "local" && pane.cwd === path) requestAutoRefresh(id);
+      if (pane.backend.kind !== "local" || pane.cwd !== path) continue;
+      // Main lost or closed the watcher: forget it so the next listing arms a
+      // fresh one instead of trusting a watch that no longer exists.
+      if (closed && watchedPath[id] === path) watchedPath[id] = null;
+      requestAutoRefresh(id);
     }
   });
   window.addEventListener("focus", () => {
@@ -422,12 +451,20 @@ export function initLiveRefresh(): void {
 
 /** Point main's watcher at exactly the folder each local pane shows. */
 function syncWatch(id: PaneId): void {
+  if (!window.crane?.fs?.watch) return;
   const pane = state.panes[id];
   const desired = pane.backend.kind === "local" && pane.cwd ? pane.cwd : null;
   if (desired === watchedPath[id]) return;
   watchedPath[id] = desired;
   try {
-    void window.crane.fs.watch(id, desired).catch(() => {});
+    void window.crane.fs
+      .watch(id, desired)
+      .then((armed) => {
+        // Main could not arm the watcher (typically the folder vanished before
+        // setup). Forget the path so the next listing tries again.
+        if (armed === false && watchedPath[id] === desired) watchedPath[id] = null;
+      })
+      .catch(() => {});
   } catch {
     // A test harness or an old preload without the watch bridge: stay quiet.
   }

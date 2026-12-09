@@ -8,12 +8,15 @@ import { type FSWatcher, existsSync, watch } from "node:fs";
 
 export type WatchOwner = "left" | "right";
 
+/** `closed` marks a watcher main lost, so the renderer can arm a new one. */
+export type WatchNotify = (path: string, closed?: boolean) => void;
+
 const WATCH_DEBOUNCE_MS = 300;
 const WATCH_MAX_WAIT_MS = 1000;
 
 interface WatchEntry {
   path: string;
-  notify: (path: string) => void;
+  notify: WatchNotify;
   watcher: FSWatcher;
   timer: NodeJS.Timeout | null;
   firstEventAt: number | null;
@@ -31,20 +34,22 @@ function close(owner: WatchOwner, entry: WatchEntry): void {
   }
   entry.watcher.close();
   if (watchers.get(owner) === entry) watchers.delete(owner);
-  entry.notify(entry.path);
+  entry.notify(entry.path, true);
 }
 
-/** Replace the owner's watcher; null stops it. Path must be absolute. */
-export function watchDir(owner: WatchOwner, path: string | null, notify: (path: string) => void): void {
+/** Replace the owner's watcher; null stops it. Path must be absolute.
+ *  Returns false when the folder could not be watched, so the caller can
+ *  avoid caching a watch that never existed. */
+export function watchDir(owner: WatchOwner, path: string | null, notify: WatchNotify): boolean {
   const existing = watchers.get(owner);
-  if (existing && existing.path === path) return;
+  if (existing && existing.path === path) return true;
   if (existing) {
     existing.closed = true;
     if (existing.timer) clearTimeout(existing.timer);
     existing.watcher.close();
     watchers.delete(owner);
   }
-  if (path === null) return;
+  if (path === null) return true;
 
   const entry: WatchEntry = {
     path,
@@ -81,10 +86,11 @@ export function watchDir(owner: WatchOwner, path: string | null, notify: (path: 
     });
   } catch {
     notify(path);
-    return;
+    return false;
   }
   entry.watcher.on("error", () => close(owner, entry));
   watchers.set(owner, entry);
+  return true;
 }
 
 export function stopAllWatchers(): void {

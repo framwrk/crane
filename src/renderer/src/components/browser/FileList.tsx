@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Entry } from "@shared/fs/fs.types";
 import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
 import { canAcceptFinderDrop } from "@/lib/drop-paths.utils";
+import { focusMoved } from "@/lib/live-refresh.utils";
 import { cn } from "@/lib/utils";
 import { isDirLike } from "@/lib/entry.utils";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -174,10 +175,16 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
   );
 
   const focusedIndex = useMemo(() => visible.findIndex((e) => e.name === pane.focused), [visible, pane.focused]);
+  const lastFocus = useRef<{ cwd: string; focused: string | null } | null>(null);
 
   useEffect(() => {
-    if (focusedIndex >= 0) virtualizer.scrollToIndex(focusedIndex);
-  }, [focusedIndex, virtualizer]);
+    const next = { cwd: pane.cwd, focused: pane.focused };
+    const move = focusMoved(lastFocus.current, next);
+    lastFocus.current = next;
+    // A live refresh can insert a row above the cursor and shift its index.
+    // That is not a cursor move, so it must not scroll the list.
+    if (move && focusedIndex >= 0) virtualizer.scrollToIndex(focusedIndex);
+  }, [focusedIndex, pane.cwd, pane.focused, virtualizer]);
 
   // The container, not the row divs, holds DOM focus while the keyboard cursor
   // moves: dialog dismissal then restores here (Base UI returnFocus), and Tab

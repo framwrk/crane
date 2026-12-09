@@ -71,7 +71,7 @@ test("stopping a watcher ends notifications", async () => {
 test("a folder that is already gone notifies once instead of throwing", async () => {
   const dir = join(tempDir(), "missing");
   let calls = 0;
-  watchDir("left", dir, () => calls++);
+  expect(watchDir("left", dir, () => calls++)).toBe(false);
   await wait(50);
   expect(calls).toBe(1);
 });

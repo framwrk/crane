@@ -18,7 +18,7 @@ import {
 import type { LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { planFinderDrop } from "@/lib/drop-paths.utils";
-import { liveRefreshTargets } from "../lib/live-refresh.utils";
+import { type TrackedItem, liveRefreshTargets } from "../lib/live-refresh.utils";
 import { useSyncExternalStore } from "react";
 
 interface TransferUiState {
@@ -30,8 +30,8 @@ interface TransferUiState {
 
 let state: TransferUiState = { jobs: [], prompts: [], panelExpanded: false, announcement: "" };
 const removedIds = new Set<string>();
-/** Last item states per job, so only newly finished items trigger a refresh. */
-const jobItems = new Map<string, Map<string, TransferItemState>>();
+/** Last item progress per job, so only new finishes or growth trigger a refresh. */
+const jobItems = new Map<string, Map<string, TrackedItem>>();
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<TransferUiState>): void {
@@ -91,7 +91,10 @@ export function handleTransferUpdate(snapshot: TransferJobSnapshot): void {
     return { id, backend: pane.backend, cwd: pane.cwd };
   });
   const targets = liveRefreshTargets(jobItems.get(snapshot.id), snapshot, panes);
-  jobItems.set(snapshot.id, new Map(snapshot.items.map((item) => [item.name, item.state])));
+  jobItems.set(
+    snapshot.id,
+    new Map(snapshot.items.map((item) => [item.name, { state: item.state, doneFiles: item.doneFiles }])),
+  );
   for (const id of targets.now) requestAutoRefresh(id);
   for (const id of targets.throttled) requestAutoRefresh(id, { minIntervalMs: 2000 });
   if (finished) {

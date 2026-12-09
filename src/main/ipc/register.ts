@@ -60,7 +60,9 @@ export function registerIpcHandlers(): void {
     if (path !== null && (typeof path !== "string" || !isAbsolute(path))) {
       throw new Error("Watch path must be absolute");
     }
-    watchDir(owner, path, (changed) => broadcast(FsChannels.changed, { path: changed }));
+    return watchDir(owner, path, (changed, closed) =>
+      broadcast(FsChannels.changed, closed ? { path: changed, closed: true } : { path: changed }),
+    );
   });
   handle(FsChannels.readPreview, async (p: string, maxBytes: number) => {
     const entry = await localFs.statEntry(p);
@@ -80,8 +82,12 @@ export function registerIpcHandlers(): void {
   registerTerminalHandlers();
 
   // Watchers belong to the window that asked for them; a reload or crash
-  // must not leave one watching a folder nobody displays.
-  app.on("web-contents-created", (_event, contents) => contents.once("destroyed", stopAllWatchers));
+  // must not leave one watching a folder nobody displays. DevTools and other
+  // helper contents share the process but never own a pane's watcher.
+  app.on("web-contents-created", (_event, contents) => {
+    if (contents.getType() !== "window") return;
+    contents.once("destroyed", stopAllWatchers);
+  });
 
   handle(AppChannels.version, () => app.getVersion());
   handle(AppChannels.info, () => ({

@@ -4,7 +4,9 @@ import {
   getState,
   initLiveRefresh,
   navigate,
+  refresh,
   requestAutoRefresh,
+  selectAll,
   setBackend,
   setPaneTerminal,
   setRenaming,
@@ -183,7 +185,7 @@ test("auto refresh waits for a rename to finish and skips terminal view", async 
 
 test("local panes watch the shown folder and stop when the backend goes remote", async () => {
   const watches: Array<[string, string | null]> = [];
-  let changed: ((e: { path: string }) => void) | undefined;
+  let changed: ((e: { path: string; closed?: boolean }) => void) | undefined;
   const { listings } = installWindow(async (path) => ({ path, entries: [], availBytes: null }));
   (
     globalThis.window as unknown as { crane: { fs: { watch: unknown; onChanged: unknown } }; addEventListener: unknown }
@@ -191,7 +193,7 @@ test("local panes watch the shown folder and stop when the backend goes remote",
     watches.push([id, path]);
   };
   (globalThis.window as unknown as { crane: { fs: { onChanged: unknown } } }).crane.fs.onChanged = (
-    cb: (e: { path: string }) => void,
+    cb: (e: { path: string; closed?: boolean }) => void,
   ) => {
     changed = cb;
     return () => {};
@@ -208,9 +210,152 @@ test("local panes watch the shown folder and stop when the backend goes remote",
   await wait(400);
   expect(listings).toEqual(["/tmp/q"]);
 
+  // Main reports the watcher closed (it errored or the folder went away).
+  // The renderer forgets it, the quiet re-list is identical, and that list
+  // still arms a fresh watcher.
+  watches.length = 0;
+  listings.length = 0;
+  changed?.({ path: "/tmp/q", closed: true });
+  await wait(400);
+  expect(watches).toEqual([["left", "/tmp/q"]]);
+  expect(listings).toEqual(["/tmp/q"]);
+
   setBackend("left", { kind: "none" });
   expect(watches).toEqual([
     ["left", "/tmp/q"],
     ["left", null],
   ]);
+});
+
+test("a failed watch setup is retried after the next successful listing", async () => {
+  let armed = false;
+  const watches: Array<[string, string | null]> = [];
+  installWindow(async (path) => ({ path, entries: [], availBytes: null }));
+  (globalThis.window as unknown as { crane: { fs: { watch: unknown } } }).crane.fs.watch = async (
+    id: string,
+    path: string | null,
+  ) => {
+    watches.push([id, path]);
+    return armed;
+  };
+  setBackend("left", { kind: "local" });
+  await navigate("left", "/tmp/q");
+  await wait(20);
+  expect(watches).toEqual([["left", "/tmp/q"]]);
+
+  armed = true;
+  refresh("left");
+  await wait(20);
+  expect(watches).toEqual([
+    ["left", "/tmp/q"],
+    ["left", "/tmp/q"],
+  ]);
+});
+
+test("a slow burst never runs two quiet listings at once and leaves one trailing refresh", async () => {
+  let entries = [entry("a.txt")];
+  let active = 0;
+  let maxActive = 0;
+  let calls = 0;
+  const { listings } = installWindow(async (path) => {
+    calls++;
+    active++;
+    maxActive = Math.max(maxActive, active);
+    const snapshot = [...entries];
+    await wait(500);
+    active--;
+    return { path, entries: snapshot, availBytes: null };
+  });
+  setBackend("left", { kind: "local" });
+  await navigate("left", "/tmp/q");
+  listings.length = 0;
+  calls = 0;
+
+  const burst = (async () => {
+    for (let i = 0; i < 16; i++) {
+      entries = [...entries, entry(`b${String(i).padStart(2, "0")}.txt`)];
+      requestAutoRefresh("left");
+      await wait(150);
+    }
+  })();
+  const until = Date.now() + 2000;
+  while (Date.now() < until && getState().panes.left.entries.length <= 1) await wait(50);
+  expect(getState().panes.left.entries.length).toBeGreaterThan(1);
+  await burst;
+  await wait(1600);
+
+  expect(maxActive).toBe(1);
+  expect(getState().panes.left.entries.map((e) => e.name)).toEqual(entries.map((e) => e.name));
+  const settled = calls;
+  await wait(800);
+  expect(calls).toBe(settled);
+}, 15000);
+
+test("a rename left open retries at no faster than 250 ms", async () => {
+  installWindow(async (path) => ({ path, entries: [], availBytes: null }));
+  setBackend("left", { kind: "local" });
+  await navigate("left", "/tmp/q");
+
+  const delays: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+    if (new Error().stack?.includes("scheduleAutoRefresh")) delays.push(ms ?? 0);
+    return realSetTimeout(fn, ms);
+  }) as typeof setTimeout;
+  try {
+    setRenaming("left", "a.txt");
+    requestAutoRefresh("left");
+    await wait(1600);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    setRenaming("left", null);
+  }
+  await wait(400);
+
+  expect(delays.length).toBeGreaterThanOrEqual(3);
+  expect(delays.filter((ms) => ms < 250)).toEqual([]);
+});
+
+test("a quiet refresh keeps a large selection", async () => {
+  const all = Array.from({ length: 10000 }, (_, i) => entry(`f-${i}.txt`));
+  let entries = all;
+  installWindow(async (path) => ({ path, entries, availBytes: null }));
+  setBackend("left", { kind: "local" });
+  await navigate("left", "/tmp/q");
+  selectAll("left", all);
+
+  entries = [...all, entry("new.txt")];
+  await navigate("left", "/tmp/q", "none", undefined, { quiet: true });
+  expect(getState().panes.left.entries).toHaveLength(10001);
+  expect(getState().panes.left.selected.size).toBe(10000);
+  expect(getState().panes.left.selected.has("f-9999.txt")).toBe(true);
+  expect(getState().panes.left.selected.has("new.txt")).toBe(false);
+});
+
+test("auto refresh defers while a user navigation is loading", async () => {
+  let resolveSecond!: (listing: DirListing) => void;
+  const pending = new Promise<DirListing>((resolve) => {
+    resolveSecond = resolve;
+  });
+  let calls = 0;
+  const { listings } = installWindow((path) => {
+    calls++;
+    if (calls === 2) return pending;
+    return Promise.resolve({ path, entries: [entry("a.txt")], availBytes: null });
+  });
+  setBackend("left", { kind: "local" });
+  await navigate("left", "/tmp/q");
+  listings.length = 0;
+
+  const navigation = navigate("left", "/tmp/q");
+  expect(getState().panes.left.loading).toBe(true);
+  listings.length = 0;
+  requestAutoRefresh("left");
+  await wait(400);
+  expect(listings).toEqual([]);
+
+  resolveSecond({ path: "/tmp/q", entries: [entry("a.txt")], availBytes: null });
+  expect(await navigation).toBe(true);
+  await wait(500);
+  expect(listings).toEqual(["/tmp/q"]);
 });

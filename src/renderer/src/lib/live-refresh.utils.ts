@@ -1,14 +1,21 @@
 /** Pure helpers behind live refresh: which panes a transfer update touches,
- *  and whether two listings are identical enough to skip a re-render. */
+ *  whether two listings are identical enough to skip a re-render, and when a
+ *  listing change should scroll the focused row back into view. */
 import type { EndpointRef, TransferItemState, TransferJobSnapshot } from "@shared/transfer/transfer.types";
 import type { PaneBackend, PaneId } from "../store/pane.store";
 import type { Entry } from "@shared/fs/fs.types";
-import { isDirLike } from "./entry.utils";
+import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
 
 export interface PaneTarget {
   id: PaneId;
   backend: PaneBackend;
   cwd: string;
+}
+
+/** Last seen progress of one selected item, so only real changes refresh. */
+export interface TrackedItem {
+  state: TransferItemState;
+  doneFiles: number;
 }
 
 const ITEM_TERMINAL_STATES: readonly TransferItemState[] = ["completed", "skipped", "failed", "canceled"];
@@ -18,9 +25,9 @@ export function endpointMatches(to: EndpointRef, backend: PaneBackend): boolean 
   return backend.kind === "sftp" && backend.sessionId === to.sessionId;
 }
 
-function isInside(cwd: string, dir: string): boolean {
-  if (cwd === dir) return true;
-  return cwd.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+export function isInside(cwd: string, dir: string): boolean {
+  const base = dir.length > 1 ? dir.replace(/\/+$/, "") : dir;
+  return cwd === base || cwd.startsWith(base === "/" ? "/" : `${base}/`);
 }
 
 function joinPath(dir: string, name: string): string {
@@ -28,13 +35,13 @@ function joinPath(dir: string, name: string): string {
 }
 
 /**
- * `now`: panes showing the destination folder where an item reached a
- * terminal state since the previous snapshot.
- * `throttled`: panes inside a folder that is still being copied, bounded by
- * the pane's own 2 s interval.
+ * `now`: panes showing the destination folder, or a folder inside it, where an
+ * item reached a terminal state since the previous snapshot.
+ * `throttled`: panes inside a folder that is still being copied and made
+ * progress since the previous snapshot, bounded by the pane's own 2 s interval.
  */
 export function liveRefreshTargets(
-  prev: ReadonlyMap<string, TransferItemState> | undefined,
+  prev: ReadonlyMap<string, TrackedItem> | undefined,
   next: TransferJobSnapshot,
   panes: readonly PaneTarget[],
 ): { now: PaneId[]; throttled: PaneId[] } {
@@ -43,19 +50,22 @@ export function liveRefreshTargets(
   if (prev) {
     for (const item of next.items) {
       const was = prev.get(item.name);
-      if (!was || ITEM_TERMINAL_STATES.includes(was)) continue;
+      if (!was || ITEM_TERMINAL_STATES.includes(was.state)) continue;
       if (!ITEM_TERMINAL_STATES.includes(item.state)) continue;
+      const itemDir = joinPath(next.destDir, item.name);
       for (const pane of panes) {
         if (now.includes(pane.id)) continue;
-        if (endpointMatches(next.to, pane.backend) && pane.cwd === next.destDir) now.push(pane.id);
+        if (!endpointMatches(next.to, pane.backend)) continue;
+        // A folder item lands file by file: panes browsed inside it fill in too.
+        if (pane.cwd === next.destDir || isInside(pane.cwd, itemDir)) now.push(pane.id);
       }
     }
   }
 
   for (const item of next.items) {
-    if (item.state !== "running" || item.doneFiles === 0) continue;
+    if (item.state !== "running") continue;
     const was = prev?.get(item.name);
-    if (was === undefined) continue; // First snapshot: no growth to observe yet.
+    if (!was || item.doneFiles <= was.doneFiles) continue;
     const dir = joinPath(next.destDir, item.name);
     for (const pane of panes) {
       if (throttled.includes(pane.id)) continue;
@@ -65,13 +75,43 @@ export function liveRefreshTargets(
   return { now, throttled };
 }
 
-/** True when two listings show the same rows (name, isDir, size, mtimeMs, in order). */
+function isStaging(entry: Entry): boolean {
+  return entry.name.endsWith(PART_SUFFIX);
+}
+
+/** True when two listings show the same rows and metadata (in order).
+ *  Staging files are ignored: they grow byte by byte and are never shown. */
 export function sameEntries(a: readonly Entry[], b: readonly Entry[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i];
-    const y = b[i];
-    if (x.name !== y.name || isDirLike(x) !== isDirLike(y) || x.size !== y.size || x.mtimeMs !== y.mtimeMs) return false;
+  let i = 0;
+  let j = 0;
+  for (;;) {
+    while (i < a.length && isStaging(a[i])) i++;
+    while (j < b.length && isStaging(b[j])) j++;
+    if (i >= a.length || j >= b.length) return i >= a.length && j >= b.length;
+    const x = a[i++];
+    const y = b[j++];
+    if (
+      x.name !== y.name ||
+      x.kind !== y.kind ||
+      x.targetKind !== y.targetKind ||
+      x.mode !== y.mode ||
+      x.size !== y.size ||
+      x.mtimeMs !== y.mtimeMs ||
+      x.path !== y.path ||
+      x.hidden !== y.hidden
+    ) {
+      return false;
+    }
   }
-  return true;
+}
+
+export interface FocusPoint {
+  cwd: string;
+  focused: string | null;
+}
+
+/** True only when the cursor or folder changed. A row inserted above the
+ *  focused one shifts its index but must not scroll the list. */
+export function focusMoved(prev: FocusPoint | null, next: FocusPoint): boolean {
+  return prev === null || prev.cwd !== next.cwd || prev.focused !== next.focused;
 }
