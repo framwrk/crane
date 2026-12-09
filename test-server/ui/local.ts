@@ -509,6 +509,53 @@ export function localCases(root: string): Case[] {
         );
       },
     ],
+    [
+      "update button rechecks and spins",
+      async (ui) => {
+        const status = `document.querySelector('[data-update-status]')?.dataset.updateStatus`;
+        const spinProbe =
+          `(()=>{const b=document.querySelector('[data-spinning]');const svg=b?.querySelector('svg');` +
+          `return JSON.stringify({spinning:!!b,animation:svg?getComputedStyle(svg).animationName:null})})()`;
+        await ui.wait(`!!document.querySelector('[data-update-status]')`, "update button");
+        // A genuinely newer release than the built app leaves the button in
+        // the Download state, where clicking would start a download.
+        await ui.wait(`${status}==='idle'`, "update button idle before the first check", 20000);
+
+        // Pin no-preference first so the rotation check cannot inherit a
+        // host-level Reduce Motion; the emulation is cleared again below.
+        await ui.call("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-reduced-motion", value: "no-preference" }],
+        });
+        try {
+          await ui.click(`document.querySelector('[data-update-status]')`);
+          await ui.wait(`${status}==='checking'`, "first check starts the spin", 2000);
+          const spinning = JSON.parse(await ui.read<string>(spinProbe)) as { spinning: boolean; animation: string | null };
+          assert.ok(spinning.spinning, "the click marks the button spinning");
+          assert.notEqual(spinning.animation, "none", "the refresh icon rotates while checking");
+          await ui.call("Emulation.setEmulatedMedia", {
+            features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+          });
+          await ui.wait(`matchMedia('(prefers-reduced-motion: reduce)').matches===true`, "Reduce Motion emulated");
+          const frozen = JSON.parse(await ui.read<string>(spinProbe)) as { spinning: boolean; animation: string | null };
+          assert.ok(frozen.spinning, "still checking under Reduce Motion");
+          assert.equal(frozen.animation, "none", "Reduce Motion freezes the refresh icon");
+        } finally {
+          await ui.call("Emulation.setEmulatedMedia", { features: [] });
+        }
+        await delay(1500);
+        const midSpin = await ui.read<string>(status);
+        assert.ok(midSpin === "checking" || midSpin === "available", `still mid-spin 1.5 s after the click, got ${midSpin}`);
+        await ui.wait(`['idle','available'].includes(${status})`, "first check settles", 4000);
+
+        // A found update leaves the button in the Download state, where a
+        // second click would start a download instead of a recheck.
+        if ((await ui.read<string>(status)) === "idle") {
+          await ui.click(`document.querySelector('[data-update-status]')`);
+          await ui.wait(`${status}==='checking'`, "second check starts", 2000);
+          await ui.wait(`['idle','available'].includes(${status})`, "second check settles", 4000);
+        }
+      },
+    ],
   ];
 }
 

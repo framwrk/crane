@@ -1,4 +1,10 @@
-import { COUNTDOWN_SECONDS, type UpdateButtonView, ringDashOffset, updateButtonView } from "@/lib/update-state.utils";
+import {
+  COUNTDOWN_SECONDS,
+  type UpdateButtonView,
+  ringDashOffset,
+  updateButtonView,
+  versionLabel,
+} from "@/lib/update-state.utils";
 import { CircleArrowUp, Download, RefreshCw, Settings } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { activateUpdateButton, useUpdateState } from "@/store/update.store";
@@ -72,6 +78,8 @@ function UpdateFooterButton(): React.JSX.Element {
         type="button"
         aria-label={view.label}
         aria-disabled={view.ariaDisabled ? true : undefined}
+        data-update-status={update.status}
+        data-spinning={view.spinning ? true : undefined}
         onClick={activateUpdateButton}
         className={cn(
           "group/update relative grid size-8 place-items-center rounded-full outline-hidden transition-colors duration-[140ms]",
@@ -83,6 +91,7 @@ function UpdateFooterButton(): React.JSX.Element {
           view.tone === "countdown" && "text-foreground",
           view.tone === "disabled" && "text-muted-foreground/40",
           view.tone === "installing" && "text-muted-foreground",
+          view.spinning && "text-muted-foreground",
         )}
       >
         {(view.tone === "active" || view.tone === "ready") && (
@@ -130,7 +139,7 @@ function UpdateFooterButton(): React.JSX.Element {
         {view.countdownText ? (
           <span className="relative text-[12px] font-normal tabular-nums">{view.countdownText}</span>
         ) : (
-          <Icon className="relative size-4" />
+          <Icon className={cn("relative size-4", view.spinning && "crane-update-spin")} />
         )}
       </TooltipTrigger>
       <TooltipContent side="top">{view.label}</TooltipContent>
@@ -152,9 +161,13 @@ export function SidebarFooter(): React.JSX.Element {
       setAnnouncement(`Closing Crane in ${COUNTDOWN_SECONDS} seconds to update. Press the Update button to cancel.`);
     } else if (previous === "countdown" && update.status === "ready") {
       setAnnouncement("Update cancelled.");
+    } else if (previous === "checking" && update.status === "idle") {
+      setAnnouncement(update.result === "failed" ? "Couldn't check for updates." : "Crane is up to date.");
+    } else if (previous === "checking" && update.status === "available") {
+      setAnnouncement(`Crane ${versionLabel(update.info)} is available.`);
     }
     previousStatus.current = update.status;
-  }, [update.status]);
+  }, [update]);
 
   return (
     <div

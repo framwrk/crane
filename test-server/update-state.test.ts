@@ -1,6 +1,7 @@
 import {
   COUNTDOWN_SECONDS,
   type UpdateUiState,
+  checkHoldMs,
   initialUpdateState,
   reduceUpdateState,
   ringDashOffset,
@@ -24,8 +25,8 @@ const idle = (result: "unknown" | "current" | "failed" = "unknown", error?: stri
 
 describe("reduceUpdateState", () => {
   test("checks only from idle and records current, available or failed", () => {
-    const checking = reduceUpdateState(initialUpdateState, { type: "check-start" });
-    expect(checking.status).toBe("checking");
+    const checking = reduceUpdateState(initialUpdateState, { type: "check-start", at: 1000 });
+    expect(checking).toEqual({ status: "checking", startedAt: 1000 });
     expect(reduceUpdateState(checking, { type: "check-result", info: null })).toEqual({
       status: "idle",
       result: "current",
@@ -39,7 +40,7 @@ describe("reduceUpdateState", () => {
       status: "available",
       info: info(),
     });
-    expect(reduceUpdateState({ status: "available", info: info() }, { type: "check-start" })).toEqual({
+    expect(reduceUpdateState({ status: "available", info: info() }, { type: "check-start", at: 0 })).toEqual({
       status: "available",
       info: info(),
     });
@@ -70,6 +71,36 @@ describe("reduceUpdateState", () => {
     ]) {
       expect(reduceUpdateState(state, { type: "available", info: info("9.9.9") })).toBe(state);
     }
+  });
+
+  test("check-start records the spin start only from each idle result", () => {
+    for (const result of ["unknown", "current", "failed"] as const) {
+      const state = reduceUpdateState(idle(result), { type: "check-start", at: 5000 });
+      expect(state).toEqual({ status: "checking", startedAt: 5000 });
+    }
+    for (const state of [
+      { status: "available" as const, info: info() },
+      { status: "downloading" as const, info: info(), received: 1, total: 2 },
+      { status: "ready" as const, info: info() },
+    ]) {
+      expect(reduceUpdateState(state, { type: "check-start", at: 5000 })).toBe(state);
+    }
+  });
+
+  test("an auto check result arriving during the spin switches to available at once", () => {
+    const checking = reduceUpdateState(idle(), { type: "check-start", at: 0 });
+    const available = reduceUpdateState(checking, { type: "available", info: info("0.13.0") });
+    expect(available).toEqual({ status: "available", info: info("0.13.0") });
+    expect(reduceUpdateState(available, { type: "check-result", info: null })).toBe(available);
+    expect(reduceUpdateState(available, { type: "check-result", info: info() })).toBe(available);
+  });
+
+  test("checkHoldMs holds at least two seconds and never snaps back from a half turn", () => {
+    expect(checkHoldMs(0, 100)).toBe(1900);
+    expect(checkHoldMs(0, 2000)).toBe(0);
+    expect(checkHoldMs(0, 2300)).toBe(700);
+    expect(checkHoldMs(0, 2999)).toBe(1);
+    expect(checkHoldMs(0, 3000)).toBe(0);
   });
 
   test("download progress, completion and failure stay on the same version", () => {
@@ -128,12 +159,18 @@ describe("reduceUpdateState", () => {
 describe("updateButtonView", () => {
   const context = { activeTransfers: false };
   test("idle states keep the refresh icon and explain the result", () => {
-    expect(updateButtonView(idle(), context)).toMatchObject({ icon: "refresh", tone: "muted", ariaDisabled: false });
+    expect(updateButtonView(idle(), context)).toMatchObject({
+      icon: "refresh",
+      tone: "muted",
+      ariaDisabled: false,
+      spinning: false,
+    });
     expect(updateButtonView(idle("current"), context).label).toContain("up to date");
     expect(updateButtonView(idle("failed"), context).label).toContain("Couldn't reach");
-    expect(updateButtonView({ status: "checking" }, context)).toMatchObject({
+    expect(updateButtonView({ status: "checking", startedAt: 0 }, context)).toMatchObject({
       tone: "disabled",
       ariaDisabled: true,
+      spinning: true,
       label: "Checking for updates…",
     });
   });
@@ -143,6 +180,7 @@ describe("updateButtonView", () => {
       icon: "download",
       tone: "active",
       ariaDisabled: false,
+      spinning: false,
       ring: null,
     });
     expect(updateButtonView({ status: "available", info: { ...info(), dmgUrl: null } }, context).label).toContain(

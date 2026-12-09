@@ -6,6 +6,16 @@ import { log } from "./logger";
 
 const REPO = "framwrk/crane";
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const CHECK_TIMEOUT_MS = 15_000;
+
+/** "…; try again after HH:MM" from the reset header, or "" when unusable. */
+function rateLimitRetryTime(headers: Headers): string {
+  const reset = Number(headers.get("x-ratelimit-reset"));
+  if (!Number.isFinite(reset) || reset <= 0) return "";
+  const at = new Date(reset * 1000);
+  const pad = (value: number): string => String(value).padStart(2, "0");
+  return `; try again after ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
 
 export interface GithubRelease {
   tag_name: string;
@@ -21,8 +31,20 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     ? `https://api.github.com/repos/${REPO}/releases?per_page=10`
     : `https://api.github.com/repos/${REPO}/releases/latest`;
   const res = await fetch(url, {
+    // No HTTP cache: every explicit recheck must reach GitHub again.
+    cache: "no-store",
+    signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     headers: { Accept: "application/vnd.github+json", "User-Agent": "crane-update-check" },
   });
+  if (!includePrerelease && res.status === 404) {
+    // Every Crane release is a prerelease, so /releases/latest answers 404
+    // when prereleases are hidden: that is up to date, not a failure.
+    setPreferenceRow("updates.lastCheck", String(Date.now()));
+    return null;
+  }
+  if ((res.status === 403 || res.status === 429) && res.headers.get("x-ratelimit-remaining") === "0") {
+    throw new Error(`GitHub rate limit reached${rateLimitRetryTime(res.headers)}`);
+  }
   if (!res.ok) throw new Error(`GitHub API ${res.status}`);
   const body = (await res.json()) as GithubRelease | GithubRelease[];
   const releases = Array.isArray(body) ? body : [body];

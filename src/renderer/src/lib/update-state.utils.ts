@@ -2,10 +2,12 @@ import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.type
 import { compareVersions } from "@shared/version/version.utils";
 
 export const COUNTDOWN_SECONDS = 5;
+export const MIN_CHECK_SPIN_MS = 2000;
+export const SPIN_TURN_MS = 1000;
 
 export type UpdateUiState =
   | { status: "idle"; result: "unknown" | "current" | "failed"; error?: string }
-  | { status: "checking" }
+  | { status: "checking"; startedAt: number }
   | { status: "available"; info: UpdateInfo; error?: string }
   | { status: "downloading"; info: UpdateInfo; received: number; total: number }
   | { status: "ready"; info: UpdateInfo; error?: string }
@@ -13,7 +15,7 @@ export type UpdateUiState =
   | { status: "installing"; info: UpdateInfo };
 
 export type UpdateEvent =
-  | { type: "check-start" }
+  | { type: "check-start"; at: number }
   | { type: "check-result"; info: UpdateInfo | null; error?: string }
   | { type: "available"; info: UpdateInfo }
   | { type: "download-start" }
@@ -38,13 +40,13 @@ export function reduceUpdateState(state: UpdateUiState, event: UpdateEvent): Upd
     case "reset":
       return initialUpdateState;
     case "check-start":
-      return state.status === "idle" ? { status: "checking" } : state;
+      return state.status === "idle" ? { status: "checking", startedAt: event.at } : state;
     case "check-result":
       if (state.status !== "checking") return state;
       if (event.info) return { status: "available", info: event.info };
       return event.error ? { status: "idle", result: "failed", error: event.error } : { status: "idle", result: "current" };
     case "available":
-      if (state.status === "idle") return { status: "available", info: event.info };
+      if (state.status === "idle" || state.status === "checking") return { status: "available", info: event.info };
       if (state.status === "available") {
         return compareVersions(event.info.version, state.info.version) > 0 ? { status: "available", info: event.info } : state;
       }
@@ -100,6 +102,7 @@ export interface UpdateButtonView {
   tone: UpdateTone;
   label: string;
   ariaDisabled: boolean;
+  spinning: boolean;
   ring: { progress: number | null } | null;
   countdownText: string | null;
 }
@@ -107,6 +110,17 @@ export interface UpdateButtonView {
 /** Version text shared by the footer and Settings, including the beta suffix. */
 export function versionLabel(info: Pick<UpdateInfo, "version" | "prerelease">): string {
   return `${info.version}${info.prerelease ? " (beta)" : ""}`;
+}
+
+/**
+ * Remaining delay before a non-update check result may be shown: at least
+ * MIN_CHECK_SPIN_MS, rounded up to a whole icon turn so the spin never snaps
+ * back from a half turn.
+ */
+export function checkHoldMs(startedAt: number, now: number): number {
+  const elapsed = now - startedAt;
+  const target = Math.max(MIN_CHECK_SPIN_MS, Math.ceil(elapsed / SPIN_TURN_MS) * SPIN_TURN_MS);
+  return Math.max(0, target - elapsed);
 }
 
 function progressText(received: number, total: number): string {
@@ -129,6 +143,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
               ? "Couldn't reach GitHub Releases. Click to try again."
               : "Check for updates",
         ariaDisabled: false,
+        spinning: false,
         ring: null,
         countdownText: null,
       };
@@ -138,6 +153,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
         tone: "disabled",
         label: "Checking for updates…",
         ariaDisabled: true,
+        spinning: true,
         ring: null,
         countdownText: null,
       };
@@ -151,6 +167,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
             ? `Crane ${versionLabel(state.info)} is available. Click to download.`
             : `Crane ${versionLabel(state.info)} is available. Click to open the release page.`,
         ariaDisabled: false,
+        spinning: false,
         ring: null,
         countdownText: null,
       };
@@ -160,6 +177,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
         tone: "downloading",
         label: `Downloading Crane ${versionLabel(state.info)}${progressText(state.received, state.total)}`,
         ariaDisabled: true,
+        spinning: false,
         ring: { progress: state.total > 0 ? state.received / state.total : null },
         countdownText: null,
       };
@@ -175,6 +193,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
                 : "close Crane and open the installer."
             }`,
         ariaDisabled: false,
+        spinning: false,
         ring: null,
         countdownText: null,
       };
@@ -184,6 +203,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
         tone: "countdown",
         label: `Closing Crane in ${state.secondsLeft}s to update. Click to cancel.`,
         ariaDisabled: false,
+        spinning: false,
         ring: { progress: null },
         countdownText: `${state.secondsLeft}s`,
       };
@@ -193,6 +213,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
         tone: "installing",
         label: "Opening the installer…",
         ariaDisabled: true,
+        spinning: false,
         ring: null,
         countdownText: null,
       };

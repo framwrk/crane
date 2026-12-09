@@ -463,6 +463,24 @@ html[data-rt] .glass-preview-mute {
   }
 }
 
+/* The update button's recheck spin is the one allowed spinner (DESIGN.md
+   Motion exception): own keyframes outside the .animate-spin guard, applied
+   only while the system allows motion. */
+@keyframes crane-update-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .crane-update-spin {
+    animation: crane-update-spin 1s linear infinite;
+  }
+}
+
 @layer components {
   .text-title {
     font-size: 15px;
