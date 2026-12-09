@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { dismissToast, getState, setPaneTerminal } from "../src/renderer/src/store/pane.store";
+import { dismissToast, getState, setPaneTerminal, setSettingsOpen } from "../src/renderer/src/store/pane.store";
 import type { TerminalExitEvent } from "../src/shared/terminal/terminal.types";
 
 let exitCallback: ((event: TerminalExitEvent) => void) | null = null;
@@ -91,6 +91,7 @@ beforeEach(() => {
   renameInput.focused = true;
   openLocalError = null;
   spot = "left-terminal";
+  setSettingsOpen(false);
   installDocument();
   setPaneTerminal("left", { view: "terminal", terminalId: "t-left" });
   setPaneTerminal("right", { view: "files", terminalId: null });
@@ -135,6 +136,15 @@ test("an exit while this pane's path editor has focus leaves the path editor alo
   // and the half-typed path is not dropped.
   expect(focused).toEqual([]);
   expect(activeElement()).toBe(activeBefore);
+  expect(getState().panes.left.view).toBe("files");
+});
+
+test("an exit while a dialog is open leaves focus alone", () => {
+  spot = "left-terminal";
+  installDocument();
+  setSettingsOpen(true);
+  exitCallback?.({ terminalId: "t-left", reason: "exit", exitCode: 0 });
+  expect(focused).toEqual([]);
   expect(getState().panes.left.view).toBe("files");
 });
 
