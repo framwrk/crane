@@ -16,13 +16,22 @@ const WINDOW = 32;
 const CHUNK = 128 * 1024;
 /** Smallest read while paced, so a low limit does not land one 128 KiB lump. */
 const MIN_PACED_READ = 16 * 1024;
+/** About two and a half limiter grants: its slices are 0.02 s of budget. */
 const PACED_READ_SECONDS = 0.05;
-const PACED_LEAD_SECONDS = 0.25;
+/**
+ * Read-ahead, shared across active paced streams. Chosen from measurement: a
+ * 0.25 s lead burst to ~2.4-2.5 MB in a 1 s sample at 2 MB/s, over the +10%
+ * tolerance, while 0.1 s held the full 2 MB/s with a ~2.0 MB peak. Smaller reads
+ * did not help; they made the wire burstier through more concurrent requests.
+ */
+const PACED_LEAD_SECONDS = 0.1;
 
 /**
  * Read size while a limit is on: about 0.05 s of budget, bounded by one chunk.
- * A 0.1 MB/s limit reads 16 KiB at a time instead of 128 KiB, which keeps each
- * lump small relative to the per-second tolerance.
+ * This is decoupled from the read-ahead: the lead stays fixed in time while
+ * reads stay near 100 KB at 2 MB/s. Measured 40 KB reads were burstier on the
+ * wire (more concurrent small requests), so the larger size is kept. A 0.1 MB/s
+ * limit still reads 16 KiB at a time instead of 128 KiB.
  */
 export function pipelinedReadLength(bytesPerSecond: number | null): number {
   if (bytesPerSecond === null) return CHUNK;
@@ -30,7 +39,7 @@ export function pipelinedReadLength(bytesPerSecond: number | null): number {
 }
 
 /**
- * Concurrent reads to keep in flight for one paced stream. The 0.25 s lead is
+ * Concurrent reads to keep in flight for one paced stream. The 0.1 s lead is
  * shared across all active paced streams, so several downloads together do not
  * multiply the read-ahead. Re-read on each pump so changes apply immediately.
  */

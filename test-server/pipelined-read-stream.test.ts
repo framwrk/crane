@@ -89,7 +89,7 @@ describe("pipelined SFTP read stream pacing", () => {
         },
       }),
     );
-    expect(maxOutstanding()).toBeLessThanOrEqual(5);
+    expect(maxOutstanding()).toBeLessThanOrEqual(2);
     expect(Math.max(...lengths)).toBeLessThanOrEqual(100_000);
   });
 

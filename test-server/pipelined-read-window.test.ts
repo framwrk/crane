@@ -15,20 +15,21 @@ describe("SFTP paced read sizing", () => {
     expect(pipelinedReadLength(10_000_000)).toBe(CHUNK);
   });
 
-  test("leads the limit by about a quarter second of reads", () => {
-    // ceil(2 MB/s × 0.25 s ÷ 100 KB) = 5 reads.
-    expect(pipelinedReadWindow(2_000_000)).toBe(5);
-    // ceil(0.1 MB/s × 0.25 s ÷ 16 KB) = 2 reads.
-    expect(pipelinedReadWindow(100_000)).toBe(2);
-    // ceil(10 MB/s × 0.25 s ÷ 128 KB) = 20.
-    expect(pipelinedReadWindow(10_000_000)).toBe(20);
+  test("leads the limit by about a tenth of a second of reads", () => {
+    // ceil(2 MB/s × 0.1 s ÷ 100 KB) = 2 reads.
+    expect(pipelinedReadWindow(2_000_000)).toBe(2);
+    // ceil(0.1 MB/s × 0.1 s ÷ 16 KB) = 1 read.
+    expect(pipelinedReadWindow(100_000)).toBe(1);
+    // ceil(10 MB/s × 0.1 s ÷ 128 KB) = 8.
+    expect(pipelinedReadWindow(10_000_000)).toBe(8);
   });
 
   test("shares the read-ahead across concurrent paced streams", () => {
-    // Seven downloads at 2 MB/s: each keeps one 100 KB read in flight,
-    // about 700 KB total instead of 3.5 MB.
+    // Four downloads at 2 MB/s: one 100 KB read each, about 400 KB total
+    // instead of 2 MB.
+    expect(pipelinedReadWindow(2_000_000, 4)).toBe(1);
     expect(pipelinedReadWindow(2_000_000, 7)).toBe(1);
-    expect(pipelinedReadWindow(10_000_000, 7)).toBe(3);
+    expect(pipelinedReadWindow(10_000_000, 7)).toBe(2);
     expect(pipelinedReadWindow(2_000_000, 100)).toBe(1);
   });
 
