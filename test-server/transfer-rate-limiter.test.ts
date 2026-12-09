@@ -244,7 +244,8 @@ describe("transfer rate limiter", () => {
     const waiter = limiter.acquire(2_000_000, new AbortController().signal);
     expect(limiter.pending).toBe(1);
     limiter.setRate(100_000);
-    await expect(waiter).resolves.toBe("retry");
+    // Fail instead of hanging if the queued grant never settles.
+    expect(await Promise.race([waiter, flush().then(() => "pending" as const)])).toBe("retry");
     expect(limiter.pending).toBe(0);
     const slice = limiter.sliceBytes();
     expect(slice).toBe(4 * 1024);
@@ -257,5 +258,53 @@ describe("transfer rate limiter", () => {
     clock.advance(60);
     await flush();
     expect(granted).toBe(true);
+  });
+
+  test("H: the throttle re-slices after a rate drop instead of pushing the old grant", async () => {
+    const clock = new ManualClock();
+    const limiter = new TransferRateLimiter(clock);
+    limiter.setRate(100_000_000);
+    await limiter.acquire(6_000_000, new AbortController().signal);
+    const controller = new AbortController();
+    const throttle = createThrottle({
+      limiter,
+      weight: 1,
+      signal: controller.signal,
+      onWait: () => undefined,
+      onResume: () => undefined,
+    });
+    const pieces: { t: number; bytes: number }[] = [];
+    throttle.on("data", (chunk: Buffer) => pieces.push({ t: clock.now(), bytes: chunk.length }));
+    const done = finished(throttle).catch(() => undefined);
+    throttle.write(Buffer.alloc(2_000_000, 1));
+    await flush();
+    limiter.setRate(100_000);
+    await drive(clock, 1_000);
+
+    expect(Math.max(...pieces.map((piece) => piece.bytes))).toBeLessThanOrEqual(4 * 1024);
+    expect(pieces.reduce((sum, piece) => sum + piece.bytes, 0)).toBeLessThanOrEqual(110 * 1024);
+    controller.abort();
+    await done;
+  });
+
+  test("E/J: debt and a same-rate setRate do not grant early", async () => {
+    const clock = new ManualClock();
+    const limiter = new TransferRateLimiter(clock);
+    limiter.setRate(100_000);
+    // Bucket is 5 KB; asking for 20 KB leaves 15 KB of debt.
+    await limiter.acquire(20_000, new AbortController().signal);
+    let granted = false;
+    const waiter = limiter.acquire(1_000, new AbortController().signal).then(() => {
+      granted = true;
+    });
+    clock.advance(50);
+    limiter.setRate(100_000);
+    clock.advance(50);
+    await flush();
+    expect(granted).toBe(false);
+    clock.advance(60);
+    await flush();
+    expect(granted).toBe(true);
+    await waiter;
   });
 });

@@ -1783,6 +1783,34 @@ test("SHA-256 verification charges network sides only", { timeout: 20000 }, asyn
   }
 });
 
+test("the queue asks for paced copy and verification reads", async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/file`, Buffer.alloc(32 * 1024, 1));
+    const paced: boolean[] = [];
+    const recording = wrap(f.local, {
+      createReadStream: async (p, options) => {
+        paced.push(options?.paced === true);
+        return f.local.createReadStream(p, options);
+      },
+    });
+    const { limiter } = recordingLimiter();
+    const h = limitedQueue(recording, limiter, { verification: "sha256" });
+    const result = await h.run({
+      from: { kind: "sftp", sessionId: "source" },
+      to: { kind: "local" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["file"],
+    });
+    assert.equal(result.state, "completed", JSON.stringify(result.errors));
+    assert.ok(paced.length >= 2, `expected copy plus verification reads, saw ${paced.length}`);
+    assert.ok(paced.every(Boolean), "every read the queue starts must be paced");
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("limit waits do not trigger the stall timeout", { timeout: 15000 }, async () => {
   const f = await fixture();
   try {

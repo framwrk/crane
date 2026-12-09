@@ -1,6 +1,7 @@
 import { DEFAULT_PREFERENCES, MAX_SPEED_LIMIT_MBPS, MIN_SPEED_LIMIT_MBPS } from "../src/shared/prefs/prefs.constants";
 import { clampSpeedLimit, speedLimitBytesPerSecond } from "../src/shared/prefs/prefs.utils";
 import { describe, expect, test } from "bun:test";
+import { syncSpeedLimit } from "../src/main/services/transfer/speed-limit-sync";
 
 describe("speed limit preferences", () => {
   test("defaults to off at 10 MB/s", () => {
@@ -38,4 +39,21 @@ describe("speed limit preferences", () => {
     expect(backOn.speedLimitMBps).toBe(2.5);
     expect(speedLimitBytesPerSecond(backOn)).toBe(2_500_000);
   });
+});
+
+test("the preferences handler syncs the limiter only when the speed limit changes", () => {
+  const calls: (number | null)[] = [];
+  const limiter = { setRate: (rate: number | null) => calls.push(rate) };
+  const on = { speedLimitEnabled: true, speedLimitMBps: 2 };
+
+  syncSpeedLimit(on, { ...on, speedLimitMBps: 2.5 }, limiter);
+  expect(calls).toEqual([2_500_000]);
+
+  calls.length = 0;
+  syncSpeedLimit(on, { ...on, showHidden: true }, limiter);
+  expect(calls).toEqual([]);
+
+  calls.length = 0;
+  syncSpeedLimit({ ...on, speedLimitEnabled: false }, on, limiter);
+  expect(calls).toEqual([2_000_000]);
 });

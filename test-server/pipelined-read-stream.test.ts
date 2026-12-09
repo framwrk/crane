@@ -1,5 +1,6 @@
 import {
   createPipelinedReadStream,
+  pipelinedLeadBytes,
   pipelinedReadLength,
   pipelinedReadWindow,
 } from "../src/main/services/sftp/pipelined-streams";
@@ -79,7 +80,8 @@ describe("pipelined SFTP read stream pacing", () => {
     const { sftp, maxOutstanding, lengths } = fakeSftp(16 * 1024 * 1024);
     const stream = await createPipelinedReadStream(sftp as never, "/file", {
       window: () => pipelinedReadWindow(rate, 1),
-      readLength: () => pipelinedReadLength(rate),
+      readLength: () => pipelinedReadLength(rate, 1),
+      leadBytes: () => pipelinedLeadBytes(rate, 1),
     });
     await pipeline(
       stream,
@@ -97,7 +99,8 @@ describe("pipelined SFTP read stream pacing", () => {
     const { sftp, lengths } = fakeSftp(16 * 1024 * 1024);
     const stream = await createPipelinedReadStream(sftp as never, "/file", {
       window: () => pipelinedReadWindow(100_000, 1),
-      readLength: () => pipelinedReadLength(100_000),
+      readLength: () => pipelinedReadLength(100_000, 1),
+      leadBytes: () => pipelinedLeadBytes(100_000, 1),
     });
     await pipeline(
       stream,
@@ -108,6 +111,31 @@ describe("pipelined SFTP read stream pacing", () => {
       }),
     );
     expect(Math.max(...lengths)).toBe(16 * 1024);
+  });
+
+  test("keeps a request in flight when buffered bytes fill the lead", async () => {
+    // Reproduces a stall: a full buffer plus no outstanding read left the
+    // stream waiting for a _read that never came.
+    const { sftp } = fakeSftp(256 * 1024);
+    const stream = await createPipelinedReadStream(sftp as never, "/file", {
+      window: () => 1,
+      readLength: () => 16 * 1024,
+      leadBytes: () => 24 * 1024,
+    });
+    let bytes = 0;
+    const sink = new Writable({
+      write(chunk: Buffer, _e, cb) {
+        bytes += chunk.length;
+        setTimeout(cb, 5);
+      },
+    });
+    const done = pipeline(stream, sink).then(
+      () => "done",
+      () => "error",
+    );
+    const result = await Promise.race([done, new Promise((resolve) => setTimeout(() => resolve("timeout"), 5000))]);
+    expect(result).toBe("done");
+    expect(bytes).toBe(256 * 1024);
   });
 
   test("an unpaced read sends full chunks", async () => {
