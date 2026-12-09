@@ -19,7 +19,7 @@ import {
   MIN_TRANSFER_RETRIES,
   MIN_TRANSFER_TIMEOUT_SECONDS,
 } from "@shared/prefs/prefs.constants";
-import { clampGlassColor, clampGlassStrength } from "@shared/prefs/prefs.utils";
+import { clampGlassColor, clampGlassStrength, clampSpeedLimit } from "@shared/prefs/prefs.utils";
 import type { Preferences } from "@shared/prefs/prefs.types";
 import { getDb } from "./database";
 
@@ -53,6 +53,8 @@ function coerce(stored: Record<string, unknown>): Preferences {
     verifyCopiedFiles,
     transferMaxRetries,
     speedStatsWindowSeconds,
+    speedLimitEnabled,
+    speedLimitMBps,
     transferPanelSide,
     editorSaveDebounceMs,
     editorPollIntervalMs,
@@ -108,6 +110,8 @@ function coerce(stored: Record<string, unknown>): Preferences {
       MIN_SPEED_STATS_WINDOW_SECONDS,
       MAX_SPEED_STATS_WINDOW_SECONDS,
     ),
+    speedLimitEnabled: bool(speedLimitEnabled, DEFAULT_PREFERENCES.speedLimitEnabled),
+    speedLimitMBps: clampSpeedLimit(speedLimitMBps),
     transferPanelSide: transferPanelSide === "left" ? "left" : DEFAULT_PREFERENCES.transferPanelSide,
     editorSaveDebounceMs: bounded(
       editorSaveDebounceMs,
