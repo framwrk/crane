@@ -552,6 +552,9 @@ export function localCases(root: string): Case[] {
             features: [{ name: "prefers-reduced-motion", value: "reduce" }],
           });
           await ui.wait(`matchMedia('(prefers-reduced-motion: reduce)').matches===true`, "Reduce Motion emulated");
+          // CDP flips matchMedia at once but restyles on the next recalc, so a
+          // sample taken immediately still sees the old opacity.
+          await delay(100);
           const frozen = JSON.parse(await ui.read<string>(spinProbe)) as typeof spinning;
           assert.ok(frozen.spinning, "still checking under Reduce Motion");
           assert.equal(frozen.animation, "none", "Reduce Motion freezes the refresh icon");
