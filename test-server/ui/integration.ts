@@ -118,6 +118,26 @@ async function dropFinderPaths(ui: ElectronUI, x: number, y: number, files: stri
     await ui.call("Input.dispatchDragEvent", { type, x, y, data });
   }
 }
+async function jobCount(ui: ElectronUI): Promise<number> {
+  return ui.read<number>("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length");
+}
+async function dropJobsDone(ui: ElectronUI, before: number, timeout = 90000): Promise<void> {
+  await ui.wait(
+    `document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length > ${before}`,
+    "drop enqueued a job",
+    10000,
+  );
+  await ui.wait(
+    `[...document.querySelectorAll('#transfer-panel-jobs > [role=listitem]')]
+      .every((e) => !!e.querySelector('[aria-label="Remove transfer from list"]'))`,
+    "drop jobs terminal",
+    timeout,
+  );
+  const rows = await ui.read<string[]>(
+    "[...document.querySelectorAll('#transfer-panel-jobs > [role=listitem]')].map((e) => e.innerText)",
+  );
+  for (const text of rows) assert.match(text, /Completed/, "drop job completed");
+}
 
 async function copy(ui: ElectronUI, name: string, id = "left"): Promise<void> {
   await clear(ui);
@@ -1137,10 +1157,12 @@ export function integrationCases(root: string, s: Servers): Case[] {
       };
 
       await connect(ui, s, "sftp");
+      await clear(ui);
       await ui.go(`${s.remote("sftp")}/${remoteEmpty}`, "right");
       let point = await backgroundPoint("right");
+      let before = await jobCount(ui);
       await dropFinderPaths(ui, point.x, point.y, paths);
-      await terminal(ui);
+      await dropJobsDone(ui, before);
       assert.equal(await hash(join(s.path("sftp"), remoteEmpty, "alpha.txt")), await hash(join(source, "alpha.txt")));
       assert.equal(await hash(join(s.path("sftp"), remoteEmpty, "beta.txt")), await hash(join(source, "beta.txt")));
       assert.equal(await hash(join(s.path("sftp"), remoteEmpty, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
@@ -1148,8 +1170,9 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await clear(ui);
       await ui.go(s.remote("sftp"), "right");
       point = await rowPoint(remoteRow, "right");
+      before = await jobCount(ui);
       await dropFinderPaths(ui, point.x, point.y, paths);
-      await terminal(ui);
+      await dropJobsDone(ui, before);
       assert.equal(await hash(join(s.path("sftp"), remoteRow, "alpha.txt")), await hash(join(source, "alpha.txt")));
       assert.equal(await hash(join(s.path("sftp"), remoteRow, "beta.txt")), await hash(join(source, "beta.txt")));
       assert.equal(await hash(join(s.path("sftp"), remoteRow, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
@@ -1157,8 +1180,9 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await clear(ui);
       await ui.go(localTarget);
       point = await backgroundPoint("left");
+      before = await jobCount(ui);
       await dropFinderPaths(ui, point.x, point.y, paths);
-      await terminal(ui);
+      await dropJobsDone(ui, before);
       assert.equal(await hash(join(localTarget, "alpha.txt")), await hash(join(source, "alpha.txt")));
       assert.equal(await hash(join(localTarget, "beta.txt")), await hash(join(source, "beta.txt")));
       assert.equal(await hash(join(localTarget, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
