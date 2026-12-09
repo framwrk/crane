@@ -15,7 +15,7 @@ import {
   UiChannels,
   WindowChannels,
 } from "@shared/ipc/ipc.constants";
-import type { ClosePromptRequest, CloseRequestPayload, CraneApi } from "@shared/ipc/ipc-api.types";
+import type { ClosePromptRequest, CloseRequestPayload, CraneApi, LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import type { CommandId, KeybindingsState } from "@shared/keybindings/keybinding.types";
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "@shared/transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "@shared/sftp/sftp.types";
@@ -25,7 +25,7 @@ import type { EditEventPayload, RecoveredEditsNotice } from "@shared/edit/edit.t
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/terminal.types";
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AppInfo } from "@shared/app/app.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
 
@@ -134,8 +134,11 @@ const crane: CraneApi = {
     resolveConflict: (id: string, action: ConflictAction, applyToAll: boolean): Promise<void> =>
       invoke(TransferChannels.resolveConflict, id, action, applyToAll),
     snapshots: (): Promise<TransferJobSnapshot[]> => invoke(TransferChannels.snapshots),
+    localDropIdentity: (paths: string[], destDir: string): Promise<LocalDropIdentity> =>
+      invoke(TransferChannels.localDropIdentity, paths, destDir),
     onUpdate: (cb: (snapshot: TransferJobSnapshot) => void): (() => void) => subscribe(TransferChannels.update, cb),
     onConflict: (cb: (prompt: ConflictPrompt) => void): (() => void) => subscribe(TransferChannels.conflict, cb),
+    pathForFile: (file: File): string => webUtils.getPathForFile(file),
   },
   favorites: {
     list: (): Promise<Favorite[]> => invoke(FavoriteChannels.list),

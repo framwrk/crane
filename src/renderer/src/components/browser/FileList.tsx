@@ -4,19 +4,21 @@ import {
   type PaneState,
   clearSelection,
   extendTo,
+  pushToast,
   selectOnly,
   setActive,
   toggleSelect,
   useAppState,
 } from "@/store/pane.store";
 import { cancelRename, commitRename, openEntry, showBackgroundContextMenu, showRowContextMenu } from "@/store/ops.store";
+import { enqueueLocalPaths, enqueuePaneCopy } from "@/store/transfer.store";
 import { formatBytes, formatModified } from "@/lib/format.utils";
 import { isSizeable, useFolderSizes } from "@renderer/hooks/folder-size.hook";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Entry } from "@shared/fs/fs.types";
 import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
+import { canAcceptFinderDrop } from "@/lib/drop-paths.utils";
 import { cn } from "@/lib/utils";
-import { enqueuePaneCopy } from "@/store/transfer.store";
 import { isDirLike } from "@/lib/entry.utils";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
@@ -108,7 +110,14 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
   }
 
   function acceptDrop(e: React.DragEvent): boolean {
-    if (![...e.dataTransfer.types].includes(DND_MIME)) return false;
+    const types = [...e.dataTransfer.types];
+    const finder = types.includes("Files");
+    if (!types.includes(DND_MIME) && !finder) return false;
+    if (finder && !canAcceptFinderDrop(pane)) {
+      // Not cancelling the event makes the OS show the not-allowed cursor.
+      e.dataTransfer.dropEffect = "none";
+      return false;
+    }
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
     return true;
@@ -120,10 +129,22 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
     setDropTarget(null);
     activeDrag = null;
     const payload = readDragPayload(e);
-    if (!payload) return;
-    if (payload.pane === paneId && destDir === undefined) return;
-    if (payload.pane === paneId && destDir !== undefined && payload.names.includes(destDir)) return;
-    void enqueuePaneCopy(payload.pane, paneId, payload.names, destDir);
+    if (payload) {
+      if (payload.pane === paneId && destDir === undefined) return;
+      if (payload.pane === paneId && destDir !== undefined && payload.names.includes(destDir)) return;
+      void enqueuePaneCopy(payload.pane, paneId, payload.names, destDir);
+      return;
+    }
+    // A refused Finder drop stays silent: no toast, no job.
+    if (!canAcceptFinderDrop(pane)) return;
+    const paths = [...e.dataTransfer.files]
+      .map((file) => window.crane.transfer.pathForFile(file))
+      .filter((path) => path.length > 0);
+    if (paths.length === 0) {
+      pushToast("Only files and folders from Finder can be dropped here", "info");
+      return;
+    }
+    void enqueueLocalPaths(paneId, paths, destDir);
   }
 
   // TanStack Virtual returns methods that read live scroll state, so the React

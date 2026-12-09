@@ -1,4 +1,4 @@
-import { type ElectronUI, button, delay, field, grid, pane, until } from "./electron";
+import { type ElectronUI, button, delay, field, grid, pane, row, until } from "./electron";
 import { type Protocol, type Servers, protocols } from "./servers";
 import { appendFile, chmod, mkdir, open, readFile, readdir, stat, truncate, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
@@ -112,6 +112,33 @@ async function clear(ui: ElectronUI): Promise<void> {
   }
   await ui.wait(emptyQueue, "empty queue");
 }
+async function dropFinderPaths(ui: ElectronUI, x: number, y: number, files: string[]): Promise<void> {
+  const data = { items: [], files, dragOperationsMask: 1 };
+  for (const type of ["dragEnter", "dragOver", "drop"]) {
+    await ui.call("Input.dispatchDragEvent", { type, x, y, data });
+  }
+}
+async function jobCount(ui: ElectronUI): Promise<number> {
+  return ui.read<number>("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length");
+}
+async function dropJobsDone(ui: ElectronUI, before: number, timeout = 90000): Promise<void> {
+  await ui.wait(
+    `document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length > ${before}`,
+    "drop enqueued a job",
+    10000,
+  );
+  await ui.wait(
+    `[...document.querySelectorAll('#transfer-panel-jobs > [role=listitem]')]
+      .every((e) => !!e.querySelector('[aria-label="Remove transfer from list"]'))`,
+    "drop jobs terminal",
+    timeout,
+  );
+  const rows = await ui.read<string[]>(
+    "[...document.querySelectorAll('#transfer-panel-jobs > [role=listitem]')].map((e) => e.innerText)",
+  );
+  for (const text of rows) assert.match(text, /Completed/, "drop job completed");
+}
+
 async function copy(ui: ElectronUI, name: string, id = "left"): Promise<void> {
   await clear(ui);
   await ui.select(name, id);
@@ -1081,6 +1108,109 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await ui.wait(`!!${pane("right")}?.querySelector('[role=grid] [role=row]')`, "standalone connection", 25000);
       await ui.wait("!document.querySelector('[role=dialog]')", "standalone dialog closed");
       await ui.wait(`!(${marked("Seeded Favorite")})`, "replacement clears the favorite marker");
+      await disconnect(ui);
+    },
+  ]);
+  cases.push([
+    "Finder drop uploads to the SFTP pane and a folder row, and copies into the local pane",
+    async (ui) => {
+      const source = join(root, "finder-source");
+      const nested = join(source, "nested");
+      const localTarget = join(root, "finder-local");
+      const remoteRow = "finder-row";
+      const remoteEmpty = "finder-empty";
+      await mkdir(nested, { recursive: true });
+      await mkdir(localTarget, { recursive: true });
+      await writeFile(join(source, "alpha.txt"), "alpha\n");
+      await writeFile(join(source, "beta.txt"), "beta\n");
+      await writeFile(join(nested, "gamma.txt"), "gamma\n");
+      await mkdir(join(s.path("sftp"), remoteRow), { recursive: true });
+      await mkdir(join(s.path("sftp"), remoteEmpty), { recursive: true });
+
+      const paths = [join(source, "alpha.txt"), join(source, "beta.txt"), nested];
+      const backgroundPoint = (id: "left" | "right"): Promise<{ x: number; y: number }> =>
+        ui.read<{ x: number; y: number }>(
+          `(() => { const r = ${grid(id)}.getBoundingClientRect(); return { x: r.left + 30, y: r.top + r.height / 2 }; })()`,
+        );
+      const rowPoint = (name: string, id: "left" | "right"): Promise<{ x: number; y: number }> =>
+        ui.read<{ x: number; y: number }>(
+          `(() => { const r = ${row(name, id)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+        );
+      const paneCenter = (id: "left" | "right"): Promise<{ x: number; y: number }> =>
+        ui.read<{ x: number; y: number }>(
+          `(() => { const r = ${pane(id)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+        );
+      const expectNoJobs = async (message: string): Promise<void> => {
+        const deadline = Date.now() + 600;
+        await until(
+          async () => {
+            assert.equal(
+              await ui.read<number>("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length"),
+              0,
+              message,
+            );
+            return Date.now() >= deadline;
+          },
+          message,
+          3000,
+        );
+      };
+
+      await connect(ui, s, "sftp");
+      await clear(ui);
+      await ui.go(`${s.remote("sftp")}/${remoteEmpty}`, "right");
+      let point = await backgroundPoint("right");
+      let before = await jobCount(ui);
+      await dropFinderPaths(ui, point.x, point.y, paths);
+      await dropJobsDone(ui, before);
+      assert.equal(await hash(join(s.path("sftp"), remoteEmpty, "alpha.txt")), await hash(join(source, "alpha.txt")));
+      assert.equal(await hash(join(s.path("sftp"), remoteEmpty, "beta.txt")), await hash(join(source, "beta.txt")));
+      assert.equal(await hash(join(s.path("sftp"), remoteEmpty, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
+
+      await clear(ui);
+      await ui.go(s.remote("sftp"), "right");
+      point = await rowPoint(remoteRow, "right");
+      before = await jobCount(ui);
+      await dropFinderPaths(ui, point.x, point.y, paths);
+      await dropJobsDone(ui, before);
+      assert.equal(await hash(join(s.path("sftp"), remoteRow, "alpha.txt")), await hash(join(source, "alpha.txt")));
+      assert.equal(await hash(join(s.path("sftp"), remoteRow, "beta.txt")), await hash(join(source, "beta.txt")));
+      assert.equal(await hash(join(s.path("sftp"), remoteRow, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
+
+      await clear(ui);
+      await ui.go(localTarget);
+      point = await backgroundPoint("left");
+      before = await jobCount(ui);
+      await dropFinderPaths(ui, point.x, point.y, paths);
+      await dropJobsDone(ui, before);
+      assert.equal(await hash(join(localTarget, "alpha.txt")), await hash(join(source, "alpha.txt")));
+      assert.equal(await hash(join(localTarget, "beta.txt")), await hash(join(source, "beta.txt")));
+      assert.equal(await hash(join(localTarget, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
+
+      await clear(ui);
+      await ui.go(source);
+      point = await backgroundPoint("left");
+      await dropFinderPaths(ui, point.x, point.y, paths);
+      await expectNoJobs("same-folder Finder drop is ignored");
+
+      await ui.go(nested);
+      point = await backgroundPoint("left");
+      await dropFinderPaths(ui, point.x, point.y, [nested]);
+      await ui.wait(`document.body.innerText.includes("Can't copy a folder into itself")`, "folder-into-itself toast");
+
+      await clear(ui);
+      await ui.button("Open Terminal", pane("right"));
+      await ui.wait(`!!${pane("right")}.querySelector('.xterm')`, "terminal surface");
+      point = await paneCenter("right");
+      await dropFinderPaths(ui, point.x, point.y, paths);
+      await expectNoJobs("Finder drop onto a terminal-view pane enqueued a transfer");
+      assert.equal(
+        await ui.read("document.body.innerText.includes('Only files and folders from Finder')"),
+        false,
+        "Finder drop onto a terminal-view pane showed a toast",
+      );
+      await ui.button("Show Files", pane("right"));
+      await ui.wait(`${pane("right")}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "file list returns");
       await disconnect(ui);
     },
   ]);

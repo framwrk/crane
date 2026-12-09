@@ -31,6 +31,16 @@ export interface ClosePromptRequest extends ClosePromptCounts {
   requestId: string;
 }
 
+/** Local Finder paths the destination cannot take, resolved on the real filesystem. */
+export interface LocalDropIdentity {
+  /** False when the destination could not be resolved; the drop must be refused. */
+  resolved: boolean;
+  /** Items that already live in the destination folder. */
+  sameFolder: string[];
+  /** Folders that equal or contain the destination folder. */
+  containers: string[];
+}
+
 /**
  * The contextBridge surface exposed as window.crane.
  * Pure types only — implemented in src/preload, consumed by the renderer.
@@ -114,8 +124,12 @@ export interface CraneApi {
     remove(id: string): Promise<void>;
     resolveConflict(id: string, action: ConflictAction, applyToAll: boolean): Promise<void>;
     snapshots(): Promise<TransferJobSnapshot[]>;
+    /** Which Finder paths a local destination cannot take, by real folder identity. */
+    localDropIdentity(paths: string[], destDir: string): Promise<LocalDropIdentity>;
     onUpdate(cb: (snapshot: TransferJobSnapshot) => void): () => void;
     onConflict(cb: (prompt: ConflictPrompt) => void): () => void;
+    /** Absolute path of a Finder-dragged file, or "" when it has none. */
+    pathForFile(file: File): string;
   };
   favorites: {
     list(): Promise<Favorite[]>;

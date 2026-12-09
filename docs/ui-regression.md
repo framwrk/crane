@@ -104,6 +104,7 @@ corrupt or missing manifests, cleanup quarantine and the unseen notice.
 | Integration: controls per protocol | Pause/resume; cancel/retry; real bytes staged before controls; old destination survives pause/cancel; eventual staging cleanup; permission-denied replacement then repair/retry; actual server stop/start and automatic recovery, ending with matching hashes |
 | Integration: additional transfers | Each protocol: paused-source mutation fails safely and UI retry copies complete new version; per-item pause permits another item to finish, resume verifies both hashes; per-item cancel leaves other item intact |
 | Integration: remote-to-remote | SFTP-to-FTP hash equality; Keep Both; replacement cancellation preserves old file and cleans staging; retry; restore local pane while keeping right connection |
+| Integration: Finder drop | Finder files and a folder upload to the SFTP pane background and into a folder row with hash equality; the same paths copy into a local pane; same-folder local drops are ignored; a folder dropped into itself shows the refusal toast; a drop on a terminal-view pane is refused without a toast |
 | Integration: stale listings | Confirm a listing is pending under server-side delay; disconnect right or restore local over left; assert throughout the delayed-response window that the remote backend never reappears |
 
 These suites do not cover S3-compatible, SMB, SCP, or WebDAV connections. MinIO, AWS S3, and packaged-app S3 checks

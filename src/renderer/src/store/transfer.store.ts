@@ -1,6 +1,8 @@
 import type { ConflictAction, ConflictPrompt, EndpointRef, TransferJobSnapshot } from "@shared/transfer/transfer.types";
-import { type PaneId, getState, isModalOpen, pushToast, refresh, setConflictPromptCount } from "./pane.store";
+import { type PaneId, getState, isModalOpen, isUsable, pushToast, refresh, setConflictPromptCount } from "./pane.store";
+import type { LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
+import { planFinderDrop } from "@/lib/drop-paths.utils";
 import { useSyncExternalStore } from "react";
 
 interface TransferUiState {
@@ -154,6 +156,60 @@ export async function enqueuePaneCopy(
       names,
       destDir: destDirOverride ?? panes[toPane].cwd,
     });
+    set({ panelExpanded: true });
+  } catch (err) {
+    pushToast((err as Error).message);
+  }
+}
+
+/** Queue Finder-dropped absolute paths into a pane's folder. */
+export async function enqueueLocalPaths(toPane: PaneId, paths: string[], destDirOverride?: string): Promise<void> {
+  const pane = getState().panes[toPane];
+  if (paths.length === 0 || !isUsable(pane)) return;
+  const destDir = destDirOverride ?? pane.cwd;
+  const to = endpointFor(toPane);
+  const destIsLocal = pane.backend.kind === "local";
+
+  let sameFolder: string[] = [];
+  let containers: string[] = [];
+  if (destIsLocal) {
+    let identity: LocalDropIdentity;
+    try {
+      identity = await window.crane.transfer.localDropIdentity(paths, destDir);
+    } catch {
+      pushToast("Couldn't read the destination folder");
+      return;
+    }
+    if (!identity.resolved) {
+      pushToast("Couldn't read the destination folder");
+      return;
+    }
+    sameFolder = identity.sameFolder;
+    containers = identity.containers;
+  }
+
+  const ignored = new Set(sameFolder);
+  const refused = new Set(containers);
+  const candidates = paths.filter((path) => !ignored.has(path) && !refused.has(path));
+  const plan = planFinderDrop(candidates, destDir, destIsLocal);
+  const skippedSelf = [...new Set([...plan.skippedSelf, ...containers])];
+  if (skippedSelf.length > 0) pushToast("Can't copy a folder into itself");
+  if (plan.groups.length === 0) {
+    if (paths.length > 0 && skippedSelf.length === 0 && plan.skippedSameFolder.length === 0 && sameFolder.length === 0) {
+      pushToast("Only files and folders from Finder can be dropped here", "info");
+    }
+    return;
+  }
+  try {
+    for (const group of plan.groups) {
+      await window.crane.transfer.enqueue({
+        from: { kind: "local" },
+        to,
+        sourceBase: group.sourceBase,
+        names: group.names,
+        destDir,
+      });
+    }
     set({ panelExpanded: true });
   } catch (err) {
     pushToast((err as Error).message);
