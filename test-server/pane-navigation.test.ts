@@ -227,29 +227,47 @@ test("local panes watch the shown folder and stop when the backend goes remote",
   ]);
 });
 
-test("a failed watch setup is retried after the next successful listing", async () => {
-  let armed = false;
+test("a watch that cannot arm settles and retries only on a later listing", async () => {
   const watches: Array<[string, string | null]> = [];
-  installWindow(async (path) => ({ path, entries: [], availBytes: null }));
+  const { listings } = installWindow(async (path) => ({ path, entries: [], availBytes: null }));
   (globalThis.window as unknown as { crane: { fs: { watch: unknown } } }).crane.fs.watch = async (
     id: string,
     path: string | null,
   ) => {
     watches.push([id, path]);
-    return armed;
+    return false;
   };
-  setBackend("left", { kind: "local" });
-  await navigate("left", "/tmp/q");
-  await wait(20);
-  expect(watches).toEqual([["left", "/tmp/q"]]);
 
-  armed = true;
-  refresh("left");
-  await wait(20);
-  expect(watches).toEqual([
-    ["left", "/tmp/q"],
-    ["left", "/tmp/q"],
-  ]);
+  // Main answers a failed setup with armed:false and no fs:changed event.
+  const autoTimers: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+    if (new Error().stack?.includes("scheduleAutoRefresh")) autoTimers.push(ms ?? 0);
+    return realSetTimeout(fn, ms);
+  }) as typeof setTimeout;
+  try {
+    setBackend("left", { kind: "local" });
+    await navigate("left", "/tmp/q");
+    await wait(800);
+    expect(listings).toEqual(["/tmp/q"]);
+    expect(watches).toEqual([["left", "/tmp/q"]]);
+    expect(autoTimers).toEqual([]);
+
+    // A manual refresh is an independent listing, so it may try again. It
+    // starts loading and commits, so it can arm at most twice, and it stops.
+    refresh("left");
+    await wait(800);
+    expect(listings).toEqual(["/tmp/q", "/tmp/q"]);
+    expect(watches.length).toBeLessThanOrEqual(3);
+    expect(watches.every(([, watched]) => watched === "/tmp/q")).toBe(true);
+    const settled = watches.length;
+    await wait(500);
+    expect(watches).toHaveLength(settled);
+    expect(listings).toHaveLength(2);
+    expect(autoTimers).toEqual([]);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
 });
 
 test("a slow burst never runs two quiet listings at once and leaves one trailing refresh", async () => {

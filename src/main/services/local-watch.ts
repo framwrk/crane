@@ -38,8 +38,9 @@ function close(owner: WatchOwner, entry: WatchEntry): void {
 }
 
 /** Replace the owner's watcher; null stops it. Path must be absolute.
- *  Returns false when the folder could not be watched, so the caller can
- *  avoid caching a watch that never existed. */
+ *  Returns false when the folder could not be watched. A failed setup stays
+ *  silent: reporting it as a change would make the renderer re-list, retry the
+ *  watch and fail again, forever. The renderer retries on its next listing. */
 export function watchDir(owner: WatchOwner, path: string | null, notify: WatchNotify): boolean {
   const existing = watchers.get(owner);
   if (existing && existing.path === path) return true;
@@ -85,7 +86,6 @@ export function watchDir(owner: WatchOwner, path: string | null, notify: WatchNo
       schedule();
     });
   } catch {
-    notify(path);
     return false;
   }
   entry.watcher.on("error", () => close(owner, entry));
