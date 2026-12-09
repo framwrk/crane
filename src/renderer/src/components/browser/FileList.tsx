@@ -113,7 +113,11 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
     const types = [...e.dataTransfer.types];
     const finder = types.includes("Files");
     if (!types.includes(DND_MIME) && !finder) return false;
-    if (finder && !isUsable(pane)) return false;
+    if (finder && !isUsable(pane)) {
+      // Not cancelling the event makes the OS show the not-allowed cursor.
+      e.dataTransfer.dropEffect = "none";
+      return false;
+    }
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
     return true;
@@ -131,6 +135,8 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
       void enqueuePaneCopy(payload.pane, paneId, payload.names, destDir);
       return;
     }
+    // A refused Finder drop stays silent: no toast, no job.
+    if (!isUsable(pane)) return;
     const paths = [...e.dataTransfer.files]
       .map((file) => window.crane.transfer.pathForFile(file))
       .filter((path) => path.length > 0);

@@ -1114,6 +1114,10 @@ export function integrationCases(root: string, s: Servers): Case[] {
         ui.read<{ x: number; y: number }>(
           `(() => { const r = ${row(name, id)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
         );
+      const paneCenter = (id: "left" | "right"): Promise<{ x: number; y: number }> =>
+        ui.read<{ x: number; y: number }>(
+          `(() => { const r = ${pane(id)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
+        );
 
       await connect(ui, s, "sftp");
       await ui.go(s.remote("sftp"), "right");
@@ -1155,6 +1159,23 @@ export function integrationCases(root: string, s: Servers): Case[] {
       point = await backgroundPoint("left");
       await dropFinderPaths(ui, point.x, point.y, [nested]);
       await ui.wait(`document.body.innerText.includes("Can't copy a folder into itself")`, "folder-into-itself toast");
+
+      await clear(ui);
+      await ui.button("Open Terminal", pane("right"));
+      await ui.wait(`!!${pane("right")}.querySelector('.xterm')`, "terminal surface");
+      point = await paneCenter("right");
+      await dropFinderPaths(ui, point.x, point.y, paths);
+      await delay(500);
+      assert.equal(
+        await ui.read<number>("document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length"),
+        0,
+        "Finder drop onto a terminal-view pane enqueued a transfer",
+      );
+      assert.equal(
+        await ui.read("document.body.innerText.includes('Only files and folders from Finder')"),
+        false,
+        "Finder drop onto a terminal-view pane showed a toast",
+      );
     },
   ]);
   return cases;
