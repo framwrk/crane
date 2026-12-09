@@ -1,4 +1,19 @@
+import type { PaneState } from "@/store/pane.store";
 import { localPath } from "@shared/path/path.utils";
+
+type FinderDropPane = Pick<PaneState, "view" | "backend" | "cwd" | "loading" | "error">;
+
+/** A pane takes Finder files only while it shows a live, connected listing. */
+export function canAcceptFinderDrop(pane: FinderDropPane): boolean {
+  return (
+    pane.view !== "terminal" &&
+    pane.backend.kind !== "none" &&
+    pane.cwd !== "" &&
+    !pane.loading &&
+    pane.error === null &&
+    (pane.backend.kind !== "sftp" || pane.backend.status === "connected")
+  );
+}
 
 export interface FinderDropGroup {
   sourceBase: string;

@@ -1,5 +1,6 @@
 import type { ConflictAction, ConflictPrompt, EndpointRef, TransferJobSnapshot } from "@shared/transfer/transfer.types";
 import { type PaneId, getState, isModalOpen, isUsable, pushToast, refresh, setConflictPromptCount } from "./pane.store";
+import type { LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { planFinderDrop } from "@/lib/drop-paths.utils";
 import { useSyncExternalStore } from "react";
@@ -172,13 +173,19 @@ export async function enqueueLocalPaths(toPane: PaneId, paths: string[], destDir
   let sameFolder: string[] = [];
   let containers: string[] = [];
   if (destIsLocal) {
+    let identity: LocalDropIdentity;
     try {
-      const identity = await window.crane.transfer.localDropIdentity(paths, destDir);
-      sameFolder = identity.sameFolder;
-      containers = identity.containers;
+      identity = await window.crane.transfer.localDropIdentity(paths, destDir);
     } catch {
-      // Identity is best-effort; the textual checks below still apply.
+      pushToast("Couldn't read the destination folder");
+      return;
     }
+    if (!identity.resolved) {
+      pushToast("Couldn't read the destination folder");
+      return;
+    }
+    sameFolder = identity.sameFolder;
+    containers = identity.containers;
   }
 
   const ignored = new Set(sameFolder);

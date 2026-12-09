@@ -28,11 +28,12 @@ function same(a: StatIdentity | null, b: StatIdentity | null): boolean {
  * that plain path comparison misses. Returns the caller's original spellings.
  */
 export async function localDropIdentity(paths: string[], destDir: string): Promise<LocalDropIdentity> {
+  const unresolved: LocalDropIdentity = { resolved: false, sameFolder: [], containers: [] };
   const destinationPath = localPath.normalize(destDir);
   const realDestination = await realpath(destinationPath).catch(() => null);
-  if (!realDestination) return { sameFolder: [], containers: [] };
+  if (!realDestination) return unresolved;
   const destination = await identity(realDestination);
-  if (!destination) return { sameFolder: [], containers: [] };
+  if (!destination) return unresolved;
 
   const ancestors: StatIdentity[] = [];
   for (let current = realDestination; ;) {
@@ -57,5 +58,5 @@ export async function localDropIdentity(paths: string[], destDir: string): Promi
     if (ancestors.some((ancestor) => same(ancestor, source))) containers.push(raw);
   }
 
-  return { sameFolder, containers };
+  return { resolved: true, sameFolder, containers };
 }

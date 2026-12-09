@@ -6,9 +6,33 @@ import type { TransferRequest } from "../src/shared/transfer/transfer.types";
 import { enqueueLocalPaths } from "../src/renderer/src/store/transfer.store";
 
 const originalWindow = (globalThis as { window?: unknown }).window;
+const dest = "/tmp/finder-dest";
+const infoToast = "Only files and folders from Finder can be dropped here";
+const selfToast = "Can't copy a folder into itself";
+const unreadableToast = "Couldn't read the destination folder";
 
 function listing(path: string): DirListing {
   return { path, entries: [], availBytes: null };
+}
+
+function mockCrane(identity: () => Promise<LocalDropIdentity>, enqueue: (request: TransferRequest) => Promise<string>): void {
+  (globalThis as { window?: unknown }).window = {
+    crane: {
+      fs: { list: async (path: string) => listing(path) },
+      transfer: { localDropIdentity: identity, enqueue },
+    },
+  };
+}
+
+async function openLocalDest(): Promise<void> {
+  setBackend("left", { kind: "local" });
+  expect(await navigate("left", dest)).toBe(true);
+}
+
+function freshToasts(before: number): string[] {
+  return getState()
+    .toasts.slice(before)
+    .map((toast) => toast.message);
 }
 
 afterEach(() => {
@@ -62,21 +86,64 @@ test("a mid-drop backend change does not redirect later groups", async () => {
 });
 
 test("a root-only drop reports the Finder info toast", async () => {
-  const identity: LocalDropIdentity = { sameFolder: [], containers: [] };
-  (globalThis as { window?: unknown }).window = {
-    crane: {
-      fs: { list: async (path: string) => listing(path) },
-      transfer: {
-        localDropIdentity: async () => identity,
-        enqueue: async (): Promise<string> => {
-          throw new Error("root-only drop must not enqueue");
-        },
-      },
+  mockCrane(
+    async () => ({ resolved: true, sameFolder: [], containers: [] }),
+    async () => {
+      throw new Error("root-only drop must not enqueue");
     },
-  };
-
-  setBackend("left", { kind: "local" });
-  expect(await navigate("left", "/tmp/finder-dest")).toBe(true);
+  );
+  await openLocalDest();
+  const before = getState().toasts.length;
   await enqueueLocalPaths("left", ["/"]);
-  expect(getState().toasts.map((toast) => toast.message)).toContain("Only files and folders from Finder can be dropped here");
+  expect(freshToasts(before)).toEqual([infoToast]);
+});
+
+test("an unresolved destination refuses the drop", async () => {
+  const requests: TransferRequest[] = [];
+  mockCrane(
+    async () => ({ resolved: false, sameFolder: [], containers: [] }),
+    async (request) => {
+      requests.push(request);
+      return "job";
+    },
+  );
+  await openLocalDest();
+  const before = getState().toasts.length;
+  await enqueueLocalPaths("left", ["/source/a.txt"]);
+  expect(requests).toEqual([]);
+  expect(freshToasts(before)).toEqual([unreadableToast]);
+});
+
+test("an identity failure refuses the drop", async () => {
+  const requests: TransferRequest[] = [];
+  mockCrane(
+    async () => {
+      throw new Error("identity unavailable");
+    },
+    async (request) => {
+      requests.push(request);
+      return "job";
+    },
+  );
+  await openLocalDest();
+  const before = getState().toasts.length;
+  await enqueueLocalPaths("left", ["/source/a.txt"]);
+  expect(requests).toEqual([]);
+  expect(freshToasts(before)).toEqual([unreadableToast]);
+});
+
+test("identity matches are filtered and a container toasts", async () => {
+  const requests: TransferRequest[] = [];
+  mockCrane(
+    async () => ({ resolved: true, sameFolder: ["/source/a.txt"], containers: ["/source/F"] }),
+    async (request) => {
+      requests.push(request);
+      return "job";
+    },
+  );
+  await openLocalDest();
+  const before = getState().toasts.length;
+  await enqueueLocalPaths("left", ["/source/a.txt", "/source/F"]);
+  expect(requests).toEqual([]);
+  expect(freshToasts(before)).toEqual([selfToast]);
 });

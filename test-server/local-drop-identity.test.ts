@@ -52,5 +52,15 @@ test("leaves unrelated paths alone", async () => {
   mkdirSync(elsewhere, { recursive: true });
 
   const result = await localDropIdentity([join(root, "same-real", "a.txt")], elsewhere);
-  expect(result).toEqual({ sameFolder: [], containers: [] });
+  expect(result).toEqual({ resolved: true, sameFolder: [], containers: [] });
+});
+
+test("reports an unresolved destination instead of no restrictions", async () => {
+  const missing = join(root, "missing-dest");
+  expect(await localDropIdentity([caseFolder], missing)).toEqual({ resolved: false, sameFolder: [], containers: [] });
+
+  const deleted = join(root, "deleted-dest");
+  mkdirSync(deleted);
+  rmSync(deleted, { recursive: true });
+  expect(await localDropIdentity([caseFolder], deleted)).toEqual({ resolved: false, sameFolder: [], containers: [] });
 });

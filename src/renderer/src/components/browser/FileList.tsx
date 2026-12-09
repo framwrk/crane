@@ -4,7 +4,6 @@ import {
   type PaneState,
   clearSelection,
   extendTo,
-  isUsable,
   pushToast,
   selectOnly,
   setActive,
@@ -18,6 +17,7 @@ import { isSizeable, useFolderSizes } from "@renderer/hooks/folder-size.hook";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Entry } from "@shared/fs/fs.types";
 import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
+import { canAcceptFinderDrop } from "@/lib/drop-paths.utils";
 import { cn } from "@/lib/utils";
 import { isDirLike } from "@/lib/entry.utils";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -41,10 +41,6 @@ function readDragPayload(e: React.DragEvent): DragPayload | null {
   } catch {
     return null;
   }
-}
-
-function canAcceptFinderDrop(pane: PaneState): boolean {
-  return isUsable(pane) && (pane.backend.kind !== "sftp" || pane.backend.status === "connected");
 }
 
 function RenameInput({ paneId, entry }: { paneId: PaneId; entry: Entry }): React.JSX.Element {

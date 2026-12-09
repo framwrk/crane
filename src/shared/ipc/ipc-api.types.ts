@@ -33,6 +33,8 @@ export interface ClosePromptRequest extends ClosePromptCounts {
 
 /** Local Finder paths the destination cannot take, resolved on the real filesystem. */
 export interface LocalDropIdentity {
+  /** False when the destination could not be resolved; the drop must be refused. */
+  resolved: boolean;
   /** Items that already live in the destination folder. */
   sameFolder: string[];
   /** Folders that equal or contain the destination folder. */

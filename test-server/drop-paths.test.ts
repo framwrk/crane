@@ -1,5 +1,7 @@
+import { canAcceptFinderDrop, planFinderDrop } from "../src/renderer/src/lib/drop-paths.utils";
 import { describe, expect, test } from "bun:test";
-import { planFinderDrop } from "../src/renderer/src/lib/drop-paths.utils";
+
+const usable = { view: "files", cwd: "/home/crane", loading: false, error: null } as const;
 
 describe("planFinderDrop", () => {
   test("groups one parent and deduplicates names", () => {
@@ -52,5 +54,29 @@ describe("planFinderDrop", () => {
     const plan = planFinderDrop(["/Users/me/folder"], "/Users/me/folder/sub", false);
     expect(plan.skippedSelf).toEqual([]);
     expect(plan.groups).toEqual([{ sourceBase: "/Users/me", names: ["folder"] }]);
+  });
+});
+
+describe("canAcceptFinderDrop", () => {
+  const remote = {
+    kind: "sftp",
+    protocol: "sftp",
+    sessionId: "session",
+    host: "example.test",
+    username: "crane",
+  } as const;
+
+  test("accepts Finder files on a usable, connected pane", () => {
+    expect(canAcceptFinderDrop({ ...usable, backend: { kind: "local" } })).toBe(true);
+    expect(canAcceptFinderDrop({ ...usable, backend: { ...remote, status: "connected" } })).toBe(true);
+  });
+
+  test("refuses a reconnecting remote pane even when its listing is still usable", () => {
+    expect(canAcceptFinderDrop({ ...usable, backend: { ...remote, status: "reconnecting" } })).toBe(false);
+  });
+
+  test("refuses terminal view and unconnected panes", () => {
+    expect(canAcceptFinderDrop({ ...usable, view: "terminal", backend: { kind: "local" } })).toBe(false);
+    expect(canAcceptFinderDrop({ ...usable, backend: { kind: "none" } })).toBe(false);
   });
 });

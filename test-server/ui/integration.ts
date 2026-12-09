@@ -1185,6 +1185,9 @@ export function integrationCases(root: string, s: Servers): Case[] {
         false,
         "Finder drop onto a terminal-view pane showed a toast",
       );
+      await ui.button("Show Files", pane("right"));
+      await ui.wait(`${pane("right")}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "file list returns");
+      await disconnect(ui);
     },
   ]);
   return cases;
