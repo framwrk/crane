@@ -682,17 +682,17 @@ export function localCases(root: string): Case[] {
           "description explains the half-speed server-to-server note",
         );
 
-        await ui.click('label[for="pref-speed-limit"]');
+        await ui.click(`document.querySelector('label[for="pref-speed-limit"]')`);
         await ui.wait(`${checked} && ${value}==='10'`, "first enable shows 10 MB/s");
-        await ui.fill("#pref-speed-limit-value", "0.5");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "0.5");
         await ui.key("Tab");
         await ui.wait(`${value}==='0.5'`, "decimal accepted");
-        await ui.fill("#pref-speed-limit-value", "5000");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "5000");
         await ui.key("Tab");
         await ui.wait(`${value}==='0.5'`, "out-of-range typed value reverts on blur");
         await ui.button("Increase speed limit");
         await ui.wait(`${value}==='0.6'`, "stepper uses 0.1 below 1 MB/s");
-        await ui.fill("#pref-speed-limit-value", "2");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "2");
         await ui.key("Tab");
         await ui.wait(`${value}==='2'`, "limit set to 2 MB/s");
 
@@ -739,7 +739,7 @@ export function localCases(root: string): Case[] {
         await ui.button("Settings");
         await ui.wait("!!document.querySelector('[role=dialog]')", "Settings open to disable");
         await ui.button("Transfers");
-        await ui.click('label[for="pref-speed-limit"]');
+        await ui.click(`document.querySelector('label[for="pref-speed-limit"]')`);
         await ui.wait(`!(${checked})`, "speed limit switched off");
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed after disabling");
