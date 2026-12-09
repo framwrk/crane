@@ -1,0 +1,163 @@
+import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/terminal.types";
+import { accessSync, constants } from "node:fs";
+import { homedir, userInfo } from "node:os";
+
+export interface TerminalSessionsHooks {
+  onData(event: TerminalDataEvent): void;
+  onExit(event: TerminalExitEvent): void;
+}
+
+/** The slice of node-pty's `spawn` and `IPty` the service needs. */
+export interface PtySpawnOptions {
+  cwd: string;
+  env: Record<string, string>;
+  cols: number;
+  rows: number;
+  encoding: null;
+}
+
+export interface PtyProcess {
+  write(data: string): void;
+  kill(signal?: string): void;
+  resize(cols: number, rows: number): void;
+  onData(listener: (chunk: Buffer) => void): { dispose(): void };
+  onExit(listener: (event: { exitCode: number }) => void): { dispose(): void };
+}
+
+export type PtySpawn = (file: string, args: string[], options: PtySpawnOptions) => PtyProcess;
+
+interface LocalTerminal {
+  terminalId: string;
+  cwd: string;
+  process: PtyProcess;
+  disposers: Array<{ dispose(): void }>;
+  finished: boolean;
+}
+
+/** The user's login shell; userInfo can fail in stripped-down environments. */
+export function loginShell(): string {
+  try {
+    return userInfo().shell || "/bin/zsh";
+  } catch {
+    return "/bin/zsh";
+  }
+}
+
+function dimension(value: number): number {
+  return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1;
+}
+
+function codedError(code: string, message: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(message), { code });
+}
+
+function existingDir(cwd: string): string {
+  if (!cwd) return homedir();
+  try {
+    accessSync(cwd, constants.X_OK);
+    return cwd;
+  } catch {
+    return homedir();
+  }
+}
+
+/**
+ * Interactive login shell per terminal id, run in a PTY. `encoding: null`
+ * keeps output as whole buffers, so multi-byte UTF-8 never splits.
+ */
+export class LocalTerminalSessions {
+  private terminals = new Map<string, LocalTerminal>();
+
+  constructor(
+    private spawn: PtySpawn,
+    private hooks: TerminalSessionsHooks,
+  ) {}
+
+  async open(terminalId: string, cwd: string, cols: number, rows: number): Promise<void> {
+    const existing = this.terminals.get(terminalId);
+    if (existing) {
+      // Same pane re-entry (React StrictMode double-mount) reuses the shell;
+      // a different folder for an open id is a genuine conflict.
+      if (existing.cwd === cwd) return;
+      throw codedError("EEXIST", "A terminal is already open for this pane");
+    }
+    const process = this.spawn(loginShell(), ["-l"], {
+      cwd: existingDir(cwd),
+      env: shellEnv(),
+      cols: dimension(cols),
+      rows: dimension(rows),
+      encoding: null,
+    });
+    const terminal: LocalTerminal = { terminalId, cwd, process, disposers: [], finished: false };
+    this.terminals.set(terminalId, terminal);
+    terminal.disposers = [
+      process.onData((chunk) => {
+        if (terminal.finished) return;
+        this.hooks.onData({ terminalId, data: Uint8Array.from(chunk) });
+      }),
+      process.onExit((event) => {
+        if (terminal.finished) return;
+        this.release(terminal, {
+          terminalId,
+          reason: "exit",
+          ...(typeof event?.exitCode === "number" ? { exitCode: event.exitCode } : {}),
+        });
+      }),
+    ];
+  }
+
+  write(terminalId: string, data: string): void {
+    const process = this.terminals.get(terminalId)?.process;
+    if (!process || !data) return;
+    process.write(data);
+  }
+
+  resize(terminalId: string, cols: number, rows: number): void {
+    const process = this.terminals.get(terminalId)?.process;
+    if (!process) return;
+    process.resize(dimension(cols), dimension(rows));
+  }
+
+  /** User-initiated close: the renderer already knows, so emit no exit. */
+  close(terminalId: string): void {
+    const terminal = this.terminals.get(terminalId);
+    if (!terminal) return;
+    this.release(terminal);
+    try {
+      terminal.process.kill();
+    } catch {
+      // Already gone.
+    }
+  }
+
+  closeAll(): void {
+    for (const terminalId of [...this.terminals.keys()]) this.close(terminalId);
+  }
+
+  private release(terminal: LocalTerminal, event?: TerminalExitEvent): void {
+    if (terminal.finished) return;
+    terminal.finished = true;
+    this.terminals.delete(terminal.terminalId);
+    for (const disposer of terminal.disposers) {
+      try {
+        disposer.dispose();
+      } catch {
+        // Already disposed.
+      }
+    }
+    if (event) this.hooks.onExit(event);
+  }
+}
+
+/** The app's environment, minus Electron's own keys, ready for a shell. */
+function shellEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key.startsWith("ELECTRON_")) continue;
+    if (value !== undefined) env[key] = value;
+  }
+  env.TERM = "xterm-256color";
+  env.COLORTERM = "truecolor";
+  if (!env.LANG) env.LANG = "en_US.UTF-8";
+  return env;
+}

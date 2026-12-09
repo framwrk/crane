@@ -41,6 +41,10 @@ test("macOS app is ad-hoc signed with library validation disabled", async () => 
   expect(entitlements).toContain("<key>com.apple.security.cs.disable-library-validation</key>");
 });
 
+test("node-pty unpacks from the asar so its spawn-helper can execute", () => {
+  expect(config.asarUnpack).toContain("node_modules/node-pty/**");
+});
+
 test("packaging includes runtime output and excludes project-only files", () => {
   const matcher = new FileMatcher(root, root, (pattern) => pattern, config.files as string[]);
   // Ignore-only patterns cause Electron Builder to implicitly include everything.

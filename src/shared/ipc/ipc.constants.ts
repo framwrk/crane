@@ -132,6 +132,8 @@ export const EditChannels = {
 
 export const TerminalChannels = {
   open: "terminal:open",
+  /** A local pane's shell; output arrives on the same data/exit channels. */
+  openLocal: "terminal:openLocal",
   write: "terminal:write",
   resize: "terminal:resize",
   close: "terminal:close",

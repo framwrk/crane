@@ -5,6 +5,9 @@ directories:
 files:
   - out/**
   - package.json
+# node-pty's spawn-helper must be executable from disk; it cannot run inside app.asar.
+asarUnpack:
+  - node_modules/node-pty/**
 mac:
   identity: "-"
   entitlementsInherit: build/entitlements.mac.plist

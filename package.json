@@ -41,13 +41,14 @@
     "server:verify:network": "bun run test-server/verify-network.ts",
     "server:stop": "docker compose down",
     "build": "bun run typecheck && electron-vite build",
-    "rebuild": "electron-rebuild --only better-sqlite3",
+    "rebuild": "electron-rebuild --only better-sqlite3,node-pty",
     "build:unpack": "bun run build && electron-builder --dir",
     "build:mac": "electron-vite build && electron-builder --mac --publish never"
   },
   "trustedDependencies": [
     "electron",
     "better-sqlite3",
+    "node-pty",
     "ssh2",
     "esbuild"
   ],
@@ -59,6 +60,7 @@
     "basic-ftp": "^6.2.1",
     "better-sqlite3": "^13.0.2",
     "fast-xml-parser": "^5.12.1",
+    "node-pty": "^1.1.0",
     "ssh2": "^1.17.0"
   },
   "devDependencies": {

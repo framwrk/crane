@@ -71,7 +71,8 @@ The Settings, Disconnect from Server, and Toggle Terminal menu items read their 
 through `toAccelerator`. An unbound command has no accelerator. While the Settings recorder is open,
 main rebuilds the menu without those three accelerators so recording ⌘W, ⌘, or ⌃` cannot disconnect,
 reopen Settings, or toggle a pane. Losing window focus or reloading clears the flag, and the
-renderer clears it on recorder exit or unmount.
+renderer clears it on recorder exit or unmount. Toggle Terminal works on local and SFTP/SCP panes
+alike; the accelerator itself is unchanged.
 
 **Window → Close Window** is not a registry command. It takes the fixed ⌘W accelerator only when no
 command's effective shortcut is ⌘W (for example after Disconnect from Server is rebound or unbound)

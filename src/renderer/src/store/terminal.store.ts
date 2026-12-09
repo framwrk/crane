@@ -15,15 +15,19 @@ export function unregisterTerminalSink(terminalId: string): void {
   sinks.delete(terminalId);
 }
 
-/** A shell exists only for live SSH (SFTP or SCP) connections, never FTP/FTPS/S3. */
+/**
+ * A shell exists for live SSH (SFTP or SCP) connections and for local panes,
+ * never FTP/FTPS/S3.
+ */
 export function canUseTerminal(paneId: PaneId): boolean {
   const backend = getState().panes[paneId].backend;
+  if (backend.kind === "local") return true;
   return backend.kind === "sftp" && isSsh(backend.protocol) && !backend.s3;
 }
 
 function hostLabel(paneId: PaneId): string {
   const backend = getState().panes[paneId].backend;
-  return backend.kind === "sftp" ? backend.host : "the server";
+  return backend.kind === "sftp" ? backend.host : "this Mac";
 }
 
 /**
@@ -33,7 +37,8 @@ function hostLabel(paneId: PaneId): string {
 export function toggleTerminal(paneId: PaneId): void {
   if (isModalOpen() || !canUseTerminal(paneId)) return;
   const pane = getState().panes[paneId];
-  if (pane.backend.kind !== "sftp") return;
+  const backend = pane.backend;
+  if (backend.kind !== "sftp" && backend.kind !== "local") return;
 
   if (pane.view === "terminal") {
     setPaneTerminal(paneId, { view: "files" });
@@ -46,21 +51,30 @@ export function toggleTerminal(paneId: PaneId): void {
     setPaneTerminal(paneId, { view: "terminal" });
     return;
   }
-  if (pane.backend.status !== "connected") return;
+  // A local shell needs no dialling; an SSH shell needs its session up.
+  if (backend.kind === "sftp" && backend.status !== "connected") return;
   setPaneTerminal(paneId, { view: "terminal", terminalId: crypto.randomUUID() });
 }
 
 /** Dial the pane's shell; TerminalView owns the xterm that consumes it. */
 export async function openTerminal(paneId: PaneId, terminalId: string, cols: number, rows: number): Promise<void> {
   const backend = getState().panes[paneId].backend;
-  if (backend.kind !== "sftp") return;
+  const local = backend.kind === "local";
   try {
-    await window.crane.terminal.open(terminalId, backend.sessionId, cols, rows);
+    if (backend.kind === "sftp") {
+      await window.crane.terminal.open(terminalId, backend.sessionId, cols, rows);
+    } else if (backend.kind === "local") {
+      await window.crane.terminal.openLocal(terminalId, getState().panes[paneId].cwd, cols, rows);
+    } else {
+      return;
+    }
   } catch (err) {
     if (getState().panes[paneId].terminalId === terminalId) {
       setPaneTerminal(paneId, { view: "files", terminalId: null });
     }
-    pushToast(`Couldn’t open a terminal on ${backend.host}: ${(err as Error).message}`);
+    const message = (err as Error).message;
+    if (local) pushToast(`Couldn’t open a terminal: ${message}`);
+    else if (backend.kind === "sftp") pushToast(`Couldn’t open a terminal on ${backend.host}: ${message}`);
   }
 }
 
@@ -84,9 +98,13 @@ export function initTerminalEvents(): void {
     const paneId = paneWithTerminal(event.terminalId);
     if (!paneId) return;
     const host = hostLabel(paneId);
+    const local = getState().panes[paneId].backend.kind === "local";
     setPaneTerminal(paneId, { view: "files", terminalId: null });
-    if (event.reason === "exit") pushToast(`Terminal session on ${host} ended`, "info");
-    else pushToast(`Terminal on ${host} disconnected: ${event.message}`);
+    if (event.reason === "exit") {
+      pushToast(local ? "Terminal session ended" : `Terminal session on ${host} ended`, "info");
+    } else {
+      pushToast(`Terminal on ${host} disconnected: ${event.message}`);
+    }
   });
 
   window.crane.terminal.onToggleRequest(() => {
