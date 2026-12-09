@@ -3,6 +3,8 @@ import { TransferQueue, type TransferQueueOptions } from "../src/main/services/t
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import type { TransferEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
+import { TransferRateLimiter } from "../src/main/services/transfer/transfer-rate-limiter";
+import type { TransferRequest } from "../src/shared/transfer/transfer.types";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
@@ -1615,6 +1617,329 @@ test("skipped conflict files leave the reported byte totals", async () => {
     assert.equal(result.doneBytes, result.totalBytes);
     assert.equal(result.items.find((item) => item.name === "a")?.totalBytes, 0);
     assert.equal(result.items.find((item) => item.name === "a")?.state, "skipped");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+// --- Speed limit wiring -----------------------------------------------------
+
+function recordingLimiter(rate = 1e12): {
+  limiter: TransferRateLimiter;
+  charged: () => number;
+} {
+  const limiter = new TransferRateLimiter();
+  limiter.setRate(rate);
+  let charged = 0;
+  const original = limiter.acquire.bind(limiter);
+  limiter.acquire = (bytes, signal) => {
+    charged += bytes;
+    return original(bytes, signal);
+  };
+  return { limiter, charged: () => charged };
+}
+
+function limitedQueue(
+  endpoint: TransferEndpoint,
+  limiter: TransferRateLimiter,
+  options: TransferQueueOptions = {},
+  concurrency = 3,
+  onUpdate?: (snapshot: TransferJobSnapshot) => void,
+): {
+  queue: TransferQueue;
+  start: (request: Omit<TransferRequest, "verification">) => { id: string; done: Promise<TransferJobSnapshot> };
+  run: (request: Omit<TransferRequest, "verification">) => Promise<TransferJobSnapshot>;
+} {
+  const waiters = new Map<string, (snapshot: TransferJobSnapshot) => void>();
+  const queue = new TransferQueue(
+    sessions,
+    {
+      onUpdate: (snapshot) => onUpdate?.(snapshot),
+      onConflict: (prompt) => queue.resolveConflict(prompt.jobId, "replace", true),
+      record: (snapshot) => waiters.get(snapshot.id)?.(snapshot),
+    },
+    concurrency,
+    () => endpoint,
+    () => ({ verification: "metadata", ...options }),
+    limiter,
+  );
+  const start = (request: Omit<TransferRequest, "verification">): { id: string; done: Promise<TransferJobSnapshot> } => {
+    const id = queue.enqueue(request);
+    const done = new Promise<TransferJobSnapshot>((resolve) => waiters.set(id, resolve));
+    return { id, done };
+  };
+  return { queue, start, run: (request) => start(request).done };
+}
+
+async function waitUntil(check: () => boolean, description: string, timeout = 5000): Promise<void> {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Deadline exceeded: ${description}`);
+}
+
+test("speed limit charges each remote side of a job", { timeout: 20000 }, async () => {
+  const f = await fixture();
+  try {
+    const size = 200_000;
+    await fs.writeFile(`${f.source}/file`, Buffer.alloc(size, 1));
+    const cases: { name: string; from: TransferRequest["from"]; to: TransferRequest["to"]; factor: number }[] = [
+      { name: "upload", from: { kind: "local" }, to: { kind: "sftp", sessionId: "dest" }, factor: 1 },
+      { name: "download", from: { kind: "sftp", sessionId: "source" }, to: { kind: "local" }, factor: 1 },
+      {
+        name: "server-to-server across sessions",
+        from: { kind: "sftp", sessionId: "source" },
+        to: { kind: "sftp", sessionId: "dest" },
+        factor: 2,
+      },
+      {
+        name: "server-to-server in one session",
+        from: { kind: "sftp", sessionId: "source" },
+        to: { kind: "sftp", sessionId: "source" },
+        factor: 2,
+      },
+      { name: "local copy", from: { kind: "local" }, to: { kind: "local" }, factor: 0 },
+    ];
+    for (const entry of cases) {
+      const { limiter, charged } = recordingLimiter();
+      const h = limitedQueue(f.local, limiter);
+      const result = await h.run({
+        from: entry.from,
+        to: entry.to,
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: ["file"],
+      });
+      assert.equal(result.state, "completed", `${entry.name}: ${JSON.stringify(result.errors)}`);
+      assert.equal(charged(), size * entry.factor, entry.name);
+      await fs.rm(`${f.dest}/file`, { force: true });
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("seven channels and two jobs share one limiter", { timeout: 30000 }, async () => {
+  const f = await fixture();
+  try {
+    const size = 64 * 1024;
+    const namesA = ["a1", "a2", "a3", "a4"];
+    const namesB = ["b1", "b2", "b3", "b4"];
+    for (const name of [...namesA, ...namesB]) await fs.writeFile(`${f.source}/${name}`, Buffer.alloc(size, 2));
+    const { limiter, charged } = recordingLimiter();
+    const h = limitedQueue(f.local, limiter, {}, 7);
+    const [a, b] = await Promise.all([
+      h.run({
+        from: { kind: "local" },
+        to: { kind: "sftp", sessionId: "dest" },
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: namesA,
+      }),
+      h.run({
+        from: { kind: "sftp", sessionId: "source" },
+        to: { kind: "sftp", sessionId: "dest-two" },
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: namesB,
+      }),
+    ]);
+    assert.equal(a.state, "completed", JSON.stringify(a.errors));
+    assert.equal(b.state, "completed", JSON.stringify(b.errors));
+    assert.equal(charged(), size * (namesA.length + namesB.length * 2));
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("SHA-256 verification charges network sides only", { timeout: 20000 }, async () => {
+  const f = await fixture();
+  try {
+    const size = 128 * 1024;
+    await fs.writeFile(`${f.source}/file`, Buffer.alloc(size, 3));
+    const cases: { name: string; from: TransferRequest["from"]; to: TransferRequest["to"]; factor: number }[] = [
+      { name: "download", from: { kind: "sftp", sessionId: "source" }, to: { kind: "local" }, factor: 2 },
+      { name: "upload", from: { kind: "local" }, to: { kind: "sftp", sessionId: "dest" }, factor: 2 },
+      { name: "local copy", from: { kind: "local" }, to: { kind: "local" }, factor: 0 },
+    ];
+    for (const entry of cases) {
+      const { limiter, charged } = recordingLimiter();
+      const h = limitedQueue(f.local, limiter, { verification: "sha256" });
+      const result = await h.run({
+        from: entry.from,
+        to: entry.to,
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: ["file"],
+      });
+      assert.equal(result.state, "completed", `${entry.name}: ${JSON.stringify(result.errors)}`);
+      assert.equal(charged(), size * entry.factor, entry.name);
+      await fs.rm(`${f.dest}/file`, { force: true });
+    }
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("the queue asks for paced copy and verification reads", async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/file`, Buffer.alloc(32 * 1024, 1));
+    const paced: boolean[] = [];
+    const recording = wrap(f.local, {
+      createReadStream: async (p, options) => {
+        paced.push(options?.paced === true);
+        return f.local.createReadStream(p, options);
+      },
+    });
+    const { limiter } = recordingLimiter();
+    const h = limitedQueue(recording, limiter, { verification: "sha256" });
+    const result = await h.run({
+      from: { kind: "sftp", sessionId: "source" },
+      to: { kind: "local" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["file"],
+    });
+    assert.equal(result.state, "completed", JSON.stringify(result.errors));
+    assert.ok(paced.length >= 2, `expected copy plus verification reads, saw ${paced.length}`);
+    assert.ok(paced.every(Boolean), "every read the queue starts must be paced");
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("limit waits do not trigger the stall timeout", { timeout: 15000 }, async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/slow`, Buffer.alloc(30_000, 4));
+    const limiter = new TransferRateLimiter();
+    limiter.setRate(100_000);
+    // Pre-charge the bucket so the job's first grant waits about 600 ms,
+    // four times the stall timeout. It must still complete.
+    await limiter.acquire(60_000, new AbortController().signal);
+    const h = limitedQueue(f.local, limiter, { stallTimeoutMs: 150, maxChannelRetries: 0 });
+    const result = await h.run({
+      from: { kind: "local" },
+      to: { kind: "sftp", sessionId: "dest" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["slow"],
+    });
+    assert.equal(result.state, "completed", JSON.stringify(result.errors));
+    assert.equal(result.doneBytes, 30_000);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("a destination that never completes still stalls at 0.1 MB/s", { timeout: 15000 }, async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/stuck`, Buffer.alloc(64_000, 9));
+    const limiter = new TransferRateLimiter();
+    limiter.setRate(100_000);
+    const stuck = wrap(f.local, {
+      createWriteStream: async () =>
+        new Writable({
+          write(_chunk, _encoding, callback) {
+            void callback; // Deliberately never completes.
+          },
+        }),
+    });
+    const h = limitedQueue(stuck, limiter, { stallTimeoutMs: 100, maxChannelRetries: 0 });
+    const result = await h.run({
+      from: { kind: "local" },
+      to: { kind: "sftp", sessionId: "dest" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["stuck"],
+    });
+    assert.equal(result.state, "failed", JSON.stringify(result.errors));
+    assert.match(result.errors[0].message, /stalled/);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("lowering or turning off the limit mid-file never fails or restarts it", { timeout: 15000 }, async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/live`, Buffer.alloc(40_000, 5));
+    const limiter = new TransferRateLimiter();
+    limiter.setRate(50_000);
+    const h = limitedQueue(f.local, limiter);
+    const started = h.start({
+      from: { kind: "local" },
+      to: { kind: "sftp", sessionId: "dest" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["live"],
+    });
+    setTimeout(() => limiter.setRate(20_000), 150);
+    setTimeout(() => limiter.setRate(null), 450);
+    const result = await started.done;
+    assert.equal(result.state, "completed", JSON.stringify(result.errors));
+    assert.equal(result.doneFiles, 1);
+    assert.equal(result.items[0]?.doneFiles, 1);
+    assert.deepEqual(result.errors, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("pausing one job frees the budget for another", { timeout: 15000 }, async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/a-large`, Buffer.alloc(200_000, 6));
+    await fs.writeFile(`${f.source}/b-small`, Buffer.alloc(10_000, 7));
+    const limiter = new TransferRateLimiter();
+    limiter.setRate(50_000);
+    const h = limitedQueue(f.local, limiter, {}, 3);
+    const first = h.start({
+      from: { kind: "local" },
+      to: { kind: "sftp", sessionId: "dest-a" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["a-large"],
+    });
+    await waitUntil(() => limiter.pending > 0, "first job waits for budget");
+    h.queue.pause(first.id);
+    await waitUntil(() => limiter.pending === 0, "paused job releases its waiter");
+    const second = await h.run({
+      from: { kind: "local" },
+      to: { kind: "sftp", sessionId: "dest-b" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["b-small"],
+    });
+    assert.equal(second.state, "completed", JSON.stringify(second.errors));
+    h.queue.cancel(first.id);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("reported speeds follow the limit", { timeout: 20000 }, async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/metered`, Buffer.alloc(2 * 1024 * 1024, 8));
+    const limiter = new TransferRateLimiter();
+    limiter.setRate(1_000_000);
+    const h = limitedQueue(f.local, limiter);
+    const result = await h.run({
+      from: { kind: "local" },
+      to: { kind: "sftp", sessionId: "dest" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["metered"],
+    });
+    assert.equal(result.state, "completed", JSON.stringify(result.errors));
+    const measured = result.speedStats.recentAverageBytesPerSec;
+    assert(measured >= 900_000, `measured ${measured} B/s`);
+    assert(measured <= 1_100_000, `measured ${measured} B/s`);
   } finally {
     await f.cleanup();
   }

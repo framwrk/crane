@@ -28,6 +28,7 @@ import {
 import { type Readable, Transform } from "stream";
 import { type SpeedSample, ZERO_SPEED_STATS, downsampleSpeedHistory, speedStatsFromSamples } from "./transfer-speed";
 import { TransferIntegrityError, digestEndpoint } from "./transfer-verification";
+import { type TransferRateLimiter, createThrottle, transferRateLimiter } from "./transfer-rate-limiter";
 import type { SessionManager } from "../sftp/session-manager";
 import type { SessionStatusEvent } from "@shared/sftp/sftp.types";
 import { keepBothName } from "@shared/transfer/transfer.utils";
@@ -209,6 +210,7 @@ export class TransferQueue {
     private concurrency = 7,
     private endpointFactory: EndpointFactory = makeEndpoint,
     private getOptions: () => TransferQueueOptions = () => ({}),
+    private limiter: TransferRateLimiter = transferRateLimiter,
   ) {}
 
   private get stallTimeoutMs(): number {
@@ -931,6 +933,17 @@ export class TransferQueue {
       }
     };
     const verify = job.request.verification === "sha256";
+    // A byte copied between two servers crosses the Mac twice (download then
+    // upload), so it consumes two units of the one shared budget.
+    const weight = [job.request.from, job.request.to].filter((ref) => ref.kind === "sftp").length;
+    const paced = (sideWeight: 1 | 2): Transform =>
+      createThrottle({
+        limiter: this.limiter,
+        weight: sideWeight,
+        signal: controller.signal,
+        onWait: () => clearTimeout(timer),
+        onResume: armStall,
+      });
     try {
       if (verify) armStall();
       await Promise.race([checkSource(), aborted]);
@@ -950,6 +963,7 @@ export class TransferQueue {
             .createReadStream(sourcePath, {
               ...(file.size > 0 ? { start: offset, end: file.size - 1 } : {}),
               signal: controller.signal,
+              paced: true,
             })
             .then((stream) => {
               stream.on("error", () => {});
@@ -993,7 +1007,10 @@ export class TransferQueue {
             cb(null, chunk);
           },
         });
-        await Promise.race([pipeline(src, counter, dst), aborted]);
+        await Promise.race([
+          weight > 0 ? pipeline(src, paced(weight === 2 ? 2 : 1), counter, dst) : pipeline(src, counter, dst),
+          aborted,
+        ]);
         if (verify) armStall();
         else clearTimeout(timer);
         controller.signal.throwIfAborted();
@@ -1027,12 +1044,26 @@ export class TransferQueue {
           this.emit(job);
         };
         const sourceDigest = await Promise.race([
-          digestEndpoint(job.from, sourcePath, file.size, controller.signal, progress),
+          digestEndpoint(
+            job.from,
+            sourcePath,
+            file.size,
+            controller.signal,
+            progress,
+            job.request.from.kind === "sftp" ? () => paced(1) : undefined,
+          ),
           aborted,
         ]);
         await Promise.race([checkSource(), aborted]);
         const destinationDigest = await Promise.race([
-          digestEndpoint(job.to, partPath, file.size, controller.signal, progress),
+          digestEndpoint(
+            job.to,
+            partPath,
+            file.size,
+            controller.signal,
+            progress,
+            job.request.to.kind === "sftp" ? () => paced(1) : undefined,
+          ),
           aborted,
         ]);
         if (sourceDigest !== destinationDigest)

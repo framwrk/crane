@@ -666,6 +666,97 @@ export function localCases(root: string): Case[] {
         );
       },
     ],
+    [
+      "Settings: speed limit field, persistence and the transfer panel gauge",
+      async (ui) => {
+        const checked = `document.getElementById('pref-speed-limit')?.checked===true || document.getElementById('pref-speed-limit')?.getAttribute('aria-checked')==='true'`;
+        const value = "document.getElementById('pref-speed-limit-value')?.value";
+        await ui.button("Settings");
+        await ui.wait("!!document.querySelector('[role=dialog]')", "Settings open");
+        await ui.button("Transfers");
+        assert.equal(await ui.read(checked), false, "speed limit starts off");
+        assert.equal(await ui.read("!!document.getElementById('pref-speed-limit-value')"), false, "number hidden while off");
+        assert.equal(
+          await ui.read("document.body.innerText.includes('Server-to-server copies run at about half the limit')"),
+          true,
+          "description explains the half-speed server-to-server note",
+        );
+
+        await ui.click(`document.querySelector('label[for="pref-speed-limit"]')`);
+        await ui.wait(`${checked} && ${value}==='10'`, "first enable shows 10 MB/s");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "0.5");
+        await ui.key("Tab");
+        await ui.wait(`${value}==='0.5'`, "decimal accepted");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "5000");
+        await ui.key("Tab");
+        await ui.wait(`${value}==='0.5'`, "out-of-range typed value reverts on blur");
+        await ui.button("Increase speed limit");
+        await ui.wait(`${value}==='0.6'`, "stepper uses 0.1 below 1 MB/s");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "1");
+        await ui.key("Tab");
+        await ui.wait(`${value}==='1'`, "limit set to exactly 1 MB/s");
+        await ui.button("Decrease speed limit");
+        await ui.wait(`${value}==='0.9'`, "decrement from 1 MB/s uses 0.1");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "2");
+        await ui.key("Tab");
+        await ui.wait(`${value}==='2'`, "limit set to 2 MB/s");
+
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed");
+        await ui.close();
+        await ui.start();
+        await ui.button("Settings");
+        await ui.wait("!!document.querySelector('[role=dialog]')", "Settings reopened");
+        await ui.button("Transfers");
+        assert.equal(await ui.read(checked), true, "the switch persisted");
+        assert.equal(await ui.read<string>(value), "2", "the number persisted");
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed again");
+
+        const dir = join(root, "speed-limit-panel");
+        const { id } = await pausedLocalCopy(ui, dir);
+        const gauge =
+          'document.querySelector(\'section[aria-label="Transfer queue"] [role=img][aria-label^="Speed limited to"]\')';
+        await ui.wait(`!!(${gauge})`, "gauge in the expanded header");
+        const colors = await ui.read<{ actual: string; expected: string } | null>(`(() => {
+          const el = ${gauge};
+          if (!el) return null;
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--pill-text2)';
+          document.body.appendChild(probe);
+          const expected = getComputedStyle(probe).color;
+          const actual = getComputedStyle(el).color;
+          probe.remove();
+          return { actual, expected };
+        })()`);
+        assert.ok(colors && colors.actual === colors.expected, `gauge uses secondary gray: ${JSON.stringify(colors)}`);
+        assert.equal(await ui.read<string>(`${gauge}.getAttribute('aria-label')`), "Speed limited to 2 MB/s");
+        await ui.wait(`(() => { const el = ${gauge}; el.focus(); return document.activeElement === el; })()`, "gauge focused");
+        await ui.wait(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some((e) => e.textContent?.includes('Speed limited to 2 MB/s'))`,
+          "gauge tooltip names the limit",
+        );
+
+        await ui.button("Collapse transfers");
+        await ui.wait(`!(${button("Collapse transfers")})`, "panel collapsed");
+        await ui.wait(`!!(${gauge})`, "gauge remains on the collapsed card");
+
+        await ui.button("Settings");
+        await ui.wait("!!document.querySelector('[role=dialog]')", "Settings open to disable");
+        await ui.button("Transfers");
+        await ui.click(`document.querySelector('label[for="pref-speed-limit"]')`);
+        await ui.wait(`!(${checked})`, "speed limit switched off");
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed after disabling");
+        await ui.wait(`!(${gauge})`, "gauge disappears when the limit is off");
+
+        await ui.call("Runtime.evaluate", {
+          expression: `window.crane.transfer.cancel(${JSON.stringify(id)})`,
+          awaitPromise: true,
+        });
+        await rm(dir, { recursive: true, force: true });
+      },
+    ],
   ];
 }
 

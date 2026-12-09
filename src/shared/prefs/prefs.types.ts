@@ -59,6 +59,10 @@ export interface Preferences {
   transferMaxRetries: number;
   /** Trailing window for the transfer panel's recent average and median speed. */
   speedStatsWindowSeconds: number;
+  /** Cap the combined network rate of all running transfers. */
+  speedLimitEnabled: boolean;
+  /** Decimal MB/s budget while speedLimitEnabled is on. */
+  speedLimitMBps: number;
   /** Bottom corner of the workspace the floating transfer panel sits in. */
   transferPanelSide: TransferPanelSide;
 

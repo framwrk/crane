@@ -1,6 +1,12 @@
 import { type FileInfo, FileType, type Client as FtpClient } from "basic-ftp";
 import { PassThrough, type Readable, Writable } from "stream";
-import { createPipelinedReadStream, createPipelinedWriteStream } from "../sftp/pipelined-streams";
+import {
+  createPipelinedReadStream,
+  createPipelinedWriteStream,
+  pipelinedLeadBytes,
+  pipelinedReadLength,
+  pipelinedReadWindow,
+} from "../sftp/pipelined-streams";
 import { createReadStream, createWriteStream, promises as fs } from "fs";
 import { ftpTlsMode, isWebDav } from "@shared/sftp/sftp.utils";
 import { isDirMode, isSymlinkMode } from "../../utils/file-mode";
@@ -11,6 +17,7 @@ import type { SessionManager } from "../sftp/session-manager";
 import { SmbEndpoint } from "../smb/smb-endpoint";
 import { TLSSocket } from "tls";
 import { WebDavEndpoint } from "../webdav/webdav-endpoint";
+import { transferRateLimiter } from "./transfer-rate-limiter";
 
 export interface EndpointStat {
   size: number;
@@ -26,6 +33,8 @@ export interface ReadOptions {
   start?: number;
   end?: number;
   signal?: AbortSignal;
+  /** Count against the shared speed limit and shrink read-ahead. Copy and verification reads only. */
+  paced?: boolean;
 }
 
 export interface WriteOptions {
@@ -149,6 +158,17 @@ class LocalEndpoint implements TransferEndpoint {
 }
 
 const META_TIMEOUT_MS = 20_000;
+
+/**
+ * Paced SFTP read streams currently running. Their read-ahead shares one
+ * budget, so N downloads together keep the same total lead as one.
+ */
+let activePacedReads = 0;
+
+/** Test seam: paced reads currently holding a share of the read-ahead. */
+export function activePacedReadCount(): number {
+  return activePacedReads;
+}
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -276,11 +296,22 @@ class SftpEndpoint implements TransferEndpoint {
     options.signal?.addEventListener("abort", abortOpen, { once: true });
     try {
       options.signal?.throwIfAborted();
-      const stream = await createPipelinedReadStream(lease.sftp, p, { start: options.start, end: options.end });
+      const paced = options.paced === true;
+      const stream = await createPipelinedReadStream(lease.sftp, p, {
+        start: options.start,
+        end: options.end,
+        window: paced ? () => pipelinedReadWindow(transferRateLimiter.rate, activePacedReads) : undefined,
+        readLength: paced ? () => pipelinedReadLength(transferRateLimiter.rate, activePacedReads) : undefined,
+        leadBytes: paced ? () => pipelinedLeadBytes(transferRateLimiter.rate, activePacedReads) : undefined,
+      });
+      if (paced) activePacedReads++;
       let released = false;
       const finish = (broken: boolean): void => {
         if (released) return;
         released = true;
+        // A dropped channel never calls sftp.close back, so "close" may never
+        // fire. Release the share here, on abort/error/close, exactly once.
+        if (paced) activePacedReads = Math.max(0, activePacedReads - 1);
         options.signal?.removeEventListener("abort", abort);
         lease.release(broken);
       };

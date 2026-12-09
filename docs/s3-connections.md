@@ -261,6 +261,9 @@ value. Pane entries show synthetic permissions (`0755` for folders, `0644` for f
 cannot be changed, and the status line does not show available space. ETags are opaque version tokens
 for source-change checks, not content hashes.
 
+With **Speed limit** on, S3 uploads still send each 8 MB part at link speed, so the wire sees short
+bursts even though the multi-part average stays within the limit.
+
 ## Recovery and errors
 
 Only connectivity failures (DNS, refused/reset connections, timeouts, 5xx responses) pause work and

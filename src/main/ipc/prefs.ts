@@ -4,6 +4,8 @@ import { applyNativeTheme, applyWindowMaterial, getAccentColor } from "../servic
 import { getPreferences, setPreferences } from "../services/prefs-store";
 import type { IpcResult } from "@shared/ipc/ipc.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
+import { syncSpeedLimit } from "../services/transfer/speed-limit-sync";
+import { transferRateLimiter } from "../services/transfer/transfer-rate-limiter";
 
 function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) => T | Promise<T>): void {
   ipcMain.handle(channel, async (_event, ...args): Promise<IpcResult<T>> => {
@@ -19,7 +21,9 @@ function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) 
 export function registerPrefHandlers(): void {
   handle(PrefChannels.get, () => getPreferences());
   handle(PrefChannels.set, (patch: Partial<Preferences>) => {
+    const before = getPreferences();
     const next = setPreferences(patch);
+    syncSpeedLimit(before, next, transferRateLimiter);
     applyNativeTheme(next.appearance);
     for (const win of BrowserWindow.getAllWindows()) {
       applyWindowMaterial(win, next);

@@ -1,4 +1,4 @@
-import { type Readable, Writable } from "stream";
+import { type Readable, Transform, Writable } from "stream";
 import type { TransferEndpoint } from "./transfer-endpoint";
 import { createHash } from "crypto";
 import { pipeline } from "stream/promises";
@@ -14,6 +14,7 @@ export async function digestEndpoint(
   expectedBytes: number,
   signal: AbortSignal,
   onProgress: (bytes: number) => void,
+  throttle?: () => Transform,
 ): Promise<string> {
   signal.throwIfAborted();
   const hash = createHash("sha256");
@@ -28,7 +29,7 @@ export async function digestEndpoint(
   signal.addEventListener("abort", abort, { once: true });
   try {
     stream = await Promise.race([
-      endpoint.createReadStream(path, { signal }).then((read) => {
+      endpoint.createReadStream(path, { signal, paced: true }).then((read) => {
         read.on("error", () => {});
         if (signal.aborted) read.destroy();
         return read;
@@ -36,23 +37,20 @@ export async function digestEndpoint(
       aborted,
     ]);
     signal.throwIfAborted();
+    const sink = new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        bytes += chunk.length;
+        if (bytes > expectedBytes) {
+          callback(new TransferIntegrityError(`SHA-256 verification read too many bytes: ${path}`));
+          return;
+        }
+        hash.update(chunk);
+        onProgress(chunk.length);
+        callback();
+      },
+    });
     await Promise.race([
-      pipeline(
-        stream,
-        new Writable({
-          write(chunk: Buffer, _encoding, callback) {
-            bytes += chunk.length;
-            if (bytes > expectedBytes) {
-              callback(new TransferIntegrityError(`SHA-256 verification read too many bytes: ${path}`));
-              return;
-            }
-            hash.update(chunk);
-            onProgress(chunk.length);
-            callback();
-          },
-        }),
-        { signal },
-      ),
+      throttle ? pipeline(stream, throttle(), sink, { signal }) : pipeline(stream, sink, { signal }),
       aborted,
     ]);
     signal.throwIfAborted();

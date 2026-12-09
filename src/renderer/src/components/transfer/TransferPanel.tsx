@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Gauge,
   Pause,
   Play,
   RotateCcw,
@@ -35,6 +36,7 @@ import {
   formatTransferSizePair,
   transferPercentOf as percentOf,
 } from "@/lib/transfer-summary.utils";
+import { showsHalfSpeedNote, speedLimitTooltip } from "@/lib/transfer-speed-limit.utils";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { cn } from "@/lib/utils";
@@ -1021,7 +1023,7 @@ function useToastClearance(ref: React.RefObject<HTMLElement | null>, active: boo
  */
 export function TransferPanel(): React.JSX.Element {
   const { jobs, panelExpanded, announcement } = useTransfers();
-  const { transferPanelSide } = useAppState();
+  const { transferPanelSide, speedLimitEnabled, speedLimitMBps } = useAppState();
   const panelRef = useRef<HTMLElement>(null);
   useToastClearance(panelRef, toastsClearTransferPanel(jobs.length));
   // Keep this mounted even before the queue has jobs: a failure can be the
@@ -1091,6 +1093,7 @@ export function TransferPanel(): React.JSX.Element {
     ...finished.filter((job) => job.state !== "failed" && job.state !== "completed"),
   ];
   const toggleLabel = panelExpanded ? "Collapse transfers" : "Expand transfers";
+  const speedLimitLabel = speedLimitTooltip(speedLimitMBps, showsHalfSpeedNote(active));
 
   return (
     <>
@@ -1145,6 +1148,26 @@ export function TransferPanel(): React.JSX.Element {
               ))}
           </div>
           <div className="relative flex shrink-0 items-center gap-1.5">
+            {speedLimitEnabled && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span
+                      role="img"
+                      tabIndex={0}
+                      aria-label={speedLimitLabel}
+                      className="focus-visible:ring-ring/55 grid size-4 place-items-center rounded-[3px] text-[var(--pill-text2)] outline-none focus-visible:ring-2"
+                    />
+                  }
+                >
+                  <Gauge
+                    aria-hidden="true"
+                    className="size-3"
+                  />
+                </TooltipTrigger>
+                <TooltipContent side="top">{speedLimitLabel}</TooltipContent>
+              </Tooltip>
+            )}
             {!panelExpanded && activeSpeed > 0 && (
               <span className="font-mono text-[11px] text-[var(--pill-text2)] tabular-nums">{formatSpeed(activeSpeed)}</span>
             )}

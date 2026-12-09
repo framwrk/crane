@@ -14,11 +14,61 @@ import type { SFTPWrapper } from "ssh2";
 
 const WINDOW = 32;
 const CHUNK = 128 * 1024;
+/** Smallest read while paced, so a low limit does not land one 128 KiB lump. */
+const MIN_PACED_READ = 16 * 1024;
+/** About two and a half limiter grants: its slices are 0.02 s of budget. */
+const PACED_READ_SECONDS = 0.05;
+/**
+ * Read-ahead, shared across active paced streams. Reads in flight *and* bytes
+ * already buffered count against it, so the small per-stream buffer cannot add
+ * a second, hidden lead. It is a lower bound: the pump may overshoot by one
+ * read per stream, which keeps a read in flight instead of idling a round trip.
+ * 0.1 s keeps the largest 1 s wire sample near 2.0 MB at 2 MB/s. A 0.2 s lead
+ * still missed 1.9 MB/s at 150 ms RTT and pushed a 1 s sample to 2.25 MB.
+ */
+const PACED_LEAD_SECONDS = 0.1;
+
+/**
+ * Read size while a limit is on: 0.05 s of this stream's share of the budget,
+ * bounded by 16 KiB and one chunk. A 0.1 MB/s limit still reads 16 KiB at a
+ * time instead of 128 KiB, and a four-way 2 MB/s split reads 25 KiB per stream.
+ */
+export function pipelinedReadLength(bytesPerSecond: number | null, activePacedStreams = 1): number {
+  if (bytesPerSecond === null) return CHUNK;
+  const share = bytesPerSecond / Math.max(1, activePacedStreams);
+  return Math.min(CHUNK, Math.max(MIN_PACED_READ, Math.round(share * PACED_READ_SECONDS)));
+}
+
+/** Per-stream share of the read-ahead budget, in bytes. */
+export function pipelinedLeadBytes(bytesPerSecond: number | null, activePacedStreams = 1): number {
+  if (bytesPerSecond === null) return Infinity;
+  const share = bytesPerSecond / Math.max(1, activePacedStreams);
+  return share * PACED_LEAD_SECONDS;
+}
+
+/**
+ * Cap on concurrent reads for one paced stream. The byte budget in the stream
+ * does the real work; this keeps a very high rate from opening dozens of reads.
+ */
+export function pipelinedReadWindow(bytesPerSecond: number | null, activePacedStreams = 1): number {
+  if (bytesPerSecond === null) return WINDOW;
+  const length = pipelinedReadLength(bytesPerSecond, activePacedStreams);
+  return Math.min(WINDOW, Math.max(1, Math.ceil(pipelinedLeadBytes(bytesPerSecond, activePacedStreams) / length)));
+}
 
 export interface PipelinedReadOptions {
   start?: number;
   /** Inclusive end offset, matching ssh2's createReadStream. */
   end?: number;
+  /** Re-read on each pump so turning the limit off restores the full window. */
+  window?: () => number;
+  /** Read size, re-read each pump so a low limit uses smaller reads. */
+  readLength?: () => number;
+  /**
+   * Per-stream budget for reads in flight plus already-buffered bytes. Re-read
+   * each pump so a rate change applies immediately. Absent means unbounded.
+   */
+  leadBytes?: () => number;
 }
 
 export interface PipelinedWriteOptions {
@@ -83,15 +133,26 @@ class ReadStream extends Readable {
   private nextPush: number;
   private needPush = false;
   private sawEof = false;
+  private window: () => number;
+  private readLength: () => number;
+  private leadBytes: (() => number) | null;
 
   constructor(
     private sftp: SFTPWrapper,
     handle: Buffer,
     options: PipelinedReadOptions,
   ) {
-    super({ highWaterMark: CHUNK });
+    const readLength = options.readLength ?? (() => CHUNK);
+    // A paced stream buffers at most 16 KiB. Buffering one whole read (25-100
+    // KB) made push() and the byte budget stall each other, starving
+    // concurrent downloads to a fraction of the limit.
+    const highWaterMark = options.leadBytes ? MIN_PACED_READ : CHUNK;
+    super({ highWaterMark });
     this.handle = handle;
     this.nextPush = options.start ?? 0;
+    this.window = options.window ?? (() => WINDOW);
+    this.readLength = readLength;
+    this.leadBytes = options.leadBytes ?? null;
     this.ranges.push({ start: this.nextPush, end: options.end !== undefined ? options.end + 1 : Infinity });
   }
 
@@ -101,13 +162,31 @@ class ReadStream extends Readable {
     this.pump();
   }
 
+  /** Bytes already read from the server but not yet handed to the consumer. */
+  private bufferedBytes(): number {
+    let total = this.readableLength;
+    for (const chunk of this.ready.values()) total += chunk.length;
+    return total;
+  }
+
   private pump(): void {
     if (this.destroyed || this.needPush) return;
-    while (this.outstanding < WINDOW && this.ranges.length > 0) {
+    const window = this.window();
+    const lead = this.leadBytes ? this.leadBytes() : Infinity;
+    while (this.outstanding < window && this.ranges.length > 0) {
+      const length = Math.min(this.readLength(), this.ranges[0].end - this.ranges[0].start);
+      if (length <= 0) {
+        this.ranges.shift();
+        continue;
+      }
+      // Reading is what puts bytes on the wire before the throttle paces them,
+      // so the lead counts reads in flight *and* what is already buffered. Keep
+      // one read allowed even when the share is smaller than one read; a full
+      // buffer otherwise waits for a _read that never comes.
+      const inFlight = this.outstanding * length + this.bufferedBytes();
+      if (this.outstanding > 0 && inFlight >= lead) break;
       const range = this.ranges.shift()!;
       const offset = range.start;
-      const length = Math.min(CHUNK, range.end - offset);
-      if (length <= 0) continue;
       if (range.end > offset + length) this.ranges.unshift({ start: offset + length, end: range.end });
       this.outstanding++;
       const buffer = Buffer.allocUnsafe(length);

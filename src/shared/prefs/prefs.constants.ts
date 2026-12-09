@@ -23,6 +23,9 @@ export const MIN_SPEED_STATS_WINDOW_SECONDS = 5;
 export const MAX_SPEED_STATS_WINDOW_SECONDS = 120;
 export const SPEED_STATS_WINDOW_OPTIONS = [10, 30, 60, 120] as const;
 
+export const MIN_SPEED_LIMIT_MBPS = 0.1;
+export const MAX_SPEED_LIMIT_MBPS = 1000;
+
 export const MIN_EDITOR_SAVE_DEBOUNCE_MS = 0;
 export const MAX_EDITOR_SAVE_DEBOUNCE_MS = 10_000;
 
@@ -68,6 +71,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   verifyCopiedFiles: false,
   transferMaxRetries: 5,
   speedStatsWindowSeconds: 30,
+  speedLimitEnabled: false,
+  speedLimitMBps: 10,
   transferPanelSide: "right",
   editorSaveDebounceMs: 800,
   editorPollIntervalMs: 1000,

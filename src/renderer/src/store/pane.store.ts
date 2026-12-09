@@ -113,6 +113,10 @@ export interface AppState {
   previewMaxBytes: number;
   /** Preference: trailing window for the transfer panel's recent speed stats. */
   speedStatsWindowSeconds: number;
+  /** Preference: cap the combined network rate of all running transfers. */
+  speedLimitEnabled: boolean;
+  /** Preference: decimal MB/s budget while speedLimitEnabled is on. */
+  speedLimitMBps: number;
   /** Preference: bottom corner the floating transfer panel sits in. */
   transferPanelSide: TransferPanelSide;
   /** Preference: keepalive field seeded in the connect dialog. */
@@ -185,6 +189,8 @@ let state: AppState = {
   rowDensity: DEFAULT_PREFERENCES.rowDensity,
   previewMaxBytes: DEFAULT_PREFERENCES.previewMaxBytes,
   speedStatsWindowSeconds: DEFAULT_PREFERENCES.speedStatsWindowSeconds,
+  speedLimitEnabled: DEFAULT_PREFERENCES.speedLimitEnabled,
+  speedLimitMBps: DEFAULT_PREFERENCES.speedLimitMBps,
   transferPanelSide: DEFAULT_PREFERENCES.transferPanelSide,
   defaultKeepaliveSeconds: DEFAULT_PREFERENCES.defaultKeepaliveSeconds,
   volumes: [],
@@ -842,6 +848,8 @@ export async function initApp(): Promise<void> {
       rowDensity: next.rowDensity,
       previewMaxBytes: next.previewMaxBytes,
       speedStatsWindowSeconds: next.speedStatsWindowSeconds,
+      speedLimitEnabled: next.speedLimitEnabled,
+      speedLimitMBps: next.speedLimitMBps,
       transferPanelSide: next.transferPanelSide,
       defaultKeepaliveSeconds: next.defaultKeepaliveSeconds,
     });
