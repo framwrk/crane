@@ -1789,7 +1789,10 @@ test("limit waits do not trigger the stall timeout", { timeout: 15000 }, async (
     await fs.writeFile(`${f.source}/slow`, Buffer.alloc(30_000, 4));
     const limiter = new TransferRateLimiter();
     limiter.setRate(100_000);
-    const h = limitedQueue(f.local, limiter, { stallTimeoutMs: 100 });
+    // Pre-charge the bucket so the job's first grant waits about 600 ms,
+    // four times the stall timeout. It must still complete.
+    await limiter.acquire(60_000, new AbortController().signal);
+    const h = limitedQueue(f.local, limiter, { stallTimeoutMs: 150, maxChannelRetries: 0 });
     const result = await h.run({
       from: { kind: "local" },
       to: { kind: "sftp", sessionId: "dest" },
