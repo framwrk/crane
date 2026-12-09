@@ -1,6 +1,11 @@
 import { type FileInfo, FileType, type Client as FtpClient } from "basic-ftp";
 import { PassThrough, type Readable, Writable } from "stream";
-import { createPipelinedReadStream, createPipelinedWriteStream, pipelinedReadWindow } from "../sftp/pipelined-streams";
+import {
+  createPipelinedReadStream,
+  createPipelinedWriteStream,
+  pipelinedReadLength,
+  pipelinedReadWindow,
+} from "../sftp/pipelined-streams";
 import { createReadStream, createWriteStream, promises as fs } from "fs";
 import { ftpTlsMode, isWebDav } from "@shared/sftp/sftp.utils";
 import { isDirMode, isSymlinkMode } from "../../utils/file-mode";
@@ -27,6 +32,8 @@ export interface ReadOptions {
   start?: number;
   end?: number;
   signal?: AbortSignal;
+  /** Count against the shared speed limit and shrink read-ahead. Copy and verification reads only. */
+  paced?: boolean;
 }
 
 export interface WriteOptions {
@@ -150,6 +157,12 @@ class LocalEndpoint implements TransferEndpoint {
 }
 
 const META_TIMEOUT_MS = 20_000;
+
+/**
+ * Paced SFTP read streams currently running. Their read-ahead shares one
+ * budget, so N downloads together keep the same total lead as one.
+ */
+let activePacedReads = 0;
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -277,11 +290,19 @@ class SftpEndpoint implements TransferEndpoint {
     options.signal?.addEventListener("abort", abortOpen, { once: true });
     try {
       options.signal?.throwIfAborted();
+      const paced = options.paced === true;
       const stream = await createPipelinedReadStream(lease.sftp, p, {
         start: options.start,
         end: options.end,
-        window: () => pipelinedReadWindow(transferRateLimiter.rate),
+        window: paced ? () => pipelinedReadWindow(transferRateLimiter.rate, activePacedReads) : undefined,
+        readLength: paced ? () => pipelinedReadLength(transferRateLimiter.rate) : undefined,
       });
+      if (paced) {
+        activePacedReads++;
+        stream.once("close", () => {
+          activePacedReads = Math.max(0, activePacedReads - 1);
+        });
+      }
       let released = false;
       const finish = (broken: boolean): void => {
         if (released) return;

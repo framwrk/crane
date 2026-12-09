@@ -963,6 +963,7 @@ export class TransferQueue {
             .createReadStream(sourcePath, {
               ...(file.size > 0 ? { start: offset, end: file.size - 1 } : {}),
               signal: controller.signal,
+              paced: true,
             })
             .then((stream) => {
               stream.on("error", () => {});

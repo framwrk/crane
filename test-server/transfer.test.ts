@@ -1804,6 +1804,35 @@ test("limit waits do not trigger the stall timeout", { timeout: 15000 }, async (
   }
 });
 
+test("a destination that never completes still stalls at 0.1 MB/s", { timeout: 15000 }, async () => {
+  const f = await fixture();
+  try {
+    await fs.writeFile(`${f.source}/stuck`, Buffer.alloc(64_000, 9));
+    const limiter = new TransferRateLimiter();
+    limiter.setRate(100_000);
+    const stuck = wrap(f.local, {
+      createWriteStream: async () =>
+        new Writable({
+          write(_chunk, _encoding, callback) {
+            void callback; // Deliberately never completes.
+          },
+        }),
+    });
+    const h = limitedQueue(stuck, limiter, { stallTimeoutMs: 100, maxChannelRetries: 0 });
+    const result = await h.run({
+      from: { kind: "local" },
+      to: { kind: "sftp", sessionId: "dest" },
+      sourceBase: f.source,
+      destDir: f.dest,
+      names: ["stuck"],
+    });
+    assert.equal(result.state, "failed", JSON.stringify(result.errors));
+    assert.match(result.errors[0].message, /stalled/);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("lowering or turning off the limit mid-file never fails or restarts it", { timeout: 15000 }, async () => {
   const f = await fixture();
   try {

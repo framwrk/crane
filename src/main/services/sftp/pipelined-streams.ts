@@ -14,16 +14,31 @@ import type { SFTPWrapper } from "ssh2";
 
 const WINDOW = 32;
 const CHUNK = 128 * 1024;
+/** Smallest read while paced, so a low limit does not land one 128 KiB lump. */
+const MIN_PACED_READ = 16 * 1024;
+const PACED_READ_SECONDS = 0.05;
+const PACED_LEAD_SECONDS = 0.25;
 
 /**
- * Concurrent reads to keep in flight. A limited download must not read ahead
- * faster than the shared budget, or the wire would burst at each file start.
- * 0.25 s of budget (2 reads at the 0.1 MB/s minimum) leaves room for RTTs up to
- * 250 ms while keeping the lead small.
+ * Read size while a limit is on: about 0.05 s of budget, bounded by one chunk.
+ * A 0.1 MB/s limit reads 16 KiB at a time instead of 128 KiB, which keeps each
+ * lump small relative to the per-second tolerance.
  */
-export function pipelinedReadWindow(bytesPerSecond: number | null): number {
+export function pipelinedReadLength(bytesPerSecond: number | null): number {
+  if (bytesPerSecond === null) return CHUNK;
+  return Math.min(CHUNK, Math.max(MIN_PACED_READ, Math.round(bytesPerSecond * PACED_READ_SECONDS)));
+}
+
+/**
+ * Concurrent reads to keep in flight for one paced stream. The 0.25 s lead is
+ * shared across all active paced streams, so several downloads together do not
+ * multiply the read-ahead. Re-read on each pump so changes apply immediately.
+ */
+export function pipelinedReadWindow(bytesPerSecond: number | null, activePacedStreams = 1): number {
   if (bytesPerSecond === null) return WINDOW;
-  return Math.min(WINDOW, Math.max(2, Math.ceil((bytesPerSecond * 0.25) / CHUNK)));
+  const length = pipelinedReadLength(bytesPerSecond);
+  const share = bytesPerSecond / Math.max(1, activePacedStreams);
+  return Math.min(WINDOW, Math.max(1, Math.ceil((share * PACED_LEAD_SECONDS) / length)));
 }
 
 export interface PipelinedReadOptions {
@@ -32,6 +47,8 @@ export interface PipelinedReadOptions {
   end?: number;
   /** Re-read on each pump so turning the limit off restores the full window. */
   window?: () => number;
+  /** Read size, re-read each pump so a low limit uses smaller reads. */
+  readLength?: () => number;
 }
 
 export interface PipelinedWriteOptions {
@@ -97,6 +114,7 @@ class ReadStream extends Readable {
   private needPush = false;
   private sawEof = false;
   private window: () => number;
+  private readLength: () => number;
 
   constructor(
     private sftp: SFTPWrapper,
@@ -107,6 +125,7 @@ class ReadStream extends Readable {
     this.handle = handle;
     this.nextPush = options.start ?? 0;
     this.window = options.window ?? (() => WINDOW);
+    this.readLength = options.readLength ?? (() => CHUNK);
     this.ranges.push({ start: this.nextPush, end: options.end !== undefined ? options.end + 1 : Infinity });
   }
 
@@ -122,7 +141,7 @@ class ReadStream extends Readable {
     while (this.outstanding < window && this.ranges.length > 0) {
       const range = this.ranges.shift()!;
       const offset = range.start;
-      const length = Math.min(CHUNK, range.end - offset);
+      const length = Math.min(this.readLength(), range.end - offset);
       if (length <= 0) continue;
       if (range.end > offset + length) this.ranges.unshift({ start: offset + length, end: range.end });
       this.outstanding++;

@@ -29,7 +29,7 @@ export async function digestEndpoint(
   signal.addEventListener("abort", abort, { once: true });
   try {
     stream = await Promise.race([
-      endpoint.createReadStream(path, { signal }).then((read) => {
+      endpoint.createReadStream(path, { signal, paced: true }).then((read) => {
         read.on("error", () => {});
         if (signal.aborted) read.destroy();
         return read;
