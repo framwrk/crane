@@ -6,13 +6,14 @@
  * Prerequisites: `docker compose up -d sftp ftp` from this directory.
  */
 import type { TransferJobSnapshot, TransferRequest } from "../src/shared/transfer/transfer.types";
+import { execFile, execFileSync } from "node:child_process";
 import { type ConnectProfile } from "../src/shared/sftp/sftp.types";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
-import { execFileSync } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { transferRateLimiter } from "../src/main/services/transfer/transfer-rate-limiter";
 
@@ -32,8 +33,17 @@ function containerId(service: string): string {
   return id;
 }
 
-function interfaceBytes(service: "sftp" | "ftp"): number {
-  const out = execFileSync("docker", ["exec", containerId(service), "cat", "/proc/net/dev"], { encoding: "utf8" });
+const execFileAsync = promisify(execFile);
+
+/**
+ * Async on purpose: the wire sampler runs every 250 ms in this same process, so
+ * a synchronous `docker exec` would block the event loop and starve the very
+ * transfer it measures (a 2 MB/s SFTP download fell to 1.68 MB/s that way).
+ */
+async function interfaceBytesAsync(service: "sftp" | "ftp"): Promise<number> {
+  const { stdout: out } = await execFileAsync("docker", ["exec", containerId(service), "cat", "/proc/net/dev"], {
+    encoding: "utf8",
+  });
   let total = 0;
   for (const line of out.split("\n")) {
     const colon = line.indexOf(":");
@@ -51,8 +61,9 @@ function interfaceBytes(service: "sftp" | "ftp"): number {
   return total;
 }
 
-function wireBytes(): number {
-  return interfaceBytes("sftp") + interfaceBytes("ftp");
+async function wireBytesAsync(): Promise<number> {
+  const [sftp, ftp] = await Promise.all([interfaceBytesAsync("sftp"), interfaceBytesAsync("ftp")]);
+  return sftp + ftp;
 }
 
 function clearContainer(service: "sftp" | "ftp", ...paths: string[]): void {
@@ -100,6 +111,28 @@ interface Row {
 
 const rows: Row[] = [];
 
+/**
+ * Largest byte count in an exact 1 s window starting at or after `from`.
+ * Samples are ~250 ms apart plus exec time, so interpolate between the two
+ * samples that bracket t+1000 instead of using the first sample past 1 s
+ * (that window is ~1.3 s and would overstate the burst).
+ */
+function largestOneSecond(samples: { t: number; bytes: number }[], from: number): number {
+  let max = 0;
+  for (let i = 0; i < samples.length; i++) {
+    if (samples[i].t < from) continue;
+    const target = samples[i].t + 1000;
+    let j = i + 1;
+    while (j < samples.length && samples[j].t < target) j++;
+    if (j >= samples.length) break;
+    const a = samples[j - 1];
+    const b = samples[j];
+    const atTarget = a.bytes + ((b.bytes - a.bytes) * (target - a.t)) / (b.t - a.t);
+    max = Math.max(max, atTarget - samples[i].bytes);
+  }
+  return max;
+}
+
 async function scenario(
   name: string,
   payloadBytes: number,
@@ -108,7 +141,7 @@ async function scenario(
   samplePerSecond = false,
 ): Promise<void> {
   transferRateLimiter.setRate(limitBytesPerSecond);
-  const before = wireBytes();
+  const before = await wireBytesAsync();
   const start = Date.now();
   let maxSecond = 0;
   let sampler: Promise<void> | null = null;
@@ -117,7 +150,10 @@ async function scenario(
     let stop = false;
     sampler = (async () => {
       while (!stop) {
-        samples.push({ t: Date.now(), bytes: wireBytes() });
+        // Timestamp after the snapshot: `t` must describe the moment the
+        // counters were read, or interpolation skews the 1 s windows.
+        const bytes = await wireBytesAsync();
+        samples.push({ t: Date.now(), bytes });
         await sleep(250);
       }
     })();
@@ -125,21 +161,13 @@ async function scenario(
     await job;
     stop = true;
     await sampler;
-    samples.push({ t: Date.now(), bytes: wireBytes() });
-    for (let i = 1; i < samples.length; i++) {
-      for (let j = i; j < samples.length; j++) {
-        const elapsed = samples[j].t - samples[i].t;
-        if (elapsed >= 1000) {
-          maxSecond = Math.max(maxSecond, samples[j].bytes - samples[i].bytes);
-          break;
-        }
-      }
-    }
+    samples.push({ t: Date.now(), bytes: await wireBytesAsync() });
+    maxSecond = largestOneSecond(samples, start + 2000);
   } else {
     await run(request);
   }
   const elapsed = Date.now() - start;
-  const wire = wireBytes() - before;
+  const wire = (await wireBytesAsync()) - before;
   rows.push({
     scenario: name,
     payload: fmtMb(payloadBytes),
@@ -148,7 +176,7 @@ async function scenario(
     wire: fmtMb(wire),
     wireRate: fmtRate(wire, elapsed),
   });
-  if (maxSecond > 0) console.log(`  ${name}: largest 1 s wire sample ${fmtMb(maxSecond)} MB`);
+  if (maxSecond > 0) console.log(`  ${name}: largest 1 s wire sample ${fmtMb(maxSecond)} MB (after the first 2 s)`);
   transferRateLimiter.setRate(null);
 }
 
@@ -210,14 +238,14 @@ try {
 
   // Upload and download together: one shared 2 MB/s budget.
   transferRateLimiter.setRate(2 * MB);
-  const beforeShared = wireBytes();
+  const beforeShared = await wireBytesAsync();
   const sharedStart = Date.now();
   await Promise.all([
     run({ from: local, to: sftpRef, sourceBase: root, destDir: "/home/crane/t15-up", names: ["up.bin"] }),
     run({ from: ftpRef, to: local, sourceBase: ftp.initialPath, destDir: `${root}/down`, names: ["t15-down.bin"] }),
   ]);
   const sharedMs = Date.now() - sharedStart;
-  const sharedWire = wireBytes() - beforeShared;
+  const sharedWire = (await wireBytesAsync()) - beforeShared;
   rows.push({
     scenario: "upload+download 2 MB/s",
     payload: fmtMb(16 * MB),
