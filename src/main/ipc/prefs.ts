@@ -21,8 +21,11 @@ function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) 
 export function registerPrefHandlers(): void {
   handle(PrefChannels.get, () => getPreferences());
   handle(PrefChannels.set, (patch: Partial<Preferences>) => {
+    const before = getPreferences();
     const next = setPreferences(patch);
-    transferRateLimiter.setRate(speedLimitBytesPerSecond(next));
+    if (before.speedLimitEnabled !== next.speedLimitEnabled || before.speedLimitMBps !== next.speedLimitMBps) {
+      transferRateLimiter.setRate(speedLimitBytesPerSecond(next));
+    }
     applyNativeTheme(next.appearance);
     for (const win of BrowserWindow.getAllWindows()) {
       applyWindowMaterial(win, next);
