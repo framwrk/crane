@@ -257,11 +257,13 @@ interface AutoRefreshState {
   dirty: boolean;
   /** A quiet listing is running; requests collapse into one follow-up. */
   inFlight: boolean;
+  /** Bumped by a reset, so a stale listing cannot clear a newer run. */
+  epoch: number;
 }
 
 const autoRefresh: Record<PaneId, AutoRefreshState> = {
-  left: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false, inFlight: false },
-  right: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false, inFlight: false },
+  left: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false, inFlight: false, epoch: 0 },
+  right: { timer: null, firstRequestAt: null, lastFiredAt: 0, minIntervalMs: 0, dirty: false, inFlight: false, epoch: 0 },
 };
 const lastListedAt: Record<PaneId, number> = { left: 0, right: 0 };
 const watchedPath: Record<PaneId, string | null> = { left: null, right: null };
@@ -288,6 +290,7 @@ export async function navigate(
   const pane = state.panes[id];
   if (pane.backend.kind === "none") return false;
   const gen = ++generation[id];
+  if (!opts.quiet) resetAutoRefresh(id);
   const samePath = pane.cwd === path;
   if (!opts.quiet) setPane(id, { loading: true, ...(samePath ? {} : { error: null }) });
   try {
@@ -347,6 +350,23 @@ export function refresh(id: PaneId): void {
 }
 
 /**
+ * Drop any pending or running quiet refresh for a pane. Used when the pane's
+ * identity changes, or a user navigation supersedes it: a listing that never
+ * settles must not leave the pane unable to refresh again.
+ */
+function resetAutoRefresh(id: PaneId): void {
+  const auto = autoRefresh[id];
+  auto.epoch++;
+  if (auto.timer) clearTimeout(auto.timer);
+  auto.timer = null;
+  auto.firstRequestAt = null;
+  auto.lastFiredAt = 0;
+  auto.minIntervalMs = 0;
+  auto.dirty = false;
+  auto.inFlight = false;
+}
+
+/**
  * Ask a pane to quietly re-list its visible folder. Calls coalesce into one
  * trailing refresh; `minIntervalMs` caps the rate for busy folder copies.
  */
@@ -403,15 +423,20 @@ async function fireAutoRefresh(id: PaneId): Promise<void> {
   auto.minIntervalMs = 0;
   lastListedAt[id] = Date.now();
   auto.inFlight = true;
+  const epoch = auto.epoch;
   try {
     void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
     await navigate(id, pane.cwd, "none", undefined, { quiet: true });
   } finally {
-    auto.inFlight = false;
-    if (auto.dirty) {
-      auto.dirty = false;
-      auto.firstRequestAt = Date.now();
-      scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
+    // A reset (backend swap or user navigation) already handed this pane to a
+    // newer run; a late settle must not clear that run's in-flight flag.
+    if (auto.epoch === epoch) {
+      auto.inFlight = false;
+      if (auto.dirty) {
+        auto.dirty = false;
+        auto.firstRequestAt = Date.now();
+        scheduleAutoRefresh(id, AUTO_REFRESH_DEBOUNCE_MS);
+      }
     }
   }
 }
@@ -663,6 +688,7 @@ export function setConflictPromptCount(count: number): void {
 /** Swap a pane's backend; the listing, history, and shell belong to the old one. */
 export function setBackend(id: PaneId, backend: PaneBackend): void {
   generation[id]++;
+  resetAutoRefresh(id);
   setPane(id, {
     backend,
     loading: false,

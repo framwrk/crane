@@ -108,10 +108,14 @@ export function sameEntries(a: readonly Entry[], b: readonly Entry[]): boolean {
 export interface FocusPoint {
   cwd: string;
   focused: string | null;
+  /** Row position, or -1 while the focused name is not in the listing yet. */
+  index: number;
 }
 
-/** True only when the cursor or folder changed. A row inserted above the
- *  focused one shifts its index but must not scroll the list. */
+/** True only when the cursor or folder changed and its row exists. A focus set
+ *  before the row is listed stays pending, so it scrolls when the row arrives.
+ *  A row inserted above the focused one shifts its index but is not a move. */
 export function focusMoved(prev: FocusPoint | null, next: FocusPoint): boolean {
+  if (next.focused !== null && next.index < 0) return false;
   return prev === null || prev.cwd !== next.cwd || prev.focused !== next.focused;
 }

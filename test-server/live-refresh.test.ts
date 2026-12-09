@@ -219,8 +219,17 @@ test("isInside matches folders on a path boundary", () => {
 });
 
 test("focusMoved ignores an index shift from a new listing", () => {
-  expect(focusMoved(null, { cwd: "/a", focused: "x" })).toBe(true);
-  expect(focusMoved({ cwd: "/a", focused: "x" }, { cwd: "/a", focused: "x" })).toBe(false);
-  expect(focusMoved({ cwd: "/a", focused: "x" }, { cwd: "/a", focused: "y" })).toBe(true);
-  expect(focusMoved({ cwd: "/a", focused: "x" }, { cwd: "/a/b", focused: "x" })).toBe(true);
+  expect(focusMoved(null, { cwd: "/a", focused: null, index: -1 })).toBe(true);
+  expect(focusMoved(null, { cwd: "/a", focused: "x", index: 3 })).toBe(true);
+  expect(focusMoved({ cwd: "/a", focused: "x", index: 3 }, { cwd: "/a", focused: "x", index: 4 })).toBe(false);
+  expect(focusMoved({ cwd: "/a", focused: "x", index: 3 }, { cwd: "/a", focused: "y", index: 4 })).toBe(true);
+  expect(focusMoved({ cwd: "/a", focused: "x", index: 3 }, { cwd: "/a/b", focused: "x", index: 3 })).toBe(true);
+});
+
+test("a focus set before its row is listed scrolls when the row arrives", () => {
+  // A move/undo focuses "moved.txt" before the refreshed listing has it.
+  const pending = { cwd: "/a", focused: "moved.txt", index: -1 };
+  expect(focusMoved(null, pending)).toBe(false);
+  // The caller keeps the previous point, so the first listed index is a move.
+  expect(focusMoved(null, { ...pending, index: 80 })).toBe(true);
 });

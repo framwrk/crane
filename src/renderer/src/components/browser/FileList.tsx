@@ -1,4 +1,5 @@
 import { CornerUpRight, File as FileIcon, Folder } from "lucide-react";
+import { type FocusPoint, focusMoved } from "@/lib/live-refresh.utils";
 import {
   type PaneId,
   type PaneState,
@@ -18,7 +19,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Entry } from "@shared/fs/fs.types";
 import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
 import { canAcceptFinderDrop } from "@/lib/drop-paths.utils";
-import { focusMoved } from "@/lib/live-refresh.utils";
 import { cn } from "@/lib/utils";
 import { isDirLike } from "@/lib/entry.utils";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -175,10 +175,13 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
   );
 
   const focusedIndex = useMemo(() => visible.findIndex((e) => e.name === pane.focused), [visible, pane.focused]);
-  const lastFocus = useRef<{ cwd: string; focused: string | null } | null>(null);
+  const lastFocus = useRef<FocusPoint | null>(null);
 
   useEffect(() => {
-    const next = { cwd: pane.cwd, focused: pane.focused };
+    // A move/undo focuses the new name before the listing contains its row.
+    // Keep the focus pending until the row arrives, or it never scrolls.
+    if (pane.focused !== null && focusedIndex < 0) return;
+    const next = { cwd: pane.cwd, focused: pane.focused, index: focusedIndex };
     const move = focusMoved(lastFocus.current, next);
     lastFocus.current = next;
     // A live refresh can insert a row above the cursor and shift its index.

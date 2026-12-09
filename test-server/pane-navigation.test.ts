@@ -377,3 +377,57 @@ test("auto refresh defers while a user navigation is loading", async () => {
   await wait(500);
   expect(listings).toEqual(["/tmp/q"]);
 });
+
+test("a hung quiet listing does not block refreshes after a user navigation", async () => {
+  let hangNext = false;
+  let calls = 0;
+  installWindow((path) => {
+    calls++;
+    if (hangNext) {
+      hangNext = false;
+      return new Promise<DirListing>(() => {});
+    }
+    return Promise.resolve({ path, entries: [entry("a.txt")], availBytes: null });
+  });
+  setBackend("left", { kind: "local" });
+  await navigate("left", "/tmp/q");
+  hangNext = true;
+  requestAutoRefresh("left");
+  await wait(400); // the quiet listing started and never settles
+  expect(calls).toBe(2);
+
+  // A user navigation resets the stuck scheduler and lists normally.
+  expect(await navigate("left", "/tmp/q")).toBe(true);
+  calls = 0;
+  requestAutoRefresh("left");
+  await wait(500);
+  expect(calls).toBe(1);
+});
+
+test("a request during a quiet listing gets one follow-up refresh", async () => {
+  let entries = [entry("a.txt")];
+  let inFlight = false;
+  let calls = 0;
+  installWindow(async (path) => {
+    calls++;
+    inFlight = true;
+    const snapshot = [...entries];
+    await wait(400);
+    inFlight = false;
+    return { path, entries: snapshot, availBytes: null };
+  });
+  setBackend("left", { kind: "local" });
+  await navigate("left", "/tmp/q");
+  calls = 0;
+  inFlight = false;
+
+  requestAutoRefresh("left");
+  while (!inFlight) await wait(10); // the first quiet listing is now in flight
+  entries = [entry("a.txt"), entry("new.txt")];
+  requestAutoRefresh("left");
+
+  const end = Date.now() + 2500;
+  while (Date.now() < end && !getState().panes.left.entries.some((e) => e.name === "new.txt")) await wait(50);
+  expect(getState().panes.left.entries.map((e) => e.name)).toEqual(["a.txt", "new.txt"]);
+  expect(calls).toBe(2);
+});

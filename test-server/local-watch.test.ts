@@ -7,6 +7,12 @@ import { tmpdir } from "node:os";
 const dirs: string[] = [];
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** FSEvents latency varies with machine load, so poll instead of one fixed wait. */
+async function untilNotified(calls: () => number): Promise<void> {
+  const end = Date.now() + 2000;
+  while (calls() === 0 && Date.now() < end) await wait(50);
+}
+
 function tempDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "crane-watch-"));
   dirs.push(dir);
@@ -25,7 +31,7 @@ test("a file created in the folder produces one debounced notify", async () => {
   // Let Bun's watcher arm before the write; a same-tick write can be missed.
   await wait(100);
   writeFileSync(join(dir, "a.txt"), "a");
-  await wait(700);
+  await untilNotified(() => calls);
   expect(calls).toBe(1);
   await wait(500);
   expect(calls).toBe(1);
@@ -59,7 +65,7 @@ test("watching the same path twice keeps one watcher", async () => {
   watchDir("left", dir, () => calls++);
   await wait(100);
   writeFileSync(join(dir, "a.txt"), "a");
-  await wait(700);
+  await untilNotified(() => calls);
   expect(calls).toBe(1);
 });
 
