@@ -6,9 +6,13 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 let receivePrereleaseUpdates = false;
+let packaged = false;
 mock.module("electron", () => ({
   app: {
     getVersion: () => "0.12.0",
+    get isPackaged() {
+      return packaged;
+    },
     quit: () => {},
     getPath: () => join(tmpdir(), "crane-update-checker"),
   },
@@ -216,5 +220,33 @@ test("a response body that times out mid-read reads as no response", async () =>
     await expect(checker.checkForUpdate()).rejects.toThrow("GitHub didn't respond");
   } finally {
     globalThis.fetch = mockedFetch;
+  }
+});
+
+test("a packaged app ignores CRANE_TEST_UPDATE_FAKE and asks GitHub", async () => {
+  packaged = true;
+  process.env["CRANE_TEST_UPDATE_FAKE"] = '{"result":"current","delayMs":0}';
+  fetchCalls = [];
+  try {
+    // The fake says "current", but GitHub (mocked) has 0.13.0 over 0.12.0.
+    const result = await checker.checkForUpdate();
+    expect(result).toMatchObject({ version: "0.13.0" });
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]?.url).toBe("https://api.github.com/repos/framwrk/crane/releases/latest");
+  } finally {
+    packaged = false;
+    delete process.env["CRANE_TEST_UPDATE_FAKE"];
+  }
+});
+
+test("in development the fake answer replaces the GitHub request", async () => {
+  process.env["CRANE_TEST_UPDATE_FAKE"] = '{"result":"current","delayMs":0}';
+  fetchCalls = [];
+  try {
+    const result = await checker.checkForUpdate();
+    expect(result).toBeNull();
+    expect(fetchCalls).toHaveLength(0);
+  } finally {
+    delete process.env["CRANE_TEST_UPDATE_FAKE"];
   }
 });

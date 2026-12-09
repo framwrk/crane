@@ -18,8 +18,11 @@ interface FakeUpdateCheck {
  * {"result":"current","delayMs":5000} replaces the GitHub request with a
  * deterministic delayed answer. "available" carries dmgUrl null, so a UI test
  * must not click the Download state (it would open the release page).
+ * Packaged apps never honour the variable: an inherited value there would
+ * bypass GitHub, hiding or inventing real updates.
  */
 function fakeUpdateCheck(): FakeUpdateCheck | null {
+  if (app.isPackaged) return null;
   const raw = process.env["CRANE_TEST_UPDATE_FAKE"];
   if (!raw) return null;
   try {
