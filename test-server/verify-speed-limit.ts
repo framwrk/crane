@@ -36,6 +36,14 @@ function containerId(service: string): string {
 const execFileAsync = promisify(execFile);
 
 /**
+ * The test server shapes uploads by redirecting them through a veth pair
+ * (`crane-up`/`crane-rx`), so one upload crosses eth0 and both veth ends. Those
+ * are internal forwarding hops, not wire traffic: counting them read 8.4 MB as
+ * 25.4 MB. Only the container's external NICs count.
+ */
+const INTERNAL_INTERFACES = new Set(["lo", "crane-up", "crane-rx"]);
+
+/**
  * Async on purpose: the wire sampler runs every 250 ms in this same process, so
  * a synchronous `docker exec` would block the event loop and starve the very
  * transfer it measures (a 2 MB/s SFTP download fell to 1.68 MB/s that way).
@@ -49,7 +57,7 @@ async function interfaceBytesAsync(service: "sftp" | "ftp"): Promise<number> {
     const colon = line.indexOf(":");
     if (colon < 0) continue;
     const name = line.slice(0, colon).trim();
-    if (name === "lo") continue;
+    if (INTERNAL_INTERFACES.has(name)) continue;
     const fields = line
       .slice(colon + 1)
       .trim()
