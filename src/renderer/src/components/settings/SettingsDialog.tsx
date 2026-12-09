@@ -50,6 +50,7 @@ import {
   MAX_EDITOR_SAVE_DEBOUNCE_MS,
   MAX_EDITOR_UPLOAD_TIMEOUT_MS,
   MAX_KEEPALIVE_SECONDS,
+  MAX_SPEED_LIMIT_MBPS,
   MAX_TRANSFER_RETRIES,
   MAX_TRANSFER_TIMEOUT_SECONDS,
   MIN_CONCURRENCY,
@@ -57,6 +58,7 @@ import {
   MIN_EDITOR_SAVE_DEBOUNCE_MS,
   MIN_EDITOR_UPLOAD_TIMEOUT_MS,
   MIN_KEEPALIVE_SECONDS,
+  MIN_SPEED_LIMIT_MBPS,
   MIN_TRANSFER_RETRIES,
   MIN_TRANSFER_TIMEOUT_SECONDS,
   PREVIEW_SIZE_OPTIONS,
@@ -388,8 +390,10 @@ function NumberField({
   min,
   max,
   step = 1,
+  decimals,
   subject,
   describedBy,
+  ariaLabel,
   unit,
   onChange,
 }: {
@@ -398,8 +402,11 @@ function NumberField({
   min: number;
   max: number;
   step?: number;
+  /** Allow fractional values with this many decimal places; omit for integers. */
+  decimals?: number;
   subject: string;
   describedBy?: string;
+  ariaLabel?: string;
   unit?: string;
   onChange: (value: number) => void;
 }): React.JSX.Element {
@@ -414,12 +421,19 @@ function NumberField({
     return Math.min(max, Math.max(min, next));
   }
 
+  function round(next: number): number {
+    if (decimals === undefined) return next;
+    const scale = 10 ** decimals;
+    return Math.round(next * scale) / scale;
+  }
+
   return (
     <div className="flex items-center gap-1">
       <input
         id={id}
-        inputMode="numeric"
+        inputMode={decimals === undefined ? "numeric" : "decimal"}
         role="spinbutton"
+        aria-label={ariaLabel}
         aria-describedby={describedBy}
         aria-valuemin={min}
         aria-valuemax={max}
@@ -428,14 +442,14 @@ function NumberField({
         value={text}
         onChange={(e) => {
           setText(e.target.value);
-          const parsed = Number.parseInt(e.target.value, 10);
-          if (Number.isInteger(parsed) && parsed >= min && parsed <= max) onChange(parsed);
+          const parsed = decimals === undefined ? Number.parseInt(e.target.value, 10) : Number.parseFloat(e.target.value);
+          if (Number.isFinite(parsed) && parsed >= min && parsed <= max) onChange(round(parsed));
         }}
         onBlur={() => setText(String(value))}
       />
       <Stepper
         subject={subject}
-        onStep={(delta) => onChange(clamp(value + delta * step))}
+        onStep={(delta) => onChange(clamp(round(value + delta * step)))}
         canDecrement={value > min}
         canIncrement={value < max}
       />
@@ -2072,6 +2086,34 @@ function TransfersPanel({
             describedBy="pref-concurrency-desc"
             onChange={(value) => save({ defaultConcurrency: value })}
           />
+        </Row>
+        <Row
+          label="Speed limit"
+          description="Caps Crane’s network transfers, uploads and downloads combined. Server-to-server copies run at about half the limit, since each byte is downloaded and uploaded."
+          separated
+          htmlFor="pref-speed-limit"
+        >
+          <SettingsSwitch
+            id="pref-speed-limit"
+            aria-describedby="pref-speed-limit-desc"
+            checked={prefs.speedLimitEnabled}
+            onCheckedChange={(checked) => save({ speedLimitEnabled: checked })}
+          />
+          {prefs.speedLimitEnabled && (
+            <NumberField
+              id="pref-speed-limit-value"
+              value={prefs.speedLimitMBps}
+              min={MIN_SPEED_LIMIT_MBPS}
+              max={MAX_SPEED_LIMIT_MBPS}
+              step={prefs.speedLimitMBps < 1 ? 0.1 : 1}
+              decimals={1}
+              subject="speed limit"
+              describedBy="pref-speed-limit-desc"
+              ariaLabel="Speed limit in MB per second"
+              unit="MB/s"
+              onChange={(value) => save({ speedLimitMBps: value })}
+            />
+          )}
         </Row>
         <Row
           label="Default keepalive"
