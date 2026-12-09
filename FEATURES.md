@@ -217,7 +217,8 @@ Crane keeps a custom port when you switch protocols. In **Local Path**, `~` expa
 - **Keepalive (s)**: SFTP and SCP only; how often to ping an idle connection. The default is 15.
 - **Concurrency**: parallel transfer channels, 1-7. Seeded from **Default concurrency** in
   [Settings](#settings), which starts at 4. Raise it for many small files; lower it if your server
-  limits sessions. Crane clamps values outside the range rather than rejecting them.
+  limits sessions. Typed values outside the range are ignored and the field reverts when you leave
+  it; the stepper stays within 1-7.
 - **Compression**: SFTP and SCP only; negotiates zlib. Useful on slow links, at the cost of CPU.
 - **Verify TLS certificate**: explicit and implicit FTPS only, and enabled by default. Disable it only for a trusted
   private or test server that uses a self-signed certificate.
@@ -537,6 +538,15 @@ Transfers use the server's concurrency setting. Jobs sharing a server take turns
 different servers can run together. Crane throttles progress updates to keep large batches
 responsive.
 
+With **Speed limit** on, all running jobs share one budget in decimal MB/s. Crane paces the
+pipeline in small slices, so the graph and the wire stay near the limit instead of bursting. A
+server-to-server copy consumes two units per byte, one download and one upload, so it moves at about
+half the limit and the network still stays within it. Local-to-local copies and **Edit** open/save
+stay unlimited, while SHA-256 reads over a network count. The transfer panel shows a secondary-gray
+gauge while the limit is on; its tooltip names the current limit and adds the half-speed note while
+a server-to-server copy runs. Limit waits never count toward **Stall timeout**. S3 uploads send data
+in 8 MB parts, so on the wire they arrive in short bursts; their average still respects the limit.
+
 ### Optional SHA-256 verification
 
 Enable **Verify copied files with SHA-256** in **Settings → Transfers**. The default is off;
@@ -742,6 +752,7 @@ without connecting a pane.
 | Setting                              | Default      | What it does                                                                                             |
 | ------------------------------------ | ------------ | -------------------------------------------------------------------------------------------------------- |
 | **Default concurrency**              | 4            | 1-7. Seeds the concurrency field in Quick Connect; existing connections are unchanged.                   |
+| **Speed limit**                      | Off (10 MB/s) | 0.1-1,000 MB/s, decimals allowed. One budget for all network transfers and network SHA-256 reads; server-to-server copies run at about half; local copies unlimited; limit waits never count toward Stall timeout. |
 | **Default keepalive**                | 15 s         | 0-300. Seeds the keepalive field; 0 disables keepalive.                                                  |
 | **Reconnect automatically**          | On           | Reconnect dropped sessions with backoff instead of disconnecting.                                        |
 | **Verify copied files with SHA-256** | Off          | Reread full source and staged destination before replacement; adds traffic and requires read permission. |
