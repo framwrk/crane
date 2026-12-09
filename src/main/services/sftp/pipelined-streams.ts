@@ -21,9 +21,10 @@ const PACED_READ_SECONDS = 0.05;
 /**
  * Read-ahead, shared across active paced streams. Reads in flight *and* bytes
  * already buffered count against it, so the small per-stream buffer cannot add
- * a second, hidden lead. 0.1 s keeps the largest 1 s wire sample near 2.0 MB at
- * 2 MB/s (the unaccounted 128 KiB buffer used to push it to 2.4-2.6 MB) and is
- * still enough to cover an 80 ms round trip at the limit.
+ * a second, hidden lead. It is a lower bound: the pump may overshoot by one
+ * read per stream, which keeps a read in flight instead of idling a round trip.
+ * 0.1 s keeps the largest 1 s wire sample near 2.0 MB at 2 MB/s. A 0.2 s lead
+ * still missed 1.9 MB/s at 150 ms RTT and pushed a 1 s sample to 2.25 MB.
  */
 const PACED_LEAD_SECONDS = 0.1;
 
@@ -52,7 +53,7 @@ export function pipelinedLeadBytes(bytesPerSecond: number | null, activePacedStr
 export function pipelinedReadWindow(bytesPerSecond: number | null, activePacedStreams = 1): number {
   if (bytesPerSecond === null) return WINDOW;
   const length = pipelinedReadLength(bytesPerSecond, activePacedStreams);
-  return Math.min(WINDOW, Math.max(1, Math.floor(pipelinedLeadBytes(bytesPerSecond, activePacedStreams) / length)));
+  return Math.min(WINDOW, Math.max(1, Math.ceil(pipelinedLeadBytes(bytesPerSecond, activePacedStreams) / length)));
 }
 
 export interface PipelinedReadOptions {
@@ -180,9 +181,10 @@ class ReadStream extends Readable {
       }
       // Reading is what puts bytes on the wire before the throttle paces them,
       // so the lead counts reads in flight *and* what is already buffered. Keep
-      // one read allowed even when the share is smaller than one read.
+      // one read allowed even when the share is smaller than one read; a full
+      // buffer otherwise waits for a _read that never comes.
       const inFlight = this.outstanding * length + this.bufferedBytes();
-      if (this.outstanding > 0 && inFlight + length > lead) break;
+      if (this.outstanding > 0 && inFlight >= lead) break;
       const range = this.ranges.shift()!;
       const offset = range.start;
       if (range.end > offset + length) this.ranges.unshift({ start: offset + length, end: range.end });

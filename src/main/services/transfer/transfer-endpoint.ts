@@ -306,16 +306,12 @@ class SftpEndpoint implements TransferEndpoint {
       });
       if (paced) activePacedReads++;
       let released = false;
-      let pacedReleased = !paced;
       const finish = (broken: boolean): void => {
         if (released) return;
         released = true;
         // A dropped channel never calls sftp.close back, so "close" may never
         // fire. Release the share here, on abort/error/close, exactly once.
-        if (!pacedReleased) {
-          pacedReleased = true;
-          activePacedReads = Math.max(0, activePacedReads - 1);
-        }
+        if (paced) activePacedReads = Math.max(0, activePacedReads - 1);
         options.signal?.removeEventListener("abort", abort);
         lease.release(broken);
       };

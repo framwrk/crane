@@ -217,6 +217,11 @@ export interface ThrottleOptions {
 export function createThrottle(opts: ThrottleOptions): Transform {
   const { limiter, weight, signal, onWait, onResume } = opts;
   return new Transform({
+    writableHighWaterMark: 1,
+    // One byte of writable buffer: pipe() stops feeding after the current
+    // chunk instead of filling ~16-64 KiB past the lead and refilling in a
+    // lump once 'drain' fires. That extra buffer is what made a 0.1 MB/s
+    // transfer arrive in bursts with quiet gaps between them.
     transform(chunk: Buffer, _encoding, callback) {
       if (limiter.rate === null) {
         callback(null, chunk);
