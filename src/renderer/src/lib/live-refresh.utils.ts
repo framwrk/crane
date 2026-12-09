@@ -119,3 +119,25 @@ export function focusMoved(prev: FocusPoint | null, next: FocusPoint): boolean {
   if (next.focused !== null && next.index < 0) return false;
   return prev === null || prev.cwd !== next.cwd || prev.focused !== next.focused;
 }
+
+export interface FocusStep {
+  /** Keep the remembered point unchanged: the focused row is not listed yet. */
+  pending: boolean;
+  /** Point the next pass compares against. */
+  point: FocusPoint | null;
+  /** Scroll the focused row into view. */
+  scroll: boolean;
+}
+
+/**
+ * One pass of the list's focus effect. A focus set before its row is listed is
+ * pending only while a listing is loading; once a listing completes without
+ * the row, the focus retires so a later file with the same name is not treated
+ * as a cursor move.
+ */
+export function resolveFocus(prev: FocusPoint | null, next: FocusPoint, loading: boolean): FocusStep {
+  if (next.focused !== null && next.index < 0 && loading) {
+    return { pending: true, point: prev, scroll: false };
+  }
+  return { pending: false, point: next, scroll: focusMoved(prev, next) && next.index >= 0 };
+}

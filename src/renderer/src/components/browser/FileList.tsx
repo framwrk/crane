@@ -1,5 +1,5 @@
 import { CornerUpRight, File as FileIcon, Folder } from "lucide-react";
-import { type FocusPoint, focusMoved } from "@/lib/live-refresh.utils";
+import { type FocusPoint, resolveFocus } from "@/lib/live-refresh.utils";
 import {
   type PaneId,
   type PaneState,
@@ -178,16 +178,18 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
   const lastFocus = useRef<FocusPoint | null>(null);
 
   useEffect(() => {
-    // A move/undo focuses the new name before the listing contains its row.
-    // Keep the focus pending until the row arrives, or it never scrolls.
-    if (pane.focused !== null && focusedIndex < 0) return;
     const next = { cwd: pane.cwd, focused: pane.focused, index: focusedIndex };
-    const move = focusMoved(lastFocus.current, next);
-    lastFocus.current = next;
-    // A live refresh can insert a row above the cursor and shift its index.
-    // That is not a cursor move, so it must not scroll the list.
-    if (move && focusedIndex >= 0) virtualizer.scrollToIndex(focusedIndex);
-  }, [focusedIndex, pane.cwd, pane.focused, virtualizer]);
+    // A move/undo focuses the new name before the listing contains its row.
+    // Keep the focus pending only while that listing is loading; once it
+    // completes without the row, retire it so a later file of the same name
+    // does not scroll the view. A live refresh can also insert a row above the
+    // cursor and shift its index; that is not a cursor move, so it must not
+    // scroll the list.
+    const step = resolveFocus(lastFocus.current, next, pane.loading);
+    if (step.pending) return;
+    lastFocus.current = step.point;
+    if (step.scroll) virtualizer.scrollToIndex(focusedIndex);
+  }, [focusedIndex, pane.cwd, pane.focused, pane.loading, virtualizer]);
 
   // The container, not the row divs, holds DOM focus while the keyboard cursor
   // moves: dialog dismissal then restores here (Base UI returnFocus), and Tab

@@ -6,6 +6,7 @@ import {
   focusMoved,
   isInside,
   liveRefreshTargets,
+  resolveFocus,
   sameEntries,
 } from "../src/renderer/src/lib/live-refresh.utils";
 import { expect, test } from "bun:test";
@@ -232,4 +233,30 @@ test("a focus set before its row is listed scrolls when the row arrives", () => 
   expect(focusMoved(null, pending)).toBe(false);
   // The caller keeps the previous point, so the first listed index is a move.
   expect(focusMoved(null, { ...pending, index: 80 })).toBe(true);
+});
+
+test("a focus pending across a loading listing scrolls once when its row arrives", () => {
+  const before = { cwd: "/a", focused: null, index: -1 };
+  const pending = { cwd: "/a", focused: "moved.txt", index: -1 };
+  const step = resolveFocus(before, pending, true);
+  expect(step.pending).toBe(true);
+  expect(step.point).toBe(before);
+
+  const arrived = resolveFocus(step.point, { ...pending, index: 80 }, false);
+  expect(arrived.pending).toBe(false);
+  expect(arrived.point?.index).toBe(80);
+  expect(arrived.scroll).toBe(true);
+});
+
+test("a focus absent from a finished listing retires, so a later create does not scroll", () => {
+  const before = { cwd: "/a", focused: null, index: -1 };
+  const missing = { cwd: "/a", focused: "moved.txt", index: -1 };
+  // The focus was set while the listing was still loading: keep it pending.
+  expect(resolveFocus(before, missing, true).pending).toBe(true);
+
+  // The listing completes without the row. The focus point is recorded, so a
+  // later file that happens to reuse the name is not a cursor move.
+  const retired = resolveFocus(before, missing, false);
+  expect(retired).toEqual({ pending: false, point: missing, scroll: false });
+  expect(resolveFocus(retired.point, { ...missing, index: 80 }, false).scroll).toBe(false);
 });

@@ -1,24 +1,17 @@
-import type {
-  ConflictAction,
-  ConflictPrompt,
-  EndpointRef,
-  TransferItemState,
-  TransferJobSnapshot,
-} from "@shared/transfer/transfer.types";
+import type { ConflictAction, ConflictPrompt, EndpointRef, TransferJobSnapshot } from "@shared/transfer/transfer.types";
 import {
   type PaneId,
   getState,
   isModalOpen,
   isUsable,
   pushToast,
-  refresh,
   requestAutoRefresh,
   setConflictPromptCount,
 } from "./pane.store";
+import { type TrackedItem, liveRefreshTargets } from "../lib/live-refresh.utils";
 import type { LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { planFinderDrop } from "@/lib/drop-paths.utils";
-import { type TrackedItem, liveRefreshTargets } from "../lib/live-refresh.utils";
 import { useSyncExternalStore } from "react";
 
 interface TransferUiState {

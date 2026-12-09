@@ -404,6 +404,52 @@ test("a hung quiet listing does not block refreshes after a user navigation", as
   expect(calls).toBe(1);
 });
 
+test("a stale quiet listing cannot clear the in-flight guard of a newer run", async () => {
+  let calls = 0;
+  let releaseOld!: (listing: DirListing) => void;
+  let releaseNew!: (listing: DirListing) => void;
+  const oldListing = new Promise<DirListing>((resolve) => {
+    releaseOld = resolve;
+  });
+  const newListing = new Promise<DirListing>((resolve) => {
+    releaseNew = resolve;
+  });
+  installWindow((path) => {
+    calls++;
+    if (calls === 2) return oldListing; // the first quiet listing hangs
+    if (calls === 4) return newListing; // so does the next one after the reset
+    return Promise.resolve({ path, entries: [entry("a.txt"), entry("b.txt")], availBytes: null });
+  });
+  setBackend("left", { kind: "local" });
+  expect(await navigate("left", "/tmp/q")).toBe(true); // 1
+
+  requestAutoRefresh("left");
+  const firstStart = Date.now() + 2000;
+  while (calls < 2 && Date.now() < firstStart) await wait(10);
+  expect(calls).toBe(2);
+
+  // The user navigates: its reset gives the pane a fresh epoch and in-flight flag.
+  expect(await navigate("left", "/tmp/q")).toBe(true); // 3
+  requestAutoRefresh("left");
+  const secondStart = Date.now() + 2000;
+  while (calls < 4 && Date.now() < secondStart) await wait(10);
+  expect(calls).toBe(4);
+
+  // The superseded listing settles late. It must not clear the newer run.
+  releaseOld({ path: "/tmp/q", entries: [entry("a.txt")], availBytes: null });
+  await wait(50);
+  requestAutoRefresh("left");
+  await wait(400);
+  expect(calls).toBe(4);
+
+  // Once the newer listing settles, the request made during it runs once.
+  releaseNew({ path: "/tmp/q", entries: [entry("a.txt"), entry("b.txt")], availBytes: null });
+  const followUp = Date.now() + 2000;
+  while (calls < 5 && Date.now() < followUp) await wait(25);
+  expect(calls).toBe(5);
+  expect(getState().panes.left.entries.map((e) => e.name)).toEqual(["a.txt", "b.txt"]);
+});
+
 test("a request during a quiet listing gets one follow-up refresh", async () => {
   let entries = [entry("a.txt")];
   let inFlight = false;
