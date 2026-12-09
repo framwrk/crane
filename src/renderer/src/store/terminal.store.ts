@@ -30,6 +30,13 @@ function hostLabel(paneId: PaneId): string {
   return backend.kind === "sftp" ? backend.host : "this Mac";
 }
 
+/** Return keyboard focus to the pane's file grid, once the files are rendered. */
+function focusPaneFiles(paneId: PaneId): void {
+  requestAnimationFrame(() => {
+    document.querySelector<HTMLElement>(`[data-pane="${paneId}"] [role="grid"]`)?.focus({ preventScroll: true });
+  });
+}
+
 /**
  * Swap a pane between its file browser and its shell. Hiding the terminal
  * leaves the shell running; only a pane without a shell dials a new one.
@@ -42,9 +49,7 @@ export function toggleTerminal(paneId: PaneId): void {
 
   if (pane.view === "terminal") {
     setPaneTerminal(paneId, { view: "files" });
-    requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>(`[data-pane="${paneId}"] [role="grid"]`)?.focus({ preventScroll: true });
-    });
+    focusPaneFiles(paneId);
     return;
   }
   if (pane.terminalId) {
@@ -71,6 +76,7 @@ export async function openTerminal(paneId: PaneId, terminalId: string, cols: num
   } catch (err) {
     if (getState().panes[paneId].terminalId === terminalId) {
       setPaneTerminal(paneId, { view: "files", terminalId: null });
+      focusPaneFiles(paneId);
     }
     const message = (err as Error).message;
     if (local) pushToast(`Couldn’t open a terminal: ${message}`);
@@ -100,6 +106,7 @@ export function initTerminalEvents(): void {
     const host = hostLabel(paneId);
     const local = getState().panes[paneId].backend.kind === "local";
     setPaneTerminal(paneId, { view: "files", terminalId: null });
+    focusPaneFiles(paneId);
     if (event.reason === "exit") {
       pushToast(local ? "Terminal session ended" : `Terminal session on ${host} ended`, "info");
     } else {

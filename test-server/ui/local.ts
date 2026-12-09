@@ -609,20 +609,44 @@ export function localCases(root: string): Case[] {
           10000,
         );
 
+        // The same shell process must survive hiding: tag its pid in the buffer.
+        const pidRows = `${pane()}.querySelector('.xterm-rows')?.innerText ?? ''`;
+        const lastPid = `(()=>{const m=[...(${pidRows}).matchAll(/crane-pid=(\\d+)/g)];return m.length?m[m.length-1][1]:''})()`;
+        await ui.call("Input.insertText", { text: "echo crane-scrollback-marker; echo crane-pid=$$" });
+        await ui.key("Enter");
+        await ui.wait(
+          `${pidRows}.includes('crane-scrollback-marker') && /crane-pid=\\d+/.test(${pidRows})`,
+          "pid tagged in scrollback",
+          10000,
+        );
+        const pidBefore = await ui.read<string>(lastPid);
+        assert.ok(/^\d+$/.test(pidBefore), "echo $$ printed the shell pid");
+
         await ui.button("Show Files", pane());
         await ui.wait(`${pane()}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "file list returns");
         // ⌃` is a native File-menu accelerator; deliver it as a desktop keystroke.
         ui.native('keystroke "`" using control down');
         await ui.wait(
-          `!${pane()}.querySelector('[role=grid]').getBoundingClientRect().height && (${pwdRows}.includes(${JSON.stringify(dir)}) || ${pwdRows}.includes(${JSON.stringify(real)}))`,
+          `!${pane()}.querySelector('[role=grid]').getBoundingClientRect().height && ${pidRows}.includes('crane-scrollback-marker')`,
           "terminal returns with scrollback",
         );
 
         await ui.click(`${pane()}.querySelector('.xterm')`);
+        await ui.call("Input.insertText", { text: "echo crane-pid=$$" });
+        await ui.key("Enter");
+        await ui.wait(`(${pidRows}).match(/crane-pid=\\d+/g)?.length>=2`, "second pid echo", 10000);
+        const pidAfter = await ui.read<string>(lastPid);
+        assert.equal(pidAfter, pidBefore, "the same shell process survived hiding");
+
         await ui.call("Input.insertText", { text: "exit" });
         await ui.key("Enter");
         await ui.wait("document.body.innerText.includes('Terminal session ended')", "ended toast", 15000);
         await ui.wait(`${pane()}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "files after shell exit");
+        await until(
+          async () =>
+            (await ui.read<boolean>(`${pane()}.querySelector('[role=grid]').contains(document.activeElement)`)) === true,
+          "focus back in the pane grid after exit",
+        );
       },
     ],
   ];

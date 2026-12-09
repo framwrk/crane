@@ -481,7 +481,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
     pane.view === "terminal" && pane.backend.kind === "sftp"
       ? `Terminal — ${pane.backend.username}@${pane.backend.host}`
       : pane.view === "terminal" && local
-        ? "Terminal — Local"
+        ? "Terminal — This Mac"
         : pane.loading
           ? "Loading…"
           : counts;
