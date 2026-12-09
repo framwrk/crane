@@ -38,6 +38,19 @@ function focusPaneFiles(paneId: PaneId): void {
 }
 
 /**
+ * Whether moving focus to the pane's grid would take it from somewhere the user
+ * may be editing. That is only safe when focus is inside this pane's terminal
+ * or nowhere (<body>), and no dialog is open: another pane's rename input, this
+ * pane's path editor, and a dialog's field all blur (and may commit) otherwise.
+ */
+function canTakeFocus(paneId: PaneId): boolean {
+  if (isModalOpen()) return false;
+  const active = document.activeElement;
+  if (!active || active === document.body) return true;
+  return !!active.closest(`[data-pane="${paneId}"] [data-terminal-id]`);
+}
+
+/**
  * Swap a pane between its file browser and its shell. Hiding the terminal
  * leaves the shell running; only a pane without a shell dials a new one.
  */
@@ -109,13 +122,11 @@ export function initTerminalEvents(): void {
     // A shell can end while the pane shows files, or while the user is in the
     // other pane (a rename input, the path editor, a dialog). Moving focus then
     // would blur that editor and commit a half-typed name, so take focus back
-    // only when this terminal was the visible view and focus was in its pane
-    // (or nowhere, on <body>).
+    // only when this terminal was the visible view and focus was in it (or
+    // nowhere, on <body>).
     const wasShown = pane.view === "terminal";
-    const active = document.activeElement;
-    const focusInPane = !active || active === document.body || !!active.closest(`[data-pane="${paneId}"]`);
     setPaneTerminal(paneId, { view: "files", terminalId: null });
-    if (wasShown && focusInPane && !isModalOpen()) focusPaneFiles(paneId);
+    if (wasShown && canTakeFocus(paneId)) focusPaneFiles(paneId);
     if (event.reason === "exit") {
       pushToast(local ? "Terminal session ended" : `Terminal session on ${host} ended`, "info");
     } else {

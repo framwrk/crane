@@ -26,13 +26,22 @@ const paneGrid = {
   },
 };
 
-/** Where the "user" is: the left terminal, the right pane's rename input, or nowhere. */
-type FocusSpot = "left-terminal" | "right-rename" | "body";
+const PANE = '[data-pane="left"]';
+const TERMINAL = '[data-pane="left"] [data-terminal-id]';
+
+/**
+ * Where the "user" is: this terminal, this pane's path editor, the other
+ * pane's rename input, or nowhere.
+ */
+type FocusSpot = "left-terminal" | "left-path" | "right-rename" | "body";
 const renameInput = { name: "rename-input", focused: true };
 let spot: FocusSpot = "left-terminal";
 
-const element = (claimsPane: boolean): { closest(selector: string): unknown } => ({
-  closest: (selector: string): unknown => (claimsPane && selector.includes('data-pane="left"') ? paneGrid : null),
+const enclosingPane = { id: "pane" };
+
+/** An element that closest() places inside the given selectors, no others. */
+const element = (enclosing: string[]): { closest(selector: string): unknown } => ({
+  closest: (selector: string): unknown => (enclosing.includes(selector) ? enclosingPane : null),
 });
 const originalWindow = (globalThis as { window?: unknown }).window;
 const originalDocument = (globalThis as { document?: unknown }).document;
@@ -42,12 +51,22 @@ const originalRaf = (globalThis as { requestAnimationFrame?: unknown }).requestA
 function installDocument(): void {
   const body = { tag: "body" };
   const activeElement =
-    spot === "left-terminal" ? element(true) : spot === "right-rename" ? { ...renameInput, ...element(false) } : body;
+    spot === "left-terminal"
+      ? element([PANE, TERMINAL])
+      : spot === "left-path"
+        ? element([PANE])
+        : spot === "right-rename"
+          ? { ...renameInput, ...element([]) }
+          : body;
   (globalThis as unknown as { document: unknown }).document = {
     activeElement,
     body,
     querySelector: (selector: string): unknown => (selector.includes('[role="grid"]') ? paneGrid : null),
   };
+}
+
+function activeElement(): unknown {
+  return (globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement;
 }
 
 let terminal: typeof import("../src/renderer/src/store/terminal.store");
@@ -94,12 +113,24 @@ test("an exit while the terminal had focus returns focus to its pane grid", () =
 test("an exit while focus was elsewhere leaves focus where it was", () => {
   spot = "right-rename";
   installDocument();
-  const activeBefore = (globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement;
+  const activeBefore = activeElement();
   exitCallback?.({ terminalId: "t-left", reason: "exit", exitCode: 0 });
   expect(focused).toEqual([]);
   // The rename input keeps focus, so its onBlur never fires and nothing is committed.
-  expect((globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement).toBe(activeBefore);
+  expect(activeElement()).toBe(activeBefore);
   expect(renameInput.focused).toBe(true);
+  expect(getState().panes.left.view).toBe("files");
+});
+
+test("an exit while this pane's path editor has focus leaves the path editor alone", () => {
+  spot = "left-path";
+  installDocument();
+  const activeBefore = activeElement();
+  exitCallback?.({ terminalId: "t-left", reason: "exit", exitCode: 0 });
+  // Focus stays in the pane but outside the terminal, so its onBlur never fires
+  // and the half-typed path is not dropped.
+  expect(focused).toEqual([]);
+  expect(activeElement()).toBe(activeBefore);
   expect(getState().panes.left.view).toBe("files");
 });
 
