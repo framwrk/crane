@@ -143,6 +143,12 @@ export class LocalTerminalSessions {
       if (ptyClosing(err)) return;
       const message = err instanceof Error && err.message ? err.message : String(err);
       this.release(terminal, { terminalId, reason: "error", message });
+      // release() drops the session, so nothing else can kill this shell later.
+      try {
+        terminal.process.kill();
+      } catch {
+        // Already gone.
+      }
     }
   }
 

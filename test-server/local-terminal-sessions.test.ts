@@ -198,6 +198,9 @@ test("an unexpected resize failure takes the error path instead of escaping", as
   h.ptys[0]!.resizeThrows = new Error("boom");
   h.sessions.resize("t1", 100, 30);
   expect(h.exits).toEqual([{ terminalId: "t1", reason: "error", message: "boom" }]);
+  // release() forgets the session, so the error path itself must end the shell.
+  expect(h.ptys[0]?.killed).not.toBeNull();
+  expect(() => h.sessions.close("t1")).not.toThrow();
   expect(() => h.sessions.resize("t1", 100, 30)).not.toThrow();
   expect(h.exits).toHaveLength(1);
 });
