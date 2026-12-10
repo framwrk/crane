@@ -52,6 +52,7 @@ function coerce(stored: Record<string, unknown>): Preferences {
     transferTimeoutSeconds,
     verifyCopiedFiles,
     transferMaxRetries,
+    speedUnit,
     speedStatsWindowSeconds,
     speedLimitEnabled,
     speedLimitMBps,
@@ -104,6 +105,7 @@ function coerce(stored: Record<string, unknown>): Preferences {
       MIN_TRANSFER_RETRIES,
       MAX_TRANSFER_RETRIES,
     ),
+    speedUnit: speedUnit === "bytes" ? "bytes" : DEFAULT_PREFERENCES.speedUnit,
     speedStatsWindowSeconds: bounded(
       speedStatsWindowSeconds,
       DEFAULT_PREFERENCES.speedStatsWindowSeconds,

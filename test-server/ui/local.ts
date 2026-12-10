@@ -671,11 +671,15 @@ export function localCases(root: string): Case[] {
       async (ui) => {
         const checked = `document.getElementById('pref-speed-limit')?.checked===true || document.getElementById('pref-speed-limit')?.getAttribute('aria-checked')==='true'`;
         const value = "document.getElementById('pref-speed-limit-value')?.value";
+        const unitLabel = "document.getElementById('pref-speed-limit-value')?.parentElement?.lastElementChild?.textContent";
+        const selectedUnit =
+          "document.querySelector('#pref-speed-unit [role=radio][aria-checked=true]')?.getAttribute('data-value')";
         await ui.button("Settings");
         await ui.wait("!!document.querySelector('[role=dialog]')", "Settings open");
         await ui.button("Transfers");
         assert.equal(await ui.read(checked), false, "speed limit starts off");
         assert.equal(await ui.read("!!document.getElementById('pref-speed-limit-value')"), false, "number hidden while off");
+        assert.equal(await ui.read<string>(selectedUnit), "bits", "speed units default to bits");
         assert.equal(
           await ui.read("document.body.innerText.includes('Server-to-server copies run at about half the limit')"),
           true,
@@ -683,23 +687,25 @@ export function localCases(root: string): Case[] {
         );
 
         await ui.click(`document.querySelector('label[for="pref-speed-limit"]')`);
-        await ui.wait(`${checked} && ${value}==='10'`, "first enable shows 10 MB/s");
+        await ui.wait(`${checked} && ${value}==='100' && ${unitLabel}==='Mbps'`, "first enable shows 100 Mbps");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "0.8");
+        await ui.key("Tab");
+        await ui.wait(`${value}==='0.8'`, "decimal accepted");
         await ui.fill("document.getElementById('pref-speed-limit-value')", "0.5");
         await ui.key("Tab");
-        await ui.wait(`${value}==='0.5'`, "decimal accepted");
-        await ui.fill("document.getElementById('pref-speed-limit-value')", "5000");
+        await ui.wait(`${value}==='0.8'`, "below-min typed value reverts on blur");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "9000");
         await ui.key("Tab");
-        await ui.wait(`${value}==='0.5'`, "out-of-range typed value reverts on blur");
+        await ui.wait(`${value}==='0.8'`, "above-max typed value reverts on blur");
         await ui.button("Increase speed limit");
-        await ui.wait(`${value}==='0.6'`, "stepper uses 0.1 below 1 MB/s");
-        await ui.fill("document.getElementById('pref-speed-limit-value')", "1");
-        await ui.key("Tab");
-        await ui.wait(`${value}==='1'`, "limit set to exactly 1 MB/s");
+        await ui.wait(`${value}==='0.9'`, "stepper uses 0.1 below 1 Mbps");
+        await ui.button("Increase speed limit");
+        await ui.wait(`${value}==='1'`, "stepper reaches 1 Mbps");
         await ui.button("Decrease speed limit");
-        await ui.wait(`${value}==='0.9'`, "decrement from 1 MB/s uses 0.1");
-        await ui.fill("document.getElementById('pref-speed-limit-value')", "2");
+        await ui.wait(`${value}==='0.9'`, "decrement from 1 Mbps uses 0.1");
+        await ui.fill("document.getElementById('pref-speed-limit-value')", "50");
         await ui.key("Tab");
-        await ui.wait(`${value}==='2'`, "limit set to 2 MB/s");
+        await ui.wait(`${value}==='50'`, "limit set to 50 Mbps without snapping");
 
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed");
@@ -709,7 +715,8 @@ export function localCases(root: string): Case[] {
         await ui.wait("!!document.querySelector('[role=dialog]')", "Settings reopened");
         await ui.button("Transfers");
         assert.equal(await ui.read(checked), true, "the switch persisted");
-        assert.equal(await ui.read<string>(value), "2", "the number persisted");
+        assert.equal(await ui.read<string>(value), "50", "the number persisted");
+        assert.equal(await ui.read<string>(unitLabel), "Mbps", "the unit label persisted");
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed again");
 
@@ -730,12 +737,41 @@ export function localCases(root: string): Case[] {
           return { actual, expected };
         })()`);
         assert.ok(colors && colors.actual === colors.expected, `gauge uses secondary gray: ${JSON.stringify(colors)}`);
-        assert.equal(await ui.read<string>(`${gauge}.getAttribute('aria-label')`), "Speed limited to 2 MB/s");
+        assert.equal(await ui.read<string>(`${gauge}.getAttribute('aria-label')`), "Speed limited to 50 Mbps");
         await ui.wait(`(() => { const el = ${gauge}; el.focus(); return document.activeElement === el; })()`, "gauge focused");
         await ui.wait(
-          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some((e) => e.textContent?.includes('Speed limited to 2 MB/s'))`,
-          "gauge tooltip names the limit",
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some((e) => e.textContent?.includes('Speed limited to 50 Mbps'))`,
+          "gauge tooltip names the limit in Mbps",
         );
+
+        await ui.button("Settings");
+        await ui.wait("!!document.querySelector('[role=dialog]')", "Settings open to switch to bytes");
+        await ui.button("Transfers");
+        await ui.click(`document.querySelector('#pref-speed-unit [data-value="bytes"]')`);
+        await ui.wait(
+          `${selectedUnit}==='bytes' && ${value}==='6.25' && ${unitLabel}==='MB/s'`,
+          "50 Mbps converts to 6.25 MB/s",
+        );
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed in bytes mode");
+        assert.equal(await ui.read<string>(`${gauge}.getAttribute('aria-label')`), "Speed limited to 6.25 MB/s");
+        await ui.wait(
+          `(() => { const el = ${gauge}; el.blur(); el.focus(); return document.activeElement === el; })()`,
+          "gauge refocused",
+        );
+        await ui.wait(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some((e) => e.textContent?.includes('Speed limited to 6.25 MB/s'))`,
+          "gauge tooltip names the limit in MB/s",
+        );
+
+        await ui.button("Settings");
+        await ui.wait("!!document.querySelector('[role=dialog]')", "Settings open to switch back to bits");
+        await ui.button("Transfers");
+        await ui.click(`document.querySelector('#pref-speed-unit [data-value="bits"]')`);
+        await ui.wait(`${selectedUnit}==='bits' && ${value}==='50' && ${unitLabel}==='Mbps'`, "6.25 MB/s restores 50 Mbps");
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed in bits mode");
+        assert.equal(await ui.read<string>(`${gauge}.getAttribute('aria-label')`), "Speed limited to 50 Mbps");
 
         await ui.button("Collapse transfers");
         await ui.wait(`!(${button("Collapse transfers")})`, "panel collapsed");
@@ -746,6 +782,8 @@ export function localCases(root: string): Case[] {
         await ui.button("Transfers");
         await ui.click(`document.querySelector('label[for="pref-speed-limit"]')`);
         await ui.wait(`!(${checked})`, "speed limit switched off");
+        await ui.click(`document.querySelector('#pref-speed-unit [data-value="bytes"]')`);
+        await ui.wait(`${selectedUnit}==='bytes'`, "speed units switched to bytes before restart");
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed after disabling");
         await ui.wait(`!(${gauge})`, "gauge disappears when the limit is off");
@@ -755,6 +793,17 @@ export function localCases(root: string): Case[] {
           awaitPromise: true,
         });
         await rm(dir, { recursive: true, force: true });
+
+        await ui.close();
+        await ui.start();
+        await ui.button("Settings");
+        await ui.wait("!!document.querySelector('[role=dialog]')", "Settings reopened for speedUnit persistence");
+        await ui.button("Transfers");
+        assert.equal(await ui.read<string>(selectedUnit), "bytes", "speed units persisted across restart");
+        await ui.click(`document.querySelector('#pref-speed-unit [data-value="bits"]')`);
+        await ui.wait(`${selectedUnit}==='bits'`, "speed units restored to default bits");
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed after restoring default");
       },
     ],
     [

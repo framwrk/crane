@@ -539,8 +539,8 @@ Transfers use the server's concurrency setting. Jobs sharing a server take turns
 different servers can run together. Crane throttles progress updates to keep large batches
 responsive.
 
-With **Speed limit** on, all running jobs share one budget in decimal MB/s. Crane paces the
-pipeline in small slices, so the graph and the wire stay near the limit instead of bursting. A
+With **Speed limit** on, all running jobs share one budget in the active **Speed units** (decimal
+Mbps by default, or MB/s). Crane paces the pipeline in small slices, so the graph and the wire stay near the limit instead of bursting. A
 server-to-server copy consumes two units per byte, one download and one upload, so it moves at about
 half the limit and the network still stays within it. Local-to-local copies and **Edit** open/save
 stay unlimited, while SHA-256 reads over a network count. The transfer panel shows a secondary-gray
@@ -753,12 +753,13 @@ without connecting a pane.
 | Setting                              | Default      | What it does                                                                                             |
 | ------------------------------------ | ------------ | -------------------------------------------------------------------------------------------------------- |
 | **Default concurrency**              | 4            | 1-7. Seeds the concurrency field in Quick Connect; existing connections are unchanged.                   |
-| **Speed limit**                      | Off (10 MB/s) | 0.1-1,000 MB/s, decimals allowed. One budget for all network transfers and network SHA-256 reads; server-to-server copies run at about half; local copies unlimited; limit waits never count toward Stall timeout. |
+| **Speed limit**                      | Off (100 Mbps) | 0.8-8,000 Mbps (0.1-1,000 MB/s), decimals allowed. One budget for all network transfers and network SHA-256 reads; server-to-server copies run at about half; local copies unlimited; limit waits never count toward Stall timeout. |
 | **Default keepalive**                | 15 s         | 0-300. Seeds the keepalive field; 0 disables keepalive.                                                  |
 | **Reconnect automatically**          | On           | Reconnect dropped sessions with backoff instead of disconnecting.                                        |
 | **Verify copied files with SHA-256** | Off          | Reread full source and staged destination before replacement; adds traffic and requires read permission. |
 | **Stall timeout**                    | 60 s         | Abandon a file after this long without progress.                                                         |
 | **Retries per file**                 | 5            | Per-file retries after a dead channel before reporting failure.                                          |
+| **Speed units**                      | Bits (Mbps)  | Display transfer speeds and the speed limit in bits per second (bps–Tbps) or bytes per second (B/s–TB/s); file sizes stay in bytes. |
 | **Speed window**                     | 30 s         | Trailing window for the transfer panel's average and median speeds.                                      |
 
 ### Keybindings

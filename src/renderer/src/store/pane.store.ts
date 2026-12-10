@@ -1,6 +1,6 @@
 import type { ConnectionProtocol, HostKeyPrompt, SessionStatus } from "@shared/sftp/sftp.types";
 import type { Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
-import type { RowDensity, TransferPanelSide } from "@shared/prefs/prefs.types";
+import type { RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
 import { localPath, remotePath } from "@shared/path/path.utils";
 import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
@@ -111,6 +111,8 @@ export interface AppState {
   rowDensity: RowDensity;
   /** Preference: largest file the inspector previews inline. */
   previewMaxBytes: number;
+  /** Preference: unit used to display transfer speeds and the speed limit. */
+  speedUnit: SpeedUnit;
   /** Preference: trailing window for the transfer panel's recent speed stats. */
   speedStatsWindowSeconds: number;
   /** Preference: cap the combined network rate of all running transfers. */
@@ -188,6 +190,7 @@ let state: AppState = {
   foldersFirst: DEFAULT_PREFERENCES.foldersFirst,
   rowDensity: DEFAULT_PREFERENCES.rowDensity,
   previewMaxBytes: DEFAULT_PREFERENCES.previewMaxBytes,
+  speedUnit: DEFAULT_PREFERENCES.speedUnit,
   speedStatsWindowSeconds: DEFAULT_PREFERENCES.speedStatsWindowSeconds,
   speedLimitEnabled: DEFAULT_PREFERENCES.speedLimitEnabled,
   speedLimitMBps: DEFAULT_PREFERENCES.speedLimitMBps,
@@ -858,6 +861,7 @@ export async function initApp(): Promise<void> {
       foldersFirst: next.foldersFirst,
       rowDensity: next.rowDensity,
       previewMaxBytes: next.previewMaxBytes,
+      speedUnit: next.speedUnit,
       speedStatsWindowSeconds: next.speedStatsWindowSeconds,
       speedLimitEnabled: next.speedLimitEnabled,
       speedLimitMBps: next.speedLimitMBps,
