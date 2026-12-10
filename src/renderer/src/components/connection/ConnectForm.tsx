@@ -262,6 +262,9 @@ export function ConnectForm({
   // Picking a colour on the custom swatch selects it at once; if the picker is
   // closed with no change, the previous selection comes back (spec 7).
   const [customPickFrom, setCustomPickFrom] = useState<ColorLabel | null>(null);
+  // Captured when the picker opens, so the first-time start colour is the
+  // selected preset rather than the "custom" label it becomes.
+  const [customStartHex, setCustomStartHex] = useState("#0a84ff");
   const [customPickerOpen, setCustomPickerOpen] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [keepalive, setKeepalive] = useState(String(defaultKeepaliveSeconds));
@@ -745,9 +748,9 @@ export function ConnectForm({
     </Row>
   );
 
-  /** The colour the picker opens on: the custom one, else the selected preset. */
-  function customStartColor(): string {
-    const source = colorLabel === "none" || colorLabel === "custom" ? "blue" : colorLabel;
+  /** The colour of a preset label, read from the same tokens the swatches use. */
+  function presetHex(label: ColorLabel): string {
+    const source = label === "none" || label === "custom" ? "blue" : label;
     const preset = getComputedStyle(document.documentElement).getPropertyValue(`--favorite-label-${source}`).trim();
     return normalizeHexColor(preset) ?? "#0a84ff";
   }
@@ -781,7 +784,10 @@ export function ConnectForm({
         // Selecting happens on the click that opens the picker; a click while it
         // is open only closes it (spec 3).
         if (customPickerOpen) return;
-        setCustomPickFrom(colorLabel === "custom" ? "none" : colorLabel);
+        // Only an opening with no colour yet can be reverted, so closing a
+        // remembered colour keeps it (spec 3, 9).
+        setCustomPickFrom(customColor ? null : colorLabel);
+        setCustomStartHex(presetHex(colorLabel));
         setColorLabel("custom");
       }}
     >
@@ -807,7 +813,7 @@ export function ConnectForm({
           <LabelColorPicker
             key={value}
             color={customColor}
-            startColor={customStartColor()}
+            startColor={customStartHex}
             open={customPickerOpen}
             onOpenChange={closeCustomPicker}
             onChange={applyCustomColor}

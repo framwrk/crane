@@ -1,8 +1,8 @@
 import { HexColorInput, HexColorPicker } from "react-colorful";
+import { useEffect, useRef, useState } from "react";
 import { Pipette } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { normalizeHexColor } from "@shared/favorite/favorite.utils";
-import { useState } from "react";
 
 interface LabelColorPickerProps {
   /** The remembered custom colour, if the favorite has one. */
@@ -29,6 +29,17 @@ export function LabelColorPicker({
 }: LabelColorPickerProps): React.JSX.Element {
   const value = color ?? startColor;
   const [sampling, setSampling] = useState(false);
+  // Raw hex text while the user types. The field echoes the normalized colour,
+  // so passing that straight back would rewrite a partial code (ff8 -> ffff88).
+  const [draft, setDraft] = useState<string | null>(null);
+  const typedValue = useRef<string | null>(null);
+
+  // A colour that did not come from the field (area, hue, eyedropper) replaces
+  // the draft, so the field always shows what the picker is on.
+  useEffect(() => {
+    if (value === typedValue.current) return;
+    setDraft(null);
+  }, [value]);
 
   async function pickFromScreen(): Promise<void> {
     if (!("EyeDropper" in window)) return;
@@ -45,10 +56,18 @@ export function LabelColorPicker({
     }
   }
 
+  function handleOpenChange(next: boolean): void {
+    if (!next) {
+      setDraft(null);
+      typedValue.current = null;
+    }
+    onOpenChange(next);
+  }
+
   return (
     <Popover.Root
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={handleOpenChange}
     >
       <Popover.Trigger render={trigger} />
       <Popover.Portal>
@@ -60,7 +79,7 @@ export function LabelColorPicker({
         >
           <Popover.Popup
             aria-label="Custom label color"
-            className="crane-popover text-popover-foreground border-border/70 w-[212px] rounded-[10px] border p-3 shadow-2xl outline-none"
+            className="crane-popover text-popover-foreground ease-entrance data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-[side=top]:slide-in-from-bottom-2 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 w-[212px] origin-(--transform-origin) rounded-[14px] p-3 duration-[180ms] outline-none data-closed:duration-[145ms]"
           >
             <div className="label-color-picker flex flex-col gap-2.5">
               <HexColorPicker
@@ -73,22 +92,27 @@ export function LabelColorPicker({
               <div className="flex items-center gap-1.5">
                 <span className="text-text-tertiary font-mono text-[11px]">#</span>
                 <HexColorInput
-                  color={value}
+                  color={draft ?? value}
                   prefixed={false}
-                  className="bg-fill text-foreground focus-visible:ring-ring/55 min-w-0 flex-1 rounded-[5px] px-2 py-1 font-mono text-[11px] uppercase outline-none focus-visible:ring-2"
+                  className="text-foreground focus-visible:ring-ring/55 h-6 min-w-0 flex-1 rounded-[6px] bg-[var(--fill)] px-2 font-mono text-[11px] uppercase shadow-[inset_0_0_0_0.5px_var(--hairline-strong)] outline-none focus-visible:ring-2"
                   aria-label="Hex color code"
                   onChange={(hex) => {
+                    setDraft(hex);
                     const normalized = normalizeHexColor(hex);
-                    if (normalized) onChange(normalized);
+                    if (!normalized) return;
+                    typedValue.current = normalized;
+                    onChange(normalized);
                   }}
+                  onBlur={() => setDraft(null)}
                 />
                 {"EyeDropper" in window && (
                   <button
                     type="button"
                     aria-label="Pick a color from the screen"
                     aria-busy={sampling}
+                    disabled={sampling}
                     onClick={() => void pickFromScreen()}
-                    className="text-text-secondary hover:bg-fill-hover hover:text-foreground focus-visible:ring-ring/55 grid size-6 shrink-0 place-items-center rounded-[5px] outline-none focus-visible:ring-2"
+                    className="text-text-secondary hover:bg-fill-hover hover:text-foreground focus-visible:ring-ring/55 grid size-6 shrink-0 place-items-center rounded-[5px] outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
                   >
                     <Pipette className="size-3.5" />
                   </button>

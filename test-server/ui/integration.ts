@@ -424,6 +424,26 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await nativeFavorite(ui, "Owned UI favorite", "Edit…");
         await ui.wait(`${dialog}?.innerText.includes('Edit Favorite')`, "edit favorite form with a remembered colour");
         assert.equal(await ui.read<string>(`getComputedStyle(${customSwatch}).backgroundColor`), "rgb(63, 167, 194)");
+
+        // Custom over a remembered colour, closed without a change, still saves it (B1).
+        await ui.click(`document.querySelector('[role=dialog] button[aria-label^="Label custom"]')`);
+        await ui.wait(`!!(${popup})`, "custom picker opens over the remembered colour");
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes keeping the remembered colour");
+        await ui.button("Save", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "no-change custom save closed the dialog");
+        await until(async () => ui.read<boolean>(dotColor("rgb(63, 167, 194)")), "saved dot keeps the remembered colour");
+
+        // Back to red, so the Cancel step below still proves it drops changes.
+        await nativeFavorite(ui, "Owned UI favorite", "Edit…");
+        await ui.wait(`${dialog}?.innerText.includes('Edit Favorite')`, "edit favorite form to restore red");
+        await ui.click(`document.querySelector('[role=dialog] button[aria-label="Label red"]')`);
+        await ui.button("Save", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "restored red saved");
+        await until(async () => ui.read<boolean>(dotColor("rgb(255, 69, 58)")), "sidebar dot back to red");
+
+        await nativeFavorite(ui, "Owned UI favorite", "Edit…");
+        await ui.wait(`${dialog}?.innerText.includes('Edit Favorite')`, "edit favorite form for cancel");
         await ui.click(`document.querySelector('[role=dialog] button[aria-label^="Label custom"]')`);
         await ui.wait(`!!(${popup})`, "custom picker opens on the remembered colour");
         await ui.click(hex, 3);
