@@ -273,6 +273,8 @@ const autoRefresh: Record<PaneId, AutoRefreshState> = {
 };
 const lastListedAt: Record<PaneId, number> = { left: 0, right: 0 };
 const watchedPath: Record<PaneId, string | null> = { left: null, right: null };
+/** A failed arm target; retried only when a later listing completes (or the target changes). */
+const unarmedPath: Record<PaneId, string | null | undefined> = { left: undefined, right: undefined };
 
 export type NavigateMode = "push" | "replace" | "none";
 
@@ -308,6 +310,7 @@ export async function navigate(
     if (opts.quiet && samePath && prev.availBytes === listing.availBytes && sameEntries(prev.entries, listing.entries)) {
       lastListedAt[id] = Date.now();
       // A successful re-list also retries a watcher that main could not arm.
+      unarmedPath[id] = undefined;
       syncWatch(id);
       return true;
     }
@@ -322,6 +325,8 @@ export async function navigate(
     }
     const keepSelection = samePath;
     const names = keepSelection ? new Set(listing.entries.map((e) => e.name)) : null;
+    // A completed listing may retry an arm that failed earlier.
+    unarmedPath[id] = undefined;
     setPane(id, {
       cwd: listing.path,
       entries: listing.entries,
@@ -486,14 +491,20 @@ function syncWatch(id: PaneId): void {
   const pane = state.panes[id];
   const desired = pane.backend.kind === "local" && pane.cwd ? pane.cwd : null;
   if (desired === watchedPath[id]) return;
+  // A failed arm is retried by a later listing, not by unrelated state changes.
+  if (desired === unarmedPath[id]) return;
   watchedPath[id] = desired;
+  unarmedPath[id] = undefined;
   try {
     void window.crane.fs
       .watch(id, desired)
       .then((armed) => {
         // Main could not arm the watcher (typically the folder vanished before
         // setup). Forget the path so the next listing tries again.
-        if (armed === false && watchedPath[id] === desired) watchedPath[id] = null;
+        if (armed === false && watchedPath[id] === desired) {
+          watchedPath[id] = null;
+          unarmedPath[id] = desired;
+        }
       })
       .catch(() => {});
   } catch {

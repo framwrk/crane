@@ -245,10 +245,33 @@ test("a watch that cannot arm settles and retries only on a later listing", asyn
     if (new Error().stack?.includes("scheduleAutoRefresh")) autoTimers.push(ms ?? 0);
     return realSetTimeout(fn, ms);
   }) as typeof setTimeout;
+
+  // "Settled" means neither a listing nor an arm attempt has moved for a quiet
+  // window; a fixed sleep can end before a slow retry lands.
+  const settle = async (): Promise<{ listings: number; watches: number }> => {
+    const quietWindowMs = 750;
+    const deadline = Date.now() + 5000;
+    const snapshot = (): string => `${listings.length}:${watches.length}`;
+    let last = snapshot();
+    let unchangedSince = Date.now();
+    while (Date.now() < deadline) {
+      await wait(25);
+      const current = snapshot();
+      if (current === last) {
+        if (Date.now() - unchangedSince >= quietWindowMs) break;
+        continue;
+      }
+      last = current;
+      unchangedSince = Date.now();
+    }
+    return { listings: listings.length, watches: watches.length };
+  };
+
+  const watchPaths = (): Array<string | null> => watches.map(([, watched]) => watched);
   try {
     setBackend("left", { kind: "local" });
     await navigate("left", "/tmp/q");
-    await wait(800);
+    await settle();
     expect(listings).toEqual(["/tmp/q"]);
     expect(watches).toEqual([["left", "/tmp/q"]]);
     expect(autoTimers).toEqual([]);
@@ -256,19 +279,25 @@ test("a watch that cannot arm settles and retries only on a later listing", asyn
     // A manual refresh is an independent listing, so it may try again. It
     // starts loading and commits, so it can arm at most twice, and it stops.
     refresh("left");
-    await wait(800);
+    const afterRefresh = await settle();
     expect(listings).toEqual(["/tmp/q", "/tmp/q"]);
-    expect(watches.length).toBeLessThanOrEqual(3);
-    expect(watches.every(([, watched]) => watched === "/tmp/q")).toBe(true);
-    const settled = watches.length;
-    await wait(500);
-    expect(watches).toHaveLength(settled);
+    expect(afterRefresh.watches).toBeLessThanOrEqual(3);
+    expect(watchPaths().every((watched) => watched === "/tmp/q")).toBe(true);
+    expect(autoTimers).toEqual([]);
+
+    // An unrelated state change is not a new listing: it must not retry an arm
+    // that already failed, and it must not produce another listing.
+    setRenaming("left", "a.txt");
+    setRenaming("left", null);
+    const afterNoise = await settle();
+    expect(afterNoise).toEqual(afterRefresh);
+    expect(watchPaths().every((watched) => watched === "/tmp/q")).toBe(true);
     expect(listings).toHaveLength(2);
     expect(autoTimers).toEqual([]);
   } finally {
     globalThis.setTimeout = realSetTimeout;
   }
-});
+}, 15000);
 
 test("a slow burst never runs two quiet listings at once and leaves one trailing refresh", async () => {
   let entries = [entry("a.txt")];
