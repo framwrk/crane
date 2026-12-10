@@ -40,7 +40,11 @@ export function LabelColorPicker({
     try {
       const { sRGBHex } = await new EyeDropper().open();
       const hex = normalizeHexColor(sRGBHex);
-      if (hex) onChange(hex);
+      if (hex) {
+        // A sampled colour wins over any half-typed code.
+        setDraft(null);
+        onChange(hex);
+      }
     } catch (err) {
       // Esc cancels the sampler; that is not a failure and changes nothing.
       if ((err as DOMException).name !== "AbortError") console.error("Eyedropper failed", err);
@@ -100,7 +104,7 @@ export function LabelColorPicker({
                     aria-busy={sampling}
                     aria-disabled={sampling}
                     onClick={() => void pickFromScreen()}
-                    className="text-text-secondary hover:bg-fill-hover hover:text-foreground focus-visible:ring-ring/55 grid size-6 shrink-0 place-items-center rounded-[5px] outline-none focus-visible:ring-2 aria-disabled:opacity-50"
+                    className="text-text-secondary hover:bg-fill-hover hover:text-foreground focus-visible:ring-ring/55 aria-disabled:hover:text-text-secondary grid size-6 shrink-0 place-items-center rounded-[5px] outline-none focus-visible:ring-2 aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
                   >
                     <Pipette className="size-3.5" />
                   </button>

@@ -896,9 +896,12 @@ export function localCases(root: string): Case[] {
         const dropper = `document.querySelector('[aria-label="Pick a color from the screen"]')`;
         await ui.click(dropper);
         await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'true'`, "sampler pending");
+        // Text typed while the sampler is pending yields to the picked colour.
+        await typeHex("ff8");
         await ui.call("Runtime.evaluate", { expression: `window.__dropperResolve({sRGBHex:"#00FF88"}); true` });
         await ui.wait(`getComputedStyle(${swatchFill}).backgroundColor === 'rgb(0, 255, 136)'`, "eyedropper colour applied");
         await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'false'`, "sampler settled");
+        await ui.wait(`/^00ff88$/i.test(${hex}?.value ?? "")`, "the picked colour replaces a pending draft");
 
         // Esc after sampling closes only the picker, never the connect dialog.
         await ui.key("Escape");
@@ -949,6 +952,29 @@ export function localCases(root: string): Case[] {
         await ui.call("Input.insertText", { text: "zz" });
         await ui.key("Tab");
         await ui.wait(`/123456/i.test(${hex}?.value ?? "")`, "invalid hex reverts", 3000);
+
+        // The draft clears when another control takes focus (Owl L1a).
+        await typeHex("ff8");
+        await ui.click(`document.querySelector('.react-colorful__saturation')`);
+        await ui.wait(
+          `(()=>{const el=${swatchFill};if(!el)return false;const parts=getComputedStyle(el).backgroundColor.match(/\\d+/g)?.map(Number)??[];` +
+            `const code=parts.slice(0,3).map(n=>n.toString(16).padStart(2,'0')).join('');` +
+            `return (${hex}?.value??'').toLowerCase()===code})()`,
+          "the field follows the swatch after leaving it",
+        );
+        assert.notEqual(
+          (await ui.read<string>(`${hex}?.value ?? ""`)).toLowerCase(),
+          "ff8",
+          "the draft did not survive leaving the field",
+        );
+
+        // The draft also clears when the picker closes (Owl L1b).
+        await typeHex("ff8");
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes with a typed draft");
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker reopens after a typed draft");
+        await ui.wait(`/^ffff88$/i.test(${hex}?.value ?? "")`, "the reopened field shows the committed colour");
 
         await ui.key("Escape");
         await ui.wait(`!(${popup})`, "picker closes before the dialog");
