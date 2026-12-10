@@ -1,8 +1,8 @@
 import { HexColorInput, HexColorPicker } from "react-colorful";
-import { useEffect, useRef, useState } from "react";
 import { Pipette } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { normalizeHexColor } from "@shared/favorite/favorite.utils";
+import { useState } from "react";
 
 interface LabelColorPickerProps {
   /** The remembered custom colour, if the favorite has one. */
@@ -32,14 +32,6 @@ export function LabelColorPicker({
   // Raw hex text while the user types. The field echoes the normalized colour,
   // so passing that straight back would rewrite a partial code (ff8 -> ffff88).
   const [draft, setDraft] = useState<string | null>(null);
-  const typedValue = useRef<string | null>(null);
-
-  // A colour that did not come from the field (area, hue, eyedropper) replaces
-  // the draft, so the field always shows what the picker is on.
-  useEffect(() => {
-    if (value === typedValue.current) return;
-    setDraft(null);
-  }, [value]);
 
   async function pickFromScreen(): Promise<void> {
     // aria-disabled keeps focus on the button; this guard stops a second open.
@@ -58,10 +50,7 @@ export function LabelColorPicker({
   }
 
   function handleOpenChange(next: boolean): void {
-    if (!next) {
-      setDraft(null);
-      typedValue.current = null;
-    }
+    if (!next) setDraft(null);
     onOpenChange(next);
   }
 
@@ -100,9 +89,7 @@ export function LabelColorPicker({
                   onChange={(hex) => {
                     setDraft(hex);
                     const normalized = normalizeHexColor(hex);
-                    if (!normalized) return;
-                    typedValue.current = normalized;
-                    onChange(normalized);
+                    if (normalized) onChange(normalized);
                   }}
                   onBlur={() => setDraft(null)}
                 />

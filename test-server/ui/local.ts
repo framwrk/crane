@@ -791,7 +791,9 @@ export function localCases(root: string): Case[] {
         const typeHex = async (text: string): Promise<void> => {
           await ui.click(hex, 3);
           await ui.key("a", 4, ["selectAll"]);
+          let typed = "";
           for (const ch of text) {
+            typed += ch;
             const code = /[0-9]/.test(ch) ? `Digit${ch}` : `Key${ch.toUpperCase()}`;
             const vk = ch.toUpperCase().charCodeAt(0);
             for (const type of ["keyDown", "keyUp"] as const)
@@ -802,6 +804,9 @@ export function localCases(root: string): Case[] {
                 windowsVirtualKeyCode: vk,
                 ...(type === "keyDown" ? { text: ch } : {}),
               });
+            // The field must hold exactly what was typed so far; a normalized
+            // echo of a short prefix would show up here, not after typing ends.
+            await ui.wait(`/^${typed}$/i.test(${hex}?.value ?? "")`, `hex field holds ${typed}`);
           }
         };
 
