@@ -276,12 +276,15 @@ test("a watch that cannot arm settles and retries only on a later listing", asyn
     expect(watches).toEqual([["left", "/tmp/q"]]);
     expect(autoTimers).toEqual([]);
 
-    // A manual refresh is an independent listing, so it may try again. It
-    // starts loading and commits, so it can arm at most twice, and it stops.
+    // A manual refresh is an independent listing, so it retries the arm
+    // exactly once: one attempt on open, one after the refresh.
     refresh("left");
     const afterRefresh = await settle();
     expect(listings).toEqual(["/tmp/q", "/tmp/q"]);
-    expect(afterRefresh.watches).toBeLessThanOrEqual(3);
+    expect(watches).toEqual([
+      ["left", "/tmp/q"],
+      ["left", "/tmp/q"],
+    ]);
     expect(watchPaths().every((watched) => watched === "/tmp/q")).toBe(true);
     expect(autoTimers).toEqual([]);
 
