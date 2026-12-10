@@ -208,7 +208,7 @@ the selected pane when the right pane is already connected, and otherwise opens 
 | **Local Path**                      | Optional. Opens this folder in the left pane when connecting the right pane, if the left pane is still local.                       |
 | **Favorite name**                   | Shown while **Save as Favorite** is on; names the saved entry.                                                                      |
 | **Note**                            | Free text, shown when editing the favorite.                                                                                         |
-| **Label**                           | A color dot for spotting the connection in a long favorites list.                                                                   |
+| **Label**                           | A color dot for spotting a favorite in a long list: seven presets plus **Custom**, which opens a Color picker with a color area, hue slider, hex code and, when available, an eyedropper. |
 
 Crane keeps a custom port when you switch protocols. In **Local Path**, `~` expands to your home folder (for example `~/Downloads`).
 
@@ -454,7 +454,8 @@ connection, and the fingerprint alone cannot tell you which. Choose **Cancel** t
 
 ## Favorites
 
-Saved connections live in the Favorites section of the sidebar, each with its color dot.
+Saved connections live in the Favorites section of the sidebar, each with its color dot. The dot shows
+the chosen label color, including a custom color picked in the Color picker.
 
 | Action   | How                                                                                                          |
 | -------- | ------------------------------------------------------------------------------------------------------------ |
@@ -733,8 +734,8 @@ each pane's path row, with a live preview. The setting is stored as `showFolderI
 
 ### Favorites
 
-The **Favorites** tab manages every saved connection in one list. Each row shows its color label,
-protocol, endpoint, and when it was last used.
+The **Favorites** tab manages every saved connection in one list. Each row shows its color label
+(including a custom color), protocol, endpoint, and when it was last used.
 
 | Action  | How                                                                                                                                                                                                                                                                                             |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

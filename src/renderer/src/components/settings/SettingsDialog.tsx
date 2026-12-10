@@ -1782,11 +1782,16 @@ function FavoriteRow({
           {favorite.colorLabel !== "none" && (
             <span
               role="img"
-              aria-label={`Label ${favorite.colorLabel}`}
+              aria-label={
+                favorite.colorLabel === "custom" && favorite.customColor
+                  ? `Label custom ${favorite.customColor}`
+                  : `Label ${favorite.colorLabel}`
+              }
               className={cn(
                 "size-2 shrink-0 rounded-full shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.2)]",
                 LABEL_COLOR_CLASSES[favorite.colorLabel],
               )}
+              style={favorite.colorLabel === "custom" ? { backgroundColor: favorite.customColor } : undefined}
             />
           )}
         </div>

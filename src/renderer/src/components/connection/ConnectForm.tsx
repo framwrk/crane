@@ -13,8 +13,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { LabelColorPicker } from "./LabelColorPicker";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import { normalizeHexColor } from "@shared/favorite/favorite.utils";
 import { s3ProviderChanged } from "./connect-form.utils";
 import { saveFavorite } from "@/store/favorite.store";
 
@@ -256,6 +258,11 @@ export function ConnectForm({
   const [localPathField, setLocalPathField] = useState(seed?.localPath ?? "");
   const [note, setNote] = useState(seed?.note ?? "");
   const [colorLabel, setColorLabel] = useState<ColorLabel>(seed?.colorLabel ?? "none");
+  const [customColor, setCustomColor] = useState<string | null>(seed?.customColor ?? null);
+  // Picking a colour on the custom swatch selects it at once; if the picker is
+  // closed with no change, the previous selection comes back (spec 7).
+  const [customPickFrom, setCustomPickFrom] = useState<ColorLabel | null>(null);
+  const [customPickerOpen, setCustomPickerOpen] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [keepalive, setKeepalive] = useState(String(defaultKeepaliveSeconds));
   const [compression, setCompression] = useState(false);
@@ -404,6 +411,7 @@ export function ConnectForm({
         ...(localPathField.trim() ? { localPath: localPathField.trim() } : {}),
         ...(note.trim() ? { note: note.trim() } : {}),
         colorLabel,
+        ...(customColor ? { customColor } : {}),
       };
     }
     return {
@@ -424,6 +432,7 @@ export function ConnectForm({
       ...(localPathField.trim() ? { localPath: localPathField.trim() } : {}),
       ...(note.trim() ? { note: note.trim() } : {}),
       colorLabel,
+      ...(customColor ? { customColor } : {}),
     };
   }
 
@@ -736,29 +745,96 @@ export function ConnectForm({
     </Row>
   );
 
+  /** The colour the picker opens on: the custom one, else the selected preset. */
+  function customStartColor(): string {
+    const source = colorLabel === "none" || colorLabel === "custom" ? "blue" : colorLabel;
+    const preset = getComputedStyle(document.documentElement).getPropertyValue(`--favorite-label-${source}`).trim();
+    return normalizeHexColor(preset) ?? "#0a84ff";
+  }
+
+  function closeCustomPicker(open: boolean): void {
+    setCustomPickerOpen(open);
+    if (!open && customPickFrom) {
+      setColorLabel(customPickFrom);
+      setCustomPickFrom(null);
+    }
+  }
+
+  function applyCustomColor(hex: string): void {
+    setCustomColor(hex);
+    setColorLabel("custom");
+    setCustomPickFrom(null);
+  }
+
+  const customSwatch = (
+    <button
+      type="button"
+      aria-label={customColor ? `Label custom ${customColor}` : "Label custom"}
+      aria-pressed={colorLabel === "custom"}
+      aria-haspopup="dialog"
+      aria-expanded={customPickerOpen}
+      className={cn(
+        "focus-visible:ring-ring relative size-4 shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+        colorLabel === "custom" && "ring-ring ring-offset-background ring-2 ring-offset-2",
+      )}
+      onClick={() => {
+        // Selecting happens on the click that opens the picker; a click while it
+        // is open only closes it (spec 3).
+        if (customPickerOpen) return;
+        setCustomPickFrom(colorLabel === "custom" ? "none" : colorLabel);
+        setColorLabel("custom");
+      }}
+    >
+      {customColor ? (
+        <span
+          aria-hidden="true"
+          className="absolute inset-0 rounded-full shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.25)]"
+          style={{ backgroundColor: customColor }}
+        />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="label-swatch-rainbow absolute inset-0 rounded-full"
+        />
+      )}
+    </button>
+  );
+
   const swatchPicker = (
     <div className="flex h-7 w-full items-center justify-between gap-1.5 px-0.5">
-      {COLOR_LABELS.map((value) => (
-        <button
-          key={value}
-          type="button"
-          aria-label={`Label ${value}`}
-          aria-pressed={colorLabel === value}
-          className={cn(
-            "focus-visible:ring-ring relative size-4 shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
-            value === "none" ? "border-hairline-strong border-[0.5px] bg-transparent" : LABEL_COLOR_CLASSES[value],
-            colorLabel === value && "ring-ring ring-offset-background ring-2 ring-offset-2",
-          )}
-          onClick={() => setColorLabel(value)}
-        >
-          {value === "none" && (
-            <span
-              aria-hidden="true"
-              className="bg-text-tertiary/70 absolute top-1/2 left-1/2 h-px w-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45"
-            />
-          )}
-        </button>
-      ))}
+      {COLOR_LABELS.map((value) =>
+        value === "custom" ? (
+          <LabelColorPicker
+            key={value}
+            color={customColor}
+            startColor={customStartColor()}
+            open={customPickerOpen}
+            onOpenChange={closeCustomPicker}
+            onChange={applyCustomColor}
+            trigger={customSwatch}
+          />
+        ) : (
+          <button
+            key={value}
+            type="button"
+            aria-label={`Label ${value}`}
+            aria-pressed={colorLabel === value}
+            className={cn(
+              "focus-visible:ring-ring relative size-4 shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-offset-2",
+              value === "none" ? "border-hairline-strong border-[0.5px] bg-transparent" : LABEL_COLOR_CLASSES[value],
+              colorLabel === value && "ring-ring ring-offset-background ring-2 ring-offset-2",
+            )}
+            onClick={() => setColorLabel(value)}
+          >
+            {value === "none" && (
+              <span
+                aria-hidden="true"
+                className="bg-text-tertiary/70 absolute top-1/2 left-1/2 h-px w-3.5 -translate-x-1/2 -translate-y-1/2 rotate-45"
+              />
+            )}
+          </button>
+        ),
+      )}
     </div>
   );
 

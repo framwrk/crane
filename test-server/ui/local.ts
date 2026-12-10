@@ -757,6 +757,84 @@ export function localCases(root: string): Case[] {
         await rm(dir, { recursive: true, force: true });
       },
     ],
+    [
+      "custom label color: swatch order, picker, hex rules and Esc scoping",
+      async (ui) => {
+        await mkdir(files, { recursive: true });
+        await ui.go(files);
+        await ui.key("k", 4);
+        await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "connect dialog");
+        // The label row lives under the favorite details; turn Save as Favorite on.
+        await ui.click(`document.querySelector('label[for="connect-add-favorite"]')`);
+        await ui.wait(`!!document.querySelector('[role=dialog] button[aria-label="Label custom"]')`, "label swatches");
+
+        const labels = `[...document.querySelectorAll('[role=dialog] button[aria-label^="Label "]')].map(b=>b.getAttribute('aria-label'))`;
+        assert.deepEqual(await ui.read<string[]>(labels), [
+          "Label none",
+          "Label custom",
+          "Label red",
+          "Label orange",
+          "Label yellow",
+          "Label green",
+          "Label blue",
+          "Label purple",
+          "Label gray",
+        ]);
+
+        const custom = `document.querySelector('[role=dialog] button[aria-label^="Label custom"]')`;
+        const popup = `document.querySelector('[aria-label="Custom label color"]')`;
+        const hex = `document.querySelector('[aria-label="Hex color code"]')`;
+        const swatchFill = `${custom}?.querySelector('span')`;
+
+        // First open on "no color" starts from the blue preset and keeps the rainbow.
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker opens");
+        assert.equal(await ui.read(`!!(${custom}).querySelector('.label-swatch-rainbow')`), true, "rainbow ring shown");
+        assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /0A84FF/i);
+
+        // Esc closes only the picker, and an unchanged first open keeps the old label.
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes on Escape");
+        assert.equal(await ui.read(`!!document.querySelector('[role=dialog] input[aria-label=Server]')`), true, "dialog stays");
+        assert.equal(await ui.read(`${custom}?.getAttribute('aria-pressed')`), "false", "previous label restored");
+        assert.equal(await ui.read(`!!(${custom}).querySelector('.label-swatch-rainbow')`), true, "still rainbow");
+
+        // A valid short hex fills the swatch live.
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker reopens");
+        // HexColorInput upper-cases what it shows, so type and match case-insensitively.
+        await ui.click(hex, 3);
+        await ui.key("a", 4, ["selectAll"]);
+        await ui.call("Input.insertText", { text: "f80" });
+        await ui.wait(
+          `getComputedStyle(${swatchFill}).backgroundColor === 'rgb(255, 136, 0)'`,
+          "swatch shows the picked colour",
+        );
+        assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /FF8800/i);
+
+        // Invalid text never changes the colour and reverts on leaving the field.
+        await ui.click(hex, 3);
+        await ui.key("a", 4, ["selectAll"]);
+        await ui.call("Input.insertText", { text: "zz" });
+        await ui.key("Tab");
+        await ui.wait(`/FF8800/i.test(${hex}?.value ?? "")`, "invalid hex reverts", 3000);
+
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes keeping the colour");
+        await ui.wait(`getComputedStyle(${swatchFill}).backgroundColor === 'rgb(255, 136, 0)'`, "colour kept after Escape");
+        assert.equal(await ui.read(`${custom}?.getAttribute('aria-pressed')`), "true", "custom label selected");
+
+        // An outside click closes the picker too, leaving the dialog open.
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker opens again");
+        await ui.click(`document.querySelector('[role=dialog] h2')`);
+        await ui.wait(`!(${popup})`, "outside click closes only the picker");
+        assert.equal(await ui.read(`!!document.querySelector('[role=dialog] input[aria-label=Server]')`), true, "dialog stays");
+
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "connect dialog closes");
+      },
+    ],
   ];
 }
 

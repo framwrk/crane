@@ -134,7 +134,7 @@ beforeAll(async () => {
       port INTEGER NOT NULL DEFAULT 22, username TEXT NOT NULL, auth_method TEXT NOT NULL,
       secret_stored INTEGER NOT NULL DEFAULT 0, private_key_path TEXT,
       tls_reject_unauthorized INTEGER NOT NULL DEFAULT 1, remote_path TEXT, local_path TEXT, note TEXT,
-      color_label TEXT, sort_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, last_used_at INTEGER,
+      color_label TEXT, custom_color TEXT, sort_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, last_used_at INTEGER,
       s3_endpoint TEXT, s3_region TEXT, s3_bucket TEXT, s3_force_path_style INTEGER NOT NULL DEFAULT 0,
       smb_share TEXT, smb_domain TEXT, webdav_root TEXT
     );

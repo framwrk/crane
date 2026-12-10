@@ -381,6 +381,59 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await ui.button("Save");
         await ui.wait("!document.querySelector('[role=dialog]')");
         await ui.wait(`!!(${favorite("Owned UI favorite")})`);
+
+        // Custom label: pick a colour, save it, and check both places it shows.
+        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
+        const popup = "document.querySelector('[aria-label=\"Custom label color\"]')";
+        const hex = "document.querySelector('[aria-label=\"Hex color code\"]')";
+        const dotColor = (color: string): string =>
+          `[...(${favorite("Owned UI favorite")}).querySelectorAll('span')].some(s => s.getAttribute('aria-hidden') === 'true' && getComputedStyle(s).backgroundColor === ${JSON.stringify(color)})`;
+        const customSwatch = `document.querySelector('[role=dialog] button[aria-label^="Label custom"] span')`;
+
+        await nativeFavorite(ui, "Owned UI favorite", "Edit…");
+        await ui.wait(`${dialog}?.innerText.includes('Edit Favorite')`, "edit favorite form");
+        await ui.click(`document.querySelector('[role=dialog] button[aria-label^="Label custom"]')`);
+        await ui.wait(`!!(${popup})`, "custom picker opens");
+        await ui.click(hex, 3);
+        await ui.key("a", 4, ["selectAll"]);
+        await ui.call("Input.insertText", { text: "3fa7c2" });
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes keeping the colour");
+        await ui.button("Save", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "edit dialog closed");
+        await until(async () => ui.read<boolean>(dotColor("rgb(63, 167, 194)")), "sidebar dot shows the custom colour");
+
+        await ui.settings();
+        await ui.button("Favorites", dialog);
+        await ui.wait(
+          `!!document.querySelector('[role=dialog] [role=img][aria-label="Label custom #3fa7c2"]')`,
+          "Settings row shows the custom colour",
+        );
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed");
+
+        // Switching to a preset shows the preset, and keeps the custom colour.
+        await nativeFavorite(ui, "Owned UI favorite", "Edit…");
+        await ui.wait(`${dialog}?.innerText.includes('Edit Favorite')`, "edit favorite form again");
+        await ui.click(`document.querySelector('[role=dialog] button[aria-label="Label red"]')`);
+        await ui.button("Save", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "preset saved");
+        await until(async () => ui.read<boolean>(dotColor("rgb(255, 69, 58)")), "sidebar dot shows the preset red");
+
+        // Reopening keeps the remembered custom colour, and Cancel drops changes.
+        await nativeFavorite(ui, "Owned UI favorite", "Edit…");
+        await ui.wait(`${dialog}?.innerText.includes('Edit Favorite')`, "edit favorite form with a remembered colour");
+        assert.equal(await ui.read<string>(`getComputedStyle(${customSwatch}).backgroundColor`), "rgb(63, 167, 194)");
+        await ui.click(`document.querySelector('[role=dialog] button[aria-label^="Label custom"]')`);
+        await ui.wait(`!!(${popup})`, "custom picker opens on the remembered colour");
+        await ui.click(hex, 3);
+        await ui.key("a", 4, ["selectAll"]);
+        await ui.call("Input.insertText", { text: "00ff88" });
+        await ui.key("Escape");
+        await ui.button("Cancel", dialog);
+        await ui.wait("!document.querySelector('[role=dialog]')", "cancel closed the dialog");
+        await until(async () => ui.read<boolean>(dotColor("rgb(255, 69, 58)")), "cancel kept the saved red label");
+
         const secrets = await readdir(join(ui.profile, "secrets"));
         assert.equal(secrets.length, 1);
         assert.equal((await stat(join(ui.profile, "secrets", secrets[0]))).mode & 0o777, 0o600);

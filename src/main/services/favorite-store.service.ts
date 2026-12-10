@@ -2,7 +2,9 @@ import type { ColorLabel, Favorite, FavoriteInput, FavoriteSecret } from "@share
 import { deleteSecret, storeSecret } from "./secrets";
 import { findS3Preset, normalizePresetRegion, presetEndpoint } from "@shared/s3/s3-presets";
 import { isSsh, isWebDav } from "@shared/sftp/sftp.utils";
+import { COLOR_LABELS } from "@shared/favorite/favorite.constants";
 import { getDb } from "./database";
+import { normalizeHexColor } from "@shared/favorite/favorite.utils";
 import { randomUUID } from "crypto";
 import { serializeS3Secret } from "./s3/s3-secret";
 
@@ -27,6 +29,7 @@ interface Row {
   local_path: string | null;
   note: string | null;
   color_label: string | null;
+  custom_color: string | null;
   sort_order: number;
   created_at: number;
   last_used_at: number | null;
@@ -53,8 +56,17 @@ function protocolFrom(value: string): Favorite["protocol"] {
     : "sftp";
 }
 
+function colorLabelFrom(value: string | null): ColorLabel {
+  return value && (COLOR_LABELS as readonly string[]).includes(value) ? (value as ColorLabel) : "none";
+}
+
 function fromRow(row: Row): Favorite {
   const protocol = protocolFrom(row.protocol);
+  // A stored `custom` without a usable colour has nothing to show, so it reads
+  // as no label. Unknown labels (a newer build's) fall back the same way.
+  const customColor = normalizeHexColor(row.custom_color);
+  const storedLabel = colorLabelFrom(row.color_label);
+  const colorLabel = storedLabel === "custom" && !customColor ? "none" : storedLabel;
   const authMethod =
     protocol === "s3"
       ? "s3"
@@ -85,7 +97,8 @@ function fromRow(row: Row): Favorite {
     ...(row.remote_path ? { remotePath: row.remote_path } : {}),
     ...(row.local_path ? { localPath: row.local_path } : {}),
     ...(row.note ? { note: row.note } : {}),
-    colorLabel: (row.color_label as ColorLabel) ?? "none",
+    colorLabel,
+    ...(customColor ? { customColor } : {}),
     sortOrder: row.sort_order,
     createdAt: row.created_at,
     ...(row.last_used_at ? { lastUsedAt: row.last_used_at } : {}),
@@ -173,6 +186,16 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
   const smbShare = isSmb ? (input.smbShare?.trim() ?? null) : null;
   const smbDomain = isSmb ? input.smbDomain?.trim() || null : null;
   const webdavRoot = isWebDav(protocol) ? input.webdavRoot?.trim() || null : null;
+  if (!(COLOR_LABELS as readonly string[]).includes(input.colorLabel)) {
+    throw invalid(`Unknown label color: ${String(input.colorLabel)}`);
+  }
+  const incomingCustom = input.customColor === undefined ? undefined : normalizeHexColor(input.customColor);
+  if (input.customColor !== undefined && incomingCustom === null) {
+    throw invalid(`Invalid custom color: ${String(input.customColor)}`);
+  }
+  // Absent means keep the remembered one, so older callers cannot wipe it.
+  const customColor = incomingCustom ?? existing?.customColor ?? null;
+  if (input.colorLabel === "custom" && !customColor) throw invalid("A custom label needs a custom color");
 
   let secretStored = existing?.secretStored ?? false;
   if (authMethod === "agent" || secret === null || (secret === undefined && existing && existing.authMethod !== authMethod)) {
@@ -190,7 +213,8 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
     db.prepare(
       `UPDATE favorites SET name=?, protocol=?, host=?, port=?, username=?, auth_method=?,
          secret_stored=?, private_key_path=?, tls_reject_unauthorized=?, remote_path=?, local_path=?,
-         note=?, color_label=?, s3_endpoint=?, s3_region=?, s3_bucket=?, s3_force_path_style=?,
+         note=?, color_label=?, custom_color=COALESCE(?, custom_color), s3_endpoint=?, s3_region=?,
+         s3_bucket=?, s3_force_path_style=?,
          s3_preset=?, smb_share=?, smb_domain=?, webdav_root=?
        WHERE id=?`,
     ).run(
@@ -207,6 +231,7 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
       input.localPath ?? null,
       input.note ?? null,
       input.colorLabel,
+      incomingCustom ?? null,
       s3Endpoint,
       s3Region,
       s3Bucket,
@@ -222,9 +247,9 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
       `INSERT INTO favorites
          (id, name, protocol, host, port, username, auth_method, secret_stored,
           private_key_path, tls_reject_unauthorized, remote_path, local_path, note, color_label,
-          s3_endpoint, s3_region, s3_bucket, s3_force_path_style, s3_preset, smb_share, smb_domain,
-          webdav_root, sort_order, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+          custom_color, s3_endpoint, s3_region, s3_bucket, s3_force_path_style, s3_preset, smb_share,
+          smb_domain, webdav_root, sort_order, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
     ).run(
       id,
       input.name,
@@ -240,6 +265,7 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
       input.localPath ?? null,
       input.note ?? null,
       input.colorLabel,
+      customColor,
       s3Endpoint,
       s3Region,
       s3Bucket,

@@ -211,6 +211,7 @@ function FavoriteItem({
             !connected && "ml-auto",
             LABEL_COLOR_CLASSES[favorite.colorLabel],
           )}
+          style={favorite.colorLabel === "custom" ? { backgroundColor: favorite.customColor } : undefined}
         />
       )}
     </button>
