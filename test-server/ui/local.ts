@@ -810,7 +810,7 @@ export function localCases(root: string): Case[] {
         await ui.wait(`!!(${popup})`, "picker opens");
         assert.equal(await ui.read(`!!(${custom}).querySelector('.label-swatch-rainbow')`), true, "rainbow ring shown");
         assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /0A84FF/i);
-        assert.equal(await ui.read(`(${popup})?.contains(document.activeElement)`), true, "focus moves into the picker");
+        await ui.wait(`(${popup})?.contains(document.activeElement) === true`, "focus moves into the picker");
 
         // Esc closes only the picker, and an unchanged first open keeps the old label.
         await ui.key("Escape");
@@ -818,7 +818,7 @@ export function localCases(root: string): Case[] {
         assert.equal(await ui.read(`!!document.querySelector('[role=dialog] input[aria-label=Server]')`), true, "dialog stays");
         assert.equal(await ui.read(pressed), "false", "previous label restored");
         assert.equal(await ui.read(`!!(${custom}).querySelector('.label-swatch-rainbow')`), true, "still rainbow");
-        assert.equal(await ui.read(`(${custom}) === document.activeElement`), true, "focus returns to the swatch");
+        await ui.wait(`(${custom}) === document.activeElement`, "focus returns to the swatch");
 
         // A first open from a preset starts on that preset's colour.
         await ui.click(`document.querySelector('[role=dialog] button[aria-label="Label green"]')`);
@@ -882,20 +882,56 @@ export function localCases(root: string): Case[] {
         await ui.click(custom);
         await ui.wait(`!!(${popup})`, "picker opens for the second code");
 
-        // A stubbed sampler pins the disable-while-sampling guard (B4).
+        // A stubbed sampler pins the focus-safe pending state (N1) and the
+        // single-open guard; no system picker appears.
         await ui.call("Runtime.evaluate", {
           expression:
-            "(()=>{window.__realEyeDropper=window.EyeDropper;window.EyeDropper=class{open(){return new Promise(r=>{window.__dropperDone=r})}};return true})()",
+            "(()=>{window.__realEyeDropper=window.EyeDropper;window.__dropperOpens=0;window.EyeDropper=class{open(){window.__dropperOpens++;return new Promise((res,rej)=>{window.__dropperResolve=res;window.__dropperReject=rej})}};return true})()",
         });
         const dropper = `document.querySelector('[aria-label="Pick a color from the screen"]')`;
         await ui.click(dropper);
-        await ui.wait(`(${dropper})?.disabled === true`, "eyedropper disabled while sampling");
-        await ui.call("Runtime.evaluate", { expression: `window.__dropperDone({sRGBHex:"#00FF88"}); true` });
+        await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'true'`, "sampler pending");
+        await ui.call("Runtime.evaluate", { expression: `window.__dropperResolve({sRGBHex:"#00FF88"}); true` });
         await ui.wait(`getComputedStyle(${swatchFill}).backgroundColor === 'rgb(0, 255, 136)'`, "eyedropper colour applied");
-        await ui.wait(`(${dropper})?.disabled === false`, "eyedropper re-enabled after sampling");
+        await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'false'`, "sampler settled");
+
+        // Esc after sampling closes only the picker, never the connect dialog.
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes after sampling");
+        // Let the dialog's exit animation pass, so a wrongly dismissed dialog
+        // cannot be observed mid-unmount as still present.
+        await delay(400);
+        assert.equal(
+          await ui.read(`!!document.querySelector('[role=dialog] input[aria-label=Server]')`),
+          true,
+          "dialog survives Esc after sampling",
+        );
+        await ui.wait(`(${custom}) === document.activeElement`, "focus returns to the swatch after sampling");
+
+        // The aborted sampler keeps focus on its button and cannot re-open.
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker reopens for the abort path");
+        await ui.click(dropper);
+        await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'true'`, "second sampler pending");
+        await ui.wait(`(${dropper})?.getAttribute('aria-disabled') === 'true'`, "eyedropper reports disabled while sampling");
+        assert.equal(await ui.read(`(${dropper}) === document.activeElement`), true, "focus stays on the eyedropper");
+        const opensBefore = await ui.read<number>("window.__dropperOpens");
+        await ui.click(dropper);
+        await delay(200);
+        assert.equal(await ui.read<number>("window.__dropperOpens"), opensBefore, "a pending sampler ignores a second click");
+        await ui.call("Runtime.evaluate", {
+          expression: `window.__dropperReject(new DOMException("Aborted", "AbortError")); true`,
+        });
+        await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'false'`, "aborted sampler settles");
+        assert.equal(
+          await ui.read(`getComputedStyle(${swatchFill}).backgroundColor`),
+          "rgb(0, 255, 136)",
+          "abort changes nothing",
+        );
+        assert.equal(await ui.read(`(${dropper}) === document.activeElement`), true, "focus stays after the abort");
         await ui.call("Runtime.evaluate", {
           expression:
-            "window.EyeDropper = window.__realEyeDropper; delete window.__realEyeDropper; delete window.__dropperDone; true",
+            "window.EyeDropper = window.__realEyeDropper; delete window.__realEyeDropper; delete window.__dropperOpens; delete window.__dropperResolve; delete window.__dropperReject; true",
         });
 
         await typeHex("123456");

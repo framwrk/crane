@@ -42,7 +42,8 @@ export function LabelColorPicker({
   }, [value]);
 
   async function pickFromScreen(): Promise<void> {
-    if (!("EyeDropper" in window)) return;
+    // aria-disabled keeps focus on the button; this guard stops a second open.
+    if (sampling || !("EyeDropper" in window)) return;
     setSampling(true);
     try {
       const { sRGBHex } = await new EyeDropper().open();
@@ -110,9 +111,9 @@ export function LabelColorPicker({
                     type="button"
                     aria-label="Pick a color from the screen"
                     aria-busy={sampling}
-                    disabled={sampling}
+                    aria-disabled={sampling}
                     onClick={() => void pickFromScreen()}
-                    className="text-text-secondary hover:bg-fill-hover hover:text-foreground focus-visible:ring-ring/55 grid size-6 shrink-0 place-items-center rounded-[5px] outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50"
+                    className="text-text-secondary hover:bg-fill-hover hover:text-foreground focus-visible:ring-ring/55 grid size-6 shrink-0 place-items-center rounded-[5px] outline-none focus-visible:ring-2 aria-disabled:opacity-50"
                   >
                     <Pipette className="size-3.5" />
                   </button>
