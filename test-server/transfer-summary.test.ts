@@ -1,6 +1,7 @@
 import {
   collapsedProgressText,
   collapsedTransferProgress,
+  formatTransferSize,
   formatTransferSizePair,
   transferPercentOf,
 } from "../src/renderer/src/lib/transfer-summary.utils";
@@ -95,10 +96,17 @@ describe("transferPercentOf", () => {
   });
 });
 
+describe("formatTransferSize", () => {
+  test("uses 0 B for zero and Finder formatting for positive sizes", () => {
+    expect(formatTransferSize(0)).toBe("0 B");
+    expect(formatTransferSize(4_300_000)).toBe("4.3 MB");
+  });
+});
+
 describe("formatTransferSizePair", () => {
   test("drops the repeated unit and keeps a zero-value readable", () => {
     expect(formatTransferSizePair(126_000_000, 300_000_000)).toBe("126 of 300 MB");
     expect(formatTransferSizePair(0, 300_000_000)).toBe("0 of 300 MB");
-    expect(formatTransferSizePair(1_500, 2_000_000)).toBe("1.50 KB of 2.00 MB");
+    expect(formatTransferSizePair(1_500, 2_000_000)).toBe("2 KB of 2 MB");
   });
 });

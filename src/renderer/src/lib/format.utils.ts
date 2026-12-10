@@ -1,23 +1,25 @@
-/** Byte formatting following macOS convention: decimal units, 2 decimals max. */
+const UNITS = ["bytes", "KB", "MB", "GB", "TB", "PB"] as const;
+const DECIMALS = [0, 0, 1, 2, 2, 2] as const;
+
+/** Byte formatting following macOS Finder: whole bytes/KB, 1 decimal for MB, 2 for GB+, no trailing zeros. */
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "--";
   if (bytes === 0) return "Zero bytes";
-  const units = ["bytes", "KB", "MB", "GB", "TB", "PB"];
   let value = bytes < 1000 ? Math.round(bytes) : bytes;
   let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
+  while (value >= 1000 && unit < UNITS.length - 1) {
     value /= 1000;
     unit++;
   }
-  if (unit === 0) return `${value} ${units[0]}`;
-  let rounded = value.toFixed(2);
-  if (Number(rounded) >= 100) rounded = value.toFixed(0);
-  if (Number(rounded) >= 1000 && unit < units.length - 1) {
+  if (unit === 0) return `${value} ${UNITS[0]}`;
+  let rounded = value.toFixed(DECIMALS[unit]);
+  if (Number(rounded) >= 1000 && unit < UNITS.length - 1) {
     value /= 1000;
     unit++;
-    rounded = value.toFixed(2);
+    rounded = value.toFixed(DECIMALS[unit]);
   }
-  return `${rounded} ${units[unit]}`;
+  const trimmed = DECIMALS[unit] > 0 ? rounded.replace(/\.0+$|(\.\d*[1-9])0+$/, "$1") : rounded;
+  return `${trimmed} ${UNITS[unit]}`;
 }
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
