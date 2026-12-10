@@ -757,6 +757,231 @@ export function localCases(root: string): Case[] {
         await rm(dir, { recursive: true, force: true });
       },
     ],
+    [
+      "custom label color: swatch order, picker, hex rules and Esc scoping",
+      async (ui) => {
+        await mkdir(files, { recursive: true });
+        await ui.go(files);
+        await ui.key("k", 4);
+        await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "connect dialog");
+        // The label row lives under the favorite details; turn Save as Favorite on.
+        await ui.click(`document.querySelector('label[for="connect-add-favorite"]')`);
+        await ui.wait(`!!document.querySelector('[role=dialog] button[aria-label="Label custom"]')`, "label swatches");
+
+        const labels = `[...document.querySelectorAll('[role=dialog] button[aria-label^="Label "]')].map(b=>b.getAttribute('aria-label'))`;
+        assert.deepEqual(await ui.read<string[]>(labels), [
+          "Label none",
+          "Label custom",
+          "Label red",
+          "Label orange",
+          "Label yellow",
+          "Label green",
+          "Label blue",
+          "Label purple",
+          "Label gray",
+        ]);
+
+        const custom = `document.querySelector('[role=dialog] button[aria-label^="Label custom"]')`;
+        const popup = `document.querySelector('[aria-label="Custom label color"]')`;
+        const hex = `document.querySelector('[aria-label="Hex color code"]')`;
+        const swatchFill = `${custom}?.querySelector('span')`;
+        const pressed = `(${custom})?.getAttribute('aria-pressed')`;
+        // Real key events, so the field sees each partial code rather than one
+        // inserted string (the bug this pins rewrote a 3-digit prefix).
+        const typeHex = async (text: string): Promise<void> => {
+          await ui.click(hex, 3);
+          await ui.key("a", 4, ["selectAll"]);
+          let typed = "";
+          for (const ch of text) {
+            typed += ch;
+            const code = /[0-9]/.test(ch) ? `Digit${ch}` : `Key${ch.toUpperCase()}`;
+            const vk = ch.toUpperCase().charCodeAt(0);
+            for (const type of ["keyDown", "keyUp"] as const)
+              await ui.call("Input.dispatchKeyEvent", {
+                type,
+                key: ch,
+                code,
+                windowsVirtualKeyCode: vk,
+                ...(type === "keyDown" ? { text: ch } : {}),
+              });
+            // The field must hold exactly what was typed so far; a normalized
+            // echo of a short prefix would show up here, not after typing ends.
+            await ui.wait(`/^${typed}$/i.test(${hex}?.value ?? "")`, `hex field holds ${typed}`);
+          }
+        };
+
+        // First open on "no color" starts from the blue preset and keeps the rainbow.
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker opens");
+        assert.equal(await ui.read(`!!(${custom}).querySelector('.label-swatch-rainbow')`), true, "rainbow ring shown");
+        assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /0A84FF/i);
+        await ui.wait(`(${popup})?.contains(document.activeElement) === true`, "focus moves into the picker");
+
+        // Esc closes only the picker, and an unchanged first open keeps the old label.
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes on Escape");
+        assert.equal(await ui.read(`!!document.querySelector('[role=dialog] input[aria-label=Server]')`), true, "dialog stays");
+        assert.equal(await ui.read(pressed), "false", "previous label restored");
+        assert.equal(await ui.read(`!!(${custom}).querySelector('.label-swatch-rainbow')`), true, "still rainbow");
+        await ui.wait(`(${custom}) === document.activeElement`, "focus returns to the swatch");
+
+        // A first open from a preset starts on that preset's colour.
+        await ui.click(`document.querySelector('[role=dialog] button[aria-label="Label green"]')`);
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker opens from green");
+        assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /30D158/i);
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes back to green");
+        assert.equal(await ui.read(pressed), "false", "green restored after an unchanged open");
+        assert.equal(
+          await ui.read(
+            `document.querySelector('[role=dialog] button[aria-label="Label green"]')?.getAttribute('aria-pressed')`,
+          ),
+          "true",
+          "green still selected",
+        );
+
+        // Typing a 6-digit code key by key keeps every partial value (B2).
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker reopens from green");
+        await typeHex("ff8800");
+        await ui.wait(
+          `getComputedStyle(${swatchFill}).backgroundColor === 'rgb(255, 136, 0)'`,
+          "swatch shows the typed colour",
+        );
+        assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /^ff8800$/i, "hex field keeps the typed code");
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes keeping the colour");
+        assert.equal(await ui.read(pressed), "true", "custom label selected");
+
+        // With a remembered colour, reopening and closing keeps custom selected (B1).
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker reopens on the custom colour");
+        assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /FF8800/i);
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes keeping the custom label");
+        assert.equal(await ui.read(pressed), "true", "custom still selected after a no-change reopen");
+        assert.equal(
+          await ui.read(`getComputedStyle(${swatchFill}).backgroundColor`),
+          "rgb(255, 136, 0)",
+          "custom colour kept after a no-change reopen",
+        );
+
+        // An outside click closes the picker too, and keeps the custom label.
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker opens again");
+        await ui.click(`document.querySelector('[role=dialog] h2')`);
+        await ui.wait(`!(${popup})`, "outside click closes only the picker");
+        assert.equal(await ui.read(`!!document.querySelector('[role=dialog] input[aria-label=Server]')`), true, "dialog stays");
+        assert.equal(await ui.read(pressed), "true", "custom still selected after an outside click");
+
+        // Switching to a preset and back with no change keeps custom (B1).
+        await ui.click(`document.querySelector('[role=dialog] button[aria-label="Label red"]')`);
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker opens over a remembered colour");
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes over a remembered colour");
+        assert.equal(await ui.read(pressed), "true", "custom wins over the remembered preset after Esc");
+
+        // The 6-digit code 123456 must not become 112233 (B2).
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker opens for the second code");
+
+        // A stubbed sampler pins the focus-safe pending state (N1) and the
+        // single-open guard; no system picker appears.
+        await ui.call("Runtime.evaluate", {
+          expression:
+            "(()=>{window.__realEyeDropper=window.EyeDropper;window.__dropperOpens=0;window.EyeDropper=class{open(){window.__dropperOpens++;return new Promise((res,rej)=>{window.__dropperResolve=res;window.__dropperReject=rej})}};return true})()",
+        });
+        const dropper = `document.querySelector('[aria-label="Pick a color from the screen"]')`;
+        await ui.click(dropper);
+        await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'true'`, "sampler pending");
+        // Text typed while the sampler is pending yields to the picked colour.
+        await typeHex("ff8");
+        await ui.call("Runtime.evaluate", { expression: `window.__dropperResolve({sRGBHex:"#00FF88"}); true` });
+        await ui.wait(`getComputedStyle(${swatchFill}).backgroundColor === 'rgb(0, 255, 136)'`, "eyedropper colour applied");
+        await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'false'`, "sampler settled");
+        await ui.wait(`/^00ff88$/i.test(${hex}?.value ?? "")`, "the picked colour replaces a pending draft");
+
+        // Esc after sampling closes only the picker, never the connect dialog.
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes after sampling");
+        // Let the dialog's exit animation pass, so a wrongly dismissed dialog
+        // cannot be observed mid-unmount as still present.
+        await delay(400);
+        assert.equal(
+          await ui.read(`!!document.querySelector('[role=dialog] input[aria-label=Server]')`),
+          true,
+          "dialog survives Esc after sampling",
+        );
+        await ui.wait(`(${custom}) === document.activeElement`, "focus returns to the swatch after sampling");
+
+        // The aborted sampler keeps focus on its button and cannot re-open.
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker reopens for the abort path");
+        await ui.click(dropper);
+        await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'true'`, "second sampler pending");
+        await ui.wait(`(${dropper})?.getAttribute('aria-disabled') === 'true'`, "eyedropper reports disabled while sampling");
+        assert.equal(await ui.read(`(${dropper}) === document.activeElement`), true, "focus stays on the eyedropper");
+        const opensBefore = await ui.read<number>("window.__dropperOpens");
+        await ui.click(dropper);
+        await delay(200);
+        assert.equal(await ui.read<number>("window.__dropperOpens"), opensBefore, "a pending sampler ignores a second click");
+        await ui.call("Runtime.evaluate", {
+          expression: `window.__dropperReject(new DOMException("Aborted", "AbortError")); true`,
+        });
+        await ui.wait(`(${dropper})?.getAttribute('aria-busy') === 'false'`, "aborted sampler settles");
+        assert.equal(
+          await ui.read(`getComputedStyle(${swatchFill}).backgroundColor`),
+          "rgb(0, 255, 136)",
+          "abort changes nothing",
+        );
+        assert.equal(await ui.read(`(${dropper}) === document.activeElement`), true, "focus stays after the abort");
+        await ui.call("Runtime.evaluate", {
+          expression:
+            "window.EyeDropper = window.__realEyeDropper; delete window.__realEyeDropper; delete window.__dropperOpens; delete window.__dropperResolve; delete window.__dropperReject; true",
+        });
+
+        await typeHex("123456");
+        await ui.wait(`getComputedStyle(${swatchFill}).backgroundColor === 'rgb(18, 52, 86)'`, "swatch shows 123456");
+        assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /^123456$/i, "hex field shows 123456");
+
+        // Invalid text never changes the colour and reverts on leaving the field.
+        await ui.click(hex, 3);
+        await ui.key("a", 4, ["selectAll"]);
+        await ui.call("Input.insertText", { text: "zz" });
+        await ui.key("Tab");
+        await ui.wait(`/123456/i.test(${hex}?.value ?? "")`, "invalid hex reverts", 3000);
+
+        // The draft clears when another control takes focus (Owl L1a).
+        await typeHex("ff8");
+        await ui.click(`document.querySelector('.react-colorful__saturation')`);
+        await ui.wait(
+          `(()=>{const el=${swatchFill};if(!el)return false;const parts=getComputedStyle(el).backgroundColor.match(/\\d+/g)?.map(Number)??[];` +
+            `const code=parts.slice(0,3).map(n=>n.toString(16).padStart(2,'0')).join('');` +
+            `return (${hex}?.value??'').toLowerCase()===code})()`,
+          "the field follows the swatch after leaving it",
+        );
+        assert.notEqual(
+          (await ui.read<string>(`${hex}?.value ?? ""`)).toLowerCase(),
+          "ff8",
+          "the draft did not survive leaving the field",
+        );
+
+        // The draft also clears when the picker closes (Owl L1b).
+        await typeHex("ff8");
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes with a typed draft");
+        await ui.click(custom);
+        await ui.wait(`!!(${popup})`, "picker reopens after a typed draft");
+        await ui.wait(`/^ffff88$/i.test(${hex}?.value ?? "")`, "the reopened field shows the committed colour");
+
+        await ui.key("Escape");
+        await ui.wait(`!(${popup})`, "picker closes before the dialog");
+        await ui.key("Escape");
+        await ui.wait("!document.querySelector('[role=dialog]')", "connect dialog closes");
+      },
+    ],
   ];
 }
 

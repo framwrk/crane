@@ -710,3 +710,51 @@ html[data-window-inactive] [data-pane]::after {
     opacity: 0.55;
   }
 }
+
+/* The custom label swatch before any colour is picked: a static rainbow ring
+   built only from the preset tokens, masked so it works on any surface. */
+.label-swatch-rainbow {
+  background: conic-gradient(
+    var(--favorite-label-red),
+    var(--favorite-label-orange),
+    var(--favorite-label-yellow),
+    var(--favorite-label-green),
+    var(--favorite-label-blue),
+    var(--favorite-label-purple),
+    var(--favorite-label-red)
+  );
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+}
+
+/* react-colorful ships unstyled; Crane supplies the surface, radius and ring. */
+.label-color-picker .react-colorful {
+  width: 100%;
+  height: 132px;
+  gap: 10px;
+}
+
+.label-color-picker .react-colorful__saturation {
+  border-radius: 6px;
+  border-bottom: none;
+  box-shadow: inset 0 0 0 0.5px var(--hairline-strong);
+}
+
+.label-color-picker .react-colorful__hue {
+  height: 10px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 0.5px var(--hairline-strong);
+}
+
+.label-color-picker .react-colorful__pointer {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+  border-color: #fff;
+  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+.label-color-picker .react-colorful__interactive:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: 6px;
+}

@@ -61,6 +61,7 @@
     "better-sqlite3": "^13.0.2",
     "fast-xml-parser": "^5.12.1",
     "node-pty": "^1.1.0",
+    "react-colorful": "^5.9.0",
     "ssh2": "^1.17.0"
   },
   "devDependencies": {

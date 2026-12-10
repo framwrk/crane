@@ -19,6 +19,15 @@ export function isMissingSecretError(err: unknown): boolean {
   return e.code === "ENOSECRET" || MISSING_SECRET_VALUES.includes(e.message ?? "");
 }
 
+/** One custom label colour rule for main and renderer: `#rgb`/`#rrggbb`, optional #, any case. */
+export function normalizeHexColor(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const digits = value.trim().replace(/^#/, "");
+  if (!/^[0-9a-f]{3}$|^[0-9a-f]{6}$/i.test(digits)) return null;
+  const full = digits.length === 3 ? [...digits].map((d) => d + d).join("") : digits;
+  return `#${full.toLowerCase()}`;
+}
+
 /**
  * Whether a submitted connection still identifies the same saved favorite.
  * Secrets are excluded: this is what lets a seeded favorite keep its sidebar

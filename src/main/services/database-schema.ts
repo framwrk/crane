@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS favorites (
   local_path TEXT,
   note TEXT,
   color_label TEXT,
+  custom_color TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   last_used_at INTEGER,
@@ -72,6 +73,7 @@ export function initializeDatabase(db: Database.Database): void {
     { column: "smb_share", definition: "TEXT" },
     { column: "smb_domain", definition: "TEXT" },
     { column: "webdav_root", definition: "TEXT" },
+    { column: "custom_color", definition: "TEXT" },
   ];
   for (const { column, definition } of favoriteMigrations) {
     if (!favoriteColumns.has(column)) {

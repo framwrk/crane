@@ -1,6 +1,6 @@
 import type { ConnectionProtocol } from "../sftp/sftp.types";
 
-export type ColorLabel = "none" | "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray";
+export type ColorLabel = "none" | "custom" | "red" | "orange" | "yellow" | "green" | "blue" | "purple" | "gray";
 
 export interface Favorite {
   id: string;
@@ -32,6 +32,8 @@ export interface Favorite {
   localPath?: string;
   note?: string;
   colorLabel: ColorLabel;
+  /** Custom label only: normalized `#rrggbb`. Kept while a preset is selected. */
+  customColor?: string;
   sortOrder: number;
   createdAt: number;
   lastUsedAt?: number;
@@ -69,4 +71,6 @@ export interface FavoriteInput {
   localPath?: string;
   note?: string;
   colorLabel: ColorLabel;
+  /** Custom label only: normalized `#rrggbb`. Absent keeps the stored color. */
+  customColor?: string;
 }
