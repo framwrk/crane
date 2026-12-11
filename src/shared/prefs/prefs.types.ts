@@ -8,6 +8,9 @@ export type RowDensity = "compact" | "comfortable";
 /** Bottom corner of the workspace the floating transfer panel sits in. */
 export type TransferPanelSide = "left" | "right";
 
+/** Unit used to display transfer speeds and the speed limit. */
+export type SpeedUnit = "bits" | "bytes";
+
 export interface Preferences {
   /** Show dotfiles in both panes (also toggled with ⇧⌘.). */
   showHidden: boolean;
@@ -57,6 +60,8 @@ export interface Preferences {
   verifyCopiedFiles: boolean;
   /** Per-file retries after a dead channel before the file is reported failed. */
   transferMaxRetries: number;
+  /** Display transfer speeds and the speed limit in bits/s or bytes/s. */
+  speedUnit: SpeedUnit;
   /** Trailing window for the transfer panel's recent average and median speed. */
   speedStatsWindowSeconds: number;
   /** Cap the combined network rate of all running transfers. */

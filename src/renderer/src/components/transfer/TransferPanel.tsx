@@ -36,11 +36,12 @@ import {
   formatTransferSizePair,
   transferPercentOf as percentOf,
 } from "@/lib/transfer-summary.utils";
+import { formatBytes, formatSpeed } from "@/lib/format.utils";
 import { showsHalfSpeedNote, speedLimitTooltip } from "@/lib/transfer-speed-limit.utils";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { SpeedUnit } from "@shared/prefs/prefs.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { cn } from "@/lib/utils";
-import { formatBytes } from "@/lib/format.utils";
 import { useAppState } from "@/store/pane.store";
 
 const LIST_ID = "transfer-panel-jobs";
@@ -53,12 +54,8 @@ const REMOVE_GUARD_MS = 400;
 
 type RowState = TransferState;
 
-function formatSpeed(bytesPerSec: number): string {
-  return bytesPerSec > 0 ? `${formatBytes(bytesPerSec)}/s` : "0 B/s";
-}
-
-function formatStatSpeed(bytesPerSec: number): string {
-  return bytesPerSec > 0 ? formatSpeed(bytesPerSec) : "—";
+function formatStatSpeed(bytesPerSec: number, speedUnit: SpeedUnit): string {
+  return bytesPerSec > 0 ? formatSpeed(bytesPerSec, speedUnit) : "—";
 }
 
 function useNow(intervalMs = 1000): number {
@@ -288,7 +285,7 @@ function itemDisplayState(job: TransferJobSnapshot, item: TransferItemSnapshot):
   return item.state;
 }
 
-function itemSummary(item: TransferItemSnapshot, state: RowState, job: TransferJobSnapshot): string {
+function itemSummary(item: TransferItemSnapshot, state: RowState, job: TransferJobSnapshot, speedUnit: SpeedUnit): string {
   const bytes = item.totalBytes > 0 ? `${formatBytes(item.doneBytes)} of ${formatBytes(item.totalBytes)}` : null;
   if (state === "enumerating") return item.totalBytes > 0 ? `${formatBytes(item.totalBytes)} found` : "Preparing…";
   if (state === "queued") return "Queued";
@@ -296,7 +293,7 @@ function itemSummary(item: TransferItemSnapshot, state: RowState, job: TransferJ
   if (state === "running") {
     return (
       verificationText(item.verifyingFiles) ??
-      [bytes, item.bytesPerSec > 0 ? formatSpeed(item.bytesPerSec) : null].filter(Boolean).join(" · ")
+      [bytes, item.bytesPerSec > 0 ? formatSpeed(item.bytesPerSec, speedUnit) : null].filter(Boolean).join(" · ")
     );
   }
   if (state === "paused") return !item.paused && job.autoPaused ? "Connection lost" : (bytes ?? "Paused");
@@ -360,7 +357,7 @@ function itemDetail(
   }
 }
 
-function SpeedGraph({ points }: { points: TransferSpeedPoint[] }): React.JSX.Element {
+function SpeedGraph({ points, speedUnit }: { points: TransferSpeedPoint[]; speedUnit: SpeedUnit }): React.JSX.Element {
   const last = points[points.length - 1];
   if (points.length < 2 || !last) {
     return (
@@ -389,7 +386,7 @@ function SpeedGraph({ points }: { points: TransferSpeedPoint[] }): React.JSX.Ele
       <div className="text-text-secondary mb-1 flex items-baseline justify-between gap-3 text-[11px]">
         <span>Speed</span>
         <span className="font-mono tabular-nums">
-          Min {formatSpeed(min)} · Peak {formatSpeed(peak)}
+          Min {formatSpeed(min, speedUnit)} · Peak {formatSpeed(peak, speedUnit)}
         </span>
       </div>
       <div className="bg-fill h-12 overflow-hidden rounded-[8px]">
@@ -397,7 +394,7 @@ function SpeedGraph({ points }: { points: TransferSpeedPoint[] }): React.JSX.Ele
           viewBox="0 0 100 100"
           preserveAspectRatio="none"
           role="img"
-          aria-label={`Transfer speed, minimum ${formatSpeed(min)}, peaking at ${formatSpeed(peak)}`}
+          aria-label={`Transfer speed, minimum ${formatSpeed(min, speedUnit)}, peaking at ${formatSpeed(peak, speedUnit)}`}
           className="h-full w-full text-[var(--accent)]"
         >
           <line
@@ -462,7 +459,7 @@ function AdvancedStats({
   skippedFiles,
   verifying,
 }: AdvancedStatsProps): React.JSX.Element {
-  const { speedStatsWindowSeconds } = useAppState();
+  const { speedStatsWindowSeconds, speedUnit } = useAppState();
   const recentSpeedLabel = `Last ${speedStatsWindowSeconds}s`;
   const now = useNow();
   const elapsedMs = Math.max(0, (finishedAt ?? now) - startedAt);
@@ -496,26 +493,29 @@ function AdvancedStats({
       id={id}
       className="bg-fill/60 mt-2 rounded-[10px] px-3 py-2.5 text-[11px]"
     >
-      <SpeedGraph points={speedHistory} />
+      <SpeedGraph
+        points={speedHistory}
+        speedUnit={speedUnit}
+      />
       <div className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2">
         <div>
           <h4 className="text-text-secondary mb-1.5 text-[11px] font-medium">Throughput</h4>
           <dl className="space-y-1">
             <StatRow
               label="Average"
-              value={formatStatSpeed(speedStats.averageBytesPerSec)}
+              value={formatStatSpeed(speedStats.averageBytesPerSec, speedUnit)}
             />
             <StatRow
               label="Median"
-              value={formatStatSpeed(speedStats.medianBytesPerSec)}
+              value={formatStatSpeed(speedStats.medianBytesPerSec, speedUnit)}
             />
             <StatRow
               label={`${recentSpeedLabel} average`}
-              value={formatStatSpeed(speedStats.recentAverageBytesPerSec)}
+              value={formatStatSpeed(speedStats.recentAverageBytesPerSec, speedUnit)}
             />
             <StatRow
               label={`${recentSpeedLabel} median`}
-              value={formatStatSpeed(speedStats.recentMedianBytesPerSec)}
+              value={formatStatSpeed(speedStats.recentMedianBytesPerSec, speedUnit)}
             />
           </dl>
         </div>
@@ -709,12 +709,20 @@ function ProgressTrack({
   );
 }
 
-function ItemRow({ job, item }: { job: TransferJobSnapshot; item: TransferItemSnapshot }): React.JSX.Element {
+function ItemRow({
+  job,
+  item,
+  speedUnit,
+}: {
+  job: TransferJobSnapshot;
+  item: TransferItemSnapshot;
+  speedUnit: SpeedUnit;
+}): React.JSX.Element {
   const state = itemDisplayState(job, item);
   const pct = item.totalBytes > 0 ? percentOf(item.doneBytes, item.totalBytes) : 0;
   const barPct = item.state === "completed" || item.state === "skipped" ? 100 : pct;
   const indeterminate = state === "queued" || state === "enumerating" || (item.totalBytes === 0 && state !== "completed");
-  const summary = itemSummary(item, state, job);
+  const summary = itemSummary(item, state, job, speedUnit);
   const detail = itemDetail(job, item, state);
   const itemTerminal =
     item.state === "completed" || item.state === "skipped" || item.state === "failed" || item.state === "canceled";
@@ -788,7 +796,15 @@ function ItemRow({ job, item }: { job: TransferJobSnapshot; item: TransferItemSn
   );
 }
 
-function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): React.JSX.Element {
+function JobRow({
+  job,
+  index,
+  speedUnit,
+}: {
+  job: TransferJobSnapshot;
+  index: number;
+  speedUnit: SpeedUnit;
+}): React.JSX.Element {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [itemsOpen, setItemsOpen] = useState(false);
   const terminal = TERMINAL_TRANSFER_STATES.includes(job.state);
@@ -814,7 +830,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
             : detail.text;
   const timing =
     job.state === "running"
-      ? [job.bytesPerSec > 0 ? formatSpeed(job.bytesPerSec) : null, jobTimeLeft(job)].filter(Boolean).join(" · ")
+      ? [job.bytesPerSec > 0 ? formatSpeed(job.bytesPerSec, speedUnit) : null, jobTimeLeft(job)].filter(Boolean).join(" · ")
       : "";
   const showDest = Boolean(job.destDir);
   const fullStatus = [lead, showDest && job.destDir ? `to ${job.destDir}` : "", timing].filter(Boolean).join("\n");
@@ -991,6 +1007,7 @@ function JobRow({ job, index }: { job: TransferJobSnapshot; index: number }): Re
               key={`${item.name}-${itemIndex}`}
               job={job}
               item={item}
+              speedUnit={speedUnit}
             />
           ))}
         </div>
@@ -1023,7 +1040,7 @@ function useToastClearance(ref: React.RefObject<HTMLElement | null>, active: boo
  */
 export function TransferPanel(): React.JSX.Element {
   const { jobs, panelExpanded, announcement } = useTransfers();
-  const { transferPanelSide, speedLimitEnabled, speedLimitMBps } = useAppState();
+  const { transferPanelSide, speedLimitEnabled, speedLimitMBps, speedUnit } = useAppState();
   const panelRef = useRef<HTMLElement>(null);
   useToastClearance(panelRef, toastsClearTransferPanel(jobs.length));
   // Keep this mounted even before the queue has jobs: a failure can be the
@@ -1093,7 +1110,7 @@ export function TransferPanel(): React.JSX.Element {
     ...finished.filter((job) => job.state !== "failed" && job.state !== "completed"),
   ];
   const toggleLabel = panelExpanded ? "Collapse transfers" : "Expand transfers";
-  const speedLimitLabel = speedLimitTooltip(speedLimitMBps, showsHalfSpeedNote(active));
+  const speedLimitLabel = speedLimitTooltip(speedLimitMBps, showsHalfSpeedNote(active), speedUnit);
 
   return (
     <>
@@ -1169,7 +1186,9 @@ export function TransferPanel(): React.JSX.Element {
               </Tooltip>
             )}
             {!panelExpanded && activeSpeed > 0 && (
-              <span className="font-mono text-[11px] text-[var(--pill-text2)] tabular-nums">{formatSpeed(activeSpeed)}</span>
+              <span className="font-mono text-[11px] text-[var(--pill-text2)] tabular-nums">
+                {formatSpeed(activeSpeed, speedUnit)}
+              </span>
             )}
             {!panelExpanded && failed.length > 0 && !failedState && (
               <span className="text-danger-text flex items-center gap-1 text-[11px]">
@@ -1228,6 +1247,7 @@ export function TransferPanel(): React.JSX.Element {
                 key={job.id}
                 job={job}
                 index={index}
+                speedUnit={speedUnit}
               />
             ))}
           </div>

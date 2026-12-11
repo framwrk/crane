@@ -22,13 +22,13 @@ export function clampGlassColor(value: unknown): number {
   return boundedGlass(value, DEFAULT_PREFERENCES.glassColor, MIN_GLASS_COLOR, MAX_GLASS_COLOR);
 }
 
-/** Decimal MB/s, rounded to one decimal so the stored value matches the field. */
+/** Decimal MB/s, rounded to 4 decimals so 0.1 Mbps steps (0.0125 MB/s) round-trip cleanly. */
 export function clampSpeedLimit(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return DEFAULT_PREFERENCES.speedLimitMBps;
-  return Math.round(Math.min(MAX_SPEED_LIMIT_MBPS, Math.max(MIN_SPEED_LIMIT_MBPS, value)) * 10) / 10;
+  return Math.round(Math.min(MAX_SPEED_LIMIT_MBPS, Math.max(MIN_SPEED_LIMIT_MBPS, value)) * 10_000) / 10_000;
 }
 
 /** Shared network budget in bytes/s, or null when the limit is off. */
 export function speedLimitBytesPerSecond(prefs: Pick<Preferences, "speedLimitEnabled" | "speedLimitMBps">): number | null {
-  return prefs.speedLimitEnabled ? prefs.speedLimitMBps * 1_000_000 : null;
+  return prefs.speedLimitEnabled ? Math.round(prefs.speedLimitMBps * 1_000_000) : null;
 }

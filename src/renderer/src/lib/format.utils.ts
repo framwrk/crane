@@ -1,4 +1,8 @@
+import type { SpeedUnit } from "@shared/prefs/prefs.types";
+
 const UNITS = ["bytes", "KB", "MB", "GB", "TB", "PB"] as const;
+const SPEED_BIT_UNITS = ["bps", "Kbps", "Mbps", "Gbps", "Tbps", "Pbps"] as const;
+const SPEED_BYTE_UNITS = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s", "PB/s"] as const;
 const DECIMALS = [0, 0, 1, 2, 2, 2] as const;
 
 /** Byte formatting following macOS Finder: whole bytes/KB, 1 decimal for MB, 2 for GB+, no trailing zeros. */
@@ -20,6 +24,29 @@ export function formatBytes(bytes: number): string {
   }
   const trimmed = DECIMALS[unit] > 0 ? rounded.replace(/\.0+$|(\.\d*[1-9])0+$/, "$1") : rounded;
   return `${trimmed} ${UNITS[unit]}`;
+}
+
+/** Decimal transfer speed in bits/s (default) or bytes/s, using the same precision ladder as formatBytes. */
+export function formatSpeed(bytesPerSec: number, unit: SpeedUnit = "bits"): string {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec < 0) return "--";
+  const units = unit === "bits" ? SPEED_BIT_UNITS : SPEED_BYTE_UNITS;
+  if (bytesPerSec === 0) return `0 ${units[0]}`;
+  const raw = unit === "bits" ? bytesPerSec * 8 : bytesPerSec;
+  let value = raw < 1000 ? Math.round(raw) : raw;
+  let idx = 0;
+  while (value >= 1000 && idx < units.length - 1) {
+    value /= 1000;
+    idx++;
+  }
+  if (idx === 0) return `${value} ${units[0]}`;
+  let rounded = value.toFixed(DECIMALS[idx]);
+  if (Number(rounded) >= 1000 && idx < units.length - 1) {
+    value /= 1000;
+    idx++;
+    rounded = value.toFixed(DECIMALS[idx]);
+  }
+  const trimmed = DECIMALS[idx] > 0 ? rounded.replace(/\.0+$|(\.\d*[1-9])0+$/, "$1") : rounded;
+  return `${trimmed} ${units[idx]}`;
 }
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });

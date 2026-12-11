@@ -50,7 +50,6 @@ import {
   MAX_EDITOR_SAVE_DEBOUNCE_MS,
   MAX_EDITOR_UPLOAD_TIMEOUT_MS,
   MAX_KEEPALIVE_SECONDS,
-  MAX_SPEED_LIMIT_MBPS,
   MAX_TRANSFER_RETRIES,
   MAX_TRANSFER_TIMEOUT_SECONDS,
   MIN_CONCURRENCY,
@@ -58,7 +57,6 @@ import {
   MIN_EDITOR_SAVE_DEBOUNCE_MS,
   MIN_EDITOR_UPLOAD_TIMEOUT_MS,
   MIN_KEEPALIVE_SECONDS,
-  MIN_SPEED_LIMIT_MBPS,
   MIN_TRANSFER_RETRIES,
   MIN_TRANSFER_TIMEOUT_SECONDS,
   PREVIEW_SIZE_OPTIONS,
@@ -80,6 +78,12 @@ import { displayParts, eventToKey, findConflict, validateKey } from "@shared/key
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
 import { pushToast, setAddingFavorite, setEditingFavorite, setSettingsOpen, useAppState } from "@/store/pane.store";
 import { removeFavorite, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
+import {
+  speedLimitBounds,
+  speedLimitDisplayValue,
+  speedLimitFromDisplayValue,
+  speedLimitStep,
+} from "@/lib/transfer-speed-limit.utils";
 import { APPEARANCE_SETTINGS_KEYWORDS } from "@/lib/settings-search.constants";
 import type { AppInfo } from "@shared/app/app.types";
 import { Button } from "@renderer/components/ui/button";
@@ -98,7 +102,6 @@ import { glassMapping } from "@shared/appearance/glass.utils";
 import { glassPlateFor } from "@/lib/glass-plates";
 import { matchesSettingsSearch } from "@/lib/settings-search.utils";
 import { restoreSettingsOpener } from "@/lib/settings-focus.utils";
-import { speedLimitStep } from "@/lib/transfer-speed-limit.utils";
 import { versionLabel } from "@/lib/update-state.utils";
 
 type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
@@ -2078,6 +2081,8 @@ function TransfersPanel({
   prefs: Preferences;
   save: (patch: Partial<Preferences>) => void;
 }): React.JSX.Element {
+  const limitBounds = speedLimitBounds(prefs.speedUnit);
+  const limitValue = speedLimitDisplayValue(prefs.speedLimitMBps, prefs.speedUnit);
   return (
     <div className="flex flex-col">
       <Section title="Connections">
@@ -2111,17 +2116,17 @@ function TransfersPanel({
           {prefs.speedLimitEnabled && (
             <NumberField
               id="pref-speed-limit-value"
-              value={prefs.speedLimitMBps}
-              min={MIN_SPEED_LIMIT_MBPS}
-              max={MAX_SPEED_LIMIT_MBPS}
-              step={speedLimitStep(prefs.speedLimitMBps, 1)}
-              stepDown={speedLimitStep(prefs.speedLimitMBps, -1)}
+              value={limitValue}
+              min={limitBounds.min}
+              max={limitBounds.max}
+              step={speedLimitStep(limitValue, 1)}
+              stepDown={speedLimitStep(limitValue, -1)}
               decimals={1}
               subject="speed limit"
               describedBy="pref-speed-limit-desc"
-              ariaLabel="Speed limit in MB per second"
-              unit="MB/s"
-              onChange={(value) => save({ speedLimitMBps: value })}
+              ariaLabel={limitBounds.ariaLabel}
+              unit={limitBounds.unitLabel}
+              onChange={(value) => save({ speedLimitMBps: speedLimitFromDisplayValue(value, prefs.speedUnit) })}
             />
           )}
         </Row>
@@ -2210,8 +2215,26 @@ function TransfersPanel({
       </Section>
       <Section title="Transfer panel">
         <Row
+          label="Speed units"
+          labelId="pref-speed-unit-label"
+          description="Applies to transfer speeds and the speed limit. File sizes stay in bytes."
+        >
+          <Segmented
+            id="pref-speed-unit"
+            label="Speed units"
+            labelledBy="pref-speed-unit-label"
+            value={prefs.speedUnit}
+            options={[
+              { value: "bits", label: "Bits (Mbps)" },
+              { value: "bytes", label: "Bytes (MB/s)" },
+            ]}
+            onChange={(speedUnit) => save({ speedUnit })}
+          />
+        </Row>
+        <Row
           label="Speed window"
           description="Sets the trailing window for the average and median speeds in the transfer panel."
+          separated
           htmlFor="pref-speed-window"
         >
           <SettingsSelect
