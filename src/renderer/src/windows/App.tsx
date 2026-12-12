@@ -9,8 +9,10 @@ import {
   trashSelection,
   undo,
 } from "@/store/ops.store";
+import { canOpenLocalPane, localPaneCount } from "@/lib/local-pane.utils";
 import {
   clearSelection,
+  closeLocalPane,
   getState,
   goUp,
   initApp,
@@ -40,6 +42,7 @@ import { HostKeyDialog } from "@/components/connection/HostKeyDialog";
 import { Inspector } from "@/components/browser/Inspector";
 import { Pane } from "@/components/browser/Pane";
 import { PendingPane } from "@/components/browser/PendingPane";
+import { ReplacePaneDialog } from "@/components/browser/ReplacePaneDialog";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Sidebar } from "@/components/connection/Sidebar";
 import { Toasts } from "@/components/feedback/Toasts";
@@ -50,6 +53,7 @@ import { eventToKey } from "@shared/keybindings/keybinding.utils";
 import { initTerminalEvents } from "@/store/terminal.store";
 import { initTransferEvents } from "@/store/transfer.store";
 import { loadFavorites } from "@/store/favorite.store";
+import { openNewLocalPane } from "@/store/local-pane.store";
 import { rememberSettingsOpener } from "@/lib/settings-focus.utils";
 import { visibleEntries } from "@/lib/entry.utils";
 
@@ -238,7 +242,24 @@ function App(): React.JSX.Element {
         ownsCloseKey: payload.ownsCloseKey,
       });
       if (target.kind === "disconnect") void disconnectPane(target.paneId);
+      else if (target.kind === "closeLocal") closeLocalPane(target.paneId);
       else if (target.kind === "close") void window.crane.window.close();
+    });
+  }, []);
+
+  const canOpenLocal = canOpenLocalPane({
+    panes: app.panes,
+    active: app.active,
+    connecting: app.connecting !== null,
+  });
+  const closeLocal = localPaneCount(app.panes) === 2;
+  useEffect(() => {
+    window.crane.ui.setMenuState({ canOpenLocalPane: canOpenLocal, closeLocalPane: closeLocal });
+  }, [canOpenLocal, closeLocal]);
+
+  useEffect(() => {
+    return window.crane.pane.onOpenLocalRequest(() => {
+      void openNewLocalPane();
     });
   }, []);
 
@@ -309,6 +330,7 @@ function App(): React.JSX.Element {
         <HostKeyDialog />
         <ConflictDialog />
         <ConfirmDeleteDialog />
+        <ReplacePaneDialog />
         {/* Rendered last so it stacks on top of the other dialogs; Base UI's
             topmost dialog owns the focus trap. Settings nests the Favorites
             add/edit form, which then never closes the tab behind it. */}

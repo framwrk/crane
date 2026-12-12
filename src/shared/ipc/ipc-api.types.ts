@@ -251,5 +251,11 @@ export interface CraneApi {
     contextMenu(items: ContextMenuItem[]): Promise<string | null>;
     /** Native open-file dialog; resolves with a path or null. */
     pickFile(title: string): Promise<string | null>;
+    /** Keep the File menu's Open New Local Pane item and ⌘W label in sync. */
+    setMenuState(state: { canOpenLocalPane: boolean; closeLocalPane: boolean }): void;
+  };
+  pane: {
+    /** Main → renderer: File → Open New Local Pane was chosen. */
+    onOpenLocalRequest(cb: () => void): () => void;
   };
 }

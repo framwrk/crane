@@ -178,3 +178,24 @@ describe("serializeOverrides", () => {
     expect(text).toContain('  "files.newFolder"');
   });
 });
+
+describe("panels.openLocalPane", () => {
+  test("defaults to ⇧⌘K and is handled by the menu", () => {
+    const command = KEYBINDING_COMMANDS.find((entry) => entry.id === "panels.openLocalPane");
+    expect(command).toMatchObject({
+      group: "Panels",
+      title: "Open New Local Pane",
+      defaultKey: "cmd+shift+k",
+      scope: "menu",
+    });
+    expect(toAccelerator("cmd+shift+k")).toBe("Cmd+Shift+K");
+    expect(defaultBindings()["panels.openLocalPane"]).toBe("cmd+shift+k");
+  });
+
+  test("registry-last keeps a user's existing ⇧⌘K binding and leaves this command unbound", () => {
+    const result = resolveBindings({ "panels.settings": "cmd+shift+k" });
+    expect(result.effective["panels.settings"]).toBe("cmd+shift+k");
+    expect(result.effective["panels.openLocalPane"]).toBeNull();
+    expect(result.issues.find((issue) => issue.command === "panels.openLocalPane")?.code).toBe("conflict");
+  });
+});

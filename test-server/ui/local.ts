@@ -1,11 +1,95 @@
 import { type ElectronUI, button, delay, dialogInput, grid, pane, row, until } from "./electron";
 import { cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 export type Case = [string, (ui: ElectronUI) => Promise<void>];
 const names = `[...document.querySelectorAll('[data-pane="left"] [role="row"]')].map(e=>e.querySelector('[role="gridcell"]').textContent.trim())`;
 const selected = `document.querySelectorAll('[data-pane="left"] [aria-selected="true"]').length`;
+const openLocalButton = `document.querySelector('[aria-label="Open New Local Pane"]')`;
+const twoLocalShortcut = 'keystroke "k" using {command down, shift down}';
+
+/** Focus a control and press Return, as a keyboard user would. */
+async function pressEnterOn(ui: ElectronUI, expression: string): Promise<void> {
+  await ui.read(`(()=>{const e=${expression};e.focus();return document.activeElement===e})()`);
+  for (const type of ["keyDown", "keyUp"] as const)
+    await ui.call("Input.dispatchKeyEvent", {
+      type,
+      key: "Enter",
+      code: "Enter",
+      windowsVirtualKeyCode: 13,
+      nativeVirtualKeyCode: 13,
+      ...(type === "keyDown" ? { text: "\r", unmodifiedText: "\r" } : {}),
+    });
+}
+
+/** Warp the real pointer onto a control so a native pop-up menu anchors there. */
+async function warpTo(ui: ElectronUI, expression: string): Promise<void> {
+  const point = await ui.read<{ x: number; y: number }>(
+    `(()=>{const r=(${expression}).getBoundingClientRect();return {x:window.screenX+r.x+r.width/2,y:window.screenY+r.y+r.height/2}})()`,
+  );
+  execFileSync("swift", ["test-server/ui/warp-pointer.swift", String(point.x), String(point.y)], {
+    stdio: "pipe",
+    // The suite's first swift call pays a cold compiler start on CI; 10s was
+    // not enough on a loaded runner, so allow the full compile here.
+    timeout: 60000,
+  });
+}
+
+/** Open a control's native menu (keyboard or right-click) and press one item. */
+async function chooseFromNativeMenu(
+  ui: ElectronUI,
+  expression: string,
+  item: string,
+  via: "keyboard" | "right-click" = "keyboard",
+): Promise<string> {
+  await warpTo(ui, expression);
+  if (via === "right-click") await ui.click(expression, 1, 0, "right");
+  else await pressEnterOn(ui, expression);
+  await delay(600);
+  return execFileSync("swift", ["test-server/ui/pane-menu.swift", String(ui.child!.pid), item], {
+    encoding: "utf8",
+    timeout: 30000,
+  });
+}
+
+async function movePointer(ui: ElectronUI, expression: string): Promise<void> {
+  const point = await ui.read<{ x: number; y: number }>(
+    `(()=>{const r=(${expression}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+  );
+  await ui.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+}
+
+async function openSecondLocalPane(ui: ElectronUI): Promise<void> {
+  ui.native(twoLocalShortcut);
+  await ui.wait(`!!document.querySelector('[data-pane="right"] [role="grid"]')`, "second local pane");
+  await ui.wait(`!${openLocalButton}`, "Open New Local Pane hides with two Local panes");
+}
+
+/** Wait for the shell pid a pane's terminal printed, and return it. */
+async function shellPid(ui: ElectronUI, id: "left" | "right", marker: string): Promise<number> {
+  const printed = new RegExp(`${marker}=(\\d+)`);
+  const rows = `${pane(id)}.querySelector('.xterm-rows')?.innerText ?? ''`;
+  await until(async () => printed.test(await ui.read<string>(`(()=>${rows})()`)), `${marker} printed`, 10000);
+  const text = await ui.read<string>(`(()=>${rows})()`);
+  const pid = Number(text.match(printed)?.[1]);
+  assert.ok(Number.isInteger(pid) && pid > 0, "the shell pid was captured");
+  return pid;
+}
+
+function processExists(pid: number): boolean {
+  try {
+    execFileSync("kill", ["-0", String(pid)], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const settingsRow = (label: string): string =>
+  `[...document.querySelectorAll('aside[aria-label="Locations and connections"] button')].find(e=>e.innerText.trim()===${JSON.stringify(label)})`;
+
 export function localCases(root: string): Case[] {
   const files = join(root, "files");
   return [
@@ -1046,6 +1130,291 @@ export function localCases(root: string): Case[] {
           0,
           "refreshing the local pane must not add the star",
         );
+      },
+    ],
+    [
+      "two local panes: Shift+Cmd+K, availability and independent state",
+      async (ui) => {
+        const a = join(root, "two-a");
+        const b = join(root, "two-b");
+        const child = join(a, "child");
+        await mkdir(child, { recursive: true });
+        await mkdir(b, { recursive: true });
+        await writeFile(join(a, "a.txt"), "a");
+        await writeFile(join(b, "b.txt"), "b");
+
+        assert.equal(await ui.read(`!!${openLocalButton}`), true, "the button shows with one Local pane");
+        assert.equal(await ui.read(`!!document.querySelector('[data-pane="right"]')`), false, "no right pane at launch");
+        await openSecondLocalPane(ui);
+        await until(
+          async () => ui.read<boolean>("document.activeElement.closest('[data-pane=\"right\"]')!==null"),
+          "the new Local pane is active and focused",
+        );
+
+        // A second shortcut changes nothing.
+        ui.native(twoLocalShortcut);
+        await delay(300);
+        assert.equal(await ui.read<number>("document.querySelectorAll('[data-pane]').length"), 2, "still two panes");
+        assert.equal(await ui.read("!!document.querySelector('[role=dialog]')"), false, "no dialog or confirm");
+
+        await ui.go(a, "left");
+        await ui.go(b, "right");
+        await ui.click(`${pane("right")}.querySelector('[aria-label^="Sort by Size"]')`);
+        await ui.wait(
+          `${pane("right")}.querySelector('[aria-label^="Sort by Size"]').getAttribute('aria-label').includes('currently ascending')`,
+          "the right pane sorts independently",
+        );
+        await ui.select("a.txt", "left");
+        assert.equal(await ui.read(selected), 1, "the left selection is kept");
+        assert.equal(
+          await ui.read(`document.querySelectorAll('[data-pane="right"] [aria-selected="true"]').length`),
+          0,
+          "the right selection is separate",
+        );
+
+        await ui.go(child, "left");
+        await ui.button("Back");
+        await ui.wait(`!!(${row("a.txt", "left")})`, "left Back returns");
+        await ui.button("Forward");
+        await ui.wait(
+          `${pane("left")}.querySelector('nav[aria-label=Path]').innerText.includes('child')`,
+          "left Forward returns",
+        );
+        await ui.wait(
+          `${pane("right")}.querySelector('nav[aria-label=Path]').innerText.includes('two-b')`,
+          "the right pane keeps its own folder",
+        );
+      },
+    ],
+    [
+      "two local panes: copy, move, live refresh and the same folder",
+      async (ui) => {
+        const src = join(root, "two-src");
+        const dest = join(root, "two-dest");
+        const same = join(root, "two-same");
+        await mkdir(src, { recursive: true });
+        await mkdir(dest, { recursive: true });
+        await mkdir(same, { recursive: true });
+        await writeFile(join(src, "copy.txt"), "copy-content");
+        await writeFile(join(src, "move.txt"), "move-content");
+        await openSecondLocalPane(ui);
+        await ui.go(src, "left");
+        await ui.go(dest, "right");
+
+        await ui.select("copy.txt", "left");
+        await ui.key("F5");
+        await until(async () => (await readFile(join(dest, "copy.txt"), "utf8")) === "copy-content", "F5 copy lands");
+
+        await ui.select("move.txt", "left");
+        await ui.key("F6");
+        await until(async () => (await readFile(join(dest, "move.txt"), "utf8")) === "move-content", "F6 move lands");
+        await ui.key("z", 4);
+        await until(async () => (await readFile(join(src, "move.txt"), "utf8")) === "move-content", "Cmd+Z restores");
+
+        await ui.go(same, "left");
+        await ui.go(same, "right");
+        await writeFile(join(same, "live.txt"), "live");
+        await ui.wait(`!!(${row("live.txt", "left")})`, "left sees the new file");
+        await ui.wait(`!!(${row("live.txt", "right")})`, "right sees the new file", 4000);
+
+        await ui.select("live.txt", "left");
+        await ui.key("F6");
+        await delay(700);
+        assert.equal(await readFile(join(same, "live.txt"), "utf8"), "live", "F6 in the same folder does nothing");
+      },
+    ],
+    [
+      "two local panes: close left keeps the right shell, Cmd+W closes the pane",
+      async (ui) => {
+        const a = join(root, "two-shell-a");
+        const b = join(root, "two-shell-b");
+        await mkdir(a, { recursive: true });
+        await mkdir(b, { recursive: true });
+        await openSecondLocalPane(ui);
+        await ui.go(a, "left");
+        await ui.go(b, "right");
+
+        await ui.click(`${pane("right")}.querySelector('[aria-label="Open Terminal"]')`);
+        await ui.wait(`!!${pane("right")}.querySelector('.xterm-rows')`, "right terminal opens", 10000);
+        await until(
+          async () =>
+            (await ui.read<string>(`${pane("right")}.querySelector('.xterm-rows')?.innerText ?? ''`)).trim().length > 0,
+          "right prompt appears",
+          10000,
+        );
+        await ui.call("Input.insertText", { text: "echo two-pane-marker" });
+        await ui.key("Enter");
+        await ui.wait(`${pane("right")}.querySelector('.xterm-rows').innerText.includes('two-pane-marker')`, "marker printed");
+        await ui.call("Input.insertText", { text: "echo two-pane-pid=$$" });
+        await ui.key("Enter");
+        await until(
+          async () =>
+            /two-pane-pid=\d+/.test(await ui.read<string>(`${pane("right")}.querySelector('.xterm-rows')?.innerText ?? ''`)),
+          "shell pid printed",
+          10000,
+        );
+        const pid = (await ui.read<string>(`${pane("right")}.querySelector('.xterm-rows').innerText`)).match(
+          /two-pane-pid=(\d+)/,
+        )?.[1];
+        assert.ok(pid, "the pid was captured");
+        assert.equal(await ui.read(`${grid("left")}.getBoundingClientRect().height>0`), true, "the left pane stays on Files");
+
+        // Shift+Cmd+K must reach the menu, not xterm's clear binding.
+        ui.native(twoLocalShortcut);
+        await delay(300);
+        assert.equal(
+          await ui.read(`${pane("right")}.querySelector('.xterm-rows').innerText.includes('two-pane-marker')`),
+          true,
+          "Shift+Cmd+K did not clear the terminal",
+        );
+
+        // Close the left pane from the keyboard: the More menu needs a native
+        // pointer warp, and its first swift compile can outlast CI's budget.
+        await ui.click(grid("left"));
+        ui.native('keystroke "w" using command down');
+        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "the right slot closes");
+        await ui.wait(`!!${openLocalButton}`, "the toolbar button returns");
+        await ui.wait(
+          `${pane("left")}.querySelector('nav[aria-label=Path]').innerText.includes('two-shell-b')`,
+          "the surviving pane moved to the left slot",
+        );
+        await until(
+          async () =>
+            (await ui.read<string>(`${pane("left")}.querySelector('.xterm-rows')?.innerText ?? ''`)).includes(
+              "two-pane-marker",
+            ),
+          "the shell and its scrollback moved with the pane",
+          10000,
+        );
+        assert.equal(
+          await ui.read(`${pane("left")}.querySelector('.xterm-rows').innerText.includes('two-pane-pid=${pid}')`),
+          true,
+          "the same shell process survived the move",
+        );
+
+        // Cmd+W with two Local panes closes the active pane, not the window.
+        ui.native(twoLocalShortcut);
+        await ui.wait(`!!document.querySelector('[data-pane="right"] [role="grid"]')`, "right pane reopens");
+        ui.native('keystroke "w" using command down');
+        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes the right Local pane");
+        assert.equal(ui.child?.exitCode, null, "the window stays open");
+        await ui.wait(`!!${openLocalButton}`, "the button returns after Cmd+W");
+      },
+    ],
+    [
+      "two local panes: closing a pane ends its shell and focus follows the survivor",
+      async (ui) => {
+        const a = join(root, "shell-exit-a");
+        const b = join(root, "shell-exit-b");
+        await mkdir(a, { recursive: true });
+        await mkdir(b, { recursive: true });
+        // The previous case leaves the left pane on its shell; start on files.
+        await ui.button("Show Files", pane("left")).catch(() => undefined);
+        await openSecondLocalPane(ui);
+        await ui.go(a, "left");
+        await ui.go(b, "right");
+
+        // Closing the pane that owns a shell ends that shell, with no warning.
+        await ui.click(`${pane("right")}.querySelector('[aria-label="Open Terminal"]')`);
+        await ui.wait(`!!${pane("right")}.querySelector('.xterm-rows')`, "right terminal opens", 10000);
+        await until(
+          async () =>
+            (await ui.read<string>(`${pane("right")}.querySelector('.xterm-rows')?.innerText ?? ''`)).trim().length > 0,
+          "right prompt appears",
+          10000,
+        );
+        await ui.call("Input.insertText", { text: "echo closing-pid=$$" });
+        await ui.key("Enter");
+        const closingPid = await shellPid(ui, "right", "closing-pid");
+        assert.equal(processExists(closingPid), true, "the shell is running before the close");
+        ui.native('keystroke "w" using command down');
+        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes the right pane");
+        await until(async () => !processExists(closingPid), "the closed pane's shell exits", 10000);
+
+        // With both panes on terminals, closing the left one leaves keyboard
+        // focus in the surviving shell rather than on the body.
+        await openSecondLocalPane(ui);
+        await ui.go(b, "right");
+        await ui.click(`${pane("right")}.querySelector('[aria-label="Open Terminal"]')`);
+        await ui.wait(`!!${pane("right")}.querySelector('.xterm-rows')`, "right terminal reopens", 10000);
+        await ui.click(`${pane("left")}.querySelector('[aria-label="Open Terminal"]')`);
+        await ui.wait(`!!${pane("left")}.querySelector('.xterm-rows')`, "left terminal opens", 10000);
+        await until(
+          async () => ui.read<boolean>("document.activeElement?.closest('[data-pane=\"left\"]')!==null"),
+          "the left terminal is active",
+        );
+        ui.native('keystroke "w" using command down');
+        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes the left pane");
+        await until(
+          async () =>
+            ui.read<boolean>(
+              "document.activeElement?.classList.contains('xterm-helper-textarea') && document.activeElement?.closest('[data-pane=\"left\"]')!==null",
+            ),
+          "focus is in the surviving shell",
+          5000,
+        );
+        assert.equal(await ui.read<boolean>("document.activeElement===document.body"), false, "focus is not on the body");
+      },
+    ],
+    [
+      "two local panes: sidebar Open in New Pane and rebinding",
+      async (ui) => {
+        // Leave the left pane on Files, then click a sidebar row.
+        await ui.button("Show Files", pane("left")).catch(() => undefined);
+        await ui.click(settingsRow("Downloads"));
+        await ui.wait(
+          `${pane("left")}.querySelector('nav[aria-label=Path]').innerText.includes('Downloads')`,
+          "a sidebar click navigates the only Local pane",
+        );
+        assert.equal(await ui.read(`!!document.querySelector('[data-pane="right"]')`), false, "no second pane yet");
+
+        await chooseFromNativeMenu(ui, settingsRow("Downloads"), "Open in New Pane", "right-click");
+        await ui.wait(`!!document.querySelector('[data-pane="right"] [role="grid"]')`, "Open in New Pane creates the pane");
+        await ui.wait(
+          `${pane("right")}.querySelector('nav[aria-label=Path]').innerText.includes('Downloads')`,
+          "the new pane opens Downloads",
+        );
+        await until(
+          async () => ui.read<boolean>("document.activeElement.closest('[data-pane=\"right\"]')!==null"),
+          "the new pane is active",
+        );
+        assert.equal(await ui.read(`!!${openLocalButton}`), false, "the button hides with two Local panes");
+
+        ui.native('keystroke "w" using command down');
+        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes it again");
+
+        // Rebinding updates the tooltip and the native accelerator.
+        await ui.call("Runtime.evaluate", {
+          expression: 'window.crane.keybindings.set("panels.openLocalPane", "ctrl+alt+l")',
+          awaitPromise: true,
+        });
+        // The bridge answers a Promise, so evaluate it awaited; a plain read
+        // returns the pending Promise object and passes any truthy check.
+        await until(async () => {
+          const reply = await ui.call("Runtime.evaluate", {
+            expression: "window.crane.keybindings.get().then(s=>s.effective['panels.openLocalPane']==='ctrl+alt+l')",
+            awaitPromise: true,
+            returnByValue: true,
+          });
+          return reply.result?.value === true;
+        }, "the shortcut is rebound");
+        await movePointer(ui, openLocalButton);
+        await ui.wait(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some(e=>e.textContent?.includes('⌃⌥L'))`,
+          "the tooltip shows the new shortcut",
+          4000,
+        );
+        ui.native('keystroke "l" using {control down, option down}');
+        await ui.wait(`!!document.querySelector('[data-pane="right"] [role="grid"]')`, "the rebound shortcut opens the pane");
+
+        await ui
+          .call("Runtime.evaluate", {
+            expression: "window.crane.keybindings.resetAll()",
+            awaitPromise: true,
+          })
+          .catch(() => undefined);
+        ui.native('keystroke "w" using command down');
+        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "cleanup closes the right pane");
       },
     ],
   ];

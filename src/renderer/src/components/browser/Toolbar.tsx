@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, FolderPlus, Info, RotateCw, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Columns2, FolderPlus, Info, RotateCw, Trash2 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { goBack, goForward, isUsable, pathLib, refresh, setInspectorOpen, useAppState } from "@/store/pane.store";
 import { newFolder, trashSelection } from "@/store/ops.store";
@@ -6,6 +6,8 @@ import type { CommandId } from "@shared/keybindings/keybinding.types";
 import type { VolumeInfo } from "@shared/fs/fs.types";
 import { cn } from "@/lib/utils";
 import { displayParts } from "@shared/keybindings/keybinding.utils";
+import { openNewLocalPane } from "@/store/local-pane.store";
+import { showOpenLocalPaneButton } from "@/lib/local-pane.utils";
 import { useKeybindings } from "@/store/keybinding.store";
 
 function volumeNameFor(cwd: string, volumes: VolumeInfo[]): string {
@@ -159,6 +161,15 @@ export function Toolbar(): React.JSX.Element {
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
+        {showOpenLocalPaneButton(app.panes) && (
+          <SingleButton
+            icon={Columns2}
+            label="Open New Local Pane"
+            shortcut={key("panels.openLocalPane")}
+            onClick={() => void openNewLocalPane()}
+            disabled={app.connecting !== null}
+          />
+        )}
         <div className="bg-accent flex h-7 items-center rounded-full p-0.5 shadow-[inset_0_0_0_0.5px_var(--border)]">
           <ToolButton
             icon={RotateCw}

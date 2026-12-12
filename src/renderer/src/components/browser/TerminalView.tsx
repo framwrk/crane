@@ -1,5 +1,6 @@
 import "@xterm/xterm/css/xterm.css";
 import { type ITheme, Terminal } from "@xterm/xterm";
+import { consumeTerminalHandoff, parkTerminal, takeParkedTerminal } from "@/lib/terminal-handoff.utils";
 import { openTerminal, registerTerminalSink, unregisterTerminalSink } from "@/store/terminal.store";
 import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
@@ -11,6 +12,12 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
  * shell its replacement is about to reuse.
  */
 const liveShells = new Set<string>();
+
+interface ParkedTerminal {
+  term: Terminal;
+  fit: FitAddon;
+  input: { dispose: () => void };
+}
 
 function tokenColor(name: string, fallback: string): string {
   const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -85,42 +92,60 @@ export function TerminalView({
     const container = containerRef.current;
     if (!container) return;
 
+    const parked = takeParkedTerminal(terminalId) as ParkedTerminal | undefined;
     const initialTheme = themeFromTokens();
-    const term = new Terminal({
-      fontFamily: terminalFontFamily(),
-      fontSize: 12,
-      lineHeight: 1.4,
-      cursorBlink: false,
-      scrollback: 5000,
-      theme: initialTheme,
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.loadAddon(
-      new WebLinksAddon((_event, uri) => {
-        void window.crane.app.openExternal(uri);
-      }),
-    );
-    term.open(container);
+    const term =
+      parked?.term ??
+      new Terminal({
+        fontFamily: terminalFontFamily(),
+        fontSize: 12,
+        lineHeight: 1.4,
+        cursorBlink: false,
+        scrollback: 5000,
+        theme: initialTheme,
+      });
+    const fit = parked?.fit ?? new FitAddon();
+    if (!parked) {
+      term.loadAddon(fit);
+      term.loadAddon(
+        new WebLinksAddon((_event, uri) => {
+          void window.crane.app.openExternal(uri);
+        }),
+      );
+      term.open(container);
+
+      // Menu roles own ⌘C/⌘V/⌘A, so xterm must not consume meta combos. ⌘K
+      // clears the screen, the macOS Terminal convention; Shift+⌘K belongs to
+      // Open New Local Pane, so it must reach the menu instead of clearing.
+      term.attachCustomKeyEventHandler((event) => {
+        if (
+          event.type === "keydown" &&
+          event.metaKey &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          event.key.toLowerCase() === "k"
+        ) {
+          event.preventDefault();
+          term.clear();
+          return false;
+        }
+        return !event.metaKey;
+      });
+    } else if (term.element) {
+      container.appendChild(term.element);
+    } else {
+      term.open(container);
+    }
     termRef.current = term;
     fitRef.current = fit;
 
-    // Menu roles own ⌘C/⌘V/⌘A, so xterm must not consume meta combos. ⌘K
-    // clears the screen, the macOS Terminal convention.
-    term.attachCustomKeyEventHandler((event) => {
-      if (event.type === "keydown" && event.metaKey && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        term.clear();
-        return false;
-      }
-      return !event.metaKey;
-    });
-
-    const input = term.onData((data) => window.crane.terminal.write(terminalId, data));
+    const input = parked?.input ?? term.onData((data) => window.crane.terminal.write(terminalId, data));
     const sink = (data: Uint8Array): void => term.write(data);
     registerTerminalSink(terminalId, sink);
 
     let appliedTheme = initialTheme;
+    term.options.theme = appliedTheme;
     const themeObserver = new MutationObserver(() => {
       const next = themeFromTokens();
       if (sameTheme(appliedTheme, next)) return;
@@ -159,8 +184,17 @@ export function TerminalView({
       mountedRef.current = false;
       resizeObserver.disconnect();
       themeObserver.disconnect();
-      input.dispose();
       unregisterTerminalSink(terminalId);
+      if (consumeTerminalHandoff(terminalId)) {
+        // Close Local Pane is moving this shell to the other slot: keep the
+        // shell, the Terminal and its scrollback parked for the next mount.
+        term.element?.remove();
+        parkTerminal(terminalId, { term, fit, input } satisfies ParkedTerminal);
+        if (termRef.current === term) termRef.current = null;
+        if (fitRef.current === fit) fitRef.current = null;
+        return;
+      }
+      input.dispose();
       term.dispose();
       if (termRef.current === term) termRef.current = null;
       if (fitRef.current === fit) fitRef.current = null;

@@ -159,8 +159,8 @@ export async function closeIfCancelled(attemptId: string, paneId: PaneId): Promi
   throw cancelledError();
 }
 
-/** Disconnect a remote pane; the left pane returns to the local disk. */
-export async function disconnectPane(paneId: PaneId): Promise<void> {
+/** Close a remote pane's session; the backend stays until the caller replaces it. */
+export async function endPaneSession(paneId: PaneId): Promise<void> {
   const backend = getState().panes[paneId].backend;
   if (backend.kind !== "sftp") return;
   try {
@@ -168,10 +168,20 @@ export async function disconnectPane(paneId: PaneId): Promise<void> {
   } catch {
     // Session may already be gone; the pane closes either way.
   }
+}
+
+/** Disconnect a remote pane; the left pane returns to the local disk. */
+export async function disconnectPane(paneId: PaneId): Promise<void> {
+  const backend = getState().panes[paneId].backend;
+  if (backend.kind !== "sftp") return;
+  // Close a Connect dialog that was open when the disconnect started, now.
+  // The restore below awaits HOME and a listing; closing at the end could shut
+  // a dialog the user opened in the meantime.
+  if (getState().quickConnectOpen) closeQuickConnect();
+  await endPaneSession(paneId);
   if (paneId === "left") {
     const restore = leftLocalCwd;
     setBackend("left", { kind: "local" });
-    if (getState().panes.right.backend.kind === "local") setBackend("right", { kind: "none" });
     setActive("left");
     const home = await window.crane.fs.homeDir();
     if (!(await navigate("left", restore ?? home, "replace")) && restore && restore !== home) {
@@ -181,7 +191,6 @@ export async function disconnectPane(paneId: PaneId): Promise<void> {
     setBackend("right", { kind: "none" });
     setActive("left");
   }
-  closeQuickConnect();
 }
 
 export function reconnectPane(paneId: PaneId): void {

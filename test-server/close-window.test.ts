@@ -89,7 +89,30 @@ describe("closeTarget", () => {
         triggeredByAccelerator: true,
         ownsCloseKey: true,
       }),
-    ).toEqual({ kind: "close" });
+    ).toEqual({ kind: "closeLocal", paneId: "left" });
+  });
+
+  test("closes the active Local pane, not the window, when both are local", () => {
+    for (const active of ["left", "right"] as const) {
+      expect(
+        closeTarget({
+          panes: panes("local", "local"),
+          active,
+          modalOpen: false,
+          triggeredByAccelerator: true,
+          ownsCloseKey: true,
+        }),
+      ).toEqual({ kind: "closeLocal", paneId: active });
+    }
+    expect(
+      closeTarget({
+        panes: panes("local", "local"),
+        active: "right",
+        modalOpen: true,
+        triggeredByAccelerator: true,
+        ownsCloseKey: true,
+      }),
+    ).toEqual({ kind: "none" });
   });
 
   test("a mouse click or a rebound Disconnect key never closes the window", () => {

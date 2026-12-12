@@ -27,6 +27,13 @@ export const FolderSizeChannels = {
 export const UiChannels = {
   contextMenu: "ui:contextMenu",
   pickFile: "ui:pickFile",
+  /** renderer → main: menu availability and the dynamic ⌘W label. */
+  setMenuState: "ui:setMenuState",
+} as const;
+
+export const PaneChannels = {
+  /** main → renderer: File → Open New Local Pane (or its accelerator). */
+  openLocalRequest: "pane:openLocalRequest",
 } as const;
 
 export const SftpChannels = {

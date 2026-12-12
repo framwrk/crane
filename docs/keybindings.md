@@ -67,12 +67,17 @@ rebuilds the menu.
 
 ## Menu accelerators and recording
 
-The Settings, Disconnect from Server, and Toggle Terminal menu items read their effective shortcut
-through `toAccelerator`. An unbound command has no accelerator. While the Settings recorder is open,
-main rebuilds the menu without those three accelerators so recording ⌘W, ⌘, or ⌃` cannot disconnect,
-reopen Settings, or toggle a pane. Losing window focus or reloading clears the flag, and the
-renderer clears it on recorder exit or unmount. Toggle Terminal works on local and SFTP/SCP panes
-alike; the accelerator itself is unchanged.
+The Settings, Open New Local Pane, Disconnect from Server, and Toggle Terminal menu items read
+their effective shortcut through `toAccelerator`. An unbound command has no accelerator. While the
+Settings recorder is open, main rebuilds the menu without those four accelerators so recording ⌘W,
+⇧⌘K, ⌘, or ⌃` cannot disconnect, open a pane, reopen Settings, or toggle a terminal. Losing window
+focus or reloading clears the flag, and the renderer clears it on recorder exit or unmount. Toggle
+Terminal works on local and SFTP/SCP panes alike; the accelerator itself is unchanged.
+
+The File menu's **Open New Local Pane** item is disabled while two Local panes are open, and its
+⌘W item reads **Close Local Pane** in that state and **Disconnect from Server** otherwise. The
+renderer sends `ui:setMenuState` on every layout change; main rebuilds the menu only when a value
+changes. The renderer handler re-checks the layout, so a stale message can never open a third pane.
 
 **Window → Close Window** is not a registry command. It takes the fixed ⌘W accelerator only when no
 command's effective shortcut is ⌘W (for example after Disconnect from Server is rebound or unbound)

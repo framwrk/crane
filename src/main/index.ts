@@ -1,5 +1,12 @@
 import * as closePrompt from "./services/close-prompt-state";
-import { AppChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
+import {
+  AppChannels,
+  PaneChannels,
+  SettingsChannels,
+  TerminalChannels,
+  UiChannels,
+  WindowChannels,
+} from "@shared/ipc/ipc.constants";
 import { BrowserWindow, Menu, app, dialog, ipcMain, session, shell } from "electron";
 import { activationAction, closeWindowRoute } from "./services/window-lifecycle";
 import {
@@ -270,6 +277,15 @@ function menuAccelerator(id: CommandId): string | undefined {
   return key ? toAccelerator(key) : undefined;
 }
 
+/** Reported by the renderer; drives File menu availability and the ⌘W label. */
+let menuState = { canOpenLocalPane: true, closeLocalPane: false };
+
+function setMenuState(next: { canOpenLocalPane: boolean; closeLocalPane: boolean }): void {
+  if (next.canOpenLocalPane === menuState.canOpenLocalPane && next.closeLocalPane === menuState.closeLocalPane) return;
+  menuState = next;
+  buildMenu();
+}
+
 function buildMenu(): void {
   // ⌘, lives on a menu item rather than a renderer key handler: menu
   // accelerators fire from any window and any focus, and it now opens the
@@ -292,8 +308,19 @@ function buildMenu(): void {
     },
   };
 
+  const openLocalPaneItem: Electron.MenuItemConstructorOptions = {
+    label: "Open New Local Pane",
+    accelerator: menuAccelerator("panels.openLocalPane"),
+    enabled: menuState.canOpenLocalPane,
+    click: () => {
+      const focused = BrowserWindow.getFocusedWindow();
+      if (!focused || focused !== mainWindow) return;
+      focused.webContents.send(PaneChannels.openLocalRequest);
+    },
+  };
+
   const closeItem: Electron.MenuItemConstructorOptions = {
-    label: "Disconnect from Server",
+    label: menuState.closeLocalPane ? "Close Local Pane" : "Disconnect from Server",
     accelerator: menuAccelerator("panels.closeRemotePane"),
     click: (_item, _window, event) => {
       const focused = BrowserWindow.getFocusedWindow();
@@ -329,7 +356,7 @@ function buildMenu(): void {
     },
     {
       label: "File",
-      submenu: [toggleTerminalItem, closeItem],
+      submenu: [openLocalPaneItem, { type: "separator" }, toggleTerminalItem, closeItem],
     },
     { role: "editMenu" },
     {
@@ -413,6 +440,12 @@ function handleWindow<Args extends unknown[]>(channel: string, fn: (...args: Arg
 }
 
 function registerWindowHandlers(): void {
+  ipcMain.on(UiChannels.setMenuState, (_event, state: unknown) => {
+    if (state === null || typeof state !== "object") return;
+    const next = state as { canOpenLocalPane?: unknown; closeLocalPane?: unknown };
+    if (typeof next.canOpenLocalPane !== "boolean" || typeof next.closeLocalPane !== "boolean") return;
+    setMenuState({ canOpenLocalPane: next.canOpenLocalPane, closeLocalPane: next.closeLocalPane });
+  });
   handleWindow(WindowChannels.close, () => mainWindow?.close());
   handleWindow(WindowChannels.acknowledgePrompt, (requestId: string) => {
     if (requestId === prompts.closeId && closePromptTimer) {

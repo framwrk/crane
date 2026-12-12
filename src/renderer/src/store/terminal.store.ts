@@ -1,4 +1,5 @@
 import { type PaneId, getState, isModalOpen, pushToast, setPaneTerminal } from "./pane.store";
+import { focusPaneFiles } from "../lib/pane-focus.utils";
 import { isSsh } from "@shared/sftp/sftp.utils";
 
 type Sink = (data: Uint8Array) => void;
@@ -28,13 +29,6 @@ export function canUseTerminal(paneId: PaneId): boolean {
 function hostLabel(paneId: PaneId): string {
   const backend = getState().panes[paneId].backend;
   return backend.kind === "sftp" ? backend.host : "";
-}
-
-/** Return keyboard focus to the pane's file grid, once the files are rendered. */
-function focusPaneFiles(paneId: PaneId): void {
-  requestAnimationFrame(() => {
-    document.querySelector<HTMLElement>(`[data-pane="${paneId}"] [role="grid"]`)?.focus({ preventScroll: true });
-  });
 }
 
 /**
@@ -87,9 +81,12 @@ export async function openTerminal(paneId: PaneId, terminalId: string, cols: num
       return;
     }
   } catch (err) {
-    if (getState().panes[paneId].terminalId === terminalId) {
-      setPaneTerminal(paneId, { view: "files", terminalId: null });
-      if (canTakeFocus(paneId)) focusPaneFiles(paneId);
+    // The pane may have moved slots while the shell dialled (Close Local
+    // Pane); resolve its current owner instead of the captured id.
+    const owner = paneWithTerminal(terminalId);
+    if (owner && getState().panes[owner].terminalId === terminalId) {
+      setPaneTerminal(owner, { view: "files", terminalId: null });
+      if (canTakeFocus(owner)) focusPaneFiles(owner);
     }
     const message = (err as Error).message;
     if (local) pushToast(`Couldn’t open a terminal: ${message}`);

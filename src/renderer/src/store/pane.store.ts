@@ -1,11 +1,14 @@
 import type { ConnectionIdentity, ConnectionProtocol, HostKeyPrompt, SessionStatus } from "@shared/sftp/sftp.types";
 import type { Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
-import type { RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
+import type { Preferences, RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
+import { focusPaneFiles, focusPaneTerminal } from "../lib/pane-focus.utils";
 import { localPath, remotePath } from "@shared/path/path.utils";
 import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
+import { closeLocalPaneTarget } from "../lib/local-pane.utils";
+import { handOffTerminal } from "../lib/terminal-handoff.utils";
 import { sameEntries } from "../lib/live-refresh.utils";
 import { useSyncExternalStore } from "react";
 
@@ -98,6 +101,20 @@ export interface ConnectionAttempt {
   favoriteId?: string;
 }
 
+/** A pending "replace this server with a Local pane" confirmation. */
+export interface ReplacePanePrompt {
+  paneId: PaneId;
+  /** The session the user agreed to drop; re-checked before disconnecting. */
+  sessionId: string;
+  /** Pane-header name shown in the title. */
+  server: string;
+  /** Folder to open after replacing, when the request named one. */
+  path?: string;
+  /** Sidebar row label for the description copy. */
+  locationName?: string;
+  source: "new" | "sidebar";
+}
+
 export interface AppState {
   active: PaneId;
   panes: Record<PaneId, PaneState>;
@@ -161,6 +178,8 @@ export interface AppState {
   confirmDelete: { paneId: PaneId; names: string[] } | null;
   /** Pending window-close or quit confirmation; counts update on repeats. */
   closePrompt: (ClosePromptRequest & { mode: "close" | "quit" }) | null;
+  /** Pending confirmation before a Local pane replaces a connected server. */
+  replacePanePrompt: ReplacePanePrompt | null;
   /** Unseen edited files kept when an edit upload could not finish. */
   recoveredEditsNotice: RecoveredEditsNotice | null;
   /**
@@ -170,7 +189,7 @@ export interface AppState {
   conflictPrompts: number;
 }
 
-function initialPane(backend: PaneBackend): PaneState {
+function initialPane(backend: PaneBackend, sort?: { sortKey: SortKey; sortDir: SortDir }): PaneState {
   return {
     backend,
     cwd: "",
@@ -178,8 +197,8 @@ function initialPane(backend: PaneBackend): PaneState {
     availBytes: null,
     loading: false,
     error: null,
-    sortKey: DEFAULT_PREFERENCES.defaultSortKey,
-    sortDir: DEFAULT_PREFERENCES.defaultSortDir,
+    sortKey: sort?.sortKey ?? DEFAULT_PREFERENCES.defaultSortKey,
+    sortDir: sort?.sortDir ?? DEFAULT_PREFERENCES.defaultSortDir,
     selected: new Set(),
     focused: null,
     anchor: null,
@@ -227,6 +246,7 @@ let state: AppState = {
   inspectorOpen: false,
   confirmDelete: null,
   closePrompt: null,
+  replacePanePrompt: null,
   recoveredEditsNotice: null,
   conflictPrompts: 0,
 };
@@ -268,6 +288,17 @@ function setApp(patch: Partial<AppState>): void {
 }
 
 const generation: Record<PaneId, number> = { left: 0, right: 0 };
+
+/**
+ * Latest non-quiet navigation still in flight for a pane. Close Local Pane
+ * moves the right pane's state into the left slot, and the listing it was
+ * waiting for no longer belongs to either slot, so the move resumes this
+ * target instead of re-listing the old folder.
+ */
+const pendingNav: Record<PaneId, { path: string; mode: NavigateMode; toIndex?: number; gen: number } | null> = {
+  left: null,
+  right: null,
+};
 
 const AUTO_REFRESH_DEBOUNCE_MS = 250;
 const AUTO_REFRESH_MAX_WAIT_MS = 1000;
@@ -316,6 +347,7 @@ export async function navigate(
   const pane = state.panes[id];
   if (pane.backend.kind === "none") return false;
   const gen = ++generation[id];
+  if (!opts.quiet) pendingNav[id] = { path, mode, ...(toIndex !== undefined ? { toIndex } : {}), gen };
   if (!opts.quiet) resetAutoRefresh(id);
   const samePath = pane.cwd === path;
   if (!opts.quiet) setPane(id, { loading: true, ...(samePath ? {} : { error: null }) });
@@ -330,6 +362,7 @@ export async function navigate(
       // A successful re-list also retries a watcher that main could not arm.
       unarmedPath[id] = undefined;
       syncWatch(id);
+      if (pendingNav[id]?.gen === gen) pendingNav[id] = null;
       return true;
     }
     let history = prev.history;
@@ -357,9 +390,11 @@ export async function navigate(
         : { selected: new Set<string>(), focused: null, anchor: null, renaming: null }),
     });
     lastListedAt[id] = Date.now();
+    if (pendingNav[id]?.gen === gen) pendingNav[id] = null;
     return true;
   } catch (err) {
     if (gen !== generation[id]) return false;
+    if (pendingNav[id]?.gen === gen) pendingNav[id] = null;
     if (opts.quiet) return false;
     setPane(id, { loading: false, error: { path, message: (err as Error).message } });
     return false;
@@ -581,6 +616,7 @@ export function isModalOpen(): boolean {
     s.hostKeyPrompts.length > 0 ||
     s.confirmDelete !== null ||
     s.closePrompt !== null ||
+    s.replacePanePrompt !== null ||
     s.conflictPrompts > 0
   );
 }
@@ -624,18 +660,6 @@ export function connectionTargetPane(explicit?: PaneId): PaneId {
   if (explicit) return explicit;
   const right = state.panes.right.backend;
   return right.kind === "sftp" && right.status === "connected" ? state.active : "right";
-}
-
-/**
- * Open a local directory from the sidebar. The right pane hosts the local disk
- * while the left pane is remote and the right pane is free.
- */
-export function openLocal(path: string): void {
-  const paneId = localPaneId() ?? "right";
-  const backend = state.panes[paneId].backend;
-  if (backend.kind === "sftp") return;
-  if (backend.kind === "none") setBackend(paneId, { kind: "local" });
-  void navigate(paneId, path);
 }
 
 let connectionToastId: number | null = null;
@@ -737,6 +761,10 @@ export function setClosePrompt(prompt: (ClosePromptRequest & { mode: "close" | "
   setApp({ closePrompt: prompt });
 }
 
+export function setReplacePanePrompt(prompt: ReplacePanePrompt | null): void {
+  setApp({ replacePanePrompt: prompt });
+}
+
 export function setRecoveredEditsNotice(notice: RecoveredEditsNotice | null): void {
   setApp({ recoveredEditsNotice: notice });
 }
@@ -766,6 +794,67 @@ export function setBackend(id: PaneId, backend: PaneBackend): void {
     view: "files",
     terminalId: null,
   });
+}
+
+/**
+ * Close one of two Local panes. Closing the right pane just removes it;
+ * closing the left moves the right pane's state into the left slot so its
+ * folder, history, selection, sort, view and shell survive. The window stays
+ * open and the right slot returns to Quick Connect.
+ */
+export function closeLocalPane(paneId: PaneId): void {
+  if (isModalOpen()) return;
+  const target = closeLocalPaneTarget(
+    { panes: state.panes, active: state.active, connecting: state.connecting !== null },
+    paneId,
+  );
+  if (target.kind === "none") {
+    if (state.connecting) pushToast(`Connecting to ${state.connecting.label} — wait for it to finish`, "info");
+    return;
+  }
+
+  if (target.paneId === "right") {
+    setBackend("right", { kind: "none" });
+    setActive("left");
+    focusLocalPane("left");
+    return;
+  }
+
+  const rightPane = state.panes.right;
+  const wasLoading = rightPane.loading;
+  const pending = pendingNav.right?.gen === generation.right ? pendingNav.right : null;
+  const defaultSort = { sortKey: state.defaultSortKey, sortDir: state.defaultSortDir };
+  // The right view unmounts while its terminal id moves to the left slot.
+  if (rightPane.terminalId) handOffTerminal(rightPane.terminalId);
+  // Bump both generations so a listing still in flight cannot land in the
+  // slot it no longer belongs to.
+  generation.left++;
+  generation.right++;
+  pendingNav.left = null;
+  pendingNav.right = null;
+  resetAutoRefresh("left");
+  resetAutoRefresh("right");
+  lastListedAt.left = lastListedAt.right;
+  state = {
+    ...state,
+    active: "left",
+    panes: {
+      left: { ...rightPane, renaming: null, loading: false },
+      right: initialPane({ kind: "none" }, defaultSort),
+    },
+  };
+  emit();
+  // Resume the listing the closed slot was waiting for (a first listing has no
+  // cwd yet, so a plain refresh would leave the pane blank).
+  if (pending) void navigate("left", pending.path, pending.mode, pending.toIndex);
+  else if (wasLoading) refresh("left");
+  focusLocalPane("left");
+}
+
+/** Focus the part of a Local pane the user acts in: its shell, or its file grid. */
+function focusLocalPane(paneId: PaneId): void {
+  if (state.panes[paneId].view === "terminal") focusPaneTerminal(paneId);
+  else focusPaneFiles(paneId);
 }
 
 /** Which view the pane shows, and the shell it owns (set by terminal.store). */
@@ -882,6 +971,32 @@ export function moveFocus(id: PaneId, delta: number, extend: boolean, visible: r
   }
 }
 
+/** Adopt preferences from main at launch and on every prefs:changed event. */
+export function applyPreferences(next: Preferences): void {
+  const sortChanged = next.defaultSortKey !== state.defaultSortKey || next.defaultSortDir !== state.defaultSortDir;
+  setApp({
+    showHidden: next.showHidden,
+    defaultConcurrency: next.defaultConcurrency,
+    calculateFolderSizes: next.calculateFolderSizes,
+    calculateRemoteFolderSizes: next.calculateRemoteFolderSizes,
+    defaultSortKey: next.defaultSortKey,
+    defaultSortDir: next.defaultSortDir,
+    foldersFirst: next.foldersFirst,
+    rowDensity: next.rowDensity,
+    previewMaxBytes: next.previewMaxBytes,
+    speedUnit: next.speedUnit,
+    speedStatsWindowSeconds: next.speedStatsWindowSeconds,
+    speedLimitEnabled: next.speedLimitEnabled,
+    speedLimitMBps: next.speedLimitMBps,
+    transferPanelSide: next.transferPanelSide,
+    defaultKeepaliveSeconds: next.defaultKeepaliveSeconds,
+  });
+  if (sortChanged) {
+    setPane("left", { sortKey: next.defaultSortKey, sortDir: next.defaultSortDir });
+    setPane("right", { sortKey: next.defaultSortKey, sortDir: next.defaultSortDir });
+  }
+}
+
 export async function initApp(): Promise<void> {
   initLiveRefresh();
   const [home, folders, vols, prefs] = await Promise.all([
@@ -890,34 +1005,9 @@ export async function initApp(): Promise<void> {
     window.crane.fs.volumes(),
     window.crane.prefs.get(),
   ]);
-  function adoptPreferences(next: typeof prefs): void {
-    const sortChanged = next.defaultSortKey !== state.defaultSortKey || next.defaultSortDir !== state.defaultSortDir;
-    setApp({
-      showHidden: next.showHidden,
-      defaultConcurrency: next.defaultConcurrency,
-      calculateFolderSizes: next.calculateFolderSizes,
-      calculateRemoteFolderSizes: next.calculateRemoteFolderSizes,
-      defaultSortKey: next.defaultSortKey,
-      defaultSortDir: next.defaultSortDir,
-      foldersFirst: next.foldersFirst,
-      rowDensity: next.rowDensity,
-      previewMaxBytes: next.previewMaxBytes,
-      speedUnit: next.speedUnit,
-      speedStatsWindowSeconds: next.speedStatsWindowSeconds,
-      speedLimitEnabled: next.speedLimitEnabled,
-      speedLimitMBps: next.speedLimitMBps,
-      transferPanelSide: next.transferPanelSide,
-      defaultKeepaliveSeconds: next.defaultKeepaliveSeconds,
-    });
-    if (sortChanged) {
-      setPane("left", { sortKey: next.defaultSortKey, sortDir: next.defaultSortDir });
-      setPane("right", { sortKey: next.defaultSortKey, sortDir: next.defaultSortDir });
-    }
-  }
-
   setApp({ knownFolders: folders, volumes: vols });
-  adoptPreferences(prefs);
-  window.crane.prefs.onChange(adoptPreferences);
+  applyPreferences(prefs);
+  window.crane.prefs.onChange(applyPreferences);
   await navigate("left", home, "replace");
 }
 
