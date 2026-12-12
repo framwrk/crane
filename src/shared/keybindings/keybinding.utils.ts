@@ -16,6 +16,8 @@ import {
 import type { CommandBindings, CommandId, KeyIssue, KeybindingIssue } from "./keybinding.types";
 
 const MODIFIER_ORDER = ["cmd", "ctrl", "alt", "shift"] as const;
+/** Display order follows macOS menus; stored keys keep the canonical order above. */
+const DISPLAY_MODIFIER_ORDER = ["ctrl", "alt", "shift", "cmd"] as const;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
@@ -53,7 +55,13 @@ export function parseKey(input: string): string | null {
 
 export function displayParts(key: string): string[] {
   const parts = key.split("+");
-  return parts.map((part) => MODIFIER_LABELS[part] ?? KEY_LABELS[part] ?? part.toUpperCase());
+  const base = parts[parts.length - 1];
+  const modifiers = parts.slice(0, -1);
+  const ordered = [
+    ...DISPLAY_MODIFIER_ORDER.filter((modifier) => modifiers.includes(modifier)),
+    ...modifiers.filter((modifier) => !DISPLAY_MODIFIER_ORDER.includes(modifier as (typeof DISPLAY_MODIFIER_ORDER)[number])),
+  ];
+  return [...ordered, base].map((part) => MODIFIER_LABELS[part] ?? KEY_LABELS[part] ?? part.toUpperCase());
 }
 
 export function formatKey(key: string): string {
