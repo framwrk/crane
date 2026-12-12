@@ -477,9 +477,11 @@ export function integrationCases(root: string, s: Servers): Case[] {
       "Add the active connection to Favorites from the pane header",
       async (ui) => {
         const name = "crane@127.0.0.1";
-        const starIn = (id = "right"): string => `${pane(id)}.querySelector('[aria-label="Add to Favorites"]')`;
+        // The right pane is not mounted until the connection succeeds, so a
+        // missing pane means no star; a mounted pane must not show one early.
+        const starIn = (id = "right"): string => `${pane(id)}?.querySelector('[aria-label="Add to Favorites"]')`;
         const rows = "document.querySelectorAll('aside[aria-label=\"Locations and connections\"] button[draggable=true]')";
-        const connectedMarker = `[...(${favorite(name)}).querySelectorAll('span[aria-hidden="true"]')].some(s=>getComputedStyle(s).backgroundColor==='rgb(48, 209, 88)')`;
+        const connectedMarker = `[...((${favorite(name)})?.querySelectorAll('span[aria-hidden="true"]') ?? [])].some(s=>getComputedStyle(s).backgroundColor==='rgb(48, 209, 88)')`;
         const secretsDir = join(ui.profile, "secrets");
         const secretCount = async (): Promise<number> => {
           try {
@@ -545,7 +547,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await pressFocused(ui, starIn());
         await ui.wait(`!(${starIn()})`, "keyboard save hides the star");
         await ui.wait(
-          `document.activeElement === ${pane("right")}.querySelector('[aria-label="More"]')`,
+          `document.activeElement === ${pane("right")}?.querySelector('[aria-label="More"]')`,
           "focus moves to More after a keyboard save",
         );
         await nativeFavorite(ui, name, "Delete");
