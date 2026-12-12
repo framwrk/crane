@@ -836,6 +836,14 @@ export class SessionManager {
     return this.mustGet(sessionId).status;
   }
 
+  /**
+   * Main-only copy of a live session's connect profile, secret included.
+   * Never return this from an IPC handler; the renderer gets only a Favorite.
+   */
+  profileOf(sessionId: string): ConnectProfile {
+    return structuredClone(this.mustGet(sessionId).profile);
+  }
+
   protocol(sessionId: string): ConnectionProtocol {
     return protocolOf(this.mustGet(sessionId).profile);
   }

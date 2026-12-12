@@ -149,6 +149,8 @@ export interface CraneApi {
     connect(id: string, attemptId?: string): Promise<ConnectResult & { favorite: Favorite }>;
     /** Dial once and disconnect, so a new favorite can be validated before saving. */
     test(profile: ConnectProfile): Promise<void>;
+    /** Save the live session's profile; the secret is read in main and never sent here. */
+    saveSession(sessionId: string, localPath?: string): Promise<{ favorite: Favorite; created: boolean }>;
   };
   hostKeys: {
     /** Subscribe to TOFU verification prompts; returns unsubscribe. */

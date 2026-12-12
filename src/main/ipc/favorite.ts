@@ -1,13 +1,14 @@
 import * as store from "../services/favorite-store.service";
+import { ADD_TO_FAVORITES_MESSAGES, MISSING_SECRET_MESSAGES } from "@shared/favorite/favorite.utils";
 import type { ConnectProfile, ConnectResult } from "@shared/sftp/sftp.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import { isSsh, isWebDav, verifiesTls } from "@shared/sftp/sftp.utils";
 import { FavoriteChannels } from "@shared/ipc/ipc.constants";
 import type { IpcResult } from "@shared/ipc/ipc.types";
-import { MISSING_SECRET_MESSAGES } from "@shared/favorite/favorite.utils";
 import { ipcMain } from "electron";
 import { parseS3Secret } from "../services/s3/s3-secret";
 import { readSecret } from "../services/secrets";
+import { saveSessionAsFavorite } from "../services/favorite-from-session";
 import { sessionManager } from "./sftp";
 
 function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) => T | Promise<T>): void {
@@ -127,6 +128,24 @@ async function testConnection(profile: ConnectProfile): Promise<void> {
   sessionManager.disconnect(sessionId);
 }
 
+function sessionClosed(): NodeJS.ErrnoException {
+  const err: NodeJS.ErrnoException = new Error(ADD_TO_FAVORITES_MESSAGES.sessionClosed);
+  err.code = "ENOSESSION";
+  return err;
+}
+
+/** The profile (with its secret) stays in main; the renderer receives a Favorite. */
+function saveLiveSession(sessionId: string, localPath?: string): { favorite: Favorite; created: boolean } {
+  if (typeof sessionId !== "string" || !sessionId) throw sessionClosed();
+  let profile: ConnectProfile;
+  try {
+    profile = sessionManager.profileOf(sessionId);
+  } catch {
+    throw sessionClosed();
+  }
+  return saveSessionAsFavorite(profile, localPath);
+}
+
 export function registerFavoriteHandlers(): void {
   handle(FavoriteChannels.list, () => store.listFavorites());
   handle(FavoriteChannels.save, (input: FavoriteInput, secret?: FavoriteSecret | null) => store.saveFavorite(input, secret));
@@ -134,4 +153,5 @@ export function registerFavoriteHandlers(): void {
   handle(FavoriteChannels.reorder, (ids: string[]) => store.reorderFavorites(ids));
   handle(FavoriteChannels.connect, connectFavorite);
   handle(FavoriteChannels.test, testConnection);
+  handle(FavoriteChannels.saveSession, saveLiveSession);
 }

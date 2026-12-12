@@ -56,6 +56,12 @@ export interface ConnectProfile {
   tlsRejectUnauthorized?: boolean;
 }
 
+/**
+ * The non-secret part of a connect profile that identifies a saved Favorite.
+ * Built with an explicit pick so a secret cannot slip in as the profile grows.
+ */
+export type ConnectionIdentity = Pick<ConnectProfile, "protocol" | "host" | "port" | "username" | "s3" | "smb" | "webdav">;
+
 export type SessionStatus = "connecting" | "connected" | "reconnecting" | "disconnected";
 
 export interface SessionStatusEvent {

@@ -153,6 +153,8 @@ const crane: CraneApi = {
     connect: (id: string, attemptId?: string): Promise<ConnectResult & { favorite: Favorite }> =>
       invoke(FavoriteChannels.connect, id, attemptId),
     test: (profile: ConnectProfile): Promise<void> => invoke(FavoriteChannels.test, profile),
+    saveSession: (sessionId: string, localPath?: string): Promise<{ favorite: Favorite; created: boolean }> =>
+      invoke(FavoriteChannels.saveSession, sessionId, localPath),
   },
   hostKeys: {
     onVerify: (cb: (prompt: HostKeyPrompt) => void): (() => void) => subscribe(HostKeyChannels.verify, cb),

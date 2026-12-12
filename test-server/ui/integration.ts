@@ -474,6 +474,90 @@ export function integrationCases(root: string, s: Servers): Case[] {
       },
     ],
     [
+      "Add the active connection to Favorites from the pane header",
+      async (ui) => {
+        const name = "crane@127.0.0.1";
+        const starIn = (id = "right"): string => `${pane(id)}.querySelector('[aria-label="Add to Favorites"]')`;
+        const rows = "document.querySelectorAll('aside[aria-label=\"Locations and connections\"] button[draggable=true]')";
+        const connectedMarker = `[...(${favorite(name)}).querySelectorAll('span[aria-hidden="true"]')].some(s=>getComputedStyle(s).backgroundColor==='rgb(48, 209, 88)')`;
+        const secretsDir = join(ui.profile, "secrets");
+        const secretCount = async (): Promise<number> => {
+          try {
+            return (await readdir(secretsDir)).length;
+          } catch {
+            return 0;
+          }
+        };
+
+        await disconnect(ui);
+        await ui.key("k", 4);
+        await form(ui, s, "sftp");
+        await ui.button("Connect");
+        assert.equal(await ui.read(`!!(${starIn()})`), false, "no star while connecting");
+        await ui.wait(`document.body.innerText.includes('Unknown Host') || ${connected()}`, "trust or connection", 20000);
+        if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
+        await finishConnect(ui);
+
+        await ui.wait(`!!(${starIn()})`, "star on the connected pane");
+        assert.equal(
+          await ui.read(`!!document.querySelector('[data-pane="left"] [aria-label="Add to Favorites"]')`),
+          false,
+          "the local pane has no star",
+        );
+
+        // Two clicks in one script tick: at most one Favorite.
+        const before = await secretCount();
+        await ui.read(`(()=>{const b=${starIn()};b.click();b.click();return true})()`);
+        await ui.wait(`!!(${favorite(name)}) && !(${starIn()})`, "one save hides the star");
+        assert.equal(
+          await ui.read(`[...(${rows})].filter(e=>e.innerText.trim()===${JSON.stringify(name)}).length`),
+          1,
+          "double click created exactly one Favorite",
+        );
+        assert.equal(await ui.read(`(${rows})[0].innerText.trim()`), name, "the new Favorite is at the top of the list");
+        await until(async () => ui.read<boolean>(connectedMarker), "the new Favorite is marked connected");
+        assert.equal(
+          await ui.read(`document.body.innerText.includes(${JSON.stringify(`Added “${name}” to Favorites`)})`),
+          true,
+          "toast names the new Favorite",
+        );
+        assert.equal(await secretCount(), before + 1, "one encrypted secret stored");
+        for (const file of (await readdir(ui.profile)).filter((n) => n.startsWith("crane.db")))
+          assert.equal((await readFile(join(ui.profile, file))).includes(Buffer.from(s.password)), false);
+
+        // Reconnect from the sidebar Favorite without a password prompt.
+        await disconnect(ui);
+        await ui.click(favorite(name));
+        await finishConnect(ui);
+        assert.equal(await ui.read("!!document.querySelector('[role=dialog]')"), false, "no password dialog on reconnect");
+        assert.equal(await ui.read(`!!(${starIn()})`), false, "a Favorite-opened connection has no star");
+
+        // Quick Connect to the same identity (Save as Favorite off) still has no star.
+        await connect(ui, s, "sftp");
+        assert.equal(await ui.read(`!!(${starIn()})`), false, "a same-identity Quick Connect has no star");
+
+        // Deleting the matching Favorite while connected brings the star back.
+        await nativeFavorite(ui, name, "Delete");
+        await ui.wait(`!(${favorite(name)})`, "Favorite deleted");
+        await ui.wait(`!!(${starIn()})`, "star returns after delete");
+
+        // Left pane follows the same rule, and saving there hides both stars.
+        await connect(ui, s, "sftp", "left");
+        await ui.wait(`!!(${starIn("left")})`, "star on the left pane");
+        assert.equal(await ui.read(`!!(${starIn()})`), true, "the right pane also offers the star");
+        await ui.button("Add to Favorites", pane("left"));
+        await ui.wait(`!(${starIn("left")}) && !(${starIn()})`, "saving from one pane hides both stars");
+        await ui.wait(`!!(${favorite(name)})`, "the left save added a Favorite");
+        await until(async () => ui.read<boolean>(connectedMarker), "left save marked connected");
+
+        await nativeFavorite(ui, name, "Delete");
+        await ui.wait(`!(${favorite(name)})`, "second Favorite deleted");
+        await disconnect(ui, "left");
+        await disconnect(ui);
+        assert.equal((await secretCount()) >= before, true, "no unrelated secret count change");
+      },
+    ],
+    [
       "Settings favorites: test connection before saving, reject bad credentials",
       async (ui) => {
         const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";

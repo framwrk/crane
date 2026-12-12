@@ -1,4 +1,4 @@
-import type { ConnectionProtocol, HostKeyPrompt, SessionStatus } from "@shared/sftp/sftp.types";
+import type { ConnectionIdentity, ConnectionProtocol, HostKeyPrompt, SessionStatus } from "@shared/sftp/sftp.types";
 import type { Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
 import type { RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
 import { localPath, remotePath } from "@shared/path/path.utils";
@@ -24,6 +24,10 @@ export type PaneBackend =
       username: string;
       /** Originating saved favorite, when this session came from one. */
       favoriteId?: string;
+      /** Non-secret identity used to match the live connection to a saved Favorite. */
+      identity: ConnectionIdentity;
+      /** Local start folder typed for this connection, saved with a new Favorite. */
+      startLocalPath?: string;
       status: SessionStatus;
       statusDetail?: string;
       /** S3 identity; absent for SSH/FTP sessions. */
@@ -141,6 +145,8 @@ export interface AppState {
   /** Create-favorite form is open; the dialog switches to add mode. */
   addingFavorite: boolean;
   favorites: Favorite[];
+  /** Sessions with an Add-to-Favorites save in flight; the header star disables. */
+  savingFavoriteSessions: ReadonlySet<string>;
   hostKeyPrompts: HostKeyPrompt[];
   toasts: Toast[];
   inspectorOpen: boolean;
@@ -207,6 +213,7 @@ let state: AppState = {
   editingFavorite: null,
   addingFavorite: false,
   favorites: [],
+  savingFavoriteSessions: new Set(),
   hostKeyPrompts: [],
   toasts: [],
   inspectorOpen: false,
@@ -682,6 +689,23 @@ export function setAddingFavorite(open: boolean): void {
 
 export function setFavorites(favorites: Favorite[]): void {
   setApp({ favorites });
+}
+
+export function setFavoriteSaving(sessionId: string, saving: boolean): void {
+  const next = new Set(state.savingFavoriteSessions);
+  if (saving) next.add(sessionId);
+  else next.delete(sessionId);
+  setApp({ savingFavoriteSessions: next });
+}
+
+/** Point the panes showing this live session at the Favorite just created for it. */
+export function linkPaneFavorite(sessionId: string, favoriteId: string): void {
+  for (const id of ["left", "right"] as const) {
+    const backend = state.panes[id].backend;
+    if (backend.kind === "sftp" && backend.sessionId === sessionId) {
+      setPane(id, { backend: { ...backend, favoriteId } });
+    }
+  }
 }
 
 export function setInspectorOpen(open: boolean): void {

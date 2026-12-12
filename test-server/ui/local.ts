@@ -1031,6 +1031,23 @@ export function localCases(root: string): Case[] {
         await ui.wait("!document.querySelector('[role=dialog]')", "connect dialog closes");
       },
     ],
+    [
+      "local panes never show Add to Favorites",
+      async (ui) => {
+        await ui.go(files);
+        assert.equal(
+          await ui.read<number>(`document.querySelectorAll('[aria-label="Add to Favorites"]').length`),
+          0,
+          "a local pane must not offer Add to Favorites",
+        );
+        await ui.button("Refresh");
+        assert.equal(
+          await ui.read<number>(`document.querySelectorAll('[aria-label="Add to Favorites"]').length`),
+          0,
+          "refreshing the local pane must not add the star",
+        );
+      },
+    ],
   ];
 }
 

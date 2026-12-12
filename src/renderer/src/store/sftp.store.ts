@@ -91,6 +91,16 @@ export async function connectRemote(profile: ConnectProfile, localPath?: string,
       host: profile.host,
       username: profile.username,
       ...(seededFavoriteId ? { favoriteId: seededFavoriteId } : {}),
+      identity: {
+        protocol: profile.protocol ?? "sftp",
+        host: profile.host,
+        port: profile.port,
+        username: profile.username,
+        ...(profile.s3 ? { s3: profile.s3 } : {}),
+        ...(profile.smb ? { smb: profile.smb } : {}),
+        ...(profile.webdav ? { webdav: profile.webdav } : {}),
+      },
+      ...(localPath ? { startLocalPath: localPath } : {}),
       status: "connected",
       ...(profile.s3
         ? {

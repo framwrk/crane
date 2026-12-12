@@ -227,6 +227,11 @@ Click **Connect** to connect. Turn on **Save as Favorite** at the bottom of the 
 settings once the connection succeeds. The **Favorite name** and **Label** fields appear only while
 the switch is on; with it off, nothing is saved and those fields stay hidden.
 
+A connected remote pane that is not saved yet shows a ★ **Add to Favorites** button in its header,
+next to **More** and **Disconnect**. One click saves the connection with the default name, its
+settings and its secret, and the new Favorite joins the top of the sidebar list. The button is
+hidden while a Favorite already matches the connection by protocol, host, port and username.
+
 **SSH agent authentication** (SFTP and SCP only) signs with a key held by your SSH agent over `SSH_AUTH_SOCK`,
 including 1Password's SSH agent. Crane never reads or stores the key. The agent must be running with
 at least one usable key loaded; if `SSH_AUTH_SOCK` is unset, the socket is unreachable, or the agent
@@ -459,7 +464,7 @@ the chosen label color, including a custom color picked in the Color picker.
 
 | Action   | How                                                                                                          |
 | -------- | ------------------------------------------------------------------------------------------------------------ |
-| Save one | Turn on **Save as Favorite** in Quick Connect, then connect; or add one directly in **Settings → Favorites** |
+| Save one | Turn on **Save as Favorite** in Quick Connect, then connect; click ★ **Add to Favorites** in a connected pane's header; or add one directly in **Settings → Favorites** |
 | Connect  | Click it in the sidebar                                                                                      |
 | Edit     | Right-click → **Edit**                                                                                       |
 | Delete   | Right-click → **Delete**                                                                                     |
@@ -745,8 +750,8 @@ The **Favorites** tab manages every saved connection in one list. Each row shows
 | Reorder | The up and down arrows move the favorite; the sidebar follows the new order.                                                                                                                                                                                                                    |
 | Delete  | The trash button asks for confirmation, then removes the favorite and its saved secret.                                                                                                                                                                                                         |
 
-Favorites can still be saved with **Save as Favorite** in Connect to Server; the tab adds them
-without connecting a pane.
+Favorites can still be saved with **Save as Favorite** in Connect to Server or with ★ **Add to
+Favorites** in a connected pane's header; the tab adds them without connecting a pane.
 
 ### Transfers
 
