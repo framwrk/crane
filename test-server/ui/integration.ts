@@ -8,10 +8,8 @@ import { createReadStream } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-const connected = (id = "right"): string =>
-  id === "left"
-    ? `!!${pane(id)}?.querySelector('[aria-label="Restore Local Pane"]')`
-    : `!!${pane(id)}?.querySelector('[aria-label=Disconnect]')`;
+// Only a remote pane's header carries the More menu.
+const connected = (id = "right"): string => `!!${pane(id)}?.querySelector('[aria-label=More]')`;
 const job = "[...document.querySelectorAll('#transfer-panel-jobs > [role=listitem]')].at(-1)";
 const panelExpanded = "!!document.querySelector('section[aria-label=\"Transfer queue\"] [aria-expanded=true]')";
 const favorite = (name: string): string =>
@@ -54,8 +52,13 @@ async function pressFocused(ui: ElectronUI, expression: string): Promise<void> {
   });
 }
 
+/** ⌘W disconnects the active remote pane; the left pane returns to the local disk. */
+async function closeRemote(ui: ElectronUI, id: string): Promise<void> {
+  await ui.click(`${pane(id)}?.querySelector('div[title]')`);
+  ui.native('keystroke "w" using command down');
+}
 async function disconnect(ui: ElectronUI, id = "right"): Promise<void> {
-  if (await ui.read(connected(id))) await ui.button(id === "left" ? "Restore Local Pane" : "Disconnect", pane(id));
+  if (await ui.read(connected(id))) await closeRemote(ui, id);
   await ui.wait(`!(${connected(id)})`, "pane disconnected");
 }
 async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"): Promise<void> {
@@ -82,8 +85,12 @@ async function finishConnect(ui: ElectronUI, id = "right"): Promise<void> {
 }
 async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", auth = "password"): Promise<void> {
   await disconnect(ui, id);
-  if (id === "left") await ui.button("Replace Local Pane with Remote…");
-  else await ui.key("k", 4);
+  if (id === "left") {
+    // ⌘K targets the active pane once the right pane is connected.
+    assert.equal(await ui.read(connected("right")), true, "left connections need a connected right pane");
+    await ui.click(grid("left"));
+  }
+  await ui.key("k", 4);
   await form(ui, s, p, auth);
   if (p === "ftps") await ui.click("document.querySelector('[role=checkbox][aria-label=\"Verify TLS certificate\"]')");
   await ui.button("Connect");
@@ -1091,42 +1098,29 @@ export function integrationCases(root: string, s: Servers): Case[] {
       assert.equal(await readFile(join(s.path("ftp"), name), "utf8"), "remote original");
       await retry(ui);
       assert.equal(await hash(join(s.path("sftp"), name)), await hash(join(s.path("ftp"), name)));
-      await ui.button("Restore Local Pane");
+      await disconnect(ui, "left");
       await ui.wait(`!(${connected("left")}) && ${connected()}`);
       await ui.wait(`${grid()}.getAttribute('aria-label')==='Local files'`);
     },
   ]);
   cases.push([
-    "local pane header only offers Replace in the left pane",
+    "pane headers offer no connect or disconnect buttons",
     async (ui) => {
-      // The previous case leaves the right pane connected; without a local
-      // pane the sidebar's Home control is disabled, so reset it first.
-      await disconnect(ui, "right");
+      // The previous case leaves the right pane connected, which lets ⌘K target the left pane.
       await connect(ui, s, "sftp", "left");
+      await disconnect(ui, "right");
       await ui.button("Home", `document.querySelector('aside[aria-label="Locations and connections"]')`);
       await ui.wait(`${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local pane");
-      assert.equal(
-        await ui.read(`!!${pane("right")}?.querySelector('[aria-label="Replace Local Pane with Remote…"]')`),
-        false,
-        "right local pane does not offer Replace",
-      );
-      assert.equal(
-        await ui.read(`!!${pane("left")}?.querySelector('[aria-label="Restore Local Pane"]')`),
-        true,
-        "left remote keeps Restore",
-      );
+      for (const label of ["Replace Local Pane with Remote…", "Restore Local Pane", "Disconnect"]) {
+        assert.equal(
+          await ui.read(`!!document.querySelector('[data-pane] [aria-label="${label}"]')`),
+          false,
+          `no ${label} button`,
+        );
+      }
 
-      await ui.button("Restore Local Pane", pane("left"));
-      await ui.wait(`!${pane("left")}?.querySelector('[aria-label="Restore Local Pane"]')`, "left local restored");
-      assert.equal(
-        await ui.read(`!!${pane("left")}?.querySelector('[aria-label="Replace Local Pane with Remote…"]')`),
-        true,
-        "left local exposes Replace",
-      );
-      await ui.button("Replace Local Pane with Remote…", pane("left"));
-      await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "targeted connect dialog");
-      await ui.key("Escape");
-      await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
+      await disconnect(ui, "left");
+      await ui.wait(`${grid("left")}.getAttribute('aria-label')==='Local files'`, "left local restored");
     },
   ]);
   cases.push([
@@ -1138,8 +1132,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
           await ui.click(grid(id));
           await ui.button("Refresh");
           await ui.wait(`${pane(id)}?.getAttribute('aria-busy')==='true'`, "listing is pending");
-          if (id === "left") await ui.button("Restore Local Pane");
-          else await ui.button("Disconnect", pane(id));
+          await closeRemote(ui, id);
           await ui.wait(`!(${connected(id)})`, "remote backend removed");
           const deadline = Date.now() + 4500;
           await until(
@@ -1259,7 +1252,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await ui.fill(field("Password"), s.password);
       await ui.button("Connect");
       await ui.wait(
-        `document.body.innerText.includes('Unknown Host') || !!${pane("right")}?.querySelector('[aria-label=Disconnect]')`,
+        `document.body.innerText.includes('Unknown Host') || !!${pane("right")}?.querySelector('[aria-label=More]')`,
         "seeded favorite connected",
         25000,
       );

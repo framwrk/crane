@@ -1,6 +1,7 @@
 import { type ConnectionAttempt, useAppState } from "@/store/pane.store";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ProtocolBadge } from "./ProtocolBadge";
 import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
 import { cancelConnection } from "@/store/sftp.store";
 import { cn } from "@/lib/utils";
@@ -63,6 +64,7 @@ export function PendingPane({
             aria-hidden="true"
             className="bg-caution size-2 shrink-0 rounded-full"
           />
+          <ProtocolBadge protocol={attempt.protocol} />
           <span className="max-w-[220px] truncate text-[13px] leading-[18px] font-semibold">{attempt.host}</span>
           <span className="text-muted-foreground hidden truncate text-[12px] @min-[360px]:inline">Connecting…</span>
           <div className="flex-1" />

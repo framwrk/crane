@@ -3,12 +3,10 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Eject,
   Ellipsis,
   Folder,
   HardDrive,
   RefreshCw,
-  Server,
   SquareTerminal,
   Star,
 } from "lucide-react";
@@ -17,7 +15,6 @@ import {
   type PaneId,
   getState,
   navigate,
-  openQuickConnect,
   pathLib,
   refresh,
   setActive,
@@ -31,12 +28,14 @@ import { disconnectPane, reconnectPane } from "@/store/sftp.store";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FileList } from "./FileList";
+import { ProtocolBadge } from "./ProtocolBadge";
 import type { SortKey } from "@shared/fs/fs.types";
 import { TerminalView } from "./TerminalView";
 import { cn } from "@/lib/utils";
 import { displayParts } from "@shared/keybindings/keybinding.utils";
 import { formatBytes } from "@/lib/format.utils";
 import { isSsh } from "@shared/sftp/sftp.utils";
+import { paneHostLabel } from "@/lib/pane-host.utils";
 import { toggleTerminal } from "@/store/terminal.store";
 import { useKeybindings } from "@/store/keybinding.store";
 import { visibleEntries } from "@/lib/entry.utils";
@@ -66,7 +65,7 @@ function PaneViewToggle({
     <div
       role="group"
       aria-label="Pane view"
-      className={cn("mr-1 flex h-[22px] shrink-0 items-center rounded-full bg-[var(--fill)] p-0.5", disabled && "opacity-45")}
+      className={cn("bg-fill flex h-5.5 shrink-0 items-center rounded-full p-0.5", disabled && "opacity-45")}
     >
       <button
         type="button"
@@ -504,7 +503,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
   const terminalView = pane.view === "terminal";
   const isLeft = paneId === "left";
   const protocolLabel = remote ? remote.protocol.toUpperCase() : "";
-  const remoteHost = s3 ? s3.bucket : remote ? `${remote.host}${remote.smbShare ? `/${remote.smbShare}` : ""}` : "";
+  const remoteHost = remote ? paneHostLabel(remote.host, { bucket: s3?.bucket, share: remote.smbShare }) : "";
   const remoteTitle = s3
     ? `S3 — ${s3.bucket} — ${s3.endpoint ? endpointHost(s3.endpoint) : "AWS"} — ${s3.region}${s3.prefix ? ` — ${s3.prefix}` : ""}`
     : remote
@@ -529,7 +528,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
     >
       <div
         className={cn(
-          "border-border flex shrink-0 flex-col gap-[3px] border-b py-[6px]",
+          "border-border flex shrink-0 flex-col gap-[3px] border-b py-1.5",
           isActive &&
             "[html[data-window-inactive]_&]:border-b-border border-b-[color:color-mix(in_srgb,var(--primary)_45%,transparent)]",
         )}
@@ -548,17 +547,9 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
               terminalView={terminalView}
               shortcut={terminalShortcut}
             />
-            {isLeft && (
-              <PaneIconButton
-                label="Replace Local Pane with Remote…"
-                icon={Server}
-                disabled={app.connecting !== null}
-                onClick={() => openQuickConnect(null, "left")}
-              />
-            )}
           </div>
         ) : (
-          <div className="flex h-[22px] items-center gap-1 pr-2 pl-3">
+          <div className="flex h-[22px] items-center gap-1 pr-2 pl-2">
             <div
               className="flex h-[22px] min-w-0 items-center gap-1.5 rounded-[5px] px-1"
               title={remoteTitle}
@@ -567,9 +558,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                 aria-hidden="true"
                 className={cn("size-2 shrink-0 rounded-full", statusDotClass)}
               />
-              <span className="text-muted-foreground rounded-[5px] bg-[var(--fill)] px-[5px] py-px font-mono text-[10px] leading-3 font-semibold uppercase">
-                {protocolLabel}
-              </span>
+              {remote && <ProtocolBadge protocol={remote.protocol} />}
               <span
                 className={cn(
                   "max-w-[220px] truncate text-[13px] leading-[18px] font-semibold",
@@ -623,11 +612,6 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                   if (choice === "close") void disconnectPane(paneId);
                 })();
               }}
-            />
-            <PaneIconButton
-              label={isLeft ? "Restore Local Pane" : "Disconnect"}
-              icon={Eject}
-              onClick={() => void disconnectPane(paneId)}
             />
           </div>
         )}

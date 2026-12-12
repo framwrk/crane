@@ -22,6 +22,7 @@ import {
 import { closeIfCancelled, dropIfCancelled, rememberLeftLocalPane } from "./sftp.store";
 import { connectionIdentityFromFavorite, favoriteMatchesProfile, isMissingSecretError } from "@shared/favorite/favorite.utils";
 import { expandHome } from "@shared/path/path.utils";
+import { paneHostLabel } from "../lib/pane-host.utils";
 
 export async function loadFavorites(): Promise<void> {
   try {
@@ -150,7 +151,20 @@ export async function reorderFavorites(ids: string[]): Promise<void> {
 export async function connectFavorite(favoriteId: string, paneId: PaneId = "right"): Promise<void> {
   const favorite = getState().favorites.find((f) => f.id === favoriteId);
   if (!favorite) return;
-  const attemptId = beginConnection({ paneId, label: favorite.name, host: favorite.host, favoriteId });
+  const attemptId = beginConnection({
+    paneId,
+    label: favorite.name,
+    host: paneHostLabel(
+      favorite.host,
+      favorite.protocol === "s3"
+        ? { bucket: favorite.s3Bucket }
+        : favorite.protocol === "smb"
+          ? { share: favorite.smbShare }
+          : {},
+    ),
+    protocol: favorite.protocol,
+    favoriteId,
+  });
   if (!attemptId) {
     const pending = getState().connecting;
     pushToast(`Connecting to ${pending?.label ?? "another server"} — wait for it to finish`, "info");

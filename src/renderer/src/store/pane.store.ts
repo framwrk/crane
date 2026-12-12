@@ -90,8 +90,10 @@ export interface ConnectionAttempt {
   paneId: PaneId;
   /** Server identity shown while the connection opens. */
   label: string;
-  /** Host shown in the pane chip, matching the connected pane's chip. */
+  /** Host shown in the pane chip, built with paneHostLabel to match the connected pane's chip. */
   host: string;
+  /** Shown in the pane chip's badge so the host keeps its place once connected. */
+  protocol: ConnectionProtocol;
   /** Set when the attempt came from a favorite, so its row can show progress. */
   favoriteId?: string;
 }
