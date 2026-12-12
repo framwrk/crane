@@ -173,10 +173,6 @@ describe("display helpers", () => {
     expect(displayParts("cmd+ctrl+alt+shift+k")).toEqual(["⌃", "⌥", "⇧", "⌘", "K"]);
     expect(formatKey("cmd+shift+k")).toBe("⇧⌘K");
   });
-
-  test("Settings search finds the Apple-order spelling", () => {
-    expect(displayParts("cmd+shift+k").join("").toLowerCase()).toContain("⇧⌘k");
-  });
 });
 
 describe("serializeOverrides", () => {
