@@ -541,6 +541,17 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await ui.wait(`!(${favorite(name)})`, "Favorite deleted");
         await ui.wait(`!!(${starIn()})`, "star returns after delete");
 
+        // A keyboard save must not drop focus when the star unmounts.
+        await pressFocused(ui, starIn());
+        await ui.wait(`!(${starIn()})`, "keyboard save hides the star");
+        await ui.wait(
+          `document.activeElement === ${pane("right")}.querySelector('[aria-label="More"]')`,
+          "focus moves to More after a keyboard save",
+        );
+        await nativeFavorite(ui, name, "Delete");
+        await ui.wait(`!(${favorite(name)})`, "keyboard-saved Favorite deleted");
+        await ui.wait(`!!(${starIn()})`, "star returns after the keyboard-saved Favorite is deleted");
+
         // Left pane follows the same rule, and saving there hides both stars.
         await connect(ui, s, "sftp", "left");
         await ui.wait(`!!(${starIn("left")})`, "star on the left pane");

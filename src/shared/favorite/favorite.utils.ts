@@ -60,6 +60,56 @@ export function favoriteMatchesProfile(favorite: Favorite, profile: ConnectionId
   return true;
 }
 
+/**
+ * Non-secret identity for a live connection. Both connect paths build their
+ * pane identity here, so the star's same-connection rule sees every protocol
+ * field (S3 bucket/endpoint/region, SMB share/domain, WebDAV root).
+ */
+export function connectionIdentityFromProfile(profile: ConnectProfile): ConnectionIdentity {
+  return {
+    protocol: profile.protocol ?? "sftp",
+    host: profile.host,
+    port: profile.port,
+    username: profile.username,
+    ...(profile.s3 ? { s3: profile.s3 } : {}),
+    ...(profile.smb ? { smb: profile.smb } : {}),
+    ...(profile.webdav ? { webdav: profile.webdav } : {}),
+  };
+}
+
+/** The same identity rebuilt from a saved Favorite, for a Favorite-opened session. */
+export function connectionIdentityFromFavorite(favorite: Favorite): ConnectionIdentity {
+  const protocol = favorite.protocol;
+  return {
+    protocol,
+    host: favorite.host,
+    port: favorite.port,
+    username: favorite.username,
+    ...(protocol === "s3"
+      ? {
+          s3: {
+            ...(favorite.s3Preset ? { preset: favorite.s3Preset } : {}),
+            ...(favorite.s3Endpoint ? { endpoint: favorite.s3Endpoint } : {}),
+            region: favorite.s3Region ?? "",
+            bucket: favorite.s3Bucket ?? favorite.host,
+            forcePathStyle: favorite.s3ForcePathStyle,
+          },
+        }
+      : {}),
+    ...(protocol === "smb"
+      ? {
+          smb: {
+            share: favorite.smbShare ?? "",
+            ...(favorite.smbDomain ? { domain: favorite.smbDomain } : {}),
+          },
+        }
+      : {}),
+    ...((protocol === "webdav" || protocol === "webdavs") && favorite.webdavRoot
+      ? { webdav: { root: favorite.webdavRoot } }
+      : {}),
+  };
+}
+
 /** App-owned text for a save that arrives after its live session has gone. */
 export const ADD_TO_FAVORITES_MESSAGES = {
   sessionClosed: "The connection has closed",

@@ -8,6 +8,7 @@ import { SSH_AUTH_EXHAUSTED_CODE, SSH_AUTH_EXHAUSTED_MESSAGE } from "@shared/sft
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cancelConnection, connectRemote, isCancelledConnection } from "@/store/sftp.store";
+import { connectWithFavoriteSave, saveFavorite } from "@/store/favorite.store";
 import { isSsh, isWebDav, verifiesTls } from "@shared/sftp/sftp.utils";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,6 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { normalizeHexColor } from "@shared/favorite/favorite.utils";
 import { s3ProviderChanged } from "./connect-form.utils";
-import { saveFavorite } from "@/store/favorite.store";
 
 const PROTOCOLS: Record<ConnectionProtocol, string> = {
   sftp: "SFTP",
@@ -505,17 +505,14 @@ export function ConnectForm({
     setBusy(true);
     setError(null);
     try {
-      const opening = connectRemote(
-        buildProfile(),
-        targetPane === "right" ? localPathField.trim() || undefined : undefined,
+      const opening = connectWithFavoriteSave(
         targetPane,
+        () =>
+          connectRemote(buildProfile(), targetPane === "right" ? localPathField.trim() || undefined : undefined, targetPane),
+        addToFavorites ? () => saveFavorite(favoriteInput(), enteredSecret()) : null,
       );
       dismissConnectionToast();
       await opening;
-      if (addToFavorites) {
-        const saved = await saveFavorite(favoriteInput(), enteredSecret());
-        if (saved) pushToast(`Added “${saved.name}” to Favorites`, "info");
-      }
     } catch (err) {
       setBusy(false);
       if (!isCancelledConnection(err)) showError(describeError(err));

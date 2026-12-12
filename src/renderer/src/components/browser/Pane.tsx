@@ -26,7 +26,7 @@ import {
   useAppState,
 } from "@/store/pane.store";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { addPaneToFavorites, shouldShowAddFavorite } from "@/store/favorite.store";
+import { addPaneToFavorites, focusAfterFavoriteSave, paneAddFavoriteVisible } from "@/store/favorite.store";
 import { disconnectPane, reconnectPane } from "@/store/sftp.store";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -155,25 +155,33 @@ function PaneIconButton({
   icon,
   onClick,
   disabled,
+  ariaDisabled,
+  buttonRef,
   className,
 }: {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   onClick?: () => void;
   disabled?: boolean;
+  /** Busy state that keeps focus (e.g. a save in flight); the click guard is the caller's. */
+  ariaDisabled?: boolean;
+  buttonRef?: React.Ref<HTMLButtonElement>;
   className?: string;
 }): React.JSX.Element {
   const Icon = icon;
   return (
     <Tooltip>
       <TooltipTrigger
+        ref={buttonRef}
         type="button"
         aria-label={label}
+        aria-disabled={ariaDisabled || undefined}
         disabled={disabled}
         onClick={onClick}
         className={cn(
           "text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/55 grid size-[22px] shrink-0 place-items-center rounded-[5px] transition-colors duration-[120ms] outline-none focus-visible:ring-2",
           "disabled:pointer-events-none disabled:opacity-40",
+          "aria-disabled:hover:text-muted-foreground aria-disabled:opacity-40 aria-disabled:hover:bg-transparent",
           className,
         )}
       >
@@ -467,6 +475,8 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
   const terminalKey = bindings.effective["panels.toggleTerminal"];
   const terminalShortcut = terminalKey ? displayParts(terminalKey).join("") : "";
   const showFolderIcons = useShowFolderIconsInPath();
+  const starRef = useRef<HTMLButtonElement>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
 
   const visible = useMemo(
     () => visibleEntries(pane.entries, pane.sortKey, pane.sortDir, app.showHidden, app.foldersFirst),
@@ -578,17 +588,23 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                 disabled={remote.status !== "connected" && !pane.terminalId}
               />
             )}
-            {remote && shouldShowAddFavorite(remote, app.favorites) && (
+            {remote && paneAddFavoriteVisible(remote, app.favorites, app.favoriteSavePanes, paneId) && (
               <PaneIconButton
                 label="Add to Favorites"
                 icon={Star}
-                disabled={app.savingFavoriteSessions.has(remote.sessionId)}
-                onClick={() => void addPaneToFavorites(paneId)}
+                buttonRef={starRef}
+                ariaDisabled={app.savingFavoriteSessions.has(remote.sessionId)}
+                onClick={() => {
+                  if (app.savingFavoriteSessions.has(remote.sessionId)) return;
+                  const starHadFocus = document.activeElement === starRef.current;
+                  void addPaneToFavorites(paneId).then((saved) => focusAfterFavoriteSave(saved, starHadFocus, moreRef.current));
+                }}
               />
             )}
             <PaneIconButton
               label="More"
               icon={Ellipsis}
+              buttonRef={moreRef}
               onClick={() => {
                 void (async () => {
                   const choice = await window.crane.ui.contextMenu([

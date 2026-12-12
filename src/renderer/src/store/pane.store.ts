@@ -147,6 +147,11 @@ export interface AppState {
   favorites: Favorite[];
   /** Sessions with an Add-to-Favorites save in flight; the header star disables. */
   savingFavoriteSessions: ReadonlySet<string>;
+  /**
+   * Panes whose connect flow still has a Save as Favorite save to finish. The
+   * star waits for it so one connection cannot become two Favorites.
+   */
+  favoriteSavePanes: ReadonlySet<PaneId>;
   hostKeyPrompts: HostKeyPrompt[];
   toasts: Toast[];
   inspectorOpen: boolean;
@@ -214,6 +219,7 @@ let state: AppState = {
   addingFavorite: false,
   favorites: [],
   savingFavoriteSessions: new Set(),
+  favoriteSavePanes: new Set(),
   hostKeyPrompts: [],
   toasts: [],
   inspectorOpen: false,
@@ -696,6 +702,15 @@ export function setFavoriteSaving(sessionId: string, saving: boolean): void {
   if (saving) next.add(sessionId);
   else next.delete(sessionId);
   setApp({ savingFavoriteSessions: next });
+}
+
+/** Mark a pane's connect flow as still saving its Favorite; the header star waits. */
+export function setFavoriteSavePending(paneId: PaneId, pending: boolean): void {
+  if (pending === state.favoriteSavePanes.has(paneId)) return;
+  const next = new Set(state.favoriteSavePanes);
+  if (pending) next.add(paneId);
+  else next.delete(paneId);
+  setApp({ favoriteSavePanes: next });
 }
 
 /** Point the panes showing this live session at the Favorite just created for it. */

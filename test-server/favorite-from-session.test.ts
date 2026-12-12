@@ -1,5 +1,5 @@
 import type { Favorite, FavoriteSecret } from "../src/shared/favorite/favorite.types";
-import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, mock, setSystemTime, test } from "bun:test";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
 import Database from "better-sqlite3";
 
@@ -274,17 +274,24 @@ test("U3: every protocol round-trips through the store and still matches by favo
 
 test("U4: a second save for the same connection creates nothing", () => {
   const live = profile({ host: "once.test", username: "once" });
-  const first = fromSession.saveSessionAsFavorite(live, "/tmp/a");
-  expect(first.created).toBe(true);
-  // A new Favorite sorts to the top of the sidebar, like Save as Favorite.
-  expect(store.listFavorites()[0]?.id).toBe(first.favorite.id);
-  const before = (db.prepare("SELECT COUNT(*) AS n FROM favorites").get() as { n: number }).n;
+  // The sidebar orders by created_at; pin the clock so the new row cannot tie
+  // with a Favorite saved earlier in this file within the same millisecond.
+  setSystemTime(new Date("2100-01-01T00:00:00.000Z"));
+  try {
+    const first = fromSession.saveSessionAsFavorite(live, "/tmp/a");
+    expect(first.created).toBe(true);
+    // A new Favorite sorts to the top of the sidebar, like Save as Favorite.
+    expect(store.listFavorites()[0]?.id).toBe(first.favorite.id);
+    const before = (db.prepare("SELECT COUNT(*) AS n FROM favorites").get() as { n: number }).n;
 
-  const second = fromSession.saveSessionAsFavorite(live, "/tmp/b");
-  expect(second.created).toBe(false);
-  expect(second.favorite.id).toBe(first.favorite.id);
-  const after = (db.prepare("SELECT COUNT(*) AS n FROM favorites").get() as { n: number }).n;
-  expect(after).toBe(before);
+    const second = fromSession.saveSessionAsFavorite(live, "/tmp/b");
+    expect(second.created).toBe(false);
+    expect(second.favorite.id).toBe(first.favorite.id);
+    const after = (db.prepare("SELECT COUNT(*) AS n FROM favorites").get() as { n: number }).n;
+    expect(after).toBe(before);
+  } finally {
+    setSystemTime();
+  }
 });
 
 test("U4b: the typed local start folder is saved, and an absent one is dropped", () => {

@@ -15,11 +15,12 @@ import {
   pushToast,
   setActive,
   setBackend,
+  setFavoriteSavePending,
   setFavoriteSaving,
   setFavorites,
 } from "./pane.store";
 import { closeIfCancelled, dropIfCancelled, rememberLeftLocalPane } from "./sftp.store";
-import { favoriteMatchesProfile, isMissingSecretError } from "@shared/favorite/favorite.utils";
+import { connectionIdentityFromFavorite, favoriteMatchesProfile, isMissingSecretError } from "@shared/favorite/favorite.utils";
 import { expandHome } from "@shared/path/path.utils";
 
 export async function loadFavorites(): Promise<void> {
@@ -48,18 +49,36 @@ const savingSessions = new Set<string>();
  * The header star shows only for a connected remote pane whose connection is
  * not already a Favorite by the same-connection rule. It deliberately ignores
  * favoriteId: editing a Favorite so it no longer matches brings the star back.
+ * It also waits while the pane's connect flow is still saving Save as Favorite.
  */
-export function shouldShowAddFavorite(backend: PaneBackend, favorites: readonly Favorite[]): boolean {
-  if (backend.kind !== "sftp" || backend.status !== "connected") return false;
+export function shouldShowAddFavorite(
+  backend: PaneBackend,
+  favorites: readonly Favorite[],
+  favoriteSavePending = false,
+): boolean {
+  if (backend.kind !== "sftp" || backend.status !== "connected" || favoriteSavePending) return false;
   return !favorites.some((favorite) => favoriteMatchesProfile(favorite, backend.identity));
 }
 
+/**
+ * The Pane header's gate: the same-connection rule plus the connect flow's
+ * save gate for that pane. Required inputs keep the gate from being dropped.
+ */
+export function paneAddFavoriteVisible(
+  backend: PaneBackend,
+  favorites: readonly Favorite[],
+  favoriteSavePanes: ReadonlySet<PaneId>,
+  paneId: PaneId,
+): boolean {
+  return shouldShowAddFavorite(backend, favorites, favoriteSavePanes.has(paneId));
+}
+
 /** Save the active connection as a Favorite; the secret stays in main. */
-export async function addPaneToFavorites(paneId: PaneId): Promise<void> {
+export async function addPaneToFavorites(paneId: PaneId): Promise<boolean> {
   const backend = getState().panes[paneId].backend;
-  if (backend.kind !== "sftp" || backend.status !== "connected") return;
+  if (backend.kind !== "sftp" || backend.status !== "connected") return false;
   const { sessionId } = backend;
-  if (savingSessions.has(sessionId)) return;
+  if (savingSessions.has(sessionId)) return false;
 
   savingSessions.add(sessionId);
   setFavoriteSaving(sessionId, true);
@@ -68,11 +87,44 @@ export async function addPaneToFavorites(paneId: PaneId): Promise<void> {
     linkPaneFavorite(sessionId, favorite.id);
     await loadFavorites();
     if (created) pushToast(`Added “${favorite.name}” to Favorites`, "info");
+    return true;
   } catch (err) {
     pushToast(`Couldn’t add to Favorites: ${(err as Error).message}`);
+    return false;
   } finally {
     savingSessions.delete(sessionId);
     setFavoriteSaving(sessionId, false);
+  }
+}
+
+/**
+ * After a successful star save the star unmounts, so focus moves to More when
+ * it had focus. A failed save leaves focus on the still-visible star.
+ */
+export function focusAfterFavoriteSave(saved: boolean, starHadFocus: boolean, more: HTMLButtonElement | null): void {
+  if (saved && starHadFocus) more?.focus();
+}
+
+/**
+ * Run a connect flow and its optional Save as Favorite as one unit. While the
+ * save is pending the pane's header star stays hidden, so the same connection
+ * cannot be added twice from the connect dialog. The gate clears on success,
+ * on a connect error, and after a failed save.
+ */
+export async function connectWithFavoriteSave(
+  paneId: PaneId,
+  connect: () => Promise<void>,
+  save: (() => Promise<Favorite | null>) | null,
+): Promise<void> {
+  if (save) setFavoriteSavePending(paneId, true);
+  try {
+    await connect();
+    if (save) {
+      const saved = await save();
+      if (saved) pushToast(`Added “${saved.name}” to Favorites`, "info");
+    }
+  } finally {
+    if (save) setFavoriteSavePending(paneId, false);
   }
 }
 
@@ -124,34 +176,7 @@ export async function connectFavorite(favoriteId: string, paneId: PaneId = "righ
       host: result.favorite.host,
       username: result.favorite.username,
       favoriteId: favorite.id,
-      identity: {
-        protocol: result.favorite.protocol,
-        host: result.favorite.host,
-        port: result.favorite.port,
-        username: result.favorite.username,
-        ...(result.favorite.protocol === "s3"
-          ? {
-              s3: {
-                ...(result.favorite.s3Preset ? { preset: result.favorite.s3Preset } : {}),
-                ...(result.favorite.s3Endpoint ? { endpoint: result.favorite.s3Endpoint } : {}),
-                region: result.favorite.s3Region ?? "",
-                bucket: result.favorite.s3Bucket ?? result.favorite.host,
-                forcePathStyle: result.favorite.s3ForcePathStyle,
-              },
-            }
-          : {}),
-        ...(result.favorite.protocol === "smb"
-          ? {
-              smb: {
-                share: result.favorite.smbShare ?? "",
-                ...(result.favorite.smbDomain ? { domain: result.favorite.smbDomain } : {}),
-              },
-            }
-          : {}),
-        ...((result.favorite.protocol === "webdav" || result.favorite.protocol === "webdavs") && result.favorite.webdavRoot
-          ? { webdav: { root: result.favorite.webdavRoot } }
-          : {}),
-      },
+      identity: connectionIdentityFromFavorite(result.favorite),
       ...(result.favorite.localPath ? { startLocalPath: result.favorite.localPath } : {}),
       status: "connected",
       ...(result.favorite.protocol === "s3"
