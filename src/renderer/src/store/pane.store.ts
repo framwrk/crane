@@ -6,6 +6,9 @@ import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
+import { closeLocalPaneTarget } from "../lib/local-pane.utils";
+import { focusPaneFiles } from "../lib/pane-focus.utils";
+import { handOffTerminal } from "../lib/terminal-handoff.utils";
 import { sameEntries } from "../lib/live-refresh.utils";
 import { useSyncExternalStore } from "react";
 
@@ -98,6 +101,20 @@ export interface ConnectionAttempt {
   favoriteId?: string;
 }
 
+/** A pending "replace this server with a Local pane" confirmation. */
+export interface ReplacePanePrompt {
+  paneId: PaneId;
+  /** The session the user agreed to drop; re-checked before disconnecting. */
+  sessionId: string;
+  /** Pane-header name shown in the title. */
+  server: string;
+  /** Folder to open after replacing, when the request named one. */
+  path?: string;
+  /** Sidebar row label for the description copy. */
+  locationName?: string;
+  source: "new" | "sidebar";
+}
+
 export interface AppState {
   active: PaneId;
   panes: Record<PaneId, PaneState>;
@@ -161,6 +178,8 @@ export interface AppState {
   confirmDelete: { paneId: PaneId; names: string[] } | null;
   /** Pending window-close or quit confirmation; counts update on repeats. */
   closePrompt: (ClosePromptRequest & { mode: "close" | "quit" }) | null;
+  /** Pending confirmation before a Local pane replaces a connected server. */
+  replacePanePrompt: ReplacePanePrompt | null;
   /** Unseen edited files kept when an edit upload could not finish. */
   recoveredEditsNotice: RecoveredEditsNotice | null;
   /**
@@ -227,6 +246,7 @@ let state: AppState = {
   inspectorOpen: false,
   confirmDelete: null,
   closePrompt: null,
+  replacePanePrompt: null,
   recoveredEditsNotice: null,
   conflictPrompts: 0,
 };
@@ -581,6 +601,7 @@ export function isModalOpen(): boolean {
     s.hostKeyPrompts.length > 0 ||
     s.confirmDelete !== null ||
     s.closePrompt !== null ||
+    s.replacePanePrompt !== null ||
     s.conflictPrompts > 0
   );
 }
@@ -737,6 +758,10 @@ export function setClosePrompt(prompt: (ClosePromptRequest & { mode: "close" | "
   setApp({ closePrompt: prompt });
 }
 
+export function setReplacePanePrompt(prompt: ReplacePanePrompt | null): void {
+  setApp({ replacePanePrompt: prompt });
+}
+
 export function setRecoveredEditsNotice(notice: RecoveredEditsNotice | null): void {
   setApp({ recoveredEditsNotice: notice });
 }
@@ -766,6 +791,54 @@ export function setBackend(id: PaneId, backend: PaneBackend): void {
     view: "files",
     terminalId: null,
   });
+}
+
+/**
+ * Close one of two Local panes. Closing the right pane just removes it;
+ * closing the left moves the right pane's state into the left slot so its
+ * folder, history, selection, sort, view and shell survive. The window stays
+ * open and the right slot returns to Quick Connect.
+ */
+export function closeLocalPane(paneId: PaneId): void {
+  if (isModalOpen()) return;
+  const target = closeLocalPaneTarget(
+    { panes: state.panes, active: state.active, connecting: state.connecting !== null },
+    paneId,
+  );
+  if (target.kind === "none") {
+    if (state.connecting) pushToast(`Connecting to ${state.connecting.label} — wait for it to finish`, "info");
+    return;
+  }
+
+  if (target.paneId === "right") {
+    setBackend("right", { kind: "none" });
+    setActive("left");
+    focusPaneFiles("left");
+    return;
+  }
+
+  const rightPane = state.panes.right;
+  const wasLoading = rightPane.loading;
+  // The right view unmounts while its terminal id moves to the left slot.
+  if (rightPane.terminalId) handOffTerminal(rightPane.terminalId);
+  // Bump both generations so a listing still in flight cannot land in the
+  // slot it no longer belongs to.
+  generation.left++;
+  generation.right++;
+  resetAutoRefresh("left");
+  resetAutoRefresh("right");
+  lastListedAt.left = lastListedAt.right;
+  state = {
+    ...state,
+    active: "left",
+    panes: {
+      left: { ...rightPane, renaming: null, loading: false },
+      right: initialPane({ kind: "none" }),
+    },
+  };
+  emit();
+  if (wasLoading) refresh("left");
+  if (state.panes.left.view !== "terminal") focusPaneFiles("left");
 }
 
 /** Which view the pane shows, and the shell it owns (set by terminal.store). */

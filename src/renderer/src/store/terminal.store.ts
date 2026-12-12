@@ -1,4 +1,5 @@
 import { type PaneId, getState, isModalOpen, pushToast, setPaneTerminal } from "./pane.store";
+import { focusPaneFiles } from "../lib/pane-focus.utils";
 import { isSsh } from "@shared/sftp/sftp.utils";
 
 type Sink = (data: Uint8Array) => void;
@@ -31,12 +32,6 @@ function hostLabel(paneId: PaneId): string {
 }
 
 /** Return keyboard focus to the pane's file grid, once the files are rendered. */
-function focusPaneFiles(paneId: PaneId): void {
-  requestAnimationFrame(() => {
-    document.querySelector<HTMLElement>(`[data-pane="${paneId}"] [role="grid"]`)?.focus({ preventScroll: true });
-  });
-}
-
 /**
  * Whether moving focus to the pane's grid would take it from somewhere the user
  * may be editing. That is only safe when focus is inside this pane's terminal
