@@ -149,6 +149,15 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     defaultKey: "cmd+,",
     scope: "menu",
   },
+  {
+    // Registry-last: an existing user binding keeps its key and this command
+    // is reported unbound instead of stealing ⇧⌘K from a later command.
+    id: "panels.openLocalPane",
+    group: "Panels",
+    title: "Open New Local Pane",
+    defaultKey: "cmd+shift+k",
+    scope: "menu",
+  },
 ];
 
 export const KEYBINDING_GROUPS: readonly CommandGroup[] = ["Navigation", "Files", "Transfers", "Panels"];

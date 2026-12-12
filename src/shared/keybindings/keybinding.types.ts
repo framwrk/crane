@@ -21,7 +21,8 @@ export type CommandId =
   | "panels.connect"
   | "panels.toggleTerminal"
   | "panels.closeRemotePane"
-  | "panels.settings";
+  | "panels.settings"
+  | "panels.openLocalPane";
 
 export type CommandScope = "files" | "pane-switch" | "menu" | "fixed";
 

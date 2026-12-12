@@ -7,6 +7,7 @@ import {
   FsChannels,
   HostKeyChannels,
   KeybindingChannels,
+  PaneChannels,
   PrefChannels,
   SettingsChannels,
   SftpChannels,
@@ -215,6 +216,11 @@ const crane: CraneApi = {
   ui: {
     contextMenu: (items: ContextMenuItem[]): Promise<string | null> => invoke(UiChannels.contextMenu, items),
     pickFile: (title: string): Promise<string | null> => invoke(UiChannels.pickFile, title),
+    setMenuState: (state: { canOpenLocalPane: boolean; closeLocalPane: boolean }): void =>
+      ipcRenderer.send(UiChannels.setMenuState, state),
+  },
+  pane: {
+    onOpenLocalRequest: (cb: () => void): (() => void) => subscribe(PaneChannels.openLocalRequest, cb),
   },
 };
 

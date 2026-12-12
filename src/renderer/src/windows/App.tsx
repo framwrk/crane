@@ -9,8 +9,10 @@ import {
   trashSelection,
   undo,
 } from "@/store/ops.store";
+import { canOpenLocalPane, localPaneCount } from "@/lib/local-pane.utils";
 import {
   clearSelection,
+  closeLocalPane,
   getState,
   goUp,
   initApp,
@@ -50,6 +52,7 @@ import { eventToKey } from "@shared/keybindings/keybinding.utils";
 import { initTerminalEvents } from "@/store/terminal.store";
 import { initTransferEvents } from "@/store/transfer.store";
 import { loadFavorites } from "@/store/favorite.store";
+import { openNewLocalPane } from "@/store/local-pane.store";
 import { rememberSettingsOpener } from "@/lib/settings-focus.utils";
 import { visibleEntries } from "@/lib/entry.utils";
 
@@ -238,7 +241,24 @@ function App(): React.JSX.Element {
         ownsCloseKey: payload.ownsCloseKey,
       });
       if (target.kind === "disconnect") void disconnectPane(target.paneId);
+      else if (target.kind === "closeLocal") closeLocalPane(target.paneId);
       else if (target.kind === "close") void window.crane.window.close();
+    });
+  }, []);
+
+  const canOpenLocal = canOpenLocalPane({
+    panes: app.panes,
+    active: app.active,
+    connecting: app.connecting !== null,
+  });
+  const closeLocal = localPaneCount(app.panes) === 2;
+  useEffect(() => {
+    window.crane.ui.setMenuState({ canOpenLocalPane: canOpenLocal, closeLocalPane: closeLocal });
+  }, [canOpenLocal, closeLocal]);
+
+  useEffect(() => {
+    return window.crane.pane.onOpenLocalRequest(() => {
+      void openNewLocalPane();
     });
   }, []);
 
