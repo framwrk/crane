@@ -34,8 +34,8 @@ to send it to the other pane. The rest of this document covers the details.
 
 Crane is a dual-pane file manager with a fixed layout: the left pane starts on your Mac, and the
 right pane is the server. Until you connect a server, the right pane shows
-[Quick Connect](#connecting-to-a-server) instead of a file list. The local pane's header can replace
-it with a second server for [remote-to-remote transfers](#transferring-files).
+[Quick Connect](#connecting-to-a-server) instead of a file list. With the right pane connected, the local pane can
+be replaced with a second server for [remote-to-remote transfers](#transferring-files).
 
 | Region             | What it is                                                                                                                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -190,10 +190,10 @@ A connection that is taking too long can be stopped while it opens: click **Canc
 connecting placeholder or the connection dialog, or click the favorite's row in the sidebar again.
 The pane keeps whatever it showed before.
 
-**Remote to remote:** click the **Replace Local Pane with Remote** button in the local pane's header
-to connect a server in the left pane. While that pane is remote, a local folder picked in the
-sidebar opens in the right pane; click **Restore Local Pane** in the left pane's header to move the
-local disk back at the folder you left. A new connection replaces
+**Remote to remote:** with the right pane connected, select the left pane and press **⌘K** (or
+click **Connect to Server**) to connect a server there. While that pane is remote, a local folder
+picked in the sidebar opens in the right pane; choose **Restore Local Pane** from the left pane's
+**More** menu, or press **⌘W** with it active, to move the local disk back at the folder you left. A new connection replaces
 the selected pane when the right pane is already connected, and otherwise opens in the right pane.
 
 | Field                               | Notes                                                                                                                               |
@@ -228,7 +228,7 @@ settings once the connection succeeds. The **Favorite name** and **Label** field
 the switch is on; with it off, nothing is saved and those fields stay hidden.
 
 A connected remote pane that is not saved yet shows a ★ **Add to Favorites** button in its header,
-next to **More** and **Disconnect**. One click saves the connection with the default name, its
+next to **More**. One click saves the connection with the default name, its
 settings and its secret, and the new Favorite joins the top of the sidebar list. The button is
 hidden while a Favorite already matches the connection: protocol, host, port and username, plus
 bucket, endpoint and region for S3, share and domain for SMB, and root for WebDAV.
@@ -245,7 +245,7 @@ and resume when the connection returns. If all five attempts fail, use **Reconne
 Transfers also retry a refused replacement connection during a short server restart, within the
 configured transfer retry limit.
 
-Disconnect with **Disconnect** in the remote pane's header, or **⌘W** / **File → Disconnect from Server**.
+Disconnect with **Disconnect** in the remote pane's **More** menu, or **⌘W** / **File → Disconnect from Server**.
 ⌘W disconnects the active server; when the active pane is local and the other pane is connected, it
 disconnects that server. With no server connected and no other command holding ⌘W, ⌘W closes the
 window. If **Disconnect from Server** is rebound away from ⌘W, **⌘W** becomes Close Window; a rebound

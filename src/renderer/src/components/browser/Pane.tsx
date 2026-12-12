@@ -3,12 +3,10 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
-  Eject,
   Ellipsis,
   Folder,
   HardDrive,
   RefreshCw,
-  Server,
   SquareTerminal,
   Star,
 } from "lucide-react";
@@ -17,7 +15,6 @@ import {
   type PaneId,
   getState,
   navigate,
-  openQuickConnect,
   pathLib,
   refresh,
   setActive,
@@ -66,7 +63,7 @@ function PaneViewToggle({
     <div
       role="group"
       aria-label="Pane view"
-      className={cn("mr-1 flex h-[22px] shrink-0 items-center rounded-full bg-[var(--fill)] p-0.5", disabled && "opacity-45")}
+      className={cn("bg-fill flex h-5.5 shrink-0 items-center rounded-full p-0.5", disabled && "opacity-45")}
     >
       <button
         type="button"
@@ -529,7 +526,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
     >
       <div
         className={cn(
-          "border-border flex shrink-0 flex-col gap-[3px] border-b py-[6px]",
+          "border-border flex shrink-0 flex-col gap-[3px] border-b py-1.5",
           isActive &&
             "[html[data-window-inactive]_&]:border-b-border border-b-[color:color-mix(in_srgb,var(--primary)_45%,transparent)]",
         )}
@@ -548,17 +545,9 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
               terminalView={terminalView}
               shortcut={terminalShortcut}
             />
-            {isLeft && (
-              <PaneIconButton
-                label="Replace Local Pane with Remote…"
-                icon={Server}
-                disabled={app.connecting !== null}
-                onClick={() => openQuickConnect(null, "left")}
-              />
-            )}
           </div>
         ) : (
-          <div className="flex h-[22px] items-center gap-1 pr-2 pl-3">
+          <div className="flex h-[22px] items-center gap-1 pr-2 pl-2">
             <div
               className="flex h-[22px] min-w-0 items-center gap-1.5 rounded-[5px] px-1"
               title={remoteTitle}
@@ -623,11 +612,6 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                   if (choice === "close") void disconnectPane(paneId);
                 })();
               }}
-            />
-            <PaneIconButton
-              label={isLeft ? "Restore Local Pane" : "Disconnect"}
-              icon={Eject}
-              onClick={() => void disconnectPane(paneId)}
             />
           </div>
         )}
