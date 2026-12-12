@@ -76,7 +76,7 @@ function UpdateFooterButton(): React.JSX.Element {
         data-spinning={view.spinning ? true : undefined}
         onClick={activateUpdateButton}
         className={cn(
-          "group/update relative grid size-8 place-items-center rounded-full outline-hidden transition-colors duration-[140ms]",
+          "group/update relative grid size-9 place-items-center rounded-full outline-hidden transition-colors duration-140",
           "focus-visible:outline-ring/55 focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-solid active:scale-[0.97] motion-reduce:active:scale-100",
           view.tone === "muted" && "text-muted-foreground hover:bg-accent hover:text-foreground",
           view.tone === "active" && "text-foreground",
@@ -92,10 +92,10 @@ function UpdateFooterButton(): React.JSX.Element {
           <span
             aria-hidden="true"
             className={cn(
-              "pointer-events-none absolute inset-[3px] rounded-full transition-colors duration-[140ms]",
+              "pointer-events-none absolute inset-0.75 rounded-full transition-colors duration-140",
               view.tone === "active"
-                ? "bg-[var(--fill)] group-hover/update:bg-[var(--fill-pressed)]"
-                : "bg-[var(--fill-pressed)] group-hover/update:bg-[var(--fill)]",
+                ? "group-hover/update:bg-fill-pressed bg-fill"
+                : "bg-fill-pressed group-hover/update:bg-fill",
             )}
           />
         )}
@@ -103,7 +103,7 @@ function UpdateFooterButton(): React.JSX.Element {
           <svg
             aria-hidden="true"
             viewBox="0 0 26 26"
-            className="pointer-events-none absolute inset-[3px] size-[26px] -rotate-90"
+            className="pointer-events-none absolute inset-0.75 size-7.5 -rotate-90"
           >
             <circle
               cx="13"

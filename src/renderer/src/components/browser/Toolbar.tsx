@@ -131,7 +131,7 @@ export function Toolbar(): React.JSX.Element {
       : volumeName;
 
   return (
-    <header className="flex h-[52px] shrink-0 items-center gap-3 pr-4 pl-2 [-webkit-app-region:drag]">
+    <header className="flex h-[52px] shrink-0 items-center gap-3 pr-3 pl-1 [-webkit-app-region:drag]">
       <div className="flex h-7 items-center rounded-full bg-[var(--fill)] p-0.5 shadow-[inset_0_0_0_0.5px_var(--hairline)] [-webkit-app-region:no-drag]">
         <ToolButton
           icon={ArrowLeft}
