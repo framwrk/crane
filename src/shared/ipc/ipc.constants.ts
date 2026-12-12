@@ -154,6 +154,8 @@ export const FavoriteChannels = {
   connect: "favorites:connect",
   /** Dial the profile once and disconnect, to validate it before saving. */
   test: "favorites:test",
+  /** Save a live session; main reads the secret from the session, never from the renderer. */
+  saveSession: "favorites:saveSession",
 } as const;
 
 export const TransferChannels = {

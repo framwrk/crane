@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Server,
   SquareTerminal,
+  Star,
 } from "lucide-react";
 import {
   type PaneBackend,
@@ -25,6 +26,7 @@ import {
   useAppState,
 } from "@/store/pane.store";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { addPaneToFavorites, shouldShowAddFavorite } from "@/store/favorite.store";
 import { disconnectPane, reconnectPane } from "@/store/sftp.store";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -574,6 +576,14 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                 terminalView={terminalView}
                 shortcut={terminalShortcut}
                 disabled={remote.status !== "connected" && !pane.terminalId}
+              />
+            )}
+            {remote && shouldShowAddFavorite(remote, app.favorites) && (
+              <PaneIconButton
+                label="Add to Favorites"
+                icon={Star}
+                disabled={app.savingFavoriteSessions.has(remote.sessionId)}
+                onClick={() => void addPaneToFavorites(paneId)}
               />
             )}
             <PaneIconButton

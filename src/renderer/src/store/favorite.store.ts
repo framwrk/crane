@@ -1,5 +1,6 @@
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import {
+  type PaneBackend,
   type PaneId,
   beginConnection,
   closeQuickConnect,
@@ -8,16 +9,18 @@ import {
   endConnection,
   getState,
   isCurrentConnection,
+  linkPaneFavorite,
   navigate,
   openQuickConnect,
   pushToast,
   setActive,
   setBackend,
+  setFavoriteSaving,
   setFavorites,
 } from "./pane.store";
 import { closeIfCancelled, dropIfCancelled, rememberLeftLocalPane } from "./sftp.store";
+import { favoriteMatchesProfile, isMissingSecretError } from "@shared/favorite/favorite.utils";
 import { expandHome } from "@shared/path/path.utils";
-import { isMissingSecretError } from "@shared/favorite/favorite.utils";
 
 export async function loadFavorites(): Promise<void> {
   try {
@@ -35,6 +38,41 @@ export async function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret
   } catch (err) {
     pushToast((err as Error).message);
     return null;
+  }
+}
+
+/** Live sessions with a save in flight; a second click in the same burst is ignored. */
+const savingSessions = new Set<string>();
+
+/**
+ * The header star shows only for a connected remote pane whose connection is
+ * not already a Favorite by the same-connection rule. It deliberately ignores
+ * favoriteId: editing a Favorite so it no longer matches brings the star back.
+ */
+export function shouldShowAddFavorite(backend: PaneBackend, favorites: readonly Favorite[]): boolean {
+  if (backend.kind !== "sftp" || backend.status !== "connected") return false;
+  return !favorites.some((favorite) => favoriteMatchesProfile(favorite, backend.identity));
+}
+
+/** Save the active connection as a Favorite; the secret stays in main. */
+export async function addPaneToFavorites(paneId: PaneId): Promise<void> {
+  const backend = getState().panes[paneId].backend;
+  if (backend.kind !== "sftp" || backend.status !== "connected") return;
+  const { sessionId } = backend;
+  if (savingSessions.has(sessionId)) return;
+
+  savingSessions.add(sessionId);
+  setFavoriteSaving(sessionId, true);
+  try {
+    const { favorite, created } = await window.crane.favorites.saveSession(sessionId, backend.startLocalPath);
+    linkPaneFavorite(sessionId, favorite.id);
+    await loadFavorites();
+    if (created) pushToast(`Added “${favorite.name}” to Favorites`, "info");
+  } catch (err) {
+    pushToast(`Couldn’t add to Favorites: ${(err as Error).message}`);
+  } finally {
+    savingSessions.delete(sessionId);
+    setFavoriteSaving(sessionId, false);
   }
 }
 
@@ -86,6 +124,35 @@ export async function connectFavorite(favoriteId: string, paneId: PaneId = "righ
       host: result.favorite.host,
       username: result.favorite.username,
       favoriteId: favorite.id,
+      identity: {
+        protocol: result.favorite.protocol,
+        host: result.favorite.host,
+        port: result.favorite.port,
+        username: result.favorite.username,
+        ...(result.favorite.protocol === "s3"
+          ? {
+              s3: {
+                ...(result.favorite.s3Preset ? { preset: result.favorite.s3Preset } : {}),
+                ...(result.favorite.s3Endpoint ? { endpoint: result.favorite.s3Endpoint } : {}),
+                region: result.favorite.s3Region ?? "",
+                bucket: result.favorite.s3Bucket ?? result.favorite.host,
+                forcePathStyle: result.favorite.s3ForcePathStyle,
+              },
+            }
+          : {}),
+        ...(result.favorite.protocol === "smb"
+          ? {
+              smb: {
+                share: result.favorite.smbShare ?? "",
+                ...(result.favorite.smbDomain ? { domain: result.favorite.smbDomain } : {}),
+              },
+            }
+          : {}),
+        ...((result.favorite.protocol === "webdav" || result.favorite.protocol === "webdavs") && result.favorite.webdavRoot
+          ? { webdav: { root: result.favorite.webdavRoot } }
+          : {}),
+      },
+      ...(result.favorite.localPath ? { startLocalPath: result.favorite.localPath } : {}),
       status: "connected",
       ...(result.favorite.protocol === "s3"
         ? {
