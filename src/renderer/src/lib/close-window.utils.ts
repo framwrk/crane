@@ -1,4 +1,8 @@
-export type CloseTarget = { kind: "disconnect"; paneId: "left" | "right" } | { kind: "close" } | { kind: "none" };
+export type CloseTarget =
+  | { kind: "disconnect"; paneId: "left" | "right" }
+  | { kind: "closeLocal"; paneId: "left" | "right" }
+  | { kind: "close" }
+  | { kind: "none" };
 
 interface CloseTargetPane {
   backend: { kind: string };
@@ -23,6 +27,10 @@ export function closeTarget(input: {
 
   const other = input.active === "left" ? "right" : "left";
   if (isRemote(other)) return { kind: "disconnect", paneId: other };
+
+  // Two Local panes: ⌘W closes the active one and leaves the window open.
+  const isLocal = (paneId: "left" | "right"): boolean => input.panes[paneId].backend.kind === "local";
+  if (isLocal("left") && isLocal("right")) return { kind: "closeLocal", paneId: input.active };
 
   // A rebound Disconnect key must not inherit the ⌘W close fallback.
   return input.triggeredByAccelerator && input.ownsCloseKey ? { kind: "close" } : { kind: "none" };
