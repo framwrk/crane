@@ -28,12 +28,14 @@ import { disconnectPane, reconnectPane } from "@/store/sftp.store";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FileList } from "./FileList";
+import { ProtocolBadge } from "./ProtocolBadge";
 import type { SortKey } from "@shared/fs/fs.types";
 import { TerminalView } from "./TerminalView";
 import { cn } from "@/lib/utils";
 import { displayParts } from "@shared/keybindings/keybinding.utils";
 import { formatBytes } from "@/lib/format.utils";
 import { isSsh } from "@shared/sftp/sftp.utils";
+import { paneHostLabel } from "@/lib/pane-host.utils";
 import { toggleTerminal } from "@/store/terminal.store";
 import { useKeybindings } from "@/store/keybinding.store";
 import { visibleEntries } from "@/lib/entry.utils";
@@ -501,7 +503,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
   const terminalView = pane.view === "terminal";
   const isLeft = paneId === "left";
   const protocolLabel = remote ? remote.protocol.toUpperCase() : "";
-  const remoteHost = s3 ? s3.bucket : remote ? `${remote.host}${remote.smbShare ? `/${remote.smbShare}` : ""}` : "";
+  const remoteHost = remote ? paneHostLabel(remote.host, { bucket: s3?.bucket, share: remote.smbShare }) : "";
   const remoteTitle = s3
     ? `S3 — ${s3.bucket} — ${s3.endpoint ? endpointHost(s3.endpoint) : "AWS"} — ${s3.region}${s3.prefix ? ` — ${s3.prefix}` : ""}`
     : remote
@@ -556,9 +558,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                 aria-hidden="true"
                 className={cn("size-2 shrink-0 rounded-full", statusDotClass)}
               />
-              <span className="text-muted-foreground rounded-[5px] bg-[var(--fill)] px-[5px] py-px font-mono text-[10px] leading-3 font-semibold uppercase">
-                {protocolLabel}
-              </span>
+              {remote && <ProtocolBadge protocol={remote.protocol} />}
               <span
                 className={cn(
                   "max-w-[220px] truncate text-[13px] leading-[18px] font-semibold",

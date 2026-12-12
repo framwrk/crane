@@ -17,6 +17,7 @@ import {
 import { connectionIdentityFromProfile, favoriteMatchesProfile } from "@shared/favorite/favorite.utils";
 import type { ConnectProfile } from "@shared/sftp/sftp.types";
 import { expandHome } from "@shared/path/path.utils";
+import { paneHostLabel } from "../lib/pane-host.utils";
 
 let eventsBound = false;
 let leftLocalCwd: string | null = null;
@@ -63,7 +64,12 @@ export async function connectRemote(profile: ConnectProfile, localPath?: string,
   const seededFavoriteId =
     seeded && getState().quickConnectPane === paneId && favoriteMatchesProfile(seeded, profile) ? seeded.id : undefined;
   const label = profile.s3?.bucket ?? `${profile.username}@${profile.host}`;
-  const attemptId = beginConnection({ paneId, label, host: profile.host });
+  const attemptId = beginConnection({
+    paneId,
+    label,
+    host: paneHostLabel(profile.host, { bucket: profile.s3?.bucket, share: profile.smb?.share }),
+    protocol: profile.protocol ?? "sftp",
+  });
   if (!attemptId) {
     const pending = getState().connecting;
     throw new Error(pending ? `Still connecting to ${pending.label}` : "Another connection is already opening");
