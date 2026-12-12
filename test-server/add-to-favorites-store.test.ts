@@ -1,6 +1,6 @@
-import { addPaneToFavorites, shouldShowAddFavorite } from "../src/renderer/src/store/favorite.store";
+import { addPaneToFavorites, focusAfterFavoriteSave, shouldShowAddFavorite } from "../src/renderer/src/store/favorite.store";
 import { afterEach, expect, test } from "bun:test";
-import { dismissToast, getState, setBackend, setFavorites } from "../src/renderer/src/store/pane.store";
+import { dismissToast, getState, setBackend, setFavoriteSavePending, setFavorites } from "../src/renderer/src/store/pane.store";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import type { PaneBackend } from "../src/renderer/src/store/pane.store";
 
@@ -14,6 +14,8 @@ afterEach(async () => {
   setBackend("right", { kind: "none" });
   setBackend("left", { kind: "none" });
   setFavorites([]);
+  setFavoriteSavePending("right", false);
+  setFavoriteSavePending("left", false);
   globalThis.window = originalWindow;
 });
 
@@ -173,4 +175,33 @@ test("R5: the star predicate follows status and the same-connection rule", () =>
 
   // Deleting the matching Favorite also brings it back.
   expect(shouldShowAddFavorite(connected, [])).toBe(true);
+});
+
+test("R6: the star waits until the connect flow's Save as Favorite has finished", () => {
+  const connected = remote("s6");
+  expect(shouldShowAddFavorite(connected, [], getState().favoriteSavePanes.has("right"))).toBe(true);
+
+  setFavoriteSavePending("right", true);
+  expect(shouldShowAddFavorite(connected, [], getState().favoriteSavePanes.has("right"))).toBe(false);
+  expect(shouldShowAddFavorite(remote("s6", { status: "connected" }), [], getState().favoriteSavePanes.has("left"))).toBe(true);
+
+  setFavoriteSavePending("right", false);
+  expect(shouldShowAddFavorite(connected, [], getState().favoriteSavePanes.has("right"))).toBe(true);
+});
+
+test("R7: focus moves to More only after a successful keyboard save", () => {
+  let focused = 0;
+  const more = { focus: () => void focused++ } as unknown as HTMLButtonElement;
+
+  // A failed save keeps focus on the still-visible star.
+  focusAfterFavoriteSave(false, true, more);
+  expect(focused).toBe(0);
+  // A mouse click or a save that did not own focus leaves More alone.
+  focusAfterFavoriteSave(true, false, more);
+  expect(focused).toBe(0);
+  // Enter on the star: the star unmounts, so focus lands on More.
+  focusAfterFavoriteSave(true, true, more);
+  expect(focused).toBe(1);
+  focusAfterFavoriteSave(true, true, null);
+  expect(focused).toBe(1);
 });

@@ -230,7 +230,8 @@ the switch is on; with it off, nothing is saved and those fields stay hidden.
 A connected remote pane that is not saved yet shows a ★ **Add to Favorites** button in its header,
 next to **More** and **Disconnect**. One click saves the connection with the default name, its
 settings and its secret, and the new Favorite joins the top of the sidebar list. The button is
-hidden while a Favorite already matches the connection by protocol, host, port and username.
+hidden while a Favorite already matches the connection: protocol, host, port and username, plus
+bucket, endpoint and region for S3, share and domain for SMB, and root for WebDAV.
 
 **SSH agent authentication** (SFTP and SCP only) signs with a key held by your SSH agent over `SSH_AUTH_SOCK`,
 including 1Password's SSH agent. Crane never reads or stores the key. The agent must be running with

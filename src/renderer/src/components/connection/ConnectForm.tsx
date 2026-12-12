@@ -2,7 +2,14 @@ import { AlertCircle, ChevronRight, Eye, EyeOff, FileKey, Fingerprint, Info, Key
 import { COLOR_LABELS, LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { ColorLabel, Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import type { ConnectProfile, ConnectionProtocol } from "@shared/sftp/sftp.types";
-import { type PaneId, dismissConnectionToast, getState, pushToast, useAppState } from "@/store/pane.store";
+import {
+  type PaneId,
+  dismissConnectionToast,
+  getState,
+  pushToast,
+  setFavoriteSavePending,
+  useAppState,
+} from "@/store/pane.store";
 import { S3_PRESETS, findS3Preset, presetEndpoint } from "@shared/s3/s3-presets";
 import { SSH_AUTH_EXHAUSTED_CODE, SSH_AUTH_EXHAUSTED_MESSAGE } from "@shared/sftp/sftp-errors";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -504,6 +511,9 @@ export function ConnectForm({
     }
     setBusy(true);
     setError(null);
+    // Until Save as Favorite has run, the pane is connected but not yet saved:
+    // hiding the star here prevents a second Favorite from the same click flow.
+    if (addToFavorites) setFavoriteSavePending(targetPane, true);
     try {
       const opening = connectRemote(
         buildProfile(),
@@ -519,6 +529,8 @@ export function ConnectForm({
     } catch (err) {
       setBusy(false);
       if (!isCancelledConnection(err)) showError(describeError(err));
+    } finally {
+      if (addToFavorites) setFavoriteSavePending(targetPane, false);
     }
   }
 
