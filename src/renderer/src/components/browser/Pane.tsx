@@ -26,7 +26,7 @@ import {
   useAppState,
 } from "@/store/pane.store";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { addPaneToFavorites, focusAfterFavoriteSave, shouldShowAddFavorite } from "@/store/favorite.store";
+import { addPaneToFavorites, focusAfterFavoriteSave, paneAddFavoriteVisible } from "@/store/favorite.store";
 import { disconnectPane, reconnectPane } from "@/store/sftp.store";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -588,7 +588,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                 disabled={remote.status !== "connected" && !pane.terminalId}
               />
             )}
-            {remote && shouldShowAddFavorite(remote, app.favorites, app.favoriteSavePanes.has(paneId)) && (
+            {remote && paneAddFavoriteVisible(remote, app.favorites, app.favoriteSavePanes, paneId) && (
               <PaneIconButton
                 label="Add to Favorites"
                 icon={Star}

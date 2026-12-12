@@ -15,6 +15,7 @@ import {
   pushToast,
   setActive,
   setBackend,
+  setFavoriteSavePending,
   setFavoriteSaving,
   setFavorites,
 } from "./pane.store";
@@ -59,6 +60,19 @@ export function shouldShowAddFavorite(
   return !favorites.some((favorite) => favoriteMatchesProfile(favorite, backend.identity));
 }
 
+/**
+ * The Pane header's gate: the same-connection rule plus the connect flow's
+ * save gate for that pane. Required inputs keep the gate from being dropped.
+ */
+export function paneAddFavoriteVisible(
+  backend: PaneBackend,
+  favorites: readonly Favorite[],
+  favoriteSavePanes: ReadonlySet<PaneId>,
+  paneId: PaneId,
+): boolean {
+  return shouldShowAddFavorite(backend, favorites, favoriteSavePanes.has(paneId));
+}
+
 /** Save the active connection as a Favorite; the secret stays in main. */
 export async function addPaneToFavorites(paneId: PaneId): Promise<boolean> {
   const backend = getState().panes[paneId].backend;
@@ -89,6 +103,29 @@ export async function addPaneToFavorites(paneId: PaneId): Promise<boolean> {
  */
 export function focusAfterFavoriteSave(saved: boolean, starHadFocus: boolean, more: HTMLButtonElement | null): void {
   if (saved && starHadFocus) more?.focus();
+}
+
+/**
+ * Run a connect flow and its optional Save as Favorite as one unit. While the
+ * save is pending the pane's header star stays hidden, so the same connection
+ * cannot be added twice from the connect dialog. The gate clears on success,
+ * on a connect error, and after a failed save.
+ */
+export async function connectWithFavoriteSave(
+  paneId: PaneId,
+  connect: () => Promise<void>,
+  save: (() => Promise<Favorite | null>) | null,
+): Promise<void> {
+  if (save) setFavoriteSavePending(paneId, true);
+  try {
+    await connect();
+    if (save) {
+      const saved = await save();
+      if (saved) pushToast(`Added “${saved.name}” to Favorites`, "info");
+    }
+  } finally {
+    if (save) setFavoriteSavePending(paneId, false);
+  }
 }
 
 export async function removeFavorite(id: string): Promise<void> {

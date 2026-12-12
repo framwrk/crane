@@ -1,8 +1,16 @@
-import { addPaneToFavorites, focusAfterFavoriteSave, shouldShowAddFavorite } from "../src/renderer/src/store/favorite.store";
+import {
+  addPaneToFavorites,
+  connectWithFavoriteSave,
+  focusAfterFavoriteSave,
+  paneAddFavoriteVisible,
+  shouldShowAddFavorite,
+} from "../src/renderer/src/store/favorite.store";
 import { afterEach, expect, test } from "bun:test";
 import { dismissToast, getState, setBackend, setFavoriteSavePending, setFavorites } from "../src/renderer/src/store/pane.store";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import type { PaneBackend } from "../src/renderer/src/store/pane.store";
+import { join } from "node:path";
+import { readFileSync } from "node:fs";
 
 const originalWindow = globalThis.window;
 
@@ -189,19 +197,84 @@ test("R6: the star waits until the connect flow's Save as Favorite has finished"
   expect(shouldShowAddFavorite(connected, [], getState().favoriteSavePanes.has("right"))).toBe(true);
 });
 
-test("R7: focus moves to More only after a successful keyboard save", () => {
+test("R7: focus moves to More only after a successful save that owned focus", () => {
   let focused = 0;
   const more = { focus: () => void focused++ } as unknown as HTMLButtonElement;
 
   // A failed save keeps focus on the still-visible star.
   focusAfterFavoriteSave(false, true, more);
   expect(focused).toBe(0);
-  // A mouse click or a save that did not own focus leaves More alone.
+  // A save that did not own focus (e.g. one triggered without a click) leaves More alone.
   focusAfterFavoriteSave(true, false, more);
   expect(focused).toBe(0);
-  // Enter on the star: the star unmounts, so focus lands on More.
+  // Enter or a click on the star: it unmounts, so focus lands on More.
   focusAfterFavoriteSave(true, true, more);
   expect(focused).toBe(1);
   focusAfterFavoriteSave(true, true, null);
   expect(focused).toBe(1);
+});
+
+test("R8: the connect save gate covers only the target pane until the save settles", async () => {
+  const pending = deferredSave();
+  let connectFinished = false;
+  const flow = connectWithFavoriteSave(
+    "right",
+    async () => {
+      connectFinished = true;
+    },
+    () => pending.promise,
+  );
+
+  // The gate is on before the save resolves, and the other pane is untouched.
+  expect(connectFinished).toBe(true);
+  expect(getState().favoriteSavePanes.has("right")).toBe(true);
+  expect(getState().favoriteSavePanes.has("left")).toBe(false);
+
+  pending.resolve({ favorite: favorite(), created: true });
+  await flow;
+  expect(getState().favoriteSavePanes.has("right")).toBe(false);
+});
+
+test("R9: the connect save gate clears when connecting fails or the save returns null", async () => {
+  let saves = 0;
+  await expect(
+    connectWithFavoriteSave(
+      "right",
+      async () => {
+        throw new Error("connect failed");
+      },
+      async () => {
+        saves++;
+        return favorite();
+      },
+    ),
+  ).rejects.toThrow("connect failed");
+  expect(saves).toBe(0);
+  expect(getState().favoriteSavePanes.has("right")).toBe(false);
+
+  await connectWithFavoriteSave(
+    "left",
+    async () => {},
+    async () => {
+      saves++;
+      return null;
+    },
+  );
+  expect(saves).toBe(1);
+  expect(getState().favoriteSavePanes.has("left")).toBe(false);
+});
+
+test("R10: the pane gate honours the save gate only for its own pane", () => {
+  const connected = remote("s10");
+  expect(paneAddFavoriteVisible(connected, [], new Set(["left"]), "right")).toBe(true);
+  expect(paneAddFavoriteVisible(connected, [], new Set(["right"]), "right")).toBe(false);
+  expect(paneAddFavoriteVisible(connected, [], new Set(["right"]), "left")).toBe(true);
+  expect(paneAddFavoriteVisible(connected, [favorite()], new Set(), "right")).toBe(false);
+});
+
+test("R11: the pane header feeds its own pane's save gate into the visibility helper", () => {
+  // No DOM harness runs offline, so pin the one-line wiring that a JSX-level
+  // regression would otherwise drop silently; R10 covers the helper's logic.
+  const pane = readFileSync(join(import.meta.dir, "..", "src/renderer/src/components/browser/Pane.tsx"), "utf8");
+  expect(pane).toMatch(/paneAddFavoriteVisible\(\s*remote,\s*app\.favorites,\s*app\.favoriteSavePanes,\s*paneId\s*\)/);
 });
