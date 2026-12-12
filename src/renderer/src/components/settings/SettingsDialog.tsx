@@ -2636,10 +2636,10 @@ function KeyChips({ keys }: { keys: string[] }): React.JSX.Element {
 
 function modifierPreview(event: KeyboardEvent): string | null {
   const parts: string[] = [];
-  if (event.metaKey) parts.push("⌘");
   if (event.ctrlKey) parts.push("⌃");
   if (event.altKey) parts.push("⌥");
   if (event.shiftKey) parts.push("⇧");
+  if (event.metaKey) parts.push("⌘");
   return parts.length > 0 ? parts.join("") : null;
 }
 

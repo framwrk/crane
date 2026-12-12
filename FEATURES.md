@@ -75,7 +75,7 @@ folders.
 [Settings → Appearance](#appearance), the row uses folder glyphs and › separators instead of
 slashes. It is off by default.
 
-**Go to Folder (⌘⇧G).** Opens a dialog for typing a path directly, in either pane.
+**Go to Folder (⇧⌘G).** Opens a dialog for typing a path directly, in either pane.
 
 **Sorting.** Click the **Name**, **Size**, or **Date Modified** column header. Click again to
 reverse the order. Folders sort before files by default, and names use natural order, so
@@ -85,7 +85,7 @@ by name among themselves in the Size column, even while Crane calculates folder 
 In narrow panes, Date Modified and then Size are hidden so filenames remain readable alongside the
 inspector. Widen the pane or close the inspector to show those columns again.
 
-**Hidden files** are off by default. Toggle with **⌘⇧.** (Command-Shift-period). Crane remembers
+**Hidden files** are off by default. Toggle with **⇧⌘.** (Command-Shift-period). Crane remembers
 the setting across launches, and it is the same setting as the one in [Settings](#settings).
 
 **Status line.** Each pane's footer shows item count and free space (`19 items, 42.39 GB
@@ -153,7 +153,7 @@ position.
 
 ## Local file management
 
-**New folder (⌘⇧N).** Creates `untitled folder` and starts inline rename so you can type the real
+**New folder (⇧⌘N).** Creates `untitled folder` and starts inline rename so you can type the real
 name. Subsequent folders continue the numbering.
 
 **Rename (Return).** Select exactly one item and press Return. This is the Finder convention;
@@ -496,7 +496,7 @@ Favorites also record when you last used them.
 
 Once a pane is connected, most local operations work the same way:
 
-- **New folder**: ⌘⇧N
+- **New folder**: ⇧⌘N
 - **Rename**: Return
 - **Delete**: ⌘⌫ (permanent, with a confirmation dialog; there is no server-side Trash)
 - **Change permissions**: in [the inspector](#the-inspector)
@@ -715,7 +715,7 @@ Keybindings, Updates, Advanced, and About.
 
 | Setting                    | Default   | What it does                                                                             |
 | -------------------------- | --------- | ---------------------------------------------------------------------------------------- |
-| **Show hidden files**      | Off       | The same switch as **⌘⇧.** in the file browser.                                          |
+| **Show hidden files**      | Off       | The same switch as **⇧⌘.** in the file browser.                                          |
 | **Sort files by**          | Name, A–Z | Sort applied to both panes and to new listings.                                          |
 | **Folders first**          | On        | Keep folders above files regardless of the sort key.                                     |
 | **Calculate folder sizes** | Off       | Total each folder's contents instead of showing `--`. See [Folder sizes](#folder-sizes). |
@@ -815,7 +815,7 @@ bindings (defaults on launch), shows a warning banner in the tab, and raises a t
 are individually invalid are skipped and listed in the banner while the rest still apply. Within the
 file, earlier commands win a conflict, so both sides of a swap can be written at once.
 
-Bindings follow the **physical key**, not the character the layout produces, so **⌘⇧.** stays on the
+Bindings follow the **physical key**, not the character the layout produces, so **⇧⌘.** stays on the
 period key and **⌥** combinations match their position on non-US keyboards.
 
 ### Updates
@@ -920,18 +920,18 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 | `⌘↓`     | Open / descend into folder |
 | `⌘↑`     | Go to parent folder        |
 | `⇥`      | Switch active pane         |
-| `⌘⇧G`    | Go to folder               |
+| `⇧⌘G`    | Go to folder               |
 | `⌘R`     | Refresh                    |
 | `⌘A`     | Select all                 |
 | `Escape` | Clear selection            |
-| `⌘⇧.`    | Show/hide hidden files     |
+| `⇧⌘.`    | Show/hide hidden files     |
 
 ### Files
 
 | Key   | Action                                                  |
 | ----- | ------------------------------------------------------- |
 | `↵`   | Rename                                                  |
-| `⌘⇧N` | New folder                                              |
+| `⇧⌘N` | New folder                                              |
 | `⌘⌫`  | Move to Trash (local) / delete (remote, confirms first) |
 | `⌘Z`  | Undo rename or move                                     |
 

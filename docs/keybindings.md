@@ -24,6 +24,11 @@ Canonical keys are lowercase, `+`-joined, with modifiers in the fixed order `cmd
 `arrowup`, …) are normalized and never written. Matching uses `KeyboardEvent.code`, so a binding
 follows the physical key position rather than the character produced by the layout.
 
+That order is for storage only. Wherever Crane displays a shortcut it follows macOS menus, with
+modifiers in the order `⌃` `⌥` `⇧` `⌘`, so a stored `cmd+shift+k` reads ⇧⌘K in tooltips, pane
+headers, Settings chips and conflict messages. Settings search matches that displayed spelling.
+Menu accelerators keep the canonical order.
+
 ## Resolution
 
 `resolveBindings` turns the JSON overrides into effective bindings:

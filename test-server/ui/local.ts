@@ -1145,6 +1145,12 @@ export function localCases(root: string): Case[] {
 
         assert.equal(await ui.read(`!!${openLocalButton}`), true, "the button shows with one Local pane");
         assert.equal(await ui.read(`!!document.querySelector('[data-pane="right"]')`), false, "no right pane at launch");
+        await movePointer(ui, openLocalButton);
+        await ui.wait(
+          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some(e=>e.textContent?.includes('Open New Local Pane')&&e.textContent?.includes('⇧⌘K'))`,
+          "the toolbar tooltip shows the shortcut in Apple order",
+          4000,
+        );
         await openSecondLocalPane(ui);
         await until(
           async () => ui.read<boolean>("document.activeElement.closest('[data-pane=\"right\"]')!==null"),
@@ -1203,13 +1209,22 @@ export function localCases(root: string): Case[] {
 
         await ui.select("copy.txt", "left");
         await ui.key("F5");
-        await until(async () => (await readFile(join(dest, "copy.txt"), "utf8")) === "copy-content", "F5 copy lands");
+        await until(
+          async () => (await readFile(join(dest, "copy.txt"), "utf8").catch(() => "")) === "copy-content",
+          "F5 copy lands",
+        );
 
         await ui.select("move.txt", "left");
         await ui.key("F6");
-        await until(async () => (await readFile(join(dest, "move.txt"), "utf8")) === "move-content", "F6 move lands");
+        await until(
+          async () => (await readFile(join(dest, "move.txt"), "utf8").catch(() => "")) === "move-content",
+          "F6 move lands",
+        );
         await ui.key("z", 4);
-        await until(async () => (await readFile(join(src, "move.txt"), "utf8")) === "move-content", "Cmd+Z restores");
+        await until(
+          async () => (await readFile(join(src, "move.txt"), "utf8").catch(() => "")) === "move-content",
+          "Cmd+Z restores",
+        );
 
         await ui.go(same, "left");
         await ui.go(same, "right");
@@ -1547,9 +1562,14 @@ export function settingsCases(root: string): Case[] {
         await ui.go(dir);
         await ui.settings();
         await ui.button("Keybindings");
-        await ui.wait(`!!(${button("Shortcut ⌘ ⇧ N for New Folder, press to change")})`, "New Folder default binding listed");
+        await ui.wait(`!!(${button("Shortcut ⇧ ⌘ N for New Folder, press to change")})`, "New Folder default binding listed");
 
-        await ui.button("Shortcut ⌘ ⇧ N for New Folder, press to change");
+        await ui.fill(`document.querySelector('input[aria-label="Search keybindings"]')`, "⇧⌘K");
+        await ui.wait(`!!(${button("Shortcut ⇧ ⌘ K for Open New Local Pane, press to change")})`, "Settings search finds ⇧⌘K");
+        await ui.fill(`document.querySelector('input[aria-label="Search keybindings"]')`, "");
+        await ui.wait(`!!(${button("Shortcut ⇧ ⌘ N for New Folder, press to change")})`, "search cleared");
+
+        await ui.button("Shortcut ⇧ ⌘ N for New Folder, press to change");
         await ui.key("n", 2);
         await ui.wait(`!!(${button("Shortcut ⌃ N for New Folder, press to change")})`, "New Folder rebound to ⌃N");
         assert.equal(await readFile(file, "utf8"), '{\n  "files.newFolder": "ctrl+n"\n}\n');
@@ -1587,12 +1607,15 @@ export function settingsCases(root: string): Case[] {
         await ui.wait(`!!(${button("Shortcut ⌃ N for New Folder, press to change")})`, "⌃N persisted across restart");
 
         await writeFile(file, '{ "files.newFolder": "cmd+shift+n" }\n');
-        await ui.wait(`!!(${button("Shortcut ⌘ ⇧ N for New Folder, press to change")})`, "external edit reloaded live");
+        await ui.wait(`!!(${button("Shortcut ⇧ ⌘ N for New Folder, press to change")})`, "external edit reloaded live");
 
         await ui.button("Reset All to Defaults…");
         await ui.wait("document.body.innerText.includes('Reset all keybindings to defaults?')", "reset all confirmation");
         await ui.button("Reset");
-        await until(async () => (await readFile(file, "utf8")) === "{}\n", "reset all wrote an empty overrides file");
+        await until(
+          async () => (await readFile(file, "utf8").catch(() => "")) === "{}\n",
+          "reset all wrote an empty overrides file",
+        );
         await ui.wait(`!document.querySelector('[title="Modified"]')`, "reset all cleared modified markers");
         assert.equal(await readFile(file, "utf8"), "{}\n");
         await rm(file, { force: true });

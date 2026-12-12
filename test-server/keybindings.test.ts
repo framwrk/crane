@@ -148,10 +148,30 @@ describe("toAccelerator", () => {
 
 describe("display helpers", () => {
   test("puts modifiers first and uses key symbols", () => {
-    expect(displayParts("cmd+shift+g")).toEqual(["⌘", "⇧", "G"]);
+    expect(displayParts("cmd+shift+g")).toEqual(["⇧", "⌘", "G"]);
     expect(displayParts("ctrl+backspace")).toEqual(["⌃", "⌫"]);
     expect(displayParts("shift+up")).toEqual(["⇧", "↑"]);
     expect(formatKey("cmd+up")).toBe("⌘↑");
+  });
+
+  test("orders every modifier combination the way macOS menus do", () => {
+    const appleOrder = [
+      ["ctrl", "⌃"],
+      ["alt", "⌥"],
+      ["shift", "⇧"],
+      ["cmd", "⌘"],
+    ] as const;
+    const storageOrder = ["cmd", "ctrl", "alt", "shift"] as const;
+
+    for (let mask = 1; mask < 1 << appleOrder.length; mask += 1) {
+      const present = appleOrder.filter((_, index) => (mask & (1 << index)) !== 0);
+      const stored = storageOrder.filter((modifier) => present.some(([name]) => name === modifier));
+      expect(displayParts([...stored, "k"].join("+"))).toEqual([...present.map(([, label]) => label), "K"]);
+    }
+
+    expect(displayParts("k")).toEqual(["K"]);
+    expect(displayParts("cmd+ctrl+alt+shift+k")).toEqual(["⌃", "⌥", "⇧", "⌘", "K"]);
+    expect(formatKey("cmd+shift+k")).toBe("⇧⌘K");
   });
 });
 
