@@ -3,10 +3,12 @@ import {
   applyPreferences,
   beginConnection,
   closeLocalPane,
+  closeQuickConnect,
   dismissToast,
   endConnection,
   getState,
   navigate,
+  openQuickConnect,
   selectAll,
   setActive,
   setBackend,
@@ -33,9 +35,13 @@ afterEach(async () => {
   if (attemptId) endConnection(attemptId);
   attemptId = null;
   setReplacePanePrompt(null);
+  closeQuickConnect();
   setBackend("right", { kind: "none" });
   setBackend("left", { kind: "none" });
   setActive("left");
+  // The store is shared by every file in this bun process; leave its
+  // preferences as found even when a test failed before its own reset.
+  applyPreferences({ ...DEFAULT_PREFERENCES });
   globalThis.window = originalWindow;
 });
 
@@ -199,8 +205,6 @@ test("U8: closing the left Local pane moves the right pane's state into the left
   expect(state.panes.right.sortKey).toBe("size");
   expect(state.panes.right.sortDir).toBe("desc");
   expect(state.active).toBe("left");
-  // Other files in this bun process share the store; leave the defaults as found.
-  applyPreferences({ ...DEFAULT_PREFERENCES });
 });
 
 test("U8b: a late listing for the closed slot cannot overwrite the moved pane", async () => {
@@ -342,4 +346,87 @@ test("U9: disconnecting a left server next to a Local right pane keeps it local 
   expect(getState().panes.right.cwd).toBe("/tmp/right-local");
   expect(getState().panes.left.backend).toEqual({ kind: "local" });
   expect(getState().panes.left.cwd).toBe("/tmp/left-local");
+});
+
+/** Replace the disconnect bridge with one that resolves when told. */
+function installSlowDisconnect(): () => void {
+  let release!: () => void;
+  (globalThis.window as unknown as { crane: { sftp: { disconnect: unknown } } }).crane.sftp.disconnect = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  return () => release();
+}
+
+test("U10: a slow disconnect leaves a Connect dialog opened meanwhile open", async () => {
+  installWindow();
+  const release = installSlowDisconnect();
+  setBackend("left", remote("left-server"));
+  rememberLeftLocalPane();
+
+  const closing = disconnectPane("left");
+  await flush();
+  // The user starts a new connection while the old session is still closing.
+  openQuickConnect(null, "right");
+  expect(getState().quickConnectOpen).toBe(true);
+
+  release();
+  await closing;
+  await flush();
+  expect(getState().quickConnectOpen).toBe(true);
+  expect(getState().panes.left.backend).toEqual({ kind: "local" });
+  expect(getState().panes.left.cwd).not.toBe("");
+});
+
+test("U10b: a disconnect still closes a Connect dialog that was already open", async () => {
+  installWindow();
+  setBackend("left", remote("left-server"));
+  rememberLeftLocalPane();
+  openQuickConnect(null, "left");
+  expect(getState().quickConnectOpen).toBe(true);
+
+  await disconnectPane("left");
+
+  expect(getState().quickConnectOpen).toBe(false);
+  expect(getState().panes.left.backend).toEqual({ kind: "local" });
+});
+
+test("U11: a reconnect during the disconnect re-asks instead of replacing the new server", async () => {
+  installWindow();
+  const release = installSlowDisconnect();
+  setBackend("left", { kind: "local" });
+  setBackend("right", remote("server-1"));
+  await openNewLocalPane();
+  expect(getState().replacePanePrompt?.sessionId).toBe("server-1");
+
+  const confirming = confirmReplacePane();
+  await flush();
+  // The old session closes; meanwhile the pane reconnects to another server.
+  setBackend("right", remote("server-2"));
+  release();
+  await confirming;
+
+  expect(getState().panes.right.backend).toEqual(remote("server-2"));
+  expect(getState().replacePanePrompt?.sessionId).toBe("server-2");
+});
+
+test("U12: a quiet refresh during the disconnect does not re-ask", async () => {
+  installWindow();
+  const release = installSlowDisconnect();
+  setBackend("left", { kind: "local" });
+  setBackend("right", remote("server-1"));
+  await navigate("right", "/tmp/server-one", "replace");
+  await openNewLocalPane();
+  expect(getState().replacePanePrompt?.sessionId).toBe("server-1");
+
+  const confirming = confirmReplacePane();
+  await flush();
+  // A live refresh bumps the listing generation but keeps the same session.
+  await navigate("right", "/tmp/server-one", "none", undefined, { quiet: true });
+  release();
+  await confirming;
+
+  expect(getState().replacePanePrompt).toBeNull();
+  expect(getState().panes.right.backend).toEqual({ kind: "local" });
+  expect(getState().panes.right.cwd).toBe("/Users/crane");
 });

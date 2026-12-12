@@ -300,11 +300,6 @@ const pendingNav: Record<PaneId, { path: string; mode: NavigateMode; toIndex?: n
   right: null,
 };
 
-/** The pane's listing generation; Close Local Pane re-checks it around its await. */
-export function paneGeneration(id: PaneId): number {
-  return generation[id];
-}
-
 const AUTO_REFRESH_DEBOUNCE_MS = 250;
 const AUTO_REFRESH_MAX_WAIT_MS = 1000;
 const FOCUS_REFRESH_MIN_AGE_MS = 5000;

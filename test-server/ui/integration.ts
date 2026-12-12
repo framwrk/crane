@@ -1169,6 +1169,9 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await disconnect(ui, "left");
       await ui.wait(`${grid("left")}.getAttribute('aria-label')==='Local files'`, "left local restored");
       await ui.wait(`${grid("right")}.getAttribute('aria-label')==='Local files'`, "right stays local (rule 8)");
+      // The restore listing keeps running after the backend flips; the next
+      // case opens a dialog, which a late restore must not touch.
+      await ui.wait(`${grid("left")}?.getAttribute('aria-busy')!=='true'`, "left restore listing settled");
     },
   ]);
   cases.push([

@@ -174,6 +174,10 @@ export async function endPaneSession(paneId: PaneId): Promise<void> {
 export async function disconnectPane(paneId: PaneId): Promise<void> {
   const backend = getState().panes[paneId].backend;
   if (backend.kind !== "sftp") return;
+  // Close a Connect dialog that was open when the disconnect started, now.
+  // The restore below awaits HOME and a listing; closing at the end could shut
+  // a dialog the user opened in the meantime.
+  if (getState().quickConnectOpen) closeQuickConnect();
   await endPaneSession(paneId);
   if (paneId === "left") {
     const restore = leftLocalCwd;
@@ -187,7 +191,6 @@ export async function disconnectPane(paneId: PaneId): Promise<void> {
     setBackend("right", { kind: "none" });
     setActive("left");
   }
-  closeQuickConnect();
 }
 
 export function reconnectPane(paneId: PaneId): void {

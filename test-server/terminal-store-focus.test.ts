@@ -1,10 +1,20 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { dismissToast, getState, setPaneTerminal, setSettingsOpen } from "../src/renderer/src/store/pane.store";
+import {
+  closeLocalPane,
+  dismissToast,
+  getState,
+  setBackend,
+  setPaneTerminal,
+  setSettingsOpen,
+} from "../src/renderer/src/store/pane.store";
 import type { TerminalExitEvent } from "../src/shared/terminal/terminal.types";
 
 let exitCallback: ((event: TerminalExitEvent) => void) | null = null;
 /** When set, opening a local terminal rejects with it, as a slow open can. */
 let openLocalError: Error | null = null;
+/** When set, the next local open stays pending until pendingReject runs. */
+let openLocalPending = false;
+let pendingReject: ((error: Error) => void) | null = null;
 const fakeWindow = {
   crane: {
     terminal: {
@@ -16,7 +26,14 @@ const fakeWindow = {
         };
       },
       onToggleRequest: () => () => {},
-      openLocal: (): Promise<void> => (openLocalError ? Promise.reject(openLocalError) : Promise.resolve()),
+      openLocal: (): Promise<void> => {
+        if (openLocalPending) {
+          return new Promise<void>((_, reject) => {
+            pendingReject = reject;
+          });
+        }
+        return openLocalError ? Promise.reject(openLocalError) : Promise.resolve();
+      },
     },
   },
 };
@@ -90,6 +107,8 @@ beforeEach(() => {
   focused.length = 0;
   renameInput.focused = true;
   openLocalError = null;
+  openLocalPending = false;
+  pendingReject = null;
   spot = "left-terminal";
   setSettingsOpen(false);
   installDocument();
@@ -200,4 +219,22 @@ test("a local shell error reads as a closed terminal, not a disconnected host", 
   const messages = getState().toasts.map((toast) => toast.message);
   expect(messages).toContain("Terminal closed: ioctl(2) failed");
   expect(messages.some((message) => message.includes("disconnected"))).toBe(false);
+});
+
+test("a failed open after the pane moved slots clears the shell id in its new pane", async () => {
+  spot = "body";
+  installDocument();
+  openLocalPending = true;
+  setBackend("left", { kind: "local" });
+  setBackend("right", { kind: "local" });
+  setPaneTerminal("right", { view: "terminal", terminalId: "t-right" });
+
+  const opening = terminal.openTerminal("right", "t-right", 80, 24);
+  closeLocalPane("left");
+  expect(getState().panes.left.terminalId).toBe("t-right");
+
+  pendingReject?.(new Error("timed out"));
+  await opening;
+  expect(getState().panes.left.terminalId).toBeNull();
+  expect(getState().panes.left.view).toBe("files");
 });

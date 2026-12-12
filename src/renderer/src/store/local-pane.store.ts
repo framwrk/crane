@@ -3,7 +3,6 @@ import {
   getState,
   isModalOpen,
   navigate,
-  paneGeneration,
   pushToast,
   setActive,
   setBackend,
@@ -108,10 +107,11 @@ export async function confirmReplacePane(): Promise<void> {
 
   // Disconnecting is async: the pane could be swapped or reconnected while
   // the old session closes, so check its identity again before replacing it.
-  const generation = paneGeneration(prompt.paneId);
+  // Identity (not a generation) is the right signal: a quiet auto-refresh also
+  // bumps the generation and must not turn this into a second confirm.
   await endPaneSession(prompt.paneId);
   const after = getState().panes[prompt.paneId].backend;
-  if (generation !== paneGeneration(prompt.paneId) || after.kind !== "sftp" || after.sessionId !== prompt.sessionId) {
+  if (after.kind !== "sftp" || after.sessionId !== prompt.sessionId) {
     await decideAgain(prompt);
     return;
   }
