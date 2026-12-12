@@ -1209,13 +1209,22 @@ export function localCases(root: string): Case[] {
 
         await ui.select("copy.txt", "left");
         await ui.key("F5");
-        await until(async () => (await readFile(join(dest, "copy.txt"), "utf8")) === "copy-content", "F5 copy lands");
+        await until(
+          async () => (await readFile(join(dest, "copy.txt"), "utf8").catch(() => "")) === "copy-content",
+          "F5 copy lands",
+        );
 
         await ui.select("move.txt", "left");
         await ui.key("F6");
-        await until(async () => (await readFile(join(dest, "move.txt"), "utf8")) === "move-content", "F6 move lands");
+        await until(
+          async () => (await readFile(join(dest, "move.txt"), "utf8").catch(() => "")) === "move-content",
+          "F6 move lands",
+        );
         await ui.key("z", 4);
-        await until(async () => (await readFile(join(src, "move.txt"), "utf8")) === "move-content", "Cmd+Z restores");
+        await until(
+          async () => (await readFile(join(src, "move.txt"), "utf8").catch(() => "")) === "move-content",
+          "Cmd+Z restores",
+        );
 
         await ui.go(same, "left");
         await ui.go(same, "right");
@@ -1603,7 +1612,10 @@ export function settingsCases(root: string): Case[] {
         await ui.button("Reset All to Defaults…");
         await ui.wait("document.body.innerText.includes('Reset all keybindings to defaults?')", "reset all confirmation");
         await ui.button("Reset");
-        await until(async () => (await readFile(file, "utf8")) === "{}\n", "reset all wrote an empty overrides file");
+        await until(
+          async () => (await readFile(file, "utf8").catch(() => "")) === "{}\n",
+          "reset all wrote an empty overrides file",
+        );
         await ui.wait(`!document.querySelector('[title="Modified"]')`, "reset all cleared modified markers");
         assert.equal(await readFile(file, "utf8"), "{}\n");
         await rm(file, { force: true });
