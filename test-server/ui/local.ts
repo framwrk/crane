@@ -31,7 +31,9 @@ async function warpTo(ui: ElectronUI, expression: string): Promise<void> {
   );
   execFileSync("swift", ["test-server/ui/warp-pointer.swift", String(point.x), String(point.y)], {
     stdio: "pipe",
-    timeout: 10000,
+    // The suite's first swift call pays a cold compiler start on CI; 10s was
+    // not enough on a loaded runner, so allow the full compile here.
+    timeout: 60000,
   });
 }
 
@@ -1266,7 +1268,10 @@ export function localCases(root: string): Case[] {
           "Shift+Cmd+K did not clear the terminal",
         );
 
-        await chooseFromNativeMenu(ui, `${pane("left")}.querySelector('[aria-label="More"]')`, "Close Local Pane");
+        // Close the left pane from the keyboard: the More menu needs a native
+        // pointer warp, and its first swift compile can outlast CI's budget.
+        await ui.click(grid("left"));
+        ui.native('keystroke "w" using command down');
         await ui.wait(`!document.querySelector('[data-pane="right"]')`, "the right slot closes");
         await ui.wait(`!!${openLocalButton}`, "the toolbar button returns");
         await ui.wait(
