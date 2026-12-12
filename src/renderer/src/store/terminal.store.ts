@@ -31,7 +31,6 @@ function hostLabel(paneId: PaneId): string {
   return backend.kind === "sftp" ? backend.host : "";
 }
 
-/** Return keyboard focus to the pane's file grid, once the files are rendered. */
 /**
  * Whether moving focus to the pane's grid would take it from somewhere the user
  * may be editing. That is only safe when focus is inside this pane's terminal
@@ -82,9 +81,12 @@ export async function openTerminal(paneId: PaneId, terminalId: string, cols: num
       return;
     }
   } catch (err) {
-    if (getState().panes[paneId].terminalId === terminalId) {
-      setPaneTerminal(paneId, { view: "files", terminalId: null });
-      if (canTakeFocus(paneId)) focusPaneFiles(paneId);
+    // The pane may have moved slots while the shell dialled (Close Local
+    // Pane); resolve its current owner instead of the captured id.
+    const owner = paneWithTerminal(terminalId);
+    if (owner && getState().panes[owner].terminalId === terminalId) {
+      setPaneTerminal(owner, { view: "files", terminalId: null });
+      if (canTakeFocus(owner)) focusPaneFiles(owner);
     }
     const message = (err as Error).message;
     if (local) pushToast(`Couldn’t open a terminal: ${message}`);

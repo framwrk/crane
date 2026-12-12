@@ -75,7 +75,9 @@ export function localPanePlacement(layout: PaneLayout): LocalPanePlacement {
   const paneId: LocalPaneId =
     layout.panes.left.backend.kind === "local" ? "right" : layout.panes.right.backend.kind === "local" ? "left" : layout.active;
   const server = serverOf(layout.panes[paneId]);
-  if (!server) return { kind: "open", paneId };
+  // A server pane without a usable identity must never be replaced without
+  // its confirm (the session id is what the dialog re-checks before dropping it).
+  if (!server) return { kind: "unavailable" };
   return { kind: "confirm", paneId, ...server };
 }
 

@@ -65,6 +65,26 @@ async function openSecondLocalPane(ui: ElectronUI): Promise<void> {
   await ui.wait(`!${openLocalButton}`, "Open New Local Pane hides with two Local panes");
 }
 
+/** Wait for the shell pid a pane's terminal printed, and return it. */
+async function shellPid(ui: ElectronUI, id: "left" | "right", marker: string): Promise<number> {
+  const printed = new RegExp(`${marker}=(\\d+)`);
+  const rows = `${pane(id)}.querySelector('.xterm-rows')?.innerText ?? ''`;
+  await until(async () => printed.test(await ui.read<string>(`(()=>${rows})()`)), `${marker} printed`, 10000);
+  const text = await ui.read<string>(`(()=>${rows})()`);
+  const pid = Number(text.match(printed)?.[1]);
+  assert.ok(Number.isInteger(pid) && pid > 0, "the shell pid was captured");
+  return pid;
+}
+
+function processExists(pid: number): boolean {
+  try {
+    execFileSync("kill", ["-0", String(pid)], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const settingsRow = (label: string): string =>
   `[...document.querySelectorAll('aside[aria-label="Locations and connections"] button')].find(e=>e.innerText.trim()===${JSON.stringify(label)})`;
 
@@ -1277,6 +1297,61 @@ export function localCases(root: string): Case[] {
       },
     ],
     [
+      "two local panes: closing a pane ends its shell and focus follows the survivor",
+      async (ui) => {
+        const a = join(root, "shell-exit-a");
+        const b = join(root, "shell-exit-b");
+        await mkdir(a, { recursive: true });
+        await mkdir(b, { recursive: true });
+        // The previous case leaves the left pane on its shell; start on files.
+        await ui.button("Show Files", pane("left")).catch(() => undefined);
+        await openSecondLocalPane(ui);
+        await ui.go(a, "left");
+        await ui.go(b, "right");
+
+        // Closing the pane that owns a shell ends that shell, with no warning.
+        await ui.click(`${pane("right")}.querySelector('[aria-label="Open Terminal"]')`);
+        await ui.wait(`!!${pane("right")}.querySelector('.xterm-rows')`, "right terminal opens", 10000);
+        await until(
+          async () =>
+            (await ui.read<string>(`${pane("right")}.querySelector('.xterm-rows')?.innerText ?? ''`)).trim().length > 0,
+          "right prompt appears",
+          10000,
+        );
+        await ui.call("Input.insertText", { text: "echo closing-pid=$$" });
+        await ui.key("Enter");
+        const closingPid = await shellPid(ui, "right", "closing-pid");
+        assert.equal(processExists(closingPid), true, "the shell is running before the close");
+        ui.native('keystroke "w" using command down');
+        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes the right pane");
+        await until(async () => !processExists(closingPid), "the closed pane's shell exits", 10000);
+
+        // With both panes on terminals, closing the left one leaves keyboard
+        // focus in the surviving shell rather than on the body.
+        await openSecondLocalPane(ui);
+        await ui.go(b, "right");
+        await ui.click(`${pane("right")}.querySelector('[aria-label="Open Terminal"]')`);
+        await ui.wait(`!!${pane("right")}.querySelector('.xterm-rows')`, "right terminal reopens", 10000);
+        await ui.click(`${pane("left")}.querySelector('[aria-label="Open Terminal"]')`);
+        await ui.wait(`!!${pane("left")}.querySelector('.xterm-rows')`, "left terminal opens", 10000);
+        await until(
+          async () => ui.read<boolean>("document.activeElement?.closest('[data-pane=\"left\"]')!==null"),
+          "the left terminal is active",
+        );
+        ui.native('keystroke "w" using command down');
+        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes the left pane");
+        await until(
+          async () =>
+            ui.read<boolean>(
+              "document.activeElement?.classList.contains('xterm-helper-textarea') && document.activeElement?.closest('[data-pane=\"left\"]')!==null",
+            ),
+          "focus is in the surviving shell",
+          5000,
+        );
+        assert.equal(await ui.read<boolean>("document.activeElement===document.body"), false, "focus is not on the body");
+      },
+    ],
+    [
       "two local panes: sidebar Open in New Pane and rebinding",
       async (ui) => {
         // Leave the left pane on Files, then click a sidebar row.
@@ -1308,7 +1383,16 @@ export function localCases(root: string): Case[] {
           expression: 'window.crane.keybindings.set("panels.openLocalPane", "ctrl+alt+l")',
           awaitPromise: true,
         });
-        await ui.wait("window.crane.keybindings.get().then(s=>s.effective['panels.openLocalPane']==='ctrl+alt+l')", "rebound");
+        // The bridge answers a Promise, so evaluate it awaited; a plain read
+        // returns the pending Promise object and passes any truthy check.
+        await until(async () => {
+          const reply = await ui.call("Runtime.evaluate", {
+            expression: "window.crane.keybindings.get().then(s=>s.effective['panels.openLocalPane']==='ctrl+alt+l')",
+            awaitPromise: true,
+            returnByValue: true,
+          });
+          return reply.result?.value === true;
+        }, "the shortcut is rebound");
         await movePointer(ui, openLocalButton);
         await ui.wait(
           `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some(e=>e.textContent?.includes('⌃⌥L'))`,

@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
 // The status dot only exists in a remote header; a Local pane with two panes also has More.
-const connected = (id = "right"): string => `!!${pane(id)}?.querySelector('span.size-2.rounded-full')`;
+const connected = (id = "right"): string => `!!${pane(id)}?.querySelector('[data-testid=pane-status-dot]')`;
 const job = "[...document.querySelectorAll('#transfer-panel-jobs > [role=listitem]')].at(-1)";
 const panelExpanded = "!!document.querySelector('section[aria-label=\"Transfer queue\"] [aria-expanded=true]')";
 const favorite = (name: string): string =>
@@ -65,9 +65,10 @@ async function disconnect(ui: ElectronUI, id = "right"): Promise<void> {
 }
 /** Click a dialog control by name without pointer coordinates. */
 async function clickControl(ui: ElectronUI, label: string): Promise<void> {
-  await ui.read(
+  const clicked = await ui.read<boolean>(
     `(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.getAttribute('aria-label')===${JSON.stringify(label)}||e.innerText.trim()===${JSON.stringify(label)}));b?.click();return !!b})()`,
   );
+  assert.equal(clicked, true, `dialog control "${label}" exists`);
 }
 /** Set a controlled input without pointer clicks, so a moving dialog cannot close itself. */
 async function setField(ui: ElectronUI, label: string, value: string): Promise<void> {
@@ -77,17 +78,29 @@ async function setField(ui: ElectronUI, label: string, value: string): Promise<v
   );
   await ui.wait(`(${input})?.value===${JSON.stringify(value)}`, `${label} value`);
 }
+/** Wait until the dialog tree has no animation still running. */
+async function settleDialog(ui: ElectronUI): Promise<void> {
+  await until(
+    async () =>
+      ui.read<boolean>(
+        `(()=>{const d=document.querySelector('[role=dialog]');return !!d && d.getAnimations({subtree:true}).every(a=>a.playState==='finished')})()`,
+      ),
+    "dialog animations settled",
+  );
+}
 async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"): Promise<void> {
   await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')");
   // The dialog's enter animation can keep the trigger's rect moving, which the
   // pointer-stability helper rejects; click it directly and wait for the options.
-  await ui.read(
+  const opened = await ui.read<boolean>(
     `(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.getAttribute('aria-label')==="Connection protocol"||e.innerText.trim()==="Connection protocol");b?.click();return !!b})()`,
   );
+  assert.equal(opened, true, "the protocol menu opens");
   await ui.wait("!!document.querySelector('[role=option]')", "protocol options");
-  await ui.read(`(()=>{const o=[...document.querySelectorAll('[role=option]')]
+  const picked = await ui.read<boolean>(`(()=>{const o=[...document.querySelectorAll('[role=option]')]
     .filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility==='visible'&&e.innerText.trim()==='${p.toUpperCase()}'})
     .at(-1);o?.click();return !!o})()`);
+  assert.equal(picked, true, `the ${p.toUpperCase()} option exists`);
   await setField(ui, "Server", "127.0.0.1");
   await setField(ui, "Port", String(s.ports.get(p)));
   await setField(ui, "Username", "crane");
@@ -118,9 +131,10 @@ async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", au
   await form(ui, s, p, auth);
   if (p === "ftps")
     await ui.read(`document.querySelector('[role=checkbox][aria-label="Verify TLS certificate"]')?.click();true`);
-  await ui.read(
-    `(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.innerText.trim()==='Connect'&&e.getBoundingClientRect().width);b?.click();return !!b})()`,
-  );
+  // One pointer-driven connect: the dialog is still, so the rect the pointer
+  // aims at cannot move between measuring and clicking.
+  await settleDialog(ui);
+  await ui.button("Connect");
   if (p === "sftp") {
     await ui.wait(`document.body.innerText.includes('Unknown Host') || ${connected(id)}`, "trust or connection", 20000);
     if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
@@ -1564,32 +1578,41 @@ export function integrationCases(root: string, s: Servers): Case[] {
         expression: "window.crane.prefs.set({ speedLimitEnabled: true, speedLimitMBps: 1 })",
         awaitPromise: true,
       });
-      await ui.key("F5");
-      // Pause through the transfer API: the job can finish before a pointer
-      // click reaches the panel on a fast localhost.
-      const paused = await ui.call("Runtime.evaluate", {
-        expression: `(async()=>{for(let i=0;i<200;i++){const jobs=await window.crane.transfer.snapshots();const j=jobs.at(-1);if(j&&!['completed','failed','canceled'].includes(j.state)){await window.crane.transfer.pause(j.id);return {id:j.id};}await new Promise(r=>setTimeout(r,50));}return {};})()`,
-        awaitPromise: true,
-        returnByValue: true,
-      });
-      const pausedJob = (paused.result?.value ?? {}) as { id?: string };
-      assert.ok(pausedJob.id, "the upload is running and paused");
+      try {
+        await ui.key("F5");
+        // Pause through the transfer API: the job can finish before a pointer
+        // click reaches the panel on a fast localhost.
+        const paused = await ui.call("Runtime.evaluate", {
+          expression: `(async()=>{for(let i=0;i<200;i++){const jobs=await window.crane.transfer.snapshots();const j=jobs.at(-1);if(j&&!['completed','failed','canceled'].includes(j.state)){await window.crane.transfer.pause(j.id);return {id:j.id};}await new Promise(r=>setTimeout(r,50));}return {};})()`,
+          awaitPromise: true,
+          returnByValue: true,
+        });
+        const pausedJob = (paused.result?.value ?? {}) as { id?: string };
+        assert.ok(pausedJob.id, "the upload is running and paused");
 
-      ui.native('keystroke "k" using {command down, shift down}');
-      await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "confirm with a paused upload");
-      assert.equal(
-        await ui.read<number>(
-          `[...document.querySelectorAll('[role=dialog]')].filter(e=>e.innerText.includes('Disconnect from 127.0.0.1?')).length`,
-        ),
-        1,
-        "one confirm only",
-      );
-      await ui.button("Disconnect", "document.querySelector('[role=dialog]')");
-      await ui.wait(`!${connected("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "server replaced");
-      await ui.call("Runtime.evaluate", {
-        expression: "window.crane.prefs.set({ speedLimitEnabled: false })",
-        awaitPromise: true,
-      });
+        ui.native('keystroke "k" using {command down, shift down}');
+        await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "confirm with a paused upload");
+        assert.equal(
+          await ui.read<number>(
+            `[...document.querySelectorAll('[role=dialog]')].filter(e=>e.innerText.includes('Disconnect from 127.0.0.1?')).length`,
+          ),
+          1,
+          "one confirm only",
+        );
+        await ui.button("Disconnect", "document.querySelector('[role=dialog]')");
+        await ui.wait(
+          `!${connected("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`,
+          "server replaced",
+        );
+      } finally {
+        // A failed case must not throttle every later transfer.
+        await ui
+          .call("Runtime.evaluate", {
+            expression: "window.crane.prefs.set({ speedLimitEnabled: false })",
+            awaitPromise: true,
+          })
+          .catch(() => undefined);
+      }
     },
   ]);
   return cases;

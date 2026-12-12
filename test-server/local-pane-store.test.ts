@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  applyPreferences,
   beginConnection,
+  closeLocalPane,
   dismissToast,
   endConnection,
   getState,
@@ -19,6 +21,7 @@ import {
   openSidebarLocation,
 } from "../src/renderer/src/store/local-pane.store";
 import { disconnectPane, rememberLeftLocalPane } from "../src/renderer/src/store/sftp.store";
+import { DEFAULT_PREFERENCES } from "../src/shared/prefs/prefs.constants";
 import type { DirListing } from "../src/shared/fs/fs.types";
 
 const originalWindow = globalThis.window;
@@ -79,6 +82,11 @@ const remote = (sessionId = "s1"): ReturnType<typeof getState>["panes"]["right"]
   status: "connected",
 });
 
+/** Let queued listings and their .then chains settle. */
+async function flush(): Promise<void> {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
 test("U4: at launch, Open New Local Pane fills the right slot at Home and makes it active", async () => {
   const mock = installWindow();
   setBackend("left", { kind: "local" });
@@ -127,13 +135,13 @@ test("U6: a stale confirm never disconnects the session that replaced it", async
   await openNewLocalPane();
   expect(getState().replacePanePrompt?.sessionId).toBe("server-1");
 
-  // The right pane changed while the dialog was open.
-  setBackend("right", { kind: "none" });
+  // A different server took the right pane while the dialog was open.
+  setBackend("right", remote("server-2"));
   await confirmReplacePane();
 
   expect(mock.disconnects).toEqual([]);
-  expect(getState().panes.right.backend).toEqual({ kind: "local" });
-  expect(getState().replacePanePrompt).toBeNull();
+  expect(getState().replacePanePrompt?.sessionId).toBe("server-2");
+  expect(getState().panes.right.backend).toEqual(remote("server-2"));
 });
 
 test("U7: sidebar clicks wait while connecting, and go to the active pane with two Local panes", async () => {
@@ -165,6 +173,10 @@ test("U7: sidebar clicks wait while connecting, and go to the active pane with t
 
 test("U8: closing the left Local pane moves the right pane's state into the left slot", async () => {
   installWindow();
+  // A changed Default Sort reaches the store through applyPreferences; the
+  // emptied right slot must inherit it, not the built-in one.
+  applyPreferences({ ...DEFAULT_PREFERENCES, defaultSortKey: "size", defaultSortDir: "desc" });
+  expect(getState().defaultSortKey).toBe("size");
   setBackend("left", { kind: "local" });
   setBackend("right", { kind: "local" });
   await navigate("left", "/tmp/old-left");
@@ -174,7 +186,6 @@ test("U8: closing the left Local pane moves the right pane's state into the left
   setSort("right", "size");
   setPaneTerminal("right", { terminalId: "term-1" });
 
-  const { closeLocalPane } = await import("../src/renderer/src/store/pane.store");
   closeLocalPane("left");
 
   const state = getState();
@@ -185,7 +196,11 @@ test("U8: closing the left Local pane moves the right pane's state into the left
   expect(state.panes.left.sortKey).toBe("size");
   expect(state.panes.left.terminalId).toBe("term-1");
   expect(state.panes.right.backend).toEqual({ kind: "none" });
+  expect(state.panes.right.sortKey).toBe("size");
+  expect(state.panes.right.sortDir).toBe("desc");
   expect(state.active).toBe("left");
+  // Other files in this bun process share the store; leave the defaults as found.
+  applyPreferences({ ...DEFAULT_PREFERENCES });
 });
 
 test("U8b: a late listing for the closed slot cannot overwrite the moved pane", async () => {
@@ -221,6 +236,94 @@ test("U8c: closing the right Local pane leaves the left state untouched", async 
   expect(getState().panes.left).toBe(leftBefore);
   expect(getState().panes.right.backend).toEqual({ kind: "none" });
   expect(getState().active).toBe("left");
+});
+
+test("U8d: closing the left pane while the right pane's first listing is pending resumes it", async () => {
+  let resolveFirst!: (listing: DirListing) => void;
+  let firstCalls = 0;
+  installWindow((path) => {
+    if (path === "/tmp/right-first" && firstCalls++ === 0) {
+      return new Promise((resolve) => {
+        resolveFirst = resolve;
+      });
+    }
+    return Promise.resolve({ path, entries: [], availBytes: null });
+  });
+  setBackend("left", { kind: "local" });
+  setBackend("right", { kind: "local" });
+  await navigate("left", "/tmp/left");
+  const first = navigate("right", "/tmp/right-first");
+  await flush();
+  expect(getState().panes.right.loading).toBe(true);
+  expect(getState().panes.right.cwd).toBe("");
+
+  closeLocalPane("left");
+  // The slot move resumes the pending target instead of refreshing a pane
+  // that has no cwd yet.
+  await flush();
+  expect(getState().panes.left.cwd).toBe("/tmp/right-first");
+  expect(getState().panes.left.loading).toBe(false);
+
+  // The abandoned right listing lands after the move and changes nothing.
+  resolveFirst({ path: "/tmp/right-first", entries: [], availBytes: null });
+  expect(await first).toBe(false);
+  await flush();
+  expect(getState().panes.left.cwd).toBe("/tmp/right-first");
+  expect(getState().panes.right.backend).toEqual({ kind: "none" });
+});
+
+test("U8e: closing the left pane mid-navigate keeps the right pane's requested folder", async () => {
+  let resolveNav!: (listing: DirListing) => void;
+  let navCalls = 0;
+  installWindow((path) => {
+    if (path === "/tmp/right-b" && navCalls++ === 0) {
+      return new Promise((resolve) => {
+        resolveNav = resolve;
+      });
+    }
+    return Promise.resolve({ path, entries: [], availBytes: null });
+  });
+  setBackend("left", { kind: "local" });
+  setBackend("right", { kind: "local" });
+  await navigate("left", "/tmp/left");
+  await navigate("right", "/tmp/right-a");
+  const move = navigate("right", "/tmp/right-b");
+  await flush();
+  expect(getState().panes.right.cwd).toBe("/tmp/right-a");
+
+  closeLocalPane("left");
+  await flush();
+  expect(getState().panes.left.cwd).toBe("/tmp/right-b");
+  expect(getState().panes.left.history).toEqual(["/tmp/right-a", "/tmp/right-b"]);
+
+  resolveNav({ path: "/tmp/right-b", entries: [], availBytes: null });
+  expect(await move).toBe(false);
+  await flush();
+  expect(getState().panes.left.cwd).toBe("/tmp/right-b");
+});
+
+test("U8f: close-left re-arms the moved pane's watcher and releases the old slot", async () => {
+  const watches: Array<[string, string | null]> = [];
+  installWindow();
+  (globalThis.window as unknown as { crane: { fs: { watch: unknown } } }).crane.fs.watch = async (
+    id: string,
+    path: string | null,
+  ) => {
+    watches.push([id, path]);
+    return true;
+  };
+  setBackend("left", { kind: "local" });
+  setBackend("right", { kind: "local" });
+  await navigate("left", "/tmp/left-watch");
+  await navigate("right", "/tmp/right-watch");
+  watches.length = 0;
+
+  closeLocalPane("left");
+  await flush();
+  expect(watches).toEqual([
+    ["left", "/tmp/right-watch"],
+    ["right", null],
+  ]);
 });
 
 test("U9: disconnecting a left server next to a Local right pane keeps it local (rule 8)", async () => {

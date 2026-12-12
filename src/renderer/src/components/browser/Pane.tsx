@@ -583,6 +583,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
             >
               <span
                 aria-hidden="true"
+                data-testid="pane-status-dot"
                 className={cn("size-2 shrink-0 rounded-full", statusDotClass)}
               />
               {remote && <ProtocolBadge protocol={remote.protocol} />}

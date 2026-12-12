@@ -3,6 +3,7 @@ import {
   getState,
   isModalOpen,
   navigate,
+  paneGeneration,
   pushToast,
   setActive,
   setBackend,
@@ -101,17 +102,31 @@ export async function confirmReplacePane(): Promise<void> {
   if (backend.kind !== "sftp" || backend.sessionId !== prompt.sessionId) {
     // The pane changed while the dialog was open: decide again against the
     // new layout instead of disconnecting a session the user never saw.
-    if (prompt.source === "sidebar") await openSidebarLocation(prompt.path ?? "", prompt.locationName ?? "");
-    else await openNewLocalPane(prompt.path, prompt.locationName);
+    await decideAgain(prompt);
     return;
   }
 
+  // Disconnecting is async: the pane could be swapped or reconnected while
+  // the old session closes, so check its identity again before replacing it.
+  const generation = paneGeneration(prompt.paneId);
   await endPaneSession(prompt.paneId);
+  const after = getState().panes[prompt.paneId].backend;
+  if (generation !== paneGeneration(prompt.paneId) || after.kind !== "sftp" || after.sessionId !== prompt.sessionId) {
+    await decideAgain(prompt);
+    return;
+  }
+
   try {
     await placeLocalPane(prompt.paneId, prompt.path);
   } catch (err) {
     pushToast((err as Error).message);
   }
+}
+
+/** Re-run the placement decision for a confirm whose pane changed underneath it. */
+async function decideAgain(prompt: { path?: string; locationName?: string; source: "new" | "sidebar" }): Promise<void> {
+  if (prompt.source === "sidebar") await openSidebarLocation(prompt.path ?? "", prompt.locationName ?? "");
+  else await openNewLocalPane(prompt.path, prompt.locationName);
 }
 
 /** Cancel keeps the server connected and changes nothing. */

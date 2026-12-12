@@ -108,6 +108,16 @@ describe("localPanePlacement", () => {
   test("treats a disconnected server pane as a server to confirm", () => {
     expect(localPanePlacement(layout(local, server({ status: "disconnected" })))).toMatchObject({ kind: "confirm" });
   });
+
+  test("never replaces a server pane whose identity is incomplete", () => {
+    // No session id: the confirm cannot name the session it would drop, so
+    // opening a Local pane must not silently replace the server.
+    const nameless: LocalPaneBackend = { kind: "sftp", host: "files.example.test" };
+    expect(localPanePlacement(layout(local, nameless))).toEqual({ kind: "unavailable" });
+    expect(localPanePlacement(layout(nameless, local))).toEqual({ kind: "unavailable" });
+    expect(localPanePlacement(layout(server(), nameless, "right"))).toEqual({ kind: "unavailable" });
+    expect(sidebarClickTarget(layout(server(), nameless, "right"))).toEqual({ kind: "wait" });
+  });
 });
 
 describe("sidebarClickTarget", () => {

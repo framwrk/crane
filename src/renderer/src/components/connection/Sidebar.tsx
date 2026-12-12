@@ -17,7 +17,7 @@ import {
   Usb,
   X,
 } from "lucide-react";
-import { canOpenLocalPane, sidebarHighlightPane } from "@/lib/local-pane.utils";
+import { canOpenLocalPane, localPaneCount, sidebarHighlightPane } from "@/lib/local-pane.utils";
 import { ejectVolume, openQuickConnect, setAddingFavorite, setEditingFavorite, useAppState } from "@/store/pane.store";
 import { favoriteContextMenu, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
 import { openNewLocalPane, openSidebarLocation } from "@/store/local-pane.store";
@@ -107,9 +107,12 @@ async function localContextMenu(options: {
   label: string;
   volume?: VolumeInfo;
   canOpenLocal: boolean;
+  showOpenLocal: boolean;
 }): Promise<void> {
   const items: ContextMenuItem[] = [];
-  if (options.canOpenLocal) items.push({ id: "open", label: "Open in New Pane" });
+  // Listed while a connection opens (greyed out, like the toolbar and File
+  // item); omitted only when a second Local pane has no slot.
+  if (options.showOpenLocal) items.push({ id: "open", label: "Open in New Pane", enabled: options.canOpenLocal });
   if (options.volume && !options.volume.isRoot) {
     if (items.length > 0) items.push({ type: "separator" });
     items.push({ id: "eject", label: "Eject" });
@@ -234,10 +237,11 @@ export function Sidebar(): React.JSX.Element {
   const highlight = sidebarHighlightPane(layout);
   const currentPath = highlight ? app.panes[highlight].cwd : "";
   const canOpenLocal = canOpenLocalPane(layout);
+  const showOpenLocal = localPaneCount(app.panes) < 2;
   const openLocation = (path: string, label: string): void => void openSidebarLocation(path, label);
   const locationMenu = (path: string, label: string, volume?: VolumeInfo) => (event: React.MouseEvent) => {
     event.preventDefault();
-    void localContextMenu({ path, label, volume, canOpenLocal });
+    void localContextMenu({ path, label, volume, canOpenLocal, showOpenLocal });
   };
   const kf = app.knownFolders;
   const dragIndex = useRef<number | null>(null);
