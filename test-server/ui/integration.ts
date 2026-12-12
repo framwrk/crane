@@ -8,12 +8,14 @@ import { createReadStream } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
-// Only a remote pane's header carries the More menu.
-const connected = (id = "right"): string => `!!${pane(id)}?.querySelector('[aria-label=More]')`;
+// The status dot only exists in a remote header; a Local pane with two panes also has More.
+const connected = (id = "right"): string => `!!${pane(id)}?.querySelector('span.size-2.rounded-full')`;
 const job = "[...document.querySelectorAll('#transfer-panel-jobs > [role=listitem]')].at(-1)";
 const panelExpanded = "!!document.querySelector('section[aria-label=\"Transfer queue\"] [aria-expanded=true]')";
 const favorite = (name: string): string =>
   `[...document.querySelectorAll('aside[aria-label="Locations and connections"] button[draggable=true]')].find(e=>e.innerText.trim()===${JSON.stringify(name)})`;
+const sidebarRow = (label: string): string =>
+  `[...document.querySelectorAll('aside[aria-label="Locations and connections"] button')].find(e=>e.innerText.trim()===${JSON.stringify(label)})`;
 export async function hash(path: string): Promise<string> {
   const digest = createHash("sha256");
   for await (const chunk of createReadStream(path)) digest.update(chunk);
@@ -61,23 +63,42 @@ async function disconnect(ui: ElectronUI, id = "right"): Promise<void> {
   if (await ui.read(connected(id))) await closeRemote(ui, id);
   await ui.wait(`!(${connected(id)})`, "pane disconnected");
 }
+/** Click a dialog control by name without pointer coordinates. */
+async function clickControl(ui: ElectronUI, label: string): Promise<void> {
+  await ui.read(
+    `(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.getBoundingClientRect().width&&(e.getAttribute('aria-label')===${JSON.stringify(label)}||e.innerText.trim()===${JSON.stringify(label)}));b?.click();return !!b})()`,
+  );
+}
+/** Set a controlled input without pointer clicks, so a moving dialog cannot close itself. */
+async function setField(ui: ElectronUI, label: string, value: string): Promise<void> {
+  const input = field(label);
+  await ui.read(
+    `(()=>{const i=${input};if(!i)return false;const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(i,${JSON.stringify(value)});i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`,
+  );
+  await ui.wait(`(${input})?.value===${JSON.stringify(value)}`, `${label} value`);
+}
 async function form(ui: ElectronUI, s: Servers, p: Protocol, auth = "password"): Promise<void> {
   await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')");
-  await ui.button("Connection protocol");
-  await ui.click(`[...document.querySelectorAll('[role=option]')]
+  // The dialog's enter animation can keep the trigger's rect moving, which the
+  // pointer-stability helper rejects; click it directly and wait for the options.
+  await ui.read(
+    `(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.getAttribute('aria-label')==="Connection protocol"||e.innerText.trim()==="Connection protocol");b?.click();return !!b})()`,
+  );
+  await ui.wait("!!document.querySelector('[role=option]')", "protocol options");
+  await ui.read(`(()=>{const o=[...document.querySelectorAll('[role=option]')]
     .filter(e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility==='visible'&&e.innerText.trim()==='${p.toUpperCase()}'})
-    .at(-1)`);
-  await ui.fill("document.querySelector('[role=dialog] input[aria-label=Server]')", "127.0.0.1");
-  await ui.fill("document.querySelector('[role=dialog] input[aria-label=Port]')", String(s.ports.get(p)));
-  await ui.fill(field("Username"), "crane");
-  if (auth === "password") await ui.fill(field("Password"), s.password);
+    .at(-1);o?.click();return !!o})()`);
+  await setField(ui, "Server", "127.0.0.1");
+  await setField(ui, "Port", String(s.ports.get(p)));
+  await setField(ui, "Username", "crane");
+  if (auth === "password") await setField(ui, "Password", s.password);
   else if (auth === "key") {
-    await ui.button("Private Key");
-    await ui.fill(field("Private key"), s.key);
-  } else await ui.button("SSH Agent");
-  await ui.button("Connection options");
-  await ui.fill(field("Remote path"), s.remote(p));
-  await ui.fill(field("Concurrent transfers"), "2");
+    await clickControl(ui, "Private Key");
+    await setField(ui, "Private key", s.key);
+  } else await clickControl(ui, "SSH Agent");
+  await clickControl(ui, "Connection options");
+  await setField(ui, "Remote path", s.remote(p));
+  await setField(ui, "Concurrent transfers", "2");
 }
 async function finishConnect(ui: ElectronUI, id = "right"): Promise<void> {
   await ui.wait(`${connected(id)} && !document.querySelector('[role=dialog]')`, "connection complete", 25000);
@@ -90,10 +111,16 @@ async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", au
     assert.equal(await ui.read(connected("right")), true, "left connections need a connected right pane");
     await ui.click(grid("left"));
   }
+  // A tall transfer panel can sit over the dialog's controls; collapse it first.
+  const collapseTransfers = `document.querySelector('section[aria-label="Transfer queue"] [aria-label="Collapse transfers"]')`;
+  if (await ui.read(`!!${collapseTransfers}`)) await ui.click(collapseTransfers);
   await ui.key("k", 4);
   await form(ui, s, p, auth);
-  if (p === "ftps") await ui.click("document.querySelector('[role=checkbox][aria-label=\"Verify TLS certificate\"]')");
-  await ui.button("Connect");
+  if (p === "ftps")
+    await ui.read(`document.querySelector('[role=checkbox][aria-label="Verify TLS certificate"]')?.click();true`);
+  await ui.read(
+    `(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.innerText.trim()==='Connect'&&e.getBoundingClientRect().width);b?.click();return !!b})()`,
+  );
   if (p === "sftp") {
     await ui.wait(`document.body.innerText.includes('Unknown Host') || ${connected(id)}`, "trust or connection", 20000);
     if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
@@ -205,9 +232,15 @@ async function inFlight(ui: ElectronUI, dir: string): Promise<void> {
     20000,
   );
 }
+/** Scroll the sidebar to the Favorites section before targeting one of its rows. */
+async function showFavorite(ui: ElectronUI, name: string, button = "left"): Promise<void> {
+  await ui.read("(()=>{const n=document.querySelector('aside nav');if(n)n.scrollTop=n.scrollHeight;return true})()");
+  await delay(120);
+  await ui.click(favorite(name), 1, 0, button);
+}
 async function nativeFavorite(ui: ElectronUI, name: string, action: string): Promise<void> {
   ui.native("get name");
-  await ui.click(favorite(name), 1, 0, "right");
+  await showFavorite(ui, name, "right");
   execFileSync("swift", ["test-server/ui/native-menu.swift", String(ui.child!.pid), action], { stdio: "pipe", timeout: 30000 });
 }
 export function integrationCases(root: string, s: Servers): Case[] {
@@ -469,7 +502,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         assert.equal((await readFile(join(ui.profile, "secrets", secrets[0]))).includes(Buffer.from(s.password)), false);
         await ui.close();
         await ui.start();
-        await ui.click(favorite("Owned UI favorite"));
+        await showFavorite(ui, "Owned UI favorite");
         await finishConnect(ui);
         await disconnect(ui);
         await nativeFavorite(ui, "Owned UI favorite", "Delete");
@@ -536,7 +569,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
 
         // Reconnect from the sidebar Favorite without a password prompt.
         await disconnect(ui);
-        await ui.click(favorite(name));
+        await showFavorite(ui, name);
         await finishConnect(ui);
         assert.equal(await ui.read("!!document.querySelector('[role=dialog]')"), false, "no password dialog on reconnect");
         assert.equal(await ui.read(`!!(${starIn()})`), false, "a Favorite-opened connection has no star");
@@ -1121,6 +1154,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
 
       await disconnect(ui, "left");
       await ui.wait(`${grid("left")}.getAttribute('aria-label')==='Local files'`, "left local restored");
+      await ui.wait(`${grid("right")}.getAttribute('aria-label')==='Local files'`, "right stays local (rule 8)");
     },
   ]);
   cases.push([
@@ -1232,7 +1266,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       assert.equal(await ui.read(marked("Wrong Port Favorite")), false);
       assert.equal(await ui.read(marked("Seeded Favorite")), false);
 
-      await ui.click(favorite("Marker Favorite"));
+      await showFavorite(ui, "Marker Favorite");
       await ui.wait(
         `document.body.innerText.includes('Unknown Host') || ${marked("Marker Favorite")}`,
         "favorite trust or connected",
@@ -1246,7 +1280,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await disconnect(ui);
       assert.equal(await ui.read(marked("Marker Favorite")), false, "disconnect clears the marker");
 
-      await ui.click(favorite("Seeded Favorite"));
+      await showFavorite(ui, "Seeded Favorite");
       await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "seeded fallback dialog");
       assert.equal(await ui.read<string>(`document.querySelector('input[aria-label="Port"]').value`), port);
       await ui.fill(field("Password"), s.password);
@@ -1407,6 +1441,155 @@ export function integrationCases(root: string, s: Servers): Case[] {
 
       await terminal(ui, "Completed", 120000);
       await ui.wait(`Number(${grid("right")}.getAttribute('aria-rowcount'))===${base + 43}`, "full destination count", 30000);
+    },
+  ]);
+  cases.push([
+    "two local panes: the confirm replaces a local or active server",
+    async (ui) => {
+      const shortcut = 'keystroke "k" using {command down, shift down}';
+      await disconnect(ui);
+      await connect(ui, s, "sftp", "right");
+      await connect(ui, s, "sftp", "left");
+      await ui.click(grid("left"));
+      ui.native(shortcut);
+      await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "replace confirm");
+      assert.equal(await ui.read(connected("left")), true, "left still connected while asking");
+      assert.equal(await ui.read(connected("right")), true, "right still connected while asking");
+      await ui.key("Escape");
+      await ui.wait("!document.querySelector('[role=dialog]')", "Escape cancels");
+      assert.equal(await ui.read(connected("left")), true, "Cancel keeps the left server");
+
+      ui.native(shortcut);
+      await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "replace confirm again");
+      await ui.button("Disconnect", "document.querySelector('[role=dialog]')");
+      await ui.wait(`!${connected("left")} && ${grid("left")}.getAttribute('aria-label')==='Local files'`, "left replaced");
+      assert.equal(await ui.read(connected("right")), true, "the other server stays connected");
+
+      // Local + server: the same confirm replaces the server pane.
+      ui.native(shortcut);
+      await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "confirm for the right server");
+      await ui.button("Disconnect", "document.querySelector('[role=dialog]')");
+      await ui.wait(`!${connected("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local");
+    },
+  ]);
+  cases.push([
+    "two local panes: disconnecting a left server keeps the local right pane (rule 8)",
+    async (ui) => {
+      await disconnect(ui);
+      await connect(ui, s, "sftp", "right");
+      await connect(ui, s, "sftp", "left");
+      await ui.click(grid("right"));
+      ui.native('keystroke "w" using command down');
+      await ui.wait(`!${connected("right")}`, "right server closed");
+      await ui.click(sidebarRow("Downloads"));
+      await ui.wait(`!!${grid("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local pane");
+      await ui.wait(
+        `${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText.includes('Downloads')`,
+        "the right pane opened Downloads",
+      );
+      const rightPath = await ui.read<string>(`${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText ?? ''`);
+
+      await disconnect(ui, "left");
+      await ui.wait(`${grid("left")}.getAttribute('aria-label')==='Local files'`, "left local restored");
+      assert.equal(await ui.read(connected("right")), false, "the right pane is not a server");
+      assert.equal(
+        await ui.read(`${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText ?? ''`),
+        rightPath,
+        "the right local folder is unchanged",
+      );
+    },
+  ]);
+  cases.push([
+    "two local panes: sidebar clicks follow the local pane and confirm for two servers",
+    async (ui) => {
+      // State from the previous case: both panes local.
+      await ui.click(grid("right"));
+      await ui.click(sidebarRow("Documents"));
+      await ui.wait(
+        `${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText.includes('Documents')`,
+        "the click navigates the local pane",
+      );
+      await until(
+        async () => ui.read<boolean>(`${sidebarRow("Documents")}?.getAttribute('aria-current')==='location'`),
+        "the sidebar follows the active local pane",
+      );
+
+      await connect(ui, s, "sftp", "right");
+      await connect(ui, s, "sftp", "left");
+      await ui.click(grid("right"));
+      await ui.click(sidebarRow("Downloads"));
+      await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "two servers ask first");
+      assert.equal(await ui.read(connected("left")), true, "left server still connected");
+      assert.equal(await ui.read(connected("right")), true, "right server still connected");
+      await ui.key("Escape");
+      await ui.wait("!document.querySelector('[role=dialog]')", "Escape leaves both connected");
+      assert.equal(await ui.read(connected("right")), true, "the active server was not dropped");
+    },
+  ]);
+  cases.push([
+    "two local panes: a connection replaces the right Local pane without a confirm",
+    async (ui) => {
+      await disconnect(ui, "left");
+      await disconnect(ui);
+      ui.native('keystroke "k" using {command down, shift down}');
+      await ui.wait(`!!${grid("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local");
+      await ui.click(grid("left"));
+      await ui.key("k", 4);
+      await form(ui, s, "sftp");
+      assert.equal(
+        await ui.read("document.body.innerText.includes('Disconnect from 127.0.0.1?')"),
+        false,
+        "no confirm while connecting over a Local pane",
+      );
+      await ui.button("Connect");
+      await ui.wait(`document.body.innerText.includes('Unknown Host') || ${connected("right")}`, "trust or connection", 20000);
+      if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
+      await finishConnect(ui);
+      await ui.wait(`!document.querySelector('[role=dialog]')`, "connect dialog closed");
+    },
+  ]);
+  cases.push([
+    "two local panes: the confirm asks once while a server transfer is paused",
+    async (ui) => {
+      await disconnect(ui);
+      await connect(ui, s, "sftp", "right");
+      await mkdir(source, { recursive: true });
+      await ui.go(source, "left");
+      const name = "paused-two-pane.bin";
+      await large(join(source, name));
+      await ui.button("Refresh");
+      await ui.select(name, "left");
+      // Slow the job down so the pause control is still there on a fast localhost.
+      await ui.call("Runtime.evaluate", {
+        expression: "window.crane.prefs.set({ speedLimitEnabled: true, speedLimitMBps: 1 })",
+        awaitPromise: true,
+      });
+      await ui.key("F5");
+      // Pause through the transfer API: the job can finish before a pointer
+      // click reaches the panel on a fast localhost.
+      const paused = await ui.call("Runtime.evaluate", {
+        expression: `(async()=>{for(let i=0;i<200;i++){const jobs=await window.crane.transfer.snapshots();const j=jobs.at(-1);if(j&&!['completed','failed','canceled'].includes(j.state)){await window.crane.transfer.pause(j.id);return {id:j.id};}await new Promise(r=>setTimeout(r,50));}return {};})()`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      const pausedJob = (paused.result?.value ?? {}) as { id?: string };
+      assert.ok(pausedJob.id, "the upload is running and paused");
+
+      ui.native('keystroke "k" using {command down, shift down}');
+      await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "confirm with a paused upload");
+      assert.equal(
+        await ui.read<number>(
+          `[...document.querySelectorAll('[role=dialog]')].filter(e=>e.innerText.includes('Disconnect from 127.0.0.1?')).length`,
+        ),
+        1,
+        "one confirm only",
+      );
+      await ui.button("Disconnect", "document.querySelector('[role=dialog]')");
+      await ui.wait(`!${connected("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "server replaced");
+      await ui.call("Runtime.evaluate", {
+        expression: "window.crane.prefs.set({ speedLimitEnabled: false })",
+        awaitPromise: true,
+      });
     },
   ]);
   return cases;

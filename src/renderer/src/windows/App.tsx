@@ -42,6 +42,7 @@ import { HostKeyDialog } from "@/components/connection/HostKeyDialog";
 import { Inspector } from "@/components/browser/Inspector";
 import { Pane } from "@/components/browser/Pane";
 import { PendingPane } from "@/components/browser/PendingPane";
+import { ReplacePaneDialog } from "@/components/browser/ReplacePaneDialog";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Sidebar } from "@/components/connection/Sidebar";
 import { Toasts } from "@/components/feedback/Toasts";
@@ -329,6 +330,7 @@ function App(): React.JSX.Element {
         <HostKeyDialog />
         <ConflictDialog />
         <ConfirmDeleteDialog />
+        <ReplacePaneDialog />
         {/* Rendered last so it stacks on top of the other dialogs; Base UI's
             topmost dialog owns the focus trap. Settings nests the Favorites
             add/edit form, which then never closes the tab behind it. */}

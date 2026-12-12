@@ -174,7 +174,9 @@ export class ElectronUI {
     let previous = "";
     await until(async () => {
       const rect = await this.read<string>(
-        `(()=>{const e=(${expression}); if(!e || e.disabled || getComputedStyle(e).visibility!=='visible')return '';const r=e.getBoundingClientRect();return r.width&&r.height&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))?JSON.stringify([r.x,r.y,r.width,r.height]):''})()`,
+        // Round before comparing: dialogs and entering surfaces animate on
+        // subpixel values, so a byte-identical rect may never repeat.
+        `(()=>{const e=(${expression}); if(!e || e.disabled || getComputedStyle(e).visibility!=='visible')return '';const r=e.getBoundingClientRect();return r.width&&r.height&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))?JSON.stringify([r.x,r.y,r.width,r.height].map(n=>Math.round(n))):''})()`,
       );
       const stable = !!rect && rect === previous;
       previous = rect;

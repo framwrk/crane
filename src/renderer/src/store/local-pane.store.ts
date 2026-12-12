@@ -34,8 +34,8 @@ async function placeLocalPane(paneId: PaneId, path?: string): Promise<void> {
   focusPaneFiles(paneId);
 }
 
-/** ⇧⌘K, the toolbar button and the File menu item. */
-export async function openNewLocalPane(path?: string): Promise<void> {
+/** ⇧⌘K, the toolbar button, the File menu item and sidebar Open in New Pane. */
+export async function openNewLocalPane(path?: string, locationName?: string): Promise<void> {
   if (isModalOpen()) return;
   const placement = localPanePlacement(layout());
   if (placement.kind === "unavailable") {
@@ -55,6 +55,7 @@ export async function openNewLocalPane(path?: string): Promise<void> {
     sessionId: placement.sessionId,
     server: placement.server,
     ...(path ? { path } : {}),
+    ...(locationName ? { locationName } : {}),
     source: "new",
   });
 }
@@ -101,7 +102,7 @@ export async function confirmReplacePane(): Promise<void> {
     // The pane changed while the dialog was open: decide again against the
     // new layout instead of disconnecting a session the user never saw.
     if (prompt.source === "sidebar") await openSidebarLocation(prompt.path ?? "", prompt.locationName ?? "");
-    else await openNewLocalPane(prompt.path);
+    else await openNewLocalPane(prompt.path, prompt.locationName);
     return;
   }
 

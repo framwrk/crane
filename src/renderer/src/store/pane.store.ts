@@ -647,18 +647,6 @@ export function connectionTargetPane(explicit?: PaneId): PaneId {
   return right.kind === "sftp" && right.status === "connected" ? state.active : "right";
 }
 
-/**
- * Open a local directory from the sidebar. The right pane hosts the local disk
- * while the left pane is remote and the right pane is free.
- */
-export function openLocal(path: string): void {
-  const paneId = localPaneId() ?? "right";
-  const backend = state.panes[paneId].backend;
-  if (backend.kind === "sftp") return;
-  if (backend.kind === "none") setBackend(paneId, { kind: "local" });
-  void navigate(paneId, path);
-}
-
 let connectionToastId: number | null = null;
 
 /** Claim the single remote-connection slot; returns the attempt id, or null while another one opens. */

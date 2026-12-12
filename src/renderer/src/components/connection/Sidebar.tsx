@@ -17,18 +17,13 @@ import {
   Usb,
   X,
 } from "lucide-react";
-import {
-  ejectVolume,
-  localPaneId,
-  openLocal,
-  openQuickConnect,
-  setAddingFavorite,
-  setEditingFavorite,
-  useAppState,
-} from "@/store/pane.store";
+import { canOpenLocalPane, sidebarHighlightPane } from "@/lib/local-pane.utils";
+import { ejectVolume, openQuickConnect, setAddingFavorite, setEditingFavorite, useAppState } from "@/store/pane.store";
 import { favoriteContextMenu, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
+import { openNewLocalPane, openSidebarLocation } from "@/store/local-pane.store";
 import { useRef, useState } from "react";
 import type { ConnectionProtocol } from "@shared/sftp/sftp.types";
+import type { ContextMenuItem } from "@shared/ipc/ipc.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import { LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import { SidebarFooter } from "./SidebarFooter";
@@ -68,14 +63,14 @@ function SidebarItem({
   label,
   path,
   currentPath,
-  disabled = false,
+  onOpen,
   onContextMenu,
 }: {
   icon: React.ComponentType<{ className?: string }>;
   label: string;
   path: string;
   currentPath: string;
-  disabled?: boolean;
+  onOpen: () => void;
   onContextMenu?: (event: React.MouseEvent) => void;
 }): React.JSX.Element {
   const isCurrent = currentPath === path;
@@ -83,16 +78,14 @@ function SidebarItem({
   return (
     <button
       type="button"
-      disabled={disabled}
       aria-current={isCurrent ? "location" : undefined}
       className={cn(
         ROW_CLASSES,
         FOCUS_CLASSES,
         "text-foreground hover:bg-accent",
-        "disabled:pointer-events-none disabled:opacity-40",
         isCurrent && "bg-muted text-foreground font-medium",
       )}
-      onClick={() => openLocal(path)}
+      onClick={onOpen}
       onContextMenu={onContextMenu}
     >
       <Icon className={cn("text-muted-foreground size-4 shrink-0", isCurrent && "text-primary")} />
@@ -109,9 +102,22 @@ function endpointHost(endpoint: string): string {
   }
 }
 
-async function volumeContextMenu(volume: VolumeInfo): Promise<void> {
-  const choice = await window.crane.ui.contextMenu([{ id: "eject", label: "Eject" }]);
-  if (choice === "eject") await ejectVolume(volume);
+async function localContextMenu(options: {
+  path: string;
+  label: string;
+  volume?: VolumeInfo;
+  canOpenLocal: boolean;
+}): Promise<void> {
+  const items: ContextMenuItem[] = [];
+  if (options.canOpenLocal) items.push({ id: "open", label: "Open in New Pane" });
+  if (options.volume && !options.volume.isRoot) {
+    if (items.length > 0) items.push({ type: "separator" });
+    items.push({ id: "eject", label: "Eject" });
+  }
+  if (items.length === 0) return;
+  const choice = await window.crane.ui.contextMenu(items);
+  if (choice === "open") await openNewLocalPane(options.path, options.label);
+  else if (choice === "eject" && options.volume) await ejectVolume(options.volume);
 }
 
 function favoriteTooltip(favorite: Favorite): string {
@@ -224,10 +230,14 @@ export function Sidebar(): React.JSX.Element {
   const connecting = app.connecting;
   const connectKey = bindings.effective["panels.connect"];
   const connectHint = connectKey ? displayParts(connectKey).join("") : null;
-  const localId = localPaneId();
-  const common = {
-    currentPath: localId ? app.panes[localId].cwd : "",
-    disabled: localId === null && app.panes.right.backend.kind === "sftp",
+  const layout = { panes: app.panes, active: app.active, connecting: app.connecting !== null };
+  const highlight = sidebarHighlightPane(layout);
+  const currentPath = highlight ? app.panes[highlight].cwd : "";
+  const canOpenLocal = canOpenLocalPane(layout);
+  const openLocation = (path: string, label: string): void => void openSidebarLocation(path, label);
+  const locationMenu = (path: string, label: string, volume?: VolumeInfo) => (event: React.MouseEvent) => {
+    event.preventDefault();
+    void localContextMenu({ path, label, volume, canOpenLocal });
   };
   const kf = app.knownFolders;
   const dragIndex = useRef<number | null>(null);
@@ -313,15 +323,9 @@ export function Sidebar(): React.JSX.Element {
                 icon={v.isRoot ? HardDrive : Usb}
                 label={v.name}
                 path={v.path}
-                {...common}
-                onContextMenu={
-                  v.isRoot
-                    ? undefined
-                    : (e) => {
-                        e.preventDefault();
-                        void volumeContextMenu(v);
-                      }
-                }
+                currentPath={currentPath}
+                onOpen={() => openLocation(v.path, v.name)}
+                onContextMenu={locationMenu(v.path, v.name, v)}
               />
             ))}
           </div>
@@ -337,43 +341,57 @@ export function Sidebar(): React.JSX.Element {
                 icon={Home}
                 label="Home"
                 path={kf.home}
-                {...common}
+                currentPath={currentPath}
+                onOpen={() => openLocation(kf.home, "Home")}
+                onContextMenu={locationMenu(kf.home, "Home")}
               />
               <SidebarItem
                 icon={Dock}
                 label="Desktop"
                 path={kf.desktop}
-                {...common}
+                currentPath={currentPath}
+                onOpen={() => openLocation(kf.desktop, "Desktop")}
+                onContextMenu={locationMenu(kf.desktop, "Desktop")}
               />
               <SidebarItem
                 icon={File}
                 label="Documents"
                 path={kf.documents}
-                {...common}
+                currentPath={currentPath}
+                onOpen={() => openLocation(kf.documents, "Documents")}
+                onContextMenu={locationMenu(kf.documents, "Documents")}
               />
               <SidebarItem
                 icon={CircleArrowDown}
                 label="Downloads"
                 path={kf.downloads}
-                {...common}
+                currentPath={currentPath}
+                onOpen={() => openLocation(kf.downloads, "Downloads")}
+                onContextMenu={locationMenu(kf.downloads, "Downloads")}
               />
               <SidebarItem
                 icon={Film}
                 label="Movies"
                 path={kf.movies}
-                {...common}
+                currentPath={currentPath}
+                onOpen={() => openLocation(kf.movies, "Movies")}
+                onContextMenu={locationMenu(kf.movies, "Movies")}
               />
               <SidebarItem
                 icon={Music}
                 label="Music"
                 path={kf.music}
-                {...common}
+                currentPath={currentPath}
+                onOpen={() => openLocation(kf.music, "Music")}
+                onContextMenu={locationMenu(kf.music, "Music")}
               />
               <SidebarItem
                 icon={Image}
                 label="Pictures"
                 path={kf.pictures}
-                {...common}
+                currentPath={currentPath}
+                onOpen={() => openLocation(kf.pictures, "Pictures")}
+                onContextMenu={locationMenu(kf.pictures, "Pictures")}
               />
             </div>
           </section>

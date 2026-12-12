@@ -13,6 +13,7 @@ import {
 import {
   type PaneBackend,
   type PaneId,
+  closeLocalPane,
   getState,
   navigate,
   pathLib,
@@ -35,6 +36,7 @@ import { cn } from "@/lib/utils";
 import { displayParts } from "@shared/keybindings/keybinding.utils";
 import { formatBytes } from "@/lib/format.utils";
 import { isSsh } from "@shared/sftp/sftp.utils";
+import { localPaneCount } from "@/lib/local-pane.utils";
 import { paneHostLabel } from "@/lib/pane-host.utils";
 import { toggleTerminal } from "@/store/terminal.store";
 import { useKeybindings } from "@/store/keybinding.store";
@@ -525,6 +527,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
       data-pane={paneId}
       data-loading={pane.loading ? "true" : undefined}
       aria-busy={pane.loading}
+      aria-label={`${isLeft ? "Left" : "Right"} pane, ${remote ? remoteHost : volumeName}`}
     >
       <div
         className={cn(
@@ -547,6 +550,30 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
               terminalView={terminalView}
               shortcut={terminalShortcut}
             />
+            {localPaneCount(app.panes) === 2 && (
+              <PaneIconButton
+                label="More"
+                icon={Ellipsis}
+                onClick={() => {
+                  void (async () => {
+                    const choice = await window.crane.ui.contextMenu([
+                      { id: "refresh", label: "Refresh" },
+                      { id: "goto", label: "Go to Folder…" },
+                      { id: "copy", label: "Copy Path" },
+                      { type: "separator" },
+                      { id: "close", label: "Close Local Pane" },
+                    ]);
+                    if (choice === "refresh") refresh(paneId);
+                    if (choice === "goto") {
+                      setActive(paneId);
+                      setGoToOpen(true);
+                    }
+                    if (choice === "copy") void navigator.clipboard.writeText(pane.cwd);
+                    if (choice === "close") closeLocalPane(paneId);
+                  })();
+                }}
+              />
+            )}
           </div>
         ) : (
           <div className="flex h-[22px] items-center gap-1 pr-2 pl-2">

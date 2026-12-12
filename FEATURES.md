@@ -32,15 +32,15 @@ to send it to the other pane. The rest of this document covers the details.
 
 ## The window
 
-Crane is a dual-pane file manager with a fixed layout: the left pane starts on your Mac, and the
-right pane is the server. Until you connect a server, the right pane shows
-[Quick Connect](#connecting-to-a-server) instead of a file list. With the right pane connected, the local pane can
-be replaced with a second server for [remote-to-remote transfers](#transferring-files).
+Crane is a dual-pane file manager. Each pane shows the local disk or a server, in any
+combination: local and local, local and server, or two servers. The left pane starts on your Mac
+and the right pane starts empty; it appears when you connect a server or open a second Local pane
+with **⇧⌘K**, the **Open New Local Pane** toolbar button, or **File → Open New Local Pane**.
 
 | Region             | What it is                                                                                                                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Refresh, New Folder, Move to Trash, and Get Info. Acts on the **active pane**.                                                |
-| **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one to eject it), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), Favorites, and a footer with Settings (left) and Update (right). |
+| **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Open New Local Pane (shown while fewer than two Local panes are open), Refresh, New Folder, Move to Trash, and Get Info. Acts on the **active pane**. |
+| **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one for Open in New Pane or Eject), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), Favorites, and a footer with Settings (left) and Update (right). |
 | **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                            |
 | **Transfer panel** | Floating transfer queue in the notification corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                          |
 | **Inspector**      | Right-hand info panel. Toggle with **⌘I**.                                                                                                                                                     |
@@ -181,20 +181,25 @@ default app.
 
 ## Connecting to a server
 
-**Quick Connect** fills the right pane whenever no server is attached to it: at launch, and again
-after you disconnect. To open it over a connected pane, press **⌘K** or click **Connect to Server**
-at the top of the sidebar. Saved favorites are listed in the sidebar rather than the dialog.
-**Cancel** returns you to the file list.
+**Quick Connect** is a dialog. It opens at launch, after you disconnect a server, or when you
+press **⌘K** or click **Connect to Server** at the top of the sidebar. Saved favorites are listed
+in the sidebar rather than the dialog. **Cancel** returns you to whatever the pane showed before.
 
 A connection that is taking too long can be stopped while it opens: click **Cancel** in the
 connecting placeholder or the connection dialog, or click the favorite's row in the sidebar again.
 The pane keeps whatever it showed before.
 
 **Remote to remote:** with the right pane connected, select the left pane and press **⌘K** (or
-click **Connect to Server**) to connect a server there. While that pane is remote, a local folder
-picked in the sidebar opens in the right pane; choose **Restore Local Pane** from the left pane's
-**More** menu, or press **⌘W** with it active, to move the local disk back at the folder you left. A new connection replaces
-the selected pane when the right pane is already connected, and otherwise opens in the right pane.
+click **Connect to Server**) to connect a server there. A new connection replaces the selected
+pane when the right pane is already connected, and otherwise opens in the right pane. Connecting
+over a Local pane needs no confirm because no server is lost.
+
+**Two Local panes:** press **⇧⌘K**, use the toolbar button, or choose **File → Open New Local Pane**
+to open Home in the other slot. **Open in New Pane** on a sidebar folder opens that folder the same
+way. With one Local pane and one server, the new pane asks **Disconnect from &lt;server&gt;?**
+first; Cancel leaves the server connected. With two servers it replaces the active pane. Clicking
+a sidebar location opens it in the active Local pane, in the other pane when that one is local, or
+asks before replacing a server.
 
 | Field                               | Notes                                                                                                                               |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -287,12 +292,15 @@ the files. The path row stays visible above the terminal.
 
 ### Local terminal
 
-- The local shell is your login shell with `-l`, started in the pane's current folder at the
-  moment you open it. If that account shell is missing or not executable, a plain `zsh` starts
-  instead. It never follows later navigation, and Crane types nothing into it.
+- Each Local pane has its own shell. The local shell is your login shell with `-l`, started in
+  the pane's current folder at the moment you open it. If that account shell is missing or not
+  executable, a plain `zsh` starts instead. It never follows later navigation, and Crane types
+  nothing into it.
 - If it cannot start, the pane stays on the files with an error toast. A shell that fails while
   open reports "Terminal closed: …". Quitting Crane or replacing
   the pane's backend (connecting the left pane to a server) closes it without a prompt.
+- Closing one of two Local panes ends that pane's shell. The surviving pane keeps its own shell,
+  its scrollback and anything running in it when it moves to the left position.
 
 ### SSH terminal
 
@@ -941,7 +949,8 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 | -------- | ----------------------------------------------- |
 | `⌘I`     | Toggle inspector                                |
 | `⌘K`     | Connect to server                               |
-| `⌘W`     | Disconnect from server; with none connected and no other command holding ⌘W, close the window |
+| `⇧⌘K`   | Open New Local Pane                             |
+| `⌘W`     | Disconnect from server; with two Local panes, close the active one; otherwise close the window when no other command holds ⌘W |
 | `⌃&#96;` | Toggle the terminal on the active pane        |
 | `⌘,`     | Settings                                        |
 
