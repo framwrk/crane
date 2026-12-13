@@ -38,5 +38,7 @@ docker compose --profile smb up -d --force-recreate --wait smb
 ## 3. Stop Samba
 
 ```sh
-docker compose --profile smb down
+docker compose --profile smb down --rmi all
 ```
+
+`bun run server:stop` also stops Samba and removes every test-server image and volume.

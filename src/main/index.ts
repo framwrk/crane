@@ -51,7 +51,11 @@ import { stopAllWatchers } from "./services/local-watch";
 import { transferQueue } from "./ipc/transfer";
 import { watchDevShortcuts } from "./services/dev-shortcuts";
 
-app.setName("Crane");
+// The UI suites set CRANE_TEST_ISOLATION so a test run keeps its log and its
+// safeStorage Keychain key ("<name> Safe Storage") apart from the installed app.
+const testIsolation = process.env["CRANE_TEST_ISOLATION"] === "1";
+app.setName(testIsolation ? "Crane Test" : "Crane");
+if (testIsolation) app.setAppLogsPath(join(app.getPath("userData"), "logs"));
 
 function guardWindowNavigation(win: BrowserWindow, entryFile: string): void {
   const devOrigin = is.dev ? process.env["ELECTRON_RENDERER_URL"] : undefined;

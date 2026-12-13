@@ -1,11 +1,44 @@
-import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
-import { basename, join, resolve } from "node:path";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { basename, dirname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
-import { tmpdir } from "node:os";
+
+/** The app binary the UI suites launch. */
+function appBinary(): string {
+  return process.env.CRANE_ELECTRON_BINARY ?? "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron";
+}
+
+/** Keychain service safeStorage uses under the app name CRANE_TEST_ISOLATION selects. */
+export const TEST_KEYCHAIN_SERVICE = "Crane Test Safe Storage";
+
+/**
+ * Snapshot the macOS state the launched app writes outside its --user-data-dir:
+ * the binary's preferences domain (window frames, open-panel sizes) and the
+ * test-only safeStorage Keychain key. Call the returned function after every
+ * Electron process has exited to put both back as they were.
+ */
+export function protectHostState(): () => void {
+  const infoPlist = resolve(dirname(appBinary()), "..", "Info.plist");
+  const domain = execFileSync("plutil", ["-extract", "CFBundleIdentifier", "raw", infoPlist], {
+    encoding: "utf8",
+  }).trim();
+  const file = join(homedir(), "Library", "Preferences", `${domain}.plist`);
+  const saved = existsSync(file) ? execFileSync("defaults", ["export", domain, "-"]) : undefined;
+  return () => {
+    // `defaults import` merges, so clear the domain before restoring it.
+    spawnSync("defaults", ["delete", domain], { stdio: "ignore" });
+    if (saved) execFileSync("defaults", ["import", domain, "-"], { input: saved, stdio: ["pipe", "ignore", "pipe"] });
+    else rmSync(file, { force: true });
+    for (let i = 0; i < 10; i++) {
+      const removed = spawnSync("security", ["delete-generic-password", "-s", TEST_KEYCHAIN_SERVICE], { stdio: "ignore" });
+      if (removed.status !== 0) break;
+    }
+  };
+}
 
 const execFileAsync = promisify(execFile);
 let desktopQueue: Promise<unknown> = Promise.resolve();
@@ -120,13 +153,13 @@ export class ElectronUI {
     const env = { ...this.env };
     delete env.ELECTRON_RUN_AS_NODE;
     delete env.ELECTRON_RENDERER_URL;
+    env.CRANE_TEST_ISOLATION = "1";
     this.log = "";
-    const binary = process.env.CRANE_ELECTRON_BINARY;
     const spawnAndListen = async (): Promise<void> => {
       this.child = spawn(
-        binary ?? "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
+        appBinary(),
         [
-          ...(binary ? [] : ["."]),
+          ...(process.env.CRANE_ELECTRON_BINARY ? [] : ["."]),
           `--user-data-dir=${this.profile}`,
           "--remote-debugging-address=127.0.0.1",
           "--remote-debugging-port=0",

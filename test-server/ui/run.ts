@@ -1,5 +1,5 @@
 import { type Case, localCases, settingsCases } from "./local";
-import { ElectronUI, checkInterrupted, interrupt, removeRoot } from "./electron";
+import { ElectronUI, checkInterrupted, interrupt, protectHostState, removeRoot } from "./electron";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { Servers } from "./servers";
 import { integrationCases } from "./integration";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 const mode = process.argv[2];
 if (!["local", "integration", "native", "all"].includes(mode))
   throw new Error("Usage: bun run test-server/ui/run.ts local|integration|native|all");
+const restoreHostState = protectHostState();
 const root = await mkdtemp("/tmp/crane-ui-");
 console.log(`UI fixtures: ${root} (${mode})`);
 
@@ -35,6 +36,11 @@ let cleanupPromise: Promise<void> | undefined;
 function cleanup(): Promise<void> {
   return (cleanupPromise ??= (async () => {
     const results = await Promise.allSettled([...uis.map((u) => u.close()), ...serverList.map((s) => s.close())]);
+    try {
+      restoreHostState();
+    } catch (error) {
+      console.error(`Could not restore macOS preferences or remove the test Keychain key: ${error}`);
+    }
     const errors = results.filter((r) => r.status === "rejected");
     if (errors.length) throw new AggregateError(errors, `Cleanup failed; owned resources remain under ${root}`);
     await removeRoot(root);

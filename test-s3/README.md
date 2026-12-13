@@ -62,7 +62,7 @@ message when any of the four required variables is missing.
 ## 4. Stop MinIO
 
 ```sh
-docker compose --profile s3 down
+docker compose --profile s3 down --rmi all
 ```
 
 The tmpfs data is discarded with the container. Never point these variables at a
