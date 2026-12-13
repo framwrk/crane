@@ -32,8 +32,10 @@ async function rafSettle(ui: ElectronUI): Promise<void> {
 }
 
 async function resizeAndSettle(ui: ElectronUI, width: number, height: number): Promise<void> {
-  await ui.read(`(()=>{window.resizeTo(${width},${height});return true})()`);
-  await ui.wait(`window.innerWidth===${width}`, `window resized to ${width}px`);
+  const targetWidth = await ui.read<number>(`Math.max(820, Math.min(${width}, window.screen.availWidth))`);
+  const targetHeight = await ui.read<number>(`Math.max(480, Math.min(${height}, window.screen.availHeight))`);
+  await ui.read(`(()=>{window.resizeTo(${targetWidth},${targetHeight});return true})()`);
+  await ui.wait(`window.innerWidth===${targetWidth}`, `window resized to ${targetWidth}px`);
   await rafSettle(ui);
 }
 
@@ -251,10 +253,13 @@ export function localCases(root: string): Case[] {
         await ui.wait("document.querySelector('pre')?.innerText==='one'");
         await ui.select("preview.png");
         await ui.wait("document.querySelector('img[alt=\"preview.png\"]')?.naturalWidth>0");
+        const initial = await ui.read<{ width: number; height: number }>(
+          "({ width: window.outerWidth, height: window.outerHeight })",
+        );
         await resizeAndSettle(ui, 820, 760);
         await ui.wait(`${pane()}.querySelector('[role=gridcell]').getBoundingClientRect().width>80`, "visible narrow filename");
         await ui.button("Close inspector");
-        await resizeAndSettle(ui, 1280, 800);
+        await resizeAndSettle(ui, initial.width, initial.height);
       },
     ],
     [
