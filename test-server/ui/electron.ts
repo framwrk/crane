@@ -1,7 +1,32 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+
+const swiftCache = join(tmpdir(), "crane-ui-swift-cache");
+const compiledSwift = new Map<string, string>();
+export function runSwift(script: string, args: string[], timeout = 30000): string {
+  let binary = compiledSwift.get(script);
+  if (!binary) {
+    const hash = createHash("sha256").update(readFileSync(script)).digest("hex").slice(0, 12);
+    binary = join(swiftCache, `${basename(script, ".swift")}-${hash}`);
+    if (!existsSync(binary)) {
+      mkdirSync(swiftCache, { recursive: true });
+      const tmp = `${binary}.${process.pid}`;
+      execFileSync("swiftc", ["-O", script, "-o", tmp], { stdio: "pipe", timeout: 60000 });
+      try {
+        execFileSync("mv", ["-f", tmp, binary], { stdio: "pipe" });
+      } catch {
+        // Another process may have compiled it concurrently.
+      }
+    }
+    compiledSwift.set(script, binary);
+  }
+  return execFileSync(binary, args, { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] });
+}
 
 let interruption: Error | undefined;
 export function interrupt(signal: string): void {
@@ -16,12 +41,13 @@ export async function until(
   description: string,
   timeout = 10000,
   interruptible = true,
+  interval = 15,
 ): Promise<void> {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     if (interruptible) checkInterrupted();
     if (await check()) return;
-    await delay(50);
+    await delay(interval);
   }
   throw new Error(`Deadline exceeded: ${description}`);
 }
@@ -29,7 +55,7 @@ export async function stop(child?: ChildProcess): Promise<void> {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   child.kill("SIGTERM");
   try {
-    await until(async () => child.exitCode !== null || child.signalCode !== null, "process exit", 5000, false);
+    await until(async () => child.exitCode !== null || child.signalCode !== null, "process exit", 800, false);
   } catch {
     child.kill("SIGKILL");
     await until(async () => child.exitCode !== null || child.signalCode !== null, "forced process exit", 5000, false);
@@ -161,28 +187,48 @@ export class ElectronUI {
   }
   async click(expression: string, count = 1, modifiers = 0, mouseButton = "left"): Promise<void> {
     this.lastAction = `click: ${expression}`;
-    await this.wait(`!!(${expression})`, `control exists: ${expression}`);
-    await this.makeRoomForTarget(expression);
-    await this.wait(
-      `(()=>{const e=(${expression});if(!e)return false;const r=e.getBoundingClientRect();return r.width>0&&r.height>0})()`,
-      "control has layout",
-    );
-    const object = await this.call("Runtime.evaluate", { expression });
-    assert.ok(object.result?.objectId, `Missing control: ${expression}`);
-    await this.call("DOM.scrollIntoViewIfNeeded", { objectId: object.result.objectId });
-    await this.call("Runtime.releaseObject", { objectId: object.result.objectId });
-    let previous = "";
+    const probe = `(()=>{const e=(${expression});if(!e||e.disabled||getComputedStyle(e).visibility!=='visible')return '';const r=e.getBoundingClientRect();if(!r.width||!r.height)return '';const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);if(hit&&e.contains(hit)){const anim=!!e.closest('[role=dialog],section[aria-label="Transfer queue"]');return (anim?'A:':'S:')+JSON.stringify([r.x,r.y,r.width,r.height].map(n=>Math.round(n)));}const p=document.querySelector('section[aria-label="Transfer queue"]');if(p){if(p.contains(e)&&p.querySelector('[aria-label="Expand transfers"]')&&!e.matches('[aria-label="Expand transfers"]')&&e.closest('#transfer-panel-jobs'))return 'expand';if(hit&&p.contains(hit)&&p.querySelector('[aria-label="Collapse transfers"]'))return 'collapse';}return 'scroll'})()`;
+    let first = "";
     await until(async () => {
-      const rect = await this.read<string>(
-        // Round before comparing: dialogs and entering surfaces animate on
-        // subpixel values, so a byte-identical rect may never repeat.
-        `(()=>{const e=(${expression}); if(!e || e.disabled || getComputedStyle(e).visibility!=='visible')return '';const r=e.getBoundingClientRect();return r.width&&r.height&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))?JSON.stringify([r.x,r.y,r.width,r.height].map(n=>Math.round(n))):''})()`,
+      first = await this.read<string>(probe);
+      return first !== "";
+    }, `control exists with layout: ${expression}`);
+    if (first === "expand" || first === "collapse") {
+      await this.click(button(first === "expand" ? "Expand transfers" : "Collapse transfers"));
+      first = "";
+    }
+    if (first === "scroll" || first === "") {
+      const object = await this.call("Runtime.evaluate", { expression });
+      if (object.result?.objectId) {
+        await this.call("DOM.scrollIntoViewIfNeeded", { objectId: object.result.objectId });
+        await this.call("Runtime.releaseObject", { objectId: object.result.objectId });
+      }
+      first = "";
+    }
+    let rectJson = "";
+    if (first.startsWith("S:")) {
+      rectJson = first.slice(2);
+    } else {
+      let previous = "";
+      await until(
+        async () => {
+          const rect = await this.read<string>(
+            // Round before comparing: dialogs and entering surfaces animate on
+            // subpixel values, so a byte-identical rect may never repeat.
+            `(()=>{const e=(${expression}); if(!e || e.disabled || getComputedStyle(e).visibility!=='visible')return '';const r=e.getBoundingClientRect();return r.width&&r.height&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))?JSON.stringify([r.x,r.y,r.width,r.height].map(n=>Math.round(n))):''})()`,
+          );
+          const stable = !!rect && rect === previous;
+          previous = rect;
+          return stable;
+        },
+        `visible stable control: ${expression}`,
+        10000,
+        true,
+        10,
       );
-      const stable = !!rect && rect === previous;
-      previous = rect;
-      return stable;
-    }, `visible stable control: ${expression}`);
-    const [x, y, w, h] = JSON.parse(previous) as number[];
+      rectJson = previous;
+    }
+    const [x, y, w, h] = JSON.parse(rectJson) as number[];
     for (const type of ["mousePressed", "mouseReleased"])
       await this.call("Input.dispatchMouseEvent", {
         type,
@@ -192,15 +238,6 @@ export class ElectronUI {
         clickCount: count,
         modifiers,
       });
-  }
-  private async makeRoomForTarget(expression: string): Promise<void> {
-    const need = await this.read<string>(
-      `(()=>{const e=(${expression});const p=document.querySelector('section[aria-label="Transfer queue"]');if(!e||!p)return '';` +
-        `if(p.contains(e))return p.querySelector('[aria-label="Expand transfers"]')&&!e.matches('[aria-label="Expand transfers"]')&&e.closest('#transfer-panel-jobs')?'expand':'';` +
-        `const r=e.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);` +
-        `return hit&&p.contains(hit)&&p.querySelector('[aria-label="Collapse transfers"]')?'collapse':''})()`,
-    );
-    if (need) await this.click(button(need === "expand" ? "Expand transfers" : "Collapse transfers"));
   }
   button(label: string, scope = "document"): Promise<void> {
     return this.click(button(label, scope));
@@ -230,7 +267,7 @@ export class ElectronUI {
       });
   }
   async fill(expression: string, text: string): Promise<void> {
-    await this.click(expression, 3);
+    await this.click(expression);
     await this.key("a", 4, ["selectAll"]);
     await this.call("Input.insertText", { text });
     await this.wait(`(${expression})?.value===${JSON.stringify(text)}`, "input accepted text");
@@ -262,6 +299,10 @@ export class ElectronUI {
   async go(path: string, id = "left"): Promise<void> {
     await this.ensureVisible();
     await this.click(grid(id));
+    await this.wait(
+      `(() => { const p = ${pane(id)}; return !!p && (p.contains(document.activeElement) || !document.activeElement?.closest('[data-pane]')); })()`,
+      "target pane focused",
+    );
     await this.key("g", 12);
     await this.fill(dialogInput, path);
     await this.button("Go");

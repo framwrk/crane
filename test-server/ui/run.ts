@@ -39,9 +39,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const)
 let current = "prerequisites";
 let passed = 0;
 try {
-  await servers?.start();
+  await Promise.all([servers?.start(), ui.start()]);
   if (servers) console.log(`Owned containers: ${[...servers.containers.values()].join(", ")}`);
-  await ui.start();
   const cases =
     mode === "local" ? localCases(root) : mode === "native" ? settingsCases(root) : integrationCases(root, servers!);
   for (const [name, run] of cases) {
