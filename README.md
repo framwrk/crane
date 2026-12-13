@@ -167,8 +167,8 @@ bun run test:ui:local
 `bun run test:ui:native` checks native Settings persistence and folder sizes (macOS desktop and
 Accessibility access required). `CRANE_UI_SERVER_IMAGE=<existing-local-image> bun run test:ui:integration`
 checks connections, favorites, and UI transfers against three owned disposable Docker servers;
-it never pulls images or uses your Compose servers. To run all offline and UI suites together in a
-single pass (~58s on a warm machine), run `CRANE_UI_SERVER_IMAGE=<existing-local-image> bun run test:all`.
+it never pulls images or uses your Compose servers. To run all offline and UI suites together in a single pass (~30s on a warm machine), run
+`CRANE_UI_SERVER_IMAGE=<existing-local-image> bun run test:all`.
 See [UI regression coverage and prerequisites](docs/ui-regression.md) for setup, exact
 automated/manual coverage, cleanup, and failure diagnostics.
 

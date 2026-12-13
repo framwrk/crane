@@ -68,11 +68,13 @@ integration UI suites) in a single pass:
 CRANE_UI_SERVER_IMAGE=your-existing-test-server-image:tag bun run test:all
 ```
 
-`test:all` runs `bun run test:offline` (which shards `test-server/*.test.{ts,tsx}` across parallel
-Bun workers in ~18 seconds) concurrently with `test-server/ui/run.ts all`, which shares one Electron
-instance across local, native, and integration cases while overlapping Docker container startup and
-teardown. On a warm machine the full combined run finishes in under 60 seconds (~58s). Run one UI
-suite at a time: native focus is a shared desktop resource.
+`test:all` runs `bun run test:offline` (which shards `test-server/*.test.{ts,tsx}` across 4 parallel
+Bun workers in ~18 seconds) concurrently with `test-server/ui/run.ts all`, which shards local,
+native, and integration cases across three concurrent Electron instances (with a dedicated fourth
+SFTP container for host-key rotation, container restart, and `netem` tests, and serialized macOS
+desktop-focus operations) while overlapping Docker container startup and teardown. On a warm
+machine the full combined run finishes in ~30 seconds. Run one UI command at a time: native focus
+is a shared desktop resource.
 
 For all source checks:
 
