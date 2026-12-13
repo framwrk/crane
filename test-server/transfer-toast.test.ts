@@ -54,13 +54,15 @@ test("failed transfers announce from exactly one live region, including before t
   try {
     const pane = await import("../src/renderer/src/store/pane.store");
     const transfer = await import("../src/renderer/src/store/transfer.store");
+    const toastsBefore = pane.getState().toasts.length;
+    const newToasts = (): ReturnType<typeof pane.getState>["toasts"] => pane.getState().toasts.slice(toastsBefore);
     transfer.initTransferEvents();
     expect(update).toBeDefined();
 
     update?.(failedJob("before-snapshot"));
     const panelMessage = transfer.getTransferAnnouncement();
     expect(panelMessage).toBe("Transfer failed: Permission denied");
-    expect(pane.getState().toasts).toHaveLength(0);
+    expect(newToasts()).toHaveLength(0);
     expect(transfer.getTransferJobs()).toHaveLength(1);
 
     finishSnapshots?.();
@@ -69,14 +71,14 @@ test("failed transfers announce from exactly one live region, including before t
 
     pane.setSettingsOpen(true);
     update?.(failedJob("dialog-open"));
-    expect(pane.getState().toasts).toHaveLength(1);
-    expect(pane.getState().toasts[0]?.message).toBe("Transfer failed: Permission denied");
+    expect(newToasts()).toHaveLength(1);
+    expect(newToasts()[0]?.message).toBe("Transfer failed: Permission denied");
     expect(transfer.getTransferAnnouncement()).toBe(panelMessage);
     expect(transfer.getTransferJobs()).toHaveLength(2);
 
     pane.setSettingsOpen(false);
     expect(transfer.getTransferAnnouncement()).toBe(panelMessage);
-    expect(pane.getState().toasts).toHaveLength(1);
+    expect(newToasts()).toHaveLength(1);
   } finally {
     if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = previousWindow;

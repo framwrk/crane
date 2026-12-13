@@ -1,7 +1,45 @@
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { join, resolve } from "node:path";
+import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
+import { basename, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { promisify } from "node:util";
+import { tmpdir } from "node:os";
+
+const execFileAsync = promisify(execFile);
+let desktopQueue: Promise<unknown> = Promise.resolve();
+/** Serialize macOS desktop focus / native menu operations across concurrent Electron workers. */
+export function withDesktopFocus<T>(fn: () => Promise<T>): Promise<T> {
+  const run = desktopQueue.then(fn, fn);
+  desktopQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+const swiftCache = join(tmpdir(), "crane-ui-swift-cache");
+const compiledSwift = new Map<string, string>();
+export function runSwift(script: string, args: string[], timeout = 30000): string {
+  let binary = compiledSwift.get(script);
+  if (!binary) {
+    const hash = createHash("sha256").update(readFileSync(script)).digest("hex").slice(0, 12);
+    binary = join(swiftCache, `${basename(script, ".swift")}-${hash}`);
+    if (!existsSync(binary)) {
+      mkdirSync(swiftCache, { recursive: true });
+      const tmp = `${binary}.${process.pid}`;
+      execFileSync("swiftc", ["-O", script, "-o", tmp], { stdio: "pipe", timeout: 60000 });
+      try {
+        execFileSync("mv", ["-f", tmp, binary], { stdio: "pipe" });
+      } catch {
+        // Another process may have compiled it concurrently.
+      }
+    }
+    compiledSwift.set(script, binary);
+  }
+  return execFileSync(binary, args, { encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] });
+}
 
 let interruption: Error | undefined;
 export function interrupt(signal: string): void {
@@ -16,12 +54,13 @@ export async function until(
   description: string,
   timeout = 10000,
   interruptible = true,
+  interval = 15,
 ): Promise<void> {
   const end = Date.now() + timeout;
   while (Date.now() < end) {
     if (interruptible) checkInterrupted();
     if (await check()) return;
-    await delay(50);
+    await delay(interval);
   }
   throw new Error(`Deadline exceeded: ${description}`);
 }
@@ -29,7 +68,7 @@ export async function stop(child?: ChildProcess): Promise<void> {
   if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   child.kill("SIGTERM");
   try {
-    await until(async () => child.exitCode !== null || child.signalCode !== null, "process exit", 5000, false);
+    await until(async () => child.exitCode !== null || child.signalCode !== null, "process exit", 800, false);
   } catch {
     child.kill("SIGKILL");
     await until(async () => child.exitCode !== null || child.signalCode !== null, "forced process exit", 5000, false);
@@ -58,15 +97,22 @@ export class ElectronUI {
   log = "";
   lastAction = "startup";
   private nextId = 0;
+  private hasStarted = false;
   private pending = new Map<number, { resolve: (r: Reply) => void; reject: (e: Error) => void }>();
   constructor(
     readonly root: string,
     readonly env: NodeJS.ProcessEnv = { ...process.env, SSH_AUTH_SOCK: join(root, "no-user-agent") },
+    readonly background = false,
   ) {}
   get profile(): string {
     return join(this.root, "profile");
   }
   async start(): Promise<void> {
+    const isRestart = this.hasStarted;
+    this.hasStarted = true;
+    await this.startInternal(isRestart);
+  }
+  private async startInternal(isRestart: boolean): Promise<void> {
     assert.equal(process.platform, "darwin", "UI suite requires macOS and a logged-in desktop");
     await readFile("out/main/index.js").catch(() => {
       throw new Error("Missing build: run bun run build first");
@@ -76,29 +122,35 @@ export class ElectronUI {
     delete env.ELECTRON_RENDERER_URL;
     this.log = "";
     const binary = process.env.CRANE_ELECTRON_BINARY;
-    this.child = spawn(
-      binary ?? "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
-      [
-        ...(binary ? [] : ["."]),
-        `--user-data-dir=${this.profile}`,
-        "--remote-debugging-address=127.0.0.1",
-        "--remote-debugging-port=0",
-      ],
-      { env, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let error: Error | undefined;
-    this.child.on("error", (e) => {
-      error = e;
-    });
-    for (const stream of [this.child.stdout, this.child.stderr])
-      stream?.on("data", (b) => {
-        this.log = (this.log + b).slice(-32000);
+    const spawnAndListen = async (): Promise<void> => {
+      this.child = spawn(
+        binary ?? "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
+        [
+          ...(binary ? [] : ["."]),
+          `--user-data-dir=${this.profile}`,
+          "--remote-debugging-address=127.0.0.1",
+          "--remote-debugging-port=0",
+          "--disable-backgrounding-occluded-windows",
+          "--disable-renderer-backgrounding",
+        ],
+        { env, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let error: Error | undefined;
+      this.child.on("error", (e) => {
+        error = e;
       });
-    await until(async () => {
-      if (error) throw error;
-      if (this.child!.exitCode !== null) throw new Error("Electron exited before startup");
-      return /DevTools listening on ws:\/\/127.0.0.1:(\d+)/.test(this.log);
-    }, "Electron debugger");
+      for (const stream of [this.child.stdout, this.child.stderr])
+        stream?.on("data", (b) => {
+          this.log = (this.log + b).slice(-32000);
+        });
+      await until(async () => {
+        if (error) throw error;
+        if (this.child!.exitCode !== null) throw new Error("Electron exited before startup");
+        return /DevTools listening on ws:\/\/127.0.0.1:(\d+)/.test(this.log);
+      }, "Electron debugger");
+    };
+    if (isRestart) await withDesktopFocus(spawnAndListen);
+    else await spawnAndListen();
     const port = this.log.match(/DevTools listening on ws:\/\/127.0.0.1:(\d+)/)![1];
     let target: { webSocketDebuggerUrl: string } | undefined;
     await until(
@@ -133,6 +185,7 @@ export class ElectronUI {
       for (const p of this.pending.values()) p.reject(new Error("Electron debugger closed"));
       this.pending.clear();
     });
+    await this.call("Emulation.setFocusEmulationEnabled", { enabled: true });
     await this.wait(`!!${grid()} && !!${button("New Folder")}`, "Crane ready");
   }
   call(method: string, params: object = {}): Promise<Reply> {
@@ -142,7 +195,7 @@ export class ElectronUI {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`CDP timeout: ${method}`));
-      }, 5000);
+      }, 10000);
       const finish = (fn: () => void): void => {
         clearTimeout(timer);
         fn();
@@ -161,28 +214,48 @@ export class ElectronUI {
   }
   async click(expression: string, count = 1, modifiers = 0, mouseButton = "left"): Promise<void> {
     this.lastAction = `click: ${expression}`;
-    await this.wait(`!!(${expression})`, `control exists: ${expression}`);
-    await this.makeRoomForTarget(expression);
-    await this.wait(
-      `(()=>{const e=(${expression});if(!e)return false;const r=e.getBoundingClientRect();return r.width>0&&r.height>0})()`,
-      "control has layout",
-    );
-    const object = await this.call("Runtime.evaluate", { expression });
-    assert.ok(object.result?.objectId, `Missing control: ${expression}`);
-    await this.call("DOM.scrollIntoViewIfNeeded", { objectId: object.result.objectId });
-    await this.call("Runtime.releaseObject", { objectId: object.result.objectId });
-    let previous = "";
+    const probe = `(()=>{const e=(${expression});if(!e||e.disabled||getComputedStyle(e).visibility!=='visible')return '';const r=e.getBoundingClientRect();if(!r.width||!r.height)return '';const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);if(hit&&e.contains(hit)){const anim=!!e.closest('[role=dialog],section[aria-label="Transfer queue"]');return (anim?'A:':'S:')+JSON.stringify([r.x,r.y,r.width,r.height].map(n=>Math.round(n)));}const p=document.querySelector('section[aria-label="Transfer queue"]');if(p){if(p.contains(e)&&p.querySelector('[aria-label="Expand transfers"]')&&!e.matches('[aria-label="Expand transfers"]')&&e.closest('#transfer-panel-jobs'))return 'expand';if(hit&&p.contains(hit)&&p.querySelector('[aria-label="Collapse transfers"]'))return 'collapse';}return 'scroll'})()`;
+    let first = "";
     await until(async () => {
-      const rect = await this.read<string>(
-        // Round before comparing: dialogs and entering surfaces animate on
-        // subpixel values, so a byte-identical rect may never repeat.
-        `(()=>{const e=(${expression}); if(!e || e.disabled || getComputedStyle(e).visibility!=='visible')return '';const r=e.getBoundingClientRect();return r.width&&r.height&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))?JSON.stringify([r.x,r.y,r.width,r.height].map(n=>Math.round(n))):''})()`,
+      first = await this.read<string>(probe);
+      return first !== "";
+    }, `control exists with layout: ${expression}`);
+    if (first === "expand" || first === "collapse") {
+      await this.click(button(first === "expand" ? "Expand transfers" : "Collapse transfers"));
+      first = "";
+    }
+    if (first === "scroll" || first === "") {
+      const object = await this.call("Runtime.evaluate", { expression });
+      if (object.result?.objectId) {
+        await this.call("DOM.scrollIntoViewIfNeeded", { objectId: object.result.objectId });
+        await this.call("Runtime.releaseObject", { objectId: object.result.objectId });
+      }
+      first = "";
+    }
+    let rectJson = "";
+    if (first.startsWith("S:")) {
+      rectJson = first.slice(2);
+    } else {
+      let previous = "";
+      await until(
+        async () => {
+          const rect = await this.read<string>(
+            // Round before comparing: dialogs and entering surfaces animate on
+            // subpixel values, so a byte-identical rect may never repeat.
+            `(()=>{const e=(${expression}); if(!e || e.disabled || getComputedStyle(e).visibility!=='visible')return '';const r=e.getBoundingClientRect();return r.width&&r.height&&e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))?JSON.stringify([r.x,r.y,r.width,r.height].map(n=>Math.round(n))):''})()`,
+          );
+          const stable = !!rect && rect === previous;
+          previous = rect;
+          return stable;
+        },
+        `visible stable control: ${expression}`,
+        10000,
+        true,
+        10,
       );
-      const stable = !!rect && rect === previous;
-      previous = rect;
-      return stable;
-    }, `visible stable control: ${expression}`);
-    const [x, y, w, h] = JSON.parse(previous) as number[];
+      rectJson = previous;
+    }
+    const [x, y, w, h] = JSON.parse(rectJson) as number[];
     for (const type of ["mousePressed", "mouseReleased"])
       await this.call("Input.dispatchMouseEvent", {
         type,
@@ -192,15 +265,6 @@ export class ElectronUI {
         clickCount: count,
         modifiers,
       });
-  }
-  private async makeRoomForTarget(expression: string): Promise<void> {
-    const need = await this.read<string>(
-      `(()=>{const e=(${expression});const p=document.querySelector('section[aria-label="Transfer queue"]');if(!e||!p)return '';` +
-        `if(p.contains(e))return p.querySelector('[aria-label="Expand transfers"]')&&!e.matches('[aria-label="Expand transfers"]')&&e.closest('#transfer-panel-jobs')?'expand':'';` +
-        `const r=e.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);` +
-        `return hit&&p.contains(hit)&&p.querySelector('[aria-label="Collapse transfers"]')?'collapse':''})()`,
-    );
-    if (need) await this.click(button(need === "expand" ? "Expand transfers" : "Collapse transfers"));
   }
   button(label: string, scope = "document"): Promise<void> {
     return this.click(button(label, scope));
@@ -230,7 +294,7 @@ export class ElectronUI {
       });
   }
   async fill(expression: string, text: string): Promise<void> {
-    await this.click(expression, 3);
+    await this.click(expression);
     await this.key("a", 4, ["selectAll"]);
     await this.call("Input.insertText", { text });
     await this.wait(`(${expression})?.value===${JSON.stringify(text)}`, "input accepted text");
@@ -241,6 +305,7 @@ export class ElectronUI {
    * Restore the window before waiting on dialog removal.
    */
   async ensureVisible(): Promise<void> {
+    if (this.background) return;
     if ((await this.read<string>("document.visibilityState")) !== "hidden") return;
     try {
       execFileSync(
@@ -261,7 +326,21 @@ export class ElectronUI {
 
   async go(path: string, id = "left"): Promise<void> {
     await this.ensureVisible();
+    const focused = `(() => { const p = ${pane(id)}; return !!p && (p.contains(document.activeElement) || !document.activeElement?.closest('[data-pane]')); })()`;
     await this.click(grid(id));
+    if (!(await this.read<boolean>(focused))) {
+      await until(
+        async () => {
+          if (await this.read<boolean>(focused)) return true;
+          await this.click(grid(id));
+          return this.read<boolean>(focused);
+        },
+        "target pane focused",
+        10000,
+        true,
+        100,
+      );
+    }
     await this.key("g", 12);
     await this.fill(dialogInput, path);
     await this.button("Go");
@@ -305,8 +384,26 @@ export class ElectronUI {
       { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] },
     );
   }
+  async runNativeRaw(script: string): Promise<string> {
+    const args = [
+      "-e",
+      `tell application "System Events"\ntell (first process whose unix id is ${this.child!.pid})\nif not frontmost then\nset frontmost to true\ndelay 0.12\nend if\n${script}\nend tell\nend tell`,
+    ];
+    try {
+      const { stdout } = await execFileAsync("osascript", args, { encoding: "utf8", timeout: 10000 });
+      return stdout;
+    } catch (error) {
+      if (!String(error).includes("-1719")) throw error;
+      await delay(100);
+      const { stdout } = await execFileAsync("osascript", args, { encoding: "utf8", timeout: 10000 });
+      return stdout;
+    }
+  }
+  nativeAsync(script: string): Promise<string> {
+    return withDesktopFocus(() => this.runNativeRaw(script));
+  }
   async settings(): Promise<void> {
-    this.native('keystroke "," using command down');
+    await this.nativeAsync('keystroke "," using command down');
     await this.wait("!!document.querySelector('[role=dialog]')", "native Settings menu (requires Accessibility)");
     await this.button("General");
     await this.wait("!!document.getElementById('pref-show-hidden')", "General settings panel");

@@ -1,9 +1,12 @@
-import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { checkInterrupted, stop, until } from "./electron";
 import { createConnection } from "node:net";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
+
+const execFileAsync = promisify(execFile);
 
 export const protocols = ["sftp", "ftp", "ftps"] as const;
 export type Protocol = (typeof protocols)[number];
@@ -12,7 +15,11 @@ export class Servers {
   readonly containers = new Map<Protocol, string>();
   readonly ports = new Map<Protocol, number>();
   agent?: ChildProcess;
-  constructor(readonly root: string) {}
+  constructor(
+    readonly root: string,
+    readonly enabledProtocols: readonly Protocol[] = protocols,
+    private readonly portSlot?: number,
+  ) {}
   path(p: Protocol): string {
     return join(this.root, p);
   }
@@ -32,6 +39,14 @@ export class Servers {
       throw new Error(`Docker ${args[0]} failed (check daemon, cached image and available loopback ports)`);
     }
   }
+  async dockerAsync(args: string[]): Promise<string> {
+    try {
+      const { stdout } = await execFileAsync("docker", args, { encoding: "utf8", timeout: 30000 });
+      return stdout;
+    } catch {
+      throw new Error(`Docker ${args[0]} failed (check daemon, cached image and available loopback ports)`);
+    }
+  }
   exec(p: Protocol, args: string[]): string {
     return this.docker(["exec", this.containers.get(p)!, ...args]);
   }
@@ -41,11 +56,13 @@ export class Servers {
       throw new Error(
         "Set CRANE_UI_SERVER_IMAGE to an existing image built from test-server/Dockerfile; suite never builds or pulls images",
       );
+    await mkdir(this.root, { recursive: true });
     this.docker(["info", "--format", "{{.ServerVersion}}"]);
     this.docker(["image", "inspect", image]);
     execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", this.key], { stdio: "pipe" });
-    const basePort = 40000 + Math.floor(Math.random() * 120) * 192;
-    for (const p of protocols) {
+    const slot = this.portSlot ?? Math.floor(Math.random() * 120);
+    const basePort = 40000 + slot * 192;
+    const startProtocol = async (p: Protocol): Promise<void> => {
       checkInterrupted();
       await mkdir(this.path(p));
       await chmod(this.path(p), 0o777);
@@ -61,7 +78,7 @@ export class Servers {
       const passive = p === "sftp" ? [] : ["-p", `127.0.0.1:${base}-${base + 31}:${base}-${base + 31}`];
       if (p === "sftp") {
         const hostKey = join(this.root, "host-key");
-        execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", hostKey], { stdio: "pipe" });
+        await execFileAsync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", hostKey]);
         await writeFile(join(this.path(p), "authorized_keys"), await readFile(`${this.key}.pub`));
         script =
           common +
@@ -74,7 +91,7 @@ export class Servers {
             : "") +
           `exec /usr/sbin/pure-ftpd -A -E -H -l unix -c 64 -C 64 -p ${base}:${base + 31} -P 127.0.0.1 -S 0.0.0.0,21 -Y ${p === "ftps" ? "2 -2 /fixture/test.pem" : "0"}`;
       }
-      this.docker([
+      await this.dockerAsync([
         "run",
         "--pull=never",
         "-d",
@@ -98,23 +115,30 @@ export class Servers {
         "-ec",
         script,
       ]);
-      const address = this.docker(["port", name, p === "sftp" ? "22/tcp" : "21/tcp"]).trim();
+      const address = (await this.dockerAsync(["port", name, p === "sftp" ? "22/tcp" : "21/tcp"])).trim();
       this.ports.set(p, Number(address.split(":").at(-1)));
       await this.ready(p);
-    }
-    this.agent = spawn("ssh-agent", ["-D", "-a", this.socket], { stdio: "ignore" });
-    let error: Error | undefined;
-    this.agent.on("error", (e) => {
-      error = e;
-    });
-    await until(async () => {
-      if (error) throw error;
-      return access(this.socket).then(
-        () => true,
-        () => false,
-      );
-    }, "isolated ssh-agent socket");
-    execFileSync("ssh-add", [this.key], { env: { ...process.env, SSH_AUTH_SOCK: this.socket }, stdio: "pipe", timeout: 10000 });
+    };
+    const startAgent = async (): Promise<void> => {
+      this.agent = spawn("ssh-agent", ["-D", "-a", this.socket], { stdio: "ignore" });
+      let error: Error | undefined;
+      this.agent.on("error", (e) => {
+        error = e;
+      });
+      await until(async () => {
+        if (error) throw error;
+        return access(this.socket).then(
+          () => true,
+          () => false,
+        );
+      }, "isolated ssh-agent socket");
+      await execFileAsync("ssh-add", [this.key], {
+        env: { ...process.env, SSH_AUTH_SOCK: this.socket },
+        timeout: 10000,
+      });
+    };
+    const needsAgent = this.enabledProtocols.includes("sftp") && this.enabledProtocols.length > 1;
+    await Promise.all([...this.enabledProtocols.map(startProtocol), ...(needsAgent ? [startAgent()] : [])]);
   }
   async ready(p: Protocol): Promise<void> {
     await until(
@@ -139,7 +163,7 @@ export class Servers {
     execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", path], { stdio: "pipe" });
     await writeFile(join(this.root, "host-key"), await readFile(path));
     await writeFile(join(this.root, "host-key.pub"), await readFile(`${path}.pub`));
-    this.docker(["restart", this.containers.get("sftp")!]);
+    this.docker(["restart", "-t", "0", this.containers.get("sftp")!]);
     await this.ready("sftp");
   }
   logs(): string {
@@ -153,16 +177,10 @@ export class Servers {
       .join("[REDACTED]");
   }
   async close(): Promise<void> {
-    const errors: unknown[] = [];
-    for (const name of this.containers.values()) {
-      try {
-        this.docker(["rm", "-f", name]);
-      } catch (e) {
-        errors.push(e);
-      }
-    }
+    const names = [...this.containers.values()];
     this.containers.clear();
-    await stop(this.agent);
+    const results = await Promise.allSettled([...names.map((name) => this.dockerAsync(["rm", "-f", name])), stop(this.agent)]);
+    const errors = results.filter((r): r is PromiseRejectedResult => r.status === "rejected").map((r) => r.reason);
     if (errors.length) throw new AggregateError(errors, "Could not remove owned UI containers");
   }
 }
