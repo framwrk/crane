@@ -1,10 +1,10 @@
-import { type ElectronUI, button, delay, field, grid, pane, row, runSwift, until } from "./electron";
+import { type ElectronUI, button, delay, field, grid, pane, row, runSwift, until, withDesktopFocus } from "./electron";
 import { type Protocol, type Servers, protocols } from "./servers";
 import { appendFile, chmod, mkdir, open, readFile, readdir, stat, truncate, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
+import { createReadStream, mkdirSync } from "node:fs";
 import type { Case } from "./local";
 import assert from "node:assert/strict";
-import { createReadStream } from "node:fs";
 import { join } from "node:path";
 
 // The status dot only exists in a remote header; a Local pane with two panes also has More.
@@ -52,15 +52,34 @@ async function pressFocused(ui: ElectronUI, expression: string): Promise<void> {
   });
 }
 
-const activeConn = new Map<string, string>();
+const activeConns = new WeakMap<ElectronUI, Map<string, string>>();
+function activeConn(ui: ElectronUI): Map<string, string> {
+  let map = activeConns.get(ui);
+  if (!map) {
+    map = new Map<string, string>();
+    activeConns.set(ui, map);
+  }
+  return map;
+}
 /** ⌘W disconnects the active remote pane; the left pane returns to the local disk. */
 async function closeRemote(ui: ElectronUI, id: string): Promise<void> {
-  activeConn.delete(id);
-  await ui.click(`${pane(id)}?.querySelector('div[title]')`);
-  ui.native('keystroke "w" using command down');
+  activeConn(ui).delete(id);
+  await withDesktopFocus(async () => {
+    await ui.click(`${pane(id)}?.querySelector('div[title]')`);
+    await ui.runNativeRaw('keystroke "w" using command down');
+    const deadline = Date.now() + 150;
+    while (Date.now() < deadline) {
+      if (!(await ui.read<boolean>(connected(id)))) return;
+      await delay(15);
+    }
+    if (await ui.read<boolean>(connected(id))) {
+      await ui.click(`${pane(id)}?.querySelector('div[title]')`);
+      await ui.runNativeRaw('keystroke "w" using command down');
+    }
+  });
 }
 async function disconnect(ui: ElectronUI, id = "right"): Promise<void> {
-  activeConn.delete(id);
+  activeConn(ui).delete(id);
   if (await ui.read(connected(id))) await closeRemote(ui, id);
   await ui.wait(`!(${connected(id)})`, "pane disconnected");
 }
@@ -110,7 +129,7 @@ async function finishConnect(ui: ElectronUI, id = "right"): Promise<void> {
 }
 async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", auth = "password"): Promise<void> {
   const key = `${p}:${auth}`;
-  if (activeConn.get(id) === key && (await ui.read(connected(id)))) {
+  if (activeConn(ui).get(id) === key && (await ui.read(connected(id)))) {
     const target = s.remote(p);
     const current = await ui.read<string>(
       `[...(${pane(id)}?.querySelectorAll('nav[aria-label=Path] button')??[])].map(b=>b.innerText.trim()).join('/')`,
@@ -139,7 +158,7 @@ async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", au
     if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
   }
   await finishConnect(ui, id);
-  activeConn.set(id, key);
+  activeConn(ui).set(id, key);
 }
 async function clear(ui: ElectronUI): Promise<void> {
   if (await ui.read(`!!(${button("Expand transfers")})`)) await ui.button("Expand transfers");
@@ -265,19 +284,21 @@ async function showFavorite(ui: ElectronUI, name: string, button = "left"): Prom
   await ui.click(favorite(name), 1, 0, button);
 }
 async function nativeFavorite(ui: ElectronUI, name: string, action: string): Promise<void> {
-  if (!(await ui.read<boolean>("document.hasFocus()"))) ui.native("get name");
-  await showFavorite(ui, name, "right");
-  runSwift("test-server/ui/native-menu.swift", [String(ui.child!.pid), action], 30000);
+  await withDesktopFocus(async () => {
+    await ui.runNativeRaw("get name");
+    await showFavorite(ui, name, "right");
+    runSwift("test-server/ui/native-menu.swift", [String(ui.child!.pid), action], 30000);
+  });
 }
 export function integrationCases(root: string, s: Servers): Case[] {
   const source = join(root, "source");
   const download = join(root, "download");
+  mkdirSync(source, { recursive: true });
+  mkdirSync(download, { recursive: true });
   const cases: Case[] = [
     [
       "SFTP trust reject/accept, wrong password correction, persistence, changed keys",
       async (ui) => {
-        await mkdir(source);
-        await mkdir(download);
         await ui.go(source);
         await ui.key("k", 4);
         await form(ui, s, "sftp");
@@ -379,7 +400,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
           assert.equal((await readFile(join(ui.profile, name))).includes(Buffer.from(s.password)), false);
         assert.equal((await readFile(join(ui.profile, "secrets", secrets[0]))).includes(Buffer.from(s.password)), false);
         await ui.close();
-        activeConn.clear();
+        activeConn(ui).clear();
         await ui.start();
         await showFavorite(ui, "Owned UI favorite");
         await finishConnect(ui);
@@ -392,6 +413,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
     [
       "Settings favorites: test connection before saving, reject bad credentials",
       async (ui) => {
+        await disconnect(ui);
         const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
         async function openAdd(): Promise<void> {
           await ui.button("Add Favorite…", dialog);
@@ -526,7 +548,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         );
         await nativeFavorite(ui, name, "Delete");
         await ui.wait(`!(${favorite(name)})`, "keyboard-saved Favorite deleted");
-        activeConn.set("right", "sftp:password");
+        activeConn(ui).set("right", "sftp:password");
         assert.equal((await secretCount()) >= before, true, "no unrelated secret count change");
       },
     ],
@@ -564,7 +586,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await ui.button("Show Files", pane("right"));
         await ui.wait(`${pane("right")}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "file list returns");
         // ⌃` is a native File-menu accelerator; deliver it as a desktop keystroke.
-        ui.native('keystroke "`" using control down');
+        await ui.nativeAsync('keystroke "`" using control down');
         await ui.wait(
           `!${pane("right")}.querySelector('[role=grid]').getBoundingClientRect().height && ${pane("right")}.querySelector('.xterm-rows')?.innerText.includes('ui-ok')`,
           "terminal returns with scrollback",
@@ -758,7 +780,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
           await setThrottle(ui, 1);
           await copy(ui, name);
           await inFlight(ui, remote);
-          activeConn.clear();
+          activeConn(ui).clear();
           s.docker(["stop", "-t", "0", s.containers.get(p)!]);
           assert.equal(s.docker(["inspect", "--format", "{{.State.Running}}", s.containers.get(p)!]).trim(), "false");
           await setThrottle(ui, null);
@@ -932,14 +954,17 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await ui.go(gotoLocal);
       const leftBefore = await ui.read<string>(`${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`);
       await ui.click(grid("left"));
-      const morePoint = await ui.read<{ x: number; y: number }>(
-        `(()=>{const r=document.querySelector('[data-pane="right"] button[aria-label=More]').getBoundingClientRect();return {x:window.screenX+r.x+r.width/2,y:window.screenY+r.y+r.height/2}})()`,
-      );
-      runSwift("test-server/ui/warp-pointer.swift", [String(morePoint.x), String(morePoint.y)], 10000);
-      await pressFocused(ui, `document.querySelector('[data-pane="right"] button[aria-label=More]')`);
-      await delay(150);
-      const menu = runSwift("test-server/ui/pane-menu.swift", [String(ui.child!.pid), "Go to Folder…"], 30000);
-      assert.match(menu, /Go to Folder/, "pane menu opened");
+      await withDesktopFocus(async () => {
+        await ui.runNativeRaw("get name");
+        const morePoint = await ui.read<{ x: number; y: number }>(
+          `(()=>{const r=document.querySelector('[data-pane="right"] button[aria-label=More]').getBoundingClientRect();return {x:window.screenX+r.x+r.width/2,y:window.screenY+r.y+r.height/2}})()`,
+        );
+        runSwift("test-server/ui/warp-pointer.swift", [String(morePoint.x), String(morePoint.y)], 10000);
+        await pressFocused(ui, `document.querySelector('[data-pane="right"] button[aria-label=More]')`);
+        await delay(150);
+        const menu = runSwift("test-server/ui/pane-menu.swift", [String(ui.child!.pid), "Go to Folder…"], 30000);
+        assert.match(menu, /Go to Folder/, "pane menu opened");
+      });
       await ui.wait("!!document.querySelector('[role=dialog] input')", "go to folder from the right menu");
       assert.equal(
         await ui.read<string>("document.querySelector('[role=dialog] input').value"),
@@ -1044,16 +1069,16 @@ export function integrationCases(root: string, s: Servers): Case[] {
       assert.equal(await ui.read(connected("right")), true, "the active server was not dropped");
 
       // Shift+Cmd+K on right server asks, Escape cancels, Disconnect replaces right only.
-      ui.native(shortcut);
+      await ui.nativeAsync(shortcut);
       await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "replace confirm");
       await ui.key("Escape");
       await ui.wait("!document.querySelector('[role=dialog]')", "Escape cancels");
       assert.equal(await ui.read(connected("right")), true, "Cancel keeps the right server");
 
-      ui.native(shortcut);
+      await ui.nativeAsync(shortcut);
       await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "replace confirm again");
       await ui.button("Disconnect", "document.querySelector('[role=dialog]')");
-      activeConn.delete("right");
+      activeConn(ui).delete("right");
       await ui.wait(`!${connected("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "right replaced");
       assert.equal(await ui.read(connected("left")), true, "the left server stays connected");
 
@@ -1080,7 +1105,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
     async (ui) => {
       await disconnect(ui, "left");
       await disconnect(ui);
-      ui.native('keystroke "k" using {command down, shift down}');
+      await ui.button("Open New Local Pane");
       await ui.wait(`!!${grid("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local");
       await ui.click(grid("left"));
       await ui.key("k", 4);
@@ -1094,7 +1119,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await ui.wait(`document.body.innerText.includes('Unknown Host') || ${connected("right")}`, "trust or connection", 20000);
       if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
       await finishConnect(ui);
-      activeConn.set("right", "sftp:password");
+      activeConn(ui).set("right", "sftp:password");
       await ui.wait(`!document.querySelector('[role=dialog]')`, "connect dialog closed");
     },
   ]);
@@ -1125,7 +1150,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         const pausedJob = (paused.result?.value ?? {}) as { id?: string };
         assert.ok(pausedJob.id, "the upload is running and paused");
 
-        ui.native('keystroke "k" using {command down, shift down}');
+        await ui.button("Open New Local Pane");
         await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "confirm with a paused upload");
         assert.equal(
           await ui.read<number>(

@@ -1,10 +1,23 @@
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync, spawn } from "node:child_process";
 import { basename, join, resolve } from "node:path";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { promisify } from "node:util";
 import { tmpdir } from "node:os";
+
+const execFileAsync = promisify(execFile);
+let desktopQueue: Promise<unknown> = Promise.resolve();
+/** Serialize macOS desktop focus / native menu operations across concurrent Electron workers. */
+export function withDesktopFocus<T>(fn: () => Promise<T>): Promise<T> {
+  const run = desktopQueue.then(fn, fn);
+  desktopQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
 
 const swiftCache = join(tmpdir(), "crane-ui-swift-cache");
 const compiledSwift = new Map<string, string>();
@@ -84,15 +97,22 @@ export class ElectronUI {
   log = "";
   lastAction = "startup";
   private nextId = 0;
+  private hasStarted = false;
   private pending = new Map<number, { resolve: (r: Reply) => void; reject: (e: Error) => void }>();
   constructor(
     readonly root: string,
     readonly env: NodeJS.ProcessEnv = { ...process.env, SSH_AUTH_SOCK: join(root, "no-user-agent") },
+    readonly background = false,
   ) {}
   get profile(): string {
     return join(this.root, "profile");
   }
   async start(): Promise<void> {
+    const isRestart = this.hasStarted;
+    this.hasStarted = true;
+    await this.startInternal(isRestart);
+  }
+  private async startInternal(isRestart: boolean): Promise<void> {
     assert.equal(process.platform, "darwin", "UI suite requires macOS and a logged-in desktop");
     await readFile("out/main/index.js").catch(() => {
       throw new Error("Missing build: run bun run build first");
@@ -102,29 +122,35 @@ export class ElectronUI {
     delete env.ELECTRON_RENDERER_URL;
     this.log = "";
     const binary = process.env.CRANE_ELECTRON_BINARY;
-    this.child = spawn(
-      binary ?? "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
-      [
-        ...(binary ? [] : ["."]),
-        `--user-data-dir=${this.profile}`,
-        "--remote-debugging-address=127.0.0.1",
-        "--remote-debugging-port=0",
-      ],
-      { env, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let error: Error | undefined;
-    this.child.on("error", (e) => {
-      error = e;
-    });
-    for (const stream of [this.child.stdout, this.child.stderr])
-      stream?.on("data", (b) => {
-        this.log = (this.log + b).slice(-32000);
+    const spawnAndListen = async (): Promise<void> => {
+      this.child = spawn(
+        binary ?? "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
+        [
+          ...(binary ? [] : ["."]),
+          `--user-data-dir=${this.profile}`,
+          "--remote-debugging-address=127.0.0.1",
+          "--remote-debugging-port=0",
+          "--disable-backgrounding-occluded-windows",
+          "--disable-renderer-backgrounding",
+        ],
+        { env, stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let error: Error | undefined;
+      this.child.on("error", (e) => {
+        error = e;
       });
-    await until(async () => {
-      if (error) throw error;
-      if (this.child!.exitCode !== null) throw new Error("Electron exited before startup");
-      return /DevTools listening on ws:\/\/127.0.0.1:(\d+)/.test(this.log);
-    }, "Electron debugger");
+      for (const stream of [this.child.stdout, this.child.stderr])
+        stream?.on("data", (b) => {
+          this.log = (this.log + b).slice(-32000);
+        });
+      await until(async () => {
+        if (error) throw error;
+        if (this.child!.exitCode !== null) throw new Error("Electron exited before startup");
+        return /DevTools listening on ws:\/\/127.0.0.1:(\d+)/.test(this.log);
+      }, "Electron debugger");
+    };
+    if (isRestart) await withDesktopFocus(spawnAndListen);
+    else await spawnAndListen();
     const port = this.log.match(/DevTools listening on ws:\/\/127.0.0.1:(\d+)/)![1];
     let target: { webSocketDebuggerUrl: string } | undefined;
     await until(
@@ -159,6 +185,7 @@ export class ElectronUI {
       for (const p of this.pending.values()) p.reject(new Error("Electron debugger closed"));
       this.pending.clear();
     });
+    await this.call("Emulation.setFocusEmulationEnabled", { enabled: true });
     await this.wait(`!!${grid()} && !!${button("New Folder")}`, "Crane ready");
   }
   call(method: string, params: object = {}): Promise<Reply> {
@@ -168,7 +195,7 @@ export class ElectronUI {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`CDP timeout: ${method}`));
-      }, 5000);
+      }, 10000);
       const finish = (fn: () => void): void => {
         clearTimeout(timer);
         fn();
@@ -278,6 +305,7 @@ export class ElectronUI {
    * Restore the window before waiting on dialog removal.
    */
   async ensureVisible(): Promise<void> {
+    if (this.background) return;
     if ((await this.read<string>("document.visibilityState")) !== "hidden") return;
     try {
       execFileSync(
@@ -298,11 +326,21 @@ export class ElectronUI {
 
   async go(path: string, id = "left"): Promise<void> {
     await this.ensureVisible();
+    const focused = `(() => { const p = ${pane(id)}; return !!p && (p.contains(document.activeElement) || !document.activeElement?.closest('[data-pane]')); })()`;
     await this.click(grid(id));
-    await this.wait(
-      `(() => { const p = ${pane(id)}; return !!p && (p.contains(document.activeElement) || !document.activeElement?.closest('[data-pane]')); })()`,
-      "target pane focused",
-    );
+    if (!(await this.read<boolean>(focused))) {
+      await until(
+        async () => {
+          if (await this.read<boolean>(focused)) return true;
+          await this.click(grid(id));
+          return this.read<boolean>(focused);
+        },
+        "target pane focused",
+        10000,
+        true,
+        100,
+      );
+    }
     await this.key("g", 12);
     await this.fill(dialogInput, path);
     await this.button("Go");
@@ -346,8 +384,26 @@ export class ElectronUI {
       { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "pipe"] },
     );
   }
+  async runNativeRaw(script: string): Promise<string> {
+    const args = [
+      "-e",
+      `tell application "System Events"\ntell (first process whose unix id is ${this.child!.pid})\nif not frontmost then\nset frontmost to true\ndelay 0.12\nend if\n${script}\nend tell\nend tell`,
+    ];
+    try {
+      const { stdout } = await execFileAsync("osascript", args, { encoding: "utf8", timeout: 10000 });
+      return stdout;
+    } catch (error) {
+      if (!String(error).includes("-1719")) throw error;
+      await delay(100);
+      const { stdout } = await execFileAsync("osascript", args, { encoding: "utf8", timeout: 10000 });
+      return stdout;
+    }
+  }
+  nativeAsync(script: string): Promise<string> {
+    return withDesktopFocus(() => this.runNativeRaw(script));
+  }
   async settings(): Promise<void> {
-    this.native('keystroke "," using command down');
+    await this.nativeAsync('keystroke "," using command down');
     await this.wait("!!document.querySelector('[role=dialog]')", "native Settings menu (requires Accessibility)");
     await this.button("General");
     await this.wait("!!document.getElementById('pref-show-hidden')", "General settings panel");

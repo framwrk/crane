@@ -25,7 +25,7 @@ const files = entries
   })
   .sort((a, b) => b.weight - a.weight || a.path.localeCompare(b.path));
 
-const workerCount = Math.max(1, Math.min(6, availableParallelism(), files.length));
+const workerCount = Math.max(1, Math.min(4, availableParallelism(), files.length));
 const buckets: Array<{ files: string[]; load: number }> = Array.from({ length: workerCount }, () => ({
   files: [],
   load: 0,

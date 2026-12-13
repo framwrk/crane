@@ -1,4 +1,4 @@
-import { type ElectronUI, button, delay, dialogInput, grid, pane, row, runSwift, until } from "./electron";
+import { type ElectronUI, button, delay, dialogInput, grid, pane, row, runSwift, until, withDesktopFocus } from "./electron";
 import { cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -52,24 +52,27 @@ async function chooseFromNativeMenu(
   item: string,
   via: "keyboard" | "right-click" = "keyboard",
 ): Promise<string> {
-  await warpTo(ui, expression);
-  if (via === "right-click") await ui.click(expression, 1, 0, "right");
-  else await pressEnterOn(ui, expression);
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    await delay(100);
-    try {
-      return runSwift("test-server/ui/pane-menu.swift", [String(ui.child!.pid), item], 30000);
-    } catch (error) {
-      lastError = error;
+  return withDesktopFocus(async () => {
+    await ui.runNativeRaw("get name");
+    await warpTo(ui, expression);
+    if (via === "right-click") await ui.click(expression, 1, 0, "right");
+    else await pressEnterOn(ui, expression);
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      await delay(100);
+      try {
+        return runSwift("test-server/ui/pane-menu.swift", [String(ui.child!.pid), item], 30000);
+      } catch (error) {
+        lastError = error;
+      }
     }
-  }
-  throw lastError;
+    throw lastError;
+  });
 }
 
 async function openSecondLocalPane(ui: ElectronUI): Promise<void> {
   if (await ui.read(`!!document.querySelector('[data-pane="right"] [role="grid"]')`)) return;
-  ui.native(twoLocalShortcut);
+  await ui.nativeAsync(twoLocalShortcut);
   await ui.wait(`!!document.querySelector('[data-pane="right"] [role="grid"]')`, "second local pane");
   await ui.wait(`!${openLocalButton}`, "Open New Local Pane hides with two Local panes");
 }
@@ -687,7 +690,7 @@ export function localCases(root: string): Case[] {
         );
 
         // A second shortcut changes nothing.
-        ui.native(twoLocalShortcut);
+        await ui.nativeAsync(twoLocalShortcut);
         await delay(80);
         assert.equal(await ui.read<number>("document.querySelectorAll('[data-pane]').length"), 2, "still two panes");
         assert.equal(await ui.read("!!document.querySelector('[role=dialog]')"), false, "no dialog or confirm");
@@ -743,31 +746,31 @@ export function localCases(root: string): Case[] {
         // Open shells in both panes so we can test survival + focus follow + shell exit in one pass.
         await ui.click(`${pane("right")}.querySelector('[aria-label="Open Terminal"]')`);
         await ui.wait(`!!${pane("right")}.querySelector('.xterm-rows')`, "right terminal opens", 10000);
+        assert.equal(await ui.read(`${grid("left")}.getBoundingClientRect().height>0`), true, "the left pane stays on Files");
+        // Boot the left shell concurrently while the right shell finishes initializing.
+        await ui.click(`${pane("left")}.querySelector('[aria-label="Open Terminal"]')`);
+        await ui.wait(`!!${pane("left")}.querySelector('.xterm-rows')`, "left terminal opens", 10000);
+
         await until(
           async () =>
             (await ui.read<string>(`${pane("right")}.querySelector('.xterm-rows')?.innerText ?? ''`)).trim().length > 0,
           "right prompt appears",
           10000,
         );
+        await ui.click(`${pane("right")}.querySelector('.xterm')`);
         const realB = await realpath(b);
-        await ui.call("Input.insertText", { text: "pwd" });
+        await ui.call("Input.insertText", { text: "pwd && echo two-pane-marker && echo two-pane-pid=$$" });
         await ui.key("Enter");
         const rightPwd = `${pane("right")}.querySelector('.xterm-rows')?.innerText.replaceAll('\\n','')`;
         await ui.wait(
-          `${rightPwd}.includes(${JSON.stringify(b)}) || ${rightPwd}.includes(${JSON.stringify(realB)})`,
-          "pwd shows the pane folder",
+          `(${rightPwd}.includes(${JSON.stringify(b)}) || ${rightPwd}.includes(${JSON.stringify(realB)})) && ${pane("right")}.querySelector('.xterm-rows').innerText.includes('two-pane-marker')`,
+          "pwd and marker printed",
           10000,
         );
-        await ui.call("Input.insertText", { text: "echo two-pane-marker" });
-        await ui.key("Enter");
-        await ui.wait(`${pane("right")}.querySelector('.xterm-rows').innerText.includes('two-pane-marker')`, "marker printed");
-        await ui.call("Input.insertText", { text: "echo two-pane-pid=$$" });
-        await ui.key("Enter");
         const rightPid = await shellPid(ui, "right", "two-pane-pid");
-        assert.equal(await ui.read(`${grid("left")}.getBoundingClientRect().height>0`), true, "the left pane stays on Files");
 
         // Shift+Cmd+K must reach the menu, not xterm's clear binding.
-        ui.native(twoLocalShortcut);
+        await ui.nativeAsync(twoLocalShortcut);
         await delay(120);
         assert.equal(
           await ui.read(`${pane("right")}.querySelector('.xterm-rows').innerText.includes('two-pane-marker')`),
@@ -775,22 +778,21 @@ export function localCases(root: string): Case[] {
           "Shift+Cmd+K did not clear the terminal",
         );
 
-        // Open a shell on the left too, record its PID, then close the left pane:
+        // Record the left shell's PID, then close the left pane:
         // left's shell must exit while right's shell moves left and keeps focus + scrollback.
-        await ui.click(`${pane("left")}.querySelector('[aria-label="Open Terminal"]')`);
-        await ui.wait(`!!${pane("left")}.querySelector('.xterm-rows')`, "left terminal opens", 10000);
         await until(
           async () =>
             (await ui.read<string>(`${pane("left")}.querySelector('.xterm-rows')?.innerText ?? ''`)).trim().length > 0,
           "left prompt appears",
           10000,
         );
+        await ui.click(`${pane("left")}.querySelector('.xterm')`);
         await ui.call("Input.insertText", { text: "echo closing-pid=$$" });
         await ui.key("Enter");
         const closingPid = await shellPid(ui, "left", "closing-pid");
         assert.equal(processExists(closingPid), true, "the left shell is running before close");
 
-        ui.native('keystroke "w" using command down');
+        await ui.nativeAsync('keystroke "w" using command down');
         await ui.wait(`!document.querySelector('[data-pane="right"]')`, "the right slot closes");
         await ui.wait(`!!${openLocalButton}`, "the toolbar button returns");
         await until(async () => !processExists(closingPid), "the closed pane's shell exits", 10000);
@@ -824,7 +826,7 @@ export function localCases(root: string): Case[] {
         // Verify Show Files / ⌃` survival and clean exit toast on the surviving shell.
         await ui.button("Show Files", pane("left"));
         await ui.wait(`${pane("left")}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "file list returns");
-        ui.native('keystroke "`" using control down');
+        await ui.nativeAsync('keystroke "`" using control down');
         await ui.wait(
           `!${pane("left")}.querySelector('[role=grid]').getBoundingClientRect().height && ${pane("left")}.querySelector('.xterm-rows').innerText.includes('two-pane-marker')`,
           "terminal returns with scrollback",
@@ -850,7 +852,7 @@ export function localCases(root: string): Case[] {
         );
         assert.equal(await ui.read(`!!${openLocalButton}`), false, "the button hides with two Local panes");
 
-        ui.native('keystroke "w" using command down');
+        await ui.nativeAsync('keystroke "w" using command down');
         await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes it again");
       },
     ],
@@ -879,7 +881,8 @@ async function pausedLocalCopy(ui: ElectronUI, dir: string): Promise<{ id: strin
     });
   }
   try {
-    await writeFile(join(source, "big.bin"), Buffer.alloc(16 * 1024 * 1024, 7));
+    const sizeMiB = throttledHere ? 16 : 32;
+    await writeFile(join(source, "big.bin"), Buffer.alloc(sizeMiB * 1024 * 1024, 7));
     const request = {
       from: { kind: "local" },
       to: { kind: "local" },
@@ -1123,7 +1126,8 @@ export function settingsCases(root: string): Case[] {
             await ui.wait("!document.querySelector('[role=dialog]')", "prior settings closed");
           }
           await setPrefs({ appearance: "dark", glassEnabled: true, glassStrength: 50, glassColor: 0 });
-          await ui.settings();
+          await ui.button("Settings");
+          await ui.wait("!!document.querySelector('[role=dialog]')", "settings open");
           await ui.button("Appearance");
           await ui.wait("!!document.querySelector('.glass-preview-plate')", "glass preview");
           for (const theme of ["dark", "light"] as const) {
@@ -1197,7 +1201,8 @@ export function settingsCases(root: string): Case[] {
             await ui.key("Escape");
             await ui.wait("!document.querySelector('[role=dialog]')", "prior settings closed");
           }
-          await ui.settings();
+          await ui.button("Settings");
+          await ui.wait("!!document.querySelector('[role=dialog]')", "settings open");
 
           await ui.button("Favorites");
           await ui.button("Add Favorite…", "document.querySelector('[role=dialog]')");
@@ -1267,7 +1272,7 @@ export function settingsCases(root: string): Case[] {
           (await readdir(dest)).some((name) => name.endsWith(".crane-part")),
           "a staged .crane-part exists before Close",
         );
-        ui.native('keystroke "w" using command down');
+        await ui.nativeAsync('keystroke "w" using command down');
         await ui.wait("document.body.innerText.includes('Close the window?')", "close confirmation");
         await ui.wait("document.body.innerText.includes('1\u00A0transfer is in progress')", "transfer close copy");
         assert.equal(
@@ -1286,7 +1291,7 @@ export function settingsCases(root: string): Case[] {
         const escapedJob = (afterEscape.result?.value as Array<{ id: string; state: string }>).find((job) => job.id === id);
         assert.ok(escapedJob && !["completed", "failed", "canceled"].includes(escapedJob.state), "job survives Escape");
 
-        ui.native('keystroke "w" using command down');
+        await ui.nativeAsync('keystroke "w" using command down');
         await ui.wait("document.body.innerText.includes('Close the window?')", "close confirmation again");
         await ui.button("Close", "document.querySelector('[role=dialog]')");
         await waitForWindowClose(ui);
@@ -1309,14 +1314,14 @@ export function settingsCases(root: string): Case[] {
       "quit: ⌘Q confirms, Escape cancels, Quit exits",
       async (ui) => {
         await pausedLocalCopy(ui, join(root, "quit-paused"));
-        ui.native('keystroke "q" using command down');
+        await ui.nativeAsync('keystroke "q" using command down');
         await ui.wait("document.body.innerText.includes('Quit Crane?')", "quit confirmation");
         await ui.wait("document.body.innerText.includes('1\u00A0transfer is in progress')", "quit transfer copy");
         await ui.key("Escape");
         await ui.wait("!document.querySelector('[role=dialog]')", "quit prompt canceled");
         assert.equal(ui.child?.exitCode, null, "Crane stays open after Escape");
 
-        ui.native('keystroke "q" using command down');
+        await ui.nativeAsync('keystroke "q" using command down');
         await ui.wait("document.body.innerText.includes('Quit Crane?')", "quit confirmation again");
         await ui.button("Quit", "document.querySelector('[role=dialog]')");
         await until(async () => ui.child?.exitCode !== null, "Crane quit", 15000);

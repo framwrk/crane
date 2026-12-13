@@ -15,7 +15,11 @@ export class Servers {
   readonly containers = new Map<Protocol, string>();
   readonly ports = new Map<Protocol, number>();
   agent?: ChildProcess;
-  constructor(readonly root: string) {}
+  constructor(
+    readonly root: string,
+    readonly enabledProtocols: readonly Protocol[] = protocols,
+    private readonly portSlot?: number,
+  ) {}
   path(p: Protocol): string {
     return join(this.root, p);
   }
@@ -52,10 +56,12 @@ export class Servers {
       throw new Error(
         "Set CRANE_UI_SERVER_IMAGE to an existing image built from test-server/Dockerfile; suite never builds or pulls images",
       );
+    await mkdir(this.root, { recursive: true });
     this.docker(["info", "--format", "{{.ServerVersion}}"]);
     this.docker(["image", "inspect", image]);
     execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", this.key], { stdio: "pipe" });
-    const basePort = 40000 + Math.floor(Math.random() * 120) * 192;
+    const slot = this.portSlot ?? Math.floor(Math.random() * 120);
+    const basePort = 40000 + slot * 192;
     const startProtocol = async (p: Protocol): Promise<void> => {
       checkInterrupted();
       await mkdir(this.path(p));
@@ -131,7 +137,8 @@ export class Servers {
         timeout: 10000,
       });
     };
-    await Promise.all([...protocols.map(startProtocol), startAgent()]);
+    const needsAgent = this.enabledProtocols.includes("sftp") && this.enabledProtocols.length > 1;
+    await Promise.all([...this.enabledProtocols.map(startProtocol), ...(needsAgent ? [startAgent()] : [])]);
   }
   async ready(p: Protocol): Promise<void> {
     await until(
