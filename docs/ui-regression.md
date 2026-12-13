@@ -17,7 +17,7 @@ bun run build
 bun run test:ui:local
 ```
 
-The local suite needs neither Docker nor Accessibility. It takes roughly 25 seconds on a warm
+The local suite needs neither Docker nor Accessibility. It takes roughly 15–20 seconds on a warm
 machine, including the 200-file virtualization fixture and local terminal checks. Ordinary
 `bun test test-server` runs skip display coverage. `CRANE_TEST_UI=1 bun test test-server/file-list-focus.test.ts`
 remains supported and runs these same local scenarios.
@@ -60,8 +60,19 @@ make transfer controls observable without multi-minute transfers. It waits for a
 before interrupting a transfer, then unthrottles on resume/retry. It does not characterize
 lossy-network throughput or assume FTP control status represents the health of data channels.
 The Swift menu helpers are compiled once and cached under the OS temp directory (`crane-ui-swift-cache`).
-On a warm machine all three suites combined finish in under 90 seconds (~26s local, ~13s native,
-~50s integration). Run one UI suite at a time: native focus is a shared desktop resource.
+
+To run **every** Crane test (all offline unit/server tests plus local, native, and Docker
+integration UI suites) in a single pass:
+
+```sh
+CRANE_UI_SERVER_IMAGE=your-existing-test-server-image:tag bun run test:all
+```
+
+`test:all` runs `bun run test:offline` (which shards `test-server/*.test.{ts,tsx}` across parallel
+Bun workers in ~18 seconds) concurrently with `test-server/ui/run.ts all`, which shares one Electron
+instance across local, native, and integration cases while overlapping Docker container startup and
+teardown. On a warm machine the full combined run finishes in under 60 seconds (~58s). Run one UI
+suite at a time: native focus is a shared desktop resource.
 
 For all source checks:
 
@@ -97,23 +108,18 @@ corrupt or missing manifests, cleanup quarantine and the unseen notice.
 | Local: sidebar footer | Footer sits inside the sidebar; Settings opens from the footer and returns focus to it on close; Tab reaches Update and wraps to the first sidebar control |
 | Local: live refresh | A file created outside Crane appears without Refresh within 3 s and without the pane ever showing aria-busy; after a second file, selection and scrollTop are unchanged |
 | Local: update recheck | Clicking checks for updates and rotates the refresh icon (advancing animation clock), and freezes/dims it to 70% under Reduce Motion |
-| Local: terminal | The left pane opens a login shell from the header button; `pwd` matches the pane folder (after realpath), typed commands run, the shell's pid is unchanged across Show Files and ⌃&#96; (scrollback intact), and `exit` returns the pane to files with an ended toast and focus in the pane's grid |
-| Local: custom label color | Connect dialog shows the nine label swatches in spec order; **Custom** starts as a rainbow ring and opens a picker on the blue preset; Esc closes only the picker and restores the previous label when unchanged; `123456` fills the swatch; `zz` never changes it and reverts on leaving the field; Esc keeps the picked colour |
-| Local: add to Favorites | A local pane never shows the header **Add to Favorites** star, including after navigating folders |
-| Local: two local panes | ⇧⌘K opens Home in the right pane and focuses it; the toolbar button hides with two Local panes; a second shortcut does nothing; each pane keeps its folder, sort, selection, history and terminal; F5/F6/⌘Z and live refresh work between them; same-folder F6 does nothing; ⇧⌘K inside a focused terminal does not clear it; closing the left pane ends its shell, moves the surviving pane and its shell (same pid and scrollback) to the left, and keeps focus in the surviving shell; ⌘W closes the active Local pane and leaves the window open; sidebar Open in New Pane opens the clicked folder and disappears with two Local panes; rebinding updates the tooltip and the native shortcut |
-| Local: terminal quit hygiene | With a local shell open, ⌘Q and closing the last window both leave no `zsh -l` or node-pty `spawn-helper` behind (checked with `pgrep`); killing the Crane process outright (SIGKILL) orphans the shell and helper by design and is out of scope |
+| Local: two local panes & terminal | ⇧⌘K opens Home in the right pane and focuses it; the toolbar button hides with two Local panes; a second shortcut does nothing; each pane keeps its folder, sort, selection, history and terminal; F5/F6/⌘Z and live refresh work between them; same-folder F6 does nothing; `pwd` matches the pane folder, typed commands run, closing the left pane ends its shell and moves the surviving pane and its shell (same pid and scrollback) to the left with focus intact, Show Files / ⌃&#96; preserves scrollback, and exiting the shell returns to files with an ended toast; sidebar Open in New Pane opens the clicked folder and ⌘W closes it |
 | Native | Hidden-file, folder-size, remote-size, appearance, row-density, SHA-256 verification, and custom keybinding settings persist across a shared full process restart; nested/empty folders total exactly 14 content bytes; keybinding recorder, conflict detection, unassign/assign, live `keybindings.json` reload, and Reset all |
 | Native: liquid glass & Settings | Preview and window share one mapping across dark/light themes and key states (default, high, off, Reduce Transparency, inactive); slider keyboard/snap/reset/Reduce Transparency; staged Escape and About search |
-| Native: close and quit guard | A paused local copy with a staged `.crane-part` shows the transfer confirmation on ⌘W, Escape keeps the window and job, and Close removes the partial file; rebinding Disconnect moves ⌘W to Close Window, where it is ignored while Settings is open and closes the window when idle; ⌘Q asks "Quit Crane?" before quitting with active work |
+| Native: close and quit guard | A paused local copy with a staged `.crane-part` shows the transfer confirmation on ⌘W, Escape keeps the window and job, and Close removes the partial file; ⌘Q asks "Quit Crane?" before quitting with active work |
 | Integration: authentication | First-use SFTP reject then accept; wrong password followed by corrected retry; changed key reject then explicit trust update; host-key trust survives full process restart; private-key path input; owned SSH-agent auth; self-signed FTPS reject followed by explicit fixture-only verification override |
-| Integration: favorites | Create; native context-menu edit (rename + custom label colour); password encrypted file exists with mode 0600; synthetic password absent from DB/WAL and blob; custom label shows on the sidebar dot and the Settings row; full restart and reconnect with saved password; native delete removes secret and metadata |
-| Integration: add to Favorites | A connected Quick Connect pane shows the header star, not a local pane; a same-tick double click creates exactly one Favorite at the top of the list, marked connected, with the toast and one encrypted secret while the synthetic password stays out of the DB; reconnect from the Favorite needs no password; deleting it while connected brings the star back; a keyboard save with Enter moves focus to More |
+| Integration: favorites | Create; native context-menu edit (rename + custom label colour); password encrypted file exists with mode 0600; synthetic password absent from DB/WAL and blob; custom label shows on the sidebar dot; full restart and reconnect with saved password; native delete removes secret and metadata |
+| Integration: add to Favorites | A connected Quick Connect pane shows the header star, not a local pane; a same-tick double click creates exactly one Favorite at the top of the list, marked connected, with the toast and one encrypted secret while the synthetic password stays out of the DB; deleting it while connected brings the star back; a keyboard save with Enter moves focus to More |
 | Integration: two local panes | ⇧⌘K asks **Disconnect from <host>?** next to a server; Escape keeps it connected and Disconnect replaces it with a Local pane; with two servers it replaces the active pane; disconnecting a left server keeps the local right pane and its folder (rule 8); a sidebar click with two servers asks first and Cancel leaves both; connecting over a Local pane shows no confirm; the same confirm appears once with a paused upload and the server is replaced |
 | Integration: sizing | Actual remote SFTP folder displays 14 bytes, excluding nested directory metadata |
 | Integration: terminal | SFTP pane opens a real shell from the header button; the prompt renders, typed commands run, hiding the terminal preserves scrollback, ⌃&#96; restores it, F5 and Finder drops onto the terminal pane enqueue nothing, and `exit` returns the pane to files with an ended toast |
-| Integration: SHA-256 | Verification enabled in Settings for the read-back test (restored afterward); delayed SFTP read-back shows Verifying and separate bytes checked while the original destination remains intact |
+| Integration: SHA-256 | Verification enabled for the read-back test (restored afterward); delayed SFTP read-back shows Verifying and separate bytes checked while the original destination remains intact |
 | Integration: SFTP, FTP, FTPS | Upload and download hash equality across all three protocols; on SFTP: Skip/Replace/Keep Both preserve expected originals/duplicate bytes, 8-item UI batch (5 files, empty file, Unicode/space/quote file, nested folder with empty directory), and recursive download verification |
-| Integration: live refresh | A 6-item SFTP upload fills the destination listing while the job is still running, reaches the full count after completion, and never needs a manual Refresh |
 | Integration: transfer controls (SFTP) | Pause/resume; cancel/retry; real bytes staged before controls; old destination survives pause/cancel; eventual staging cleanup; permission-denied replacement then repair/retry; actual server stop/start and automatic recovery; paused-source mutation fails safely and UI retry copies the new version; per-item pause/resume/cancel leaves other items running |
 | Integration: remote-to-remote | SFTP-to-FTP hash equality; replacement cancellation preserves old file and cleans staging; retry; restore local pane while keeping right connection |
 | Integration: Finder drop | Finder file and nested folder upload into an SFTP folder row with hash equality; the same paths copy into a local pane; same-folder local drops are ignored; a folder dropped into itself shows the refusal toast |
