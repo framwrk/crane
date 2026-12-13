@@ -40,7 +40,7 @@
     "bench:transfers": "bun run test-server/bench-transfers.ts",
     "server:verify:transfers": "bun run test-server/verify-transfers.ts",
     "server:verify:network": "bun run test-server/verify-network.ts",
-    "server:stop": "docker compose down",
+    "server:stop": "docker compose --profile scp --profile s3 --profile smb down --volumes --rmi all",
     "build": "bun run typecheck && electron-vite build",
     "rebuild": "electron-rebuild --only better-sqlite3,node-pty",
     "build:unpack": "bun run build && electron-builder --dir",

@@ -278,7 +278,9 @@ container afterward. The ordinary protocol and application checks use your activ
 connection checks fail under `offline`, and adverse profiles can produce timeouts instead of
 passing.
 
-Stop and remove the servers with `bun run server:stop`.
+Stop and remove the servers with `bun run server:stop`. It also removes their images and their
+host-key and certificate volumes, so the next `bun run server` rebuilds them and the servers present
+new host keys.
 
 ### End-to-end transfer verification
 

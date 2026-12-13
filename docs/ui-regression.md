@@ -153,6 +153,15 @@ profile removal. Container removal and agent termination are checked. A cleanup 
 nonzero and prints the owned root. As with any process, SIGKILL, host shutdown, or a dead Docker
 daemon cannot guarantee cleanup; use the printed unique names/root to remove only that run.
 
+The launched app runs with `CRANE_TEST_ISOLATION=1`, which names it `Crane Test` and keeps its log
+under the temporary profile, so a run never writes to the installed app's `~/Library/Logs/Crane`
+or reads its `Crane Safe Storage` Keychain key. macOS still writes some state outside the profile:
+the launched binary's preferences domain (`com.github.Electron` for the dev build) and the
+`Crane Test Safe Storage` Keychain key. `run.ts` exports that domain before launching and, after
+every Electron process has exited, clears it and imports the saved copy (or removes the file if it
+did not exist), then deletes the test Keychain key. The only files a passing run keeps are the
+compiled Swift helpers in `$TMPDIR/crane-ui-swift-cache/`, reused across runs.
+
 Failures write ignored `.agents/artifacts/ui/<timestamp>-<case>/` diagnostics: screenshot, visible
 UI text, relevant control geometry and Electron output. Synthetic passwords are redacted from text
 logs and password inputs remain masked in screenshots. Keys, raw profile/DB contents, and secret
