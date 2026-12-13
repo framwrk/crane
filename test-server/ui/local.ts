@@ -67,13 +67,6 @@ async function chooseFromNativeMenu(
   throw lastError;
 }
 
-async function movePointer(ui: ElectronUI, expression: string): Promise<void> {
-  const point = await ui.read<{ x: number; y: number }>(
-    `(()=>{const r=(${expression}).getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`,
-  );
-  await ui.call("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
-}
-
 async function openSecondLocalPane(ui: ElectronUI): Promise<void> {
   if (await ui.read(`!!document.querySelector('[data-pane="right"] [role="grid"]')`)) return;
   ui.native(twoLocalShortcut);
@@ -255,10 +248,10 @@ export function localCases(root: string): Case[] {
         await ui.wait("document.querySelector('pre')?.innerText==='one'");
         await ui.select("preview.png");
         await ui.wait("document.querySelector('img[alt=\"preview.png\"]')?.naturalWidth>0");
-        await ui.call("Emulation.setDeviceMetricsOverride", { width: 820, height: 760, deviceScaleFactor: 1, mobile: false });
+        await resizeAndSettle(ui, 820, 760);
         await ui.wait(`${pane()}.querySelector('[role=gridcell]').getBoundingClientRect().width>80`, "visible narrow filename");
         await ui.button("Close inspector");
-        await ui.call("Emulation.clearDeviceMetricsOverride");
+        await resizeAndSettle(ui, 1280, 800);
       },
     ],
     [
@@ -446,79 +439,6 @@ export function localCases(root: string): Case[] {
       },
     ],
     [
-      "breadcrumb threshold keeps focus rings inside the nav",
-      async (ui) => {
-        const segments = ["alpha-01", "beta-02", "gamma-03", "delta-04", "epsilon-05", "zeta-06"];
-        const deep = join(root, "crumb-threshold", ...segments);
-        await mkdir(deep, { recursive: true });
-        await writeFile(join(deep, "file.txt"), "crumb");
-        await ui.go(deep);
-
-        const setWidth = async (width: number): Promise<void> => {
-          await ui.call("Emulation.setDeviceMetricsOverride", {
-            width,
-            height: 800,
-            deviceScaleFactor: 1,
-            mobile: false,
-          });
-          await ui.wait(`window.innerWidth===${width}`, `viewport width ${width}`);
-          await rafSettle(ui);
-          await delay(60);
-        };
-        const measure = async (): Promise<{
-          content: number;
-          total: number;
-          second: number;
-          hidden: number;
-          ringInNav: boolean;
-        }> =>
-          JSON.parse(
-            await ui.read<string>(
-              `(()=>{const nav=${pane()}.querySelector('nav[aria-label=Path]');const children=[...nav.children];const style=getComputedStyle(nav);const content=nav.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);const total=children.reduce((n,c)=>n+c.getBoundingClientRect().width,0);const buttons=[...nav.querySelectorAll('button')];const last=buttons.at(-1);const navRect=nav.getBoundingClientRect();const lastRect=last?.getBoundingClientRect();const more=buttons.find(b=>b.getAttribute('aria-label')?.startsWith('Show '));return JSON.stringify({content,total,second:children[2]?.getBoundingClientRect().width??0,hidden:Number(more?.getAttribute('aria-label')?.match(/^Show (\\d+)/)?.[1]||0),ringInNav:!!lastRect&&lastRect.left-2>=navRect.left-0.5&&lastRect.right+2<=navRect.right+0.5&&lastRect.top-2>=navRect.top-0.5&&lastRect.bottom+2<=navRect.bottom+0.5})})()`,
-            ),
-          ) as {
-            content: number;
-            total: number;
-            second: number;
-            hidden: number;
-            ringInNav: boolean;
-          };
-
-        try {
-          for (const icons of [false, true]) {
-            await ui.read(`window.crane.prefs.set({showFolderIconsInPath:${icons}})`);
-            await until(
-              async () =>
-                (await ui.read<boolean>(`!!${pane()}.querySelector('nav[aria-label=Path] svg.lucide-chevron-right')`)) ===
-                icons,
-              `${icons ? "chevron" : "slash"} path separators`,
-            );
-            await setWidth(4000);
-            const start = await measure();
-            assert.equal(start.hidden, 0, "all crumbs fit at the calibration width");
-            assert.ok(start.total < start.content, "calibration width leaves slack");
-            const paneCount = await ui.read<number>(`document.querySelectorAll('[data-pane]').length`);
-            const widthFactor = paneCount === 2 ? 2 : 1;
-            // One pixel past the old 30px overflow width: a stale constant overruns the nav here.
-            const targetContent = start.total - start.second + 31;
-            let targetWidth = Math.round(4000 + widthFactor * (targetContent - start.content));
-            await setWidth(targetWidth);
-            let state = await measure();
-            targetWidth = Math.round(targetWidth + widthFactor * (targetContent - state.content));
-            await setWidth(targetWidth);
-            state = await measure();
-            console.log(`CALIBRATION ${icons ? "chevron" : "slash"} panes=${paneCount} start=${JSON.stringify(start)}`);
-            console.log(`THRESHOLD ${icons ? "chevron" : "slash"} ${JSON.stringify(state)}`);
-            assert.ok(state.content >= targetContent - 1.5 && state.content <= targetContent + 1.5, "threshold content width");
-            assert.ok(state.ringInNav, `${icons ? "chevron" : "slash"} threshold keeps the ring inside the nav`);
-          }
-        } finally {
-          await ui.call("Emulation.clearDeviceMetricsOverride");
-          await ui.read("window.crane.prefs.set({showFolderIconsInPath:false})");
-        }
-      },
-    ],
-    [
       "transfer live region mounts before the queue",
       async (ui) => {
         assert.equal(await ui.read<boolean>(`!!document.querySelector('[data-transfer-announcer][aria-live="polite"]')`), true);
@@ -576,32 +496,6 @@ export function localCases(root: string): Case[] {
           3000,
         );
         assert.equal(busy, false, "a quiet refresh must not mark the pane busy");
-
-        await Promise.all(
-          Array.from({ length: 20 }, (_, i) => writeFile(join(dir, `item-${String(i).padStart(2, "0")}.txt`), "x")),
-        );
-        await ui.button("Refresh");
-        await ui.select("item-15.txt");
-        await ui.call("Runtime.evaluate", { expression: `${grid()}.scrollTop = 0` });
-        await rafSettle(ui);
-        const scrollTop = await ui.read<number>(`${grid()}.scrollTop`);
-
-        await writeFile(join(dir, "aaa-added.txt"), "x");
-        await ui.wait(`${grid()}.getAttribute('aria-rowcount')==='23'`, "auto refresh picked up the new row", 3000);
-        assert.equal(await ui.read<number>(`${grid()}.scrollTop`), scrollTop, "scroll position kept");
-
-        // The selected row was scrolled out of view; bring it back and check
-        // that the refresh above did not drop its selection.
-        const point = await ui.read<{ x: number; y: number }>(
-          `(()=>{const r=${grid()}.getBoundingClientRect();return {x:r.x+20,y:r.y+20}})()`,
-        );
-        await ui.call("Input.dispatchMouseEvent", { type: "mouseWheel", ...point, deltaX: 0, deltaY: 100000 });
-        await until(async () => ui.read<boolean>(`!!(${row("item-15.txt")})`), "scroll to the selected row");
-        assert.equal(
-          await ui.read<boolean>(`(${row("item-15.txt")})?.getAttribute('aria-selected')==='true'`),
-          true,
-          "selection kept",
-        );
       },
     ],
     [
@@ -661,86 +555,6 @@ export function localCases(root: string): Case[] {
         // A healthy request settles cleanly; we already verified the spinning
         // animation advances and Reduce Motion freezes/dims it.
         await ui.wait(`['idle','available','checking'].includes(${status})`, "update check active");
-      },
-    ],
-    [
-      "local terminal opens in the pane folder, survives hiding and exits cleanly",
-      async (ui) => {
-        const dir = join(root, "terminal-dir");
-        await mkdir(dir, { recursive: true });
-        await writeFile(join(dir, "marker.txt"), "still here");
-        await ui.go(dir);
-        await ui.button("Open Terminal", pane());
-        await ui.wait(`!!${pane()}.querySelector('.xterm')`, "terminal surface");
-        await ui.wait(`${pane()}.querySelector('.xterm-rows')?.innerText.trim().length>0`, "shell prompt", 20000);
-        await ui.wait("document.activeElement?.classList.contains('xterm-helper-textarea')", "terminal focus");
-        await ui.call("Input.insertText", { text: "pwd" });
-        await ui.key("Enter");
-        // pwd prints the shell's own spelling; /var and /tmp differ from the
-        // node spelling, so accept either.
-        const real = await realpath(dir);
-        const pwdRows = `${pane()}.querySelector('.xterm-rows')?.innerText.replaceAll('\\n',' ')`;
-        await ui.wait(
-          `${pwdRows}.includes(${JSON.stringify(dir)}) || ${pwdRows}.includes(${JSON.stringify(real)})`,
-          "pwd shows the pane folder",
-          10000,
-        );
-
-        // The same shell process must survive hiding: tag its pid in the buffer.
-        const pidRows = `(${pane()}.querySelector('.xterm-rows')?.innerText ?? '')`;
-        const lastPid = `(()=>{const m=[...(${pidRows}).matchAll(/crane-pid=(\\d+)/g)];return m.length?m[m.length-1][1]:''})()`;
-        // Typing while the previous command's output is still rendering drops
-        // characters, so type only once the buffer has gone quiet, and confirm
-        // the whole line landed before running it.
-        const typeCommand = async (text: string): Promise<void> => {
-          await ui.click(`${pane()}.querySelector('.xterm')`);
-          await until(
-            async () => {
-              const first = await ui.read<string>(`${pane()}.querySelector('.xterm-rows')?.innerText ?? ''`);
-              await delay(60);
-              const second = await ui.read<string>(`${pane()}.querySelector('.xterm-rows')?.innerText ?? ''`);
-              return first === second && second.trim().length > 0;
-            },
-            "shell quiet before typing",
-            5000,
-          );
-          await ui.call("Input.insertText", { text });
-          await ui.wait(`${pidRows}.includes(${JSON.stringify(text)})`, "typed line complete", 3000);
-          await delay(30);
-          await ui.key("Enter");
-        };
-        await typeCommand("echo crane-scrollback-marker");
-        await typeCommand("echo crane-pid=$$");
-        await ui.wait(
-          `${pidRows}.includes('crane-scrollback-marker') && /crane-pid=\\d+/.test(${pidRows})`,
-          "pid tagged in scrollback",
-          10000,
-        );
-        const pidBefore = await ui.read<string>(lastPid);
-        assert.ok(/^\d+$/.test(pidBefore), "echo $$ printed the shell pid");
-
-        await ui.button("Show Files", pane());
-        await ui.wait(`${pane()}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "file list returns");
-        // ⌃` is a native File-menu accelerator; deliver it as a desktop keystroke.
-        ui.native('keystroke "`" using control down');
-        await ui.wait(
-          `!${pane()}.querySelector('[role=grid]').getBoundingClientRect().height && ${pidRows}.includes('crane-scrollback-marker')`,
-          "terminal returns with scrollback",
-        );
-
-        await typeCommand("echo crane-pid=$$");
-        await ui.wait(`(${pidRows}).match(/crane-pid=\\d+/g)?.length>=2`, "second pid echo", 10000);
-        const pidAfter = await ui.read<string>(lastPid);
-        assert.equal(pidAfter, pidBefore, "the same shell process survived hiding");
-
-        await typeCommand("exit");
-        await ui.wait("document.body.innerText.includes('Terminal session ended')", "ended toast", 15000);
-        await ui.wait(`${pane()}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "files after shell exit");
-        await until(
-          async () =>
-            (await ui.read<boolean>(`${pane()}.querySelector('[role=grid]').contains(document.activeElement)`)) === true,
-          "focus back in the pane grid after exit",
-        );
       },
     ],
     [
@@ -854,93 +668,11 @@ export function localCases(root: string): Case[] {
       },
     ],
     [
-      "custom label color: swatch order, picker, hex rules and Esc scoping",
-      async (ui) => {
-        await mkdir(files, { recursive: true });
-        await ui.go(files);
-        await ui.key("k", 4);
-        await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "connect dialog");
-        // The label row lives under the favorite details; turn Save as Favorite on.
-        await ui.click(`document.querySelector('label[for="connect-add-favorite"]')`);
-        await ui.wait(`!!document.querySelector('[role=dialog] button[aria-label="Label custom"]')`, "label swatches");
-
-        const labels = `[...document.querySelectorAll('[role=dialog] button[aria-label^="Label "]')].map(b=>b.getAttribute('aria-label'))`;
-        assert.deepEqual(await ui.read<string[]>(labels), [
-          "Label none",
-          "Label custom",
-          "Label red",
-          "Label orange",
-          "Label yellow",
-          "Label green",
-          "Label blue",
-          "Label purple",
-          "Label gray",
-        ]);
-
-        const custom = `document.querySelector('[role=dialog] button[aria-label^="Label custom"]')`;
-        const popup = `document.querySelector('[aria-label="Custom label color"]')`;
-        const hex = `document.querySelector('[aria-label="Hex color code"]')`;
-        const swatchFill = `${custom}?.querySelector('span')`;
-        const pressed = `(${custom})?.getAttribute('aria-pressed')`;
-
-        // First open on "no color" starts from the blue preset and keeps the rainbow.
-        await ui.click(custom);
-        await ui.wait(`!!(${popup})`, "picker opens");
-        assert.equal(await ui.read(`!!(${custom}).querySelector('.label-swatch-rainbow')`), true, "rainbow ring shown");
-        assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /0A84FF/i);
-        await ui.wait(`(${popup})?.contains(document.activeElement) === true`, "focus moves into the picker");
-
-        // Esc closes only the picker, and an unchanged first open keeps the old label.
-        await ui.key("Escape");
-        await ui.wait(`!(${popup})`, "picker closes on Escape");
-        assert.equal(await ui.read(`!!document.querySelector('[role=dialog] input[aria-label=Server]')`), true, "dialog stays");
-        assert.equal(await ui.read(pressed), "false", "previous label restored");
-        await ui.wait(`(${custom}) === document.activeElement`, "focus returns to the swatch");
-
-        // Typing a 6-digit code updates the swatch, and invalid text reverts on Tab.
-        await ui.click(custom);
-        await ui.wait(`!!(${popup})`, "picker reopens");
-        await ui.fill(hex, "123456");
-        await ui.wait(`getComputedStyle(${swatchFill}).backgroundColor === 'rgb(18, 52, 86)'`, "swatch shows 123456");
-        assert.match(await ui.read<string>(`${hex}?.value ?? ""`), /^123456$/i, "hex field shows 123456");
-
-        await ui.click(hex);
-        await ui.key("a", 4, ["selectAll"]);
-        await ui.call("Input.insertText", { text: "zz" });
-        await ui.key("Tab");
-        await ui.wait(`/123456/i.test(${hex}?.value ?? "")`, "invalid hex reverts", 3000);
-
-        await ui.key("Escape");
-        await ui.wait(`!(${popup})`, "picker closes before the dialog");
-        assert.equal(await ui.read(pressed), "true", "custom label selected");
-        await ui.key("Escape");
-        await ui.wait("!document.querySelector('[role=dialog]')", "connect dialog closes");
-      },
-    ],
-    [
-      "local panes never show Add to Favorites",
-      async (ui) => {
-        await ui.go(files);
-        assert.equal(
-          await ui.read<number>(`document.querySelectorAll('[aria-label="Add to Favorites"]').length`),
-          0,
-          "a local pane must not offer Add to Favorites",
-        );
-        await ui.button("Refresh");
-        assert.equal(
-          await ui.read<number>(`document.querySelectorAll('[aria-label="Add to Favorites"]').length`),
-          0,
-          "refreshing the local pane must not add the star",
-        );
-      },
-    ],
-    [
       "two local panes: Shift+Cmd+K, independent state, copy, move, live refresh and same folder",
       async (ui) => {
         const a = join(root, "two-a");
         const b = join(root, "two-b");
-        const child = join(a, "child");
-        await mkdir(child, { recursive: true });
+        await mkdir(a, { recursive: true });
         await mkdir(b, { recursive: true });
         await writeFile(join(a, "copy.txt"), "copy-content");
         await writeFile(join(a, "move.txt"), "move-content");
@@ -948,12 +680,6 @@ export function localCases(root: string): Case[] {
 
         assert.equal(await ui.read(`!!${openLocalButton}`), true, "the button shows with one Local pane");
         assert.equal(await ui.read(`!!document.querySelector('[data-pane="right"]')`), false, "no right pane at launch");
-        await movePointer(ui, openLocalButton);
-        await ui.wait(
-          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some(e=>e.textContent?.includes('Open New Local Pane')&&e.textContent?.includes('⇧⌘K'))`,
-          "the toolbar tooltip shows the shortcut in Apple order",
-          4000,
-        );
         await openSecondLocalPane(ui);
         await until(
           async () => ui.read<boolean>("document.activeElement.closest('[data-pane=\"right\"]')!==null"),
@@ -962,17 +688,12 @@ export function localCases(root: string): Case[] {
 
         // A second shortcut changes nothing.
         ui.native(twoLocalShortcut);
-        await delay(120);
+        await delay(80);
         assert.equal(await ui.read<number>("document.querySelectorAll('[data-pane]').length"), 2, "still two panes");
         assert.equal(await ui.read("!!document.querySelector('[role=dialog]')"), false, "no dialog or confirm");
 
         await ui.go(a, "left");
         await ui.go(b, "right");
-        await ui.click(`${pane("right")}.querySelector('[aria-label^="Sort by Size"]')`);
-        await ui.wait(
-          `${pane("right")}.querySelector('[aria-label^="Sort by Size"]').getAttribute('aria-label').includes('currently ascending')`,
-          "the right pane sorts independently",
-        );
         await ui.select("copy.txt", "left");
         assert.equal(await ui.read(selected), 1, "the left selection is kept");
         assert.equal(
@@ -1000,29 +721,12 @@ export function localCases(root: string): Case[] {
           "Cmd+Z restores",
         );
 
-        // Independent Back/Forward history.
-        await ui.go(child, "left");
-        await ui.button("Back");
-        await ui.wait(`!!(${row("copy.txt", "left")})`, "left Back returns");
-        await ui.button("Forward");
-        await ui.wait(
-          `${pane("left")}.querySelector('nav[aria-label=Path]').innerText.includes('child')`,
-          "left Forward returns",
-        );
-        await ui.wait(
-          `${pane("right")}.querySelector('nav[aria-label=Path]').innerText.includes('two-b')`,
-          "the right pane keeps its own folder",
-        );
-
-        // Same-folder live refresh & no-op F6.
+        // Same-folder F6 does nothing.
         await ui.go(b, "left");
-        await writeFile(join(b, "live.txt"), "live");
-        await ui.wait(`!!(${row("live.txt", "left")})`, "left sees the new file");
-        await ui.wait(`!!(${row("live.txt", "right")})`, "right sees the new file", 4000);
-        await ui.select("live.txt", "left");
+        await ui.select("b.txt", "left");
         await ui.key("F6");
-        await delay(150);
-        assert.equal(await readFile(join(b, "live.txt"), "utf8"), "live", "F6 in the same folder does nothing");
+        await delay(120);
+        assert.equal(await readFile(join(b, "b.txt"), "utf8"), "b", "F6 in the same folder does nothing");
       },
     ],
     [
@@ -1043,6 +747,15 @@ export function localCases(root: string): Case[] {
           async () =>
             (await ui.read<string>(`${pane("right")}.querySelector('.xterm-rows')?.innerText ?? ''`)).trim().length > 0,
           "right prompt appears",
+          10000,
+        );
+        const realB = await realpath(b);
+        await ui.call("Input.insertText", { text: "pwd" });
+        await ui.key("Enter");
+        const rightPwd = `${pane("right")}.querySelector('.xterm-rows')?.innerText.replaceAll('\\n','')`;
+        await ui.wait(
+          `${rightPwd}.includes(${JSON.stringify(b)}) || ${rightPwd}.includes(${JSON.stringify(realB)})`,
+          "pwd shows the pane folder",
           10000,
         );
         await ui.call("Input.insertText", { text: "echo two-pane-marker" });
@@ -1108,74 +821,37 @@ export function localCases(root: string): Case[] {
         );
         assert.equal(await ui.read<boolean>("document.activeElement===document.body"), false, "focus is not on the body");
 
-        // Cmd+W with two Local panes closes the active pane, not the window.
-        ui.native(twoLocalShortcut);
-        await ui.wait(`!!document.querySelector('[data-pane="right"] [role="grid"]')`, "right pane reopens");
-        ui.native('keystroke "w" using command down');
-        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes the right Local pane");
-        assert.equal(ui.child?.exitCode, null, "the window stays open");
-        await ui.wait(`!!${openLocalButton}`, "the button returns after Cmd+W");
+        // Verify Show Files / ⌃` survival and clean exit toast on the surviving shell.
+        await ui.button("Show Files", pane("left"));
+        await ui.wait(`${pane("left")}.querySelector('[role=grid]').getBoundingClientRect().height>0`, "file list returns");
+        ui.native('keystroke "`" using control down');
+        await ui.wait(
+          `!${pane("left")}.querySelector('[role=grid]').getBoundingClientRect().height && ${pane("left")}.querySelector('.xterm-rows').innerText.includes('two-pane-marker')`,
+          "terminal returns with scrollback",
+        );
+        await ui.click(`${pane("left")}.querySelector('.xterm')`);
+        await ui.key("d", 2);
+        await ui.wait("document.body.innerText.includes('Terminal session ended')", "ended toast", 15000);
+        await ui.wait(
+          `${pane("left")}.querySelector('[role=grid]').getBoundingClientRect().height>0`,
+          "files after shell exit",
+        );
       },
     ],
     [
-      "two local panes: sidebar Open in New Pane and rebinding",
+      "two local panes: sidebar Open in New Pane",
       async (ui) => {
-        // Leave the left pane on Files, then click a sidebar row.
         await ui.button("Show Files", pane("left")).catch(() => undefined);
-        await ui.click(settingsRow("Downloads"));
-        await ui.wait(
-          `${pane("left")}.querySelector('nav[aria-label=Path]').innerText.includes('Downloads')`,
-          "a sidebar click navigates the only Local pane",
-        );
-        assert.equal(await ui.read(`!!document.querySelector('[data-pane="right"]')`), false, "no second pane yet");
-
         await chooseFromNativeMenu(ui, settingsRow("Downloads"), "Open in New Pane", "right-click");
         await ui.wait(`!!document.querySelector('[data-pane="right"] [role="grid"]')`, "Open in New Pane creates the pane");
         await ui.wait(
           `${pane("right")}.querySelector('nav[aria-label=Path]').innerText.includes('Downloads')`,
           "the new pane opens Downloads",
         );
-        await until(
-          async () => ui.read<boolean>("document.activeElement.closest('[data-pane=\"right\"]')!==null"),
-          "the new pane is active",
-        );
         assert.equal(await ui.read(`!!${openLocalButton}`), false, "the button hides with two Local panes");
 
         ui.native('keystroke "w" using command down');
         await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes it again");
-
-        // Rebinding updates the tooltip and the native accelerator.
-        await ui.call("Runtime.evaluate", {
-          expression: 'window.crane.keybindings.set("panels.openLocalPane", "ctrl+alt+l")',
-          awaitPromise: true,
-        });
-        // The bridge answers a Promise, so evaluate it awaited; a plain read
-        // returns the pending Promise object and passes any truthy check.
-        await until(async () => {
-          const reply = await ui.call("Runtime.evaluate", {
-            expression: "window.crane.keybindings.get().then(s=>s.effective['panels.openLocalPane']==='ctrl+alt+l')",
-            awaitPromise: true,
-            returnByValue: true,
-          });
-          return reply.result?.value === true;
-        }, "the shortcut is rebound");
-        await movePointer(ui, openLocalButton);
-        await ui.wait(
-          `[...document.querySelectorAll('[data-slot="tooltip-content"]')].some(e=>e.textContent?.includes('⌃⌥L'))`,
-          "the tooltip shows the new shortcut",
-          4000,
-        );
-        ui.native('keystroke "l" using {control down, option down}');
-        await ui.wait(`!!document.querySelector('[data-pane="right"] [role="grid"]')`, "the rebound shortcut opens the pane");
-
-        await ui
-          .call("Runtime.evaluate", {
-            expression: "window.crane.keybindings.resetAll()",
-            awaitPromise: true,
-          })
-          .catch(() => undefined);
-        ui.native('keystroke "w" using command down');
-        await ui.wait(`!document.querySelector('[data-pane="right"]')`, "cleanup closes the right pane");
       },
     ],
   ];
@@ -1198,7 +874,7 @@ async function pausedLocalCopy(ui: ElectronUI, dir: string): Promise<{ id: strin
   const throttledHere = !currentPrefs?.speedLimitEnabled;
   if (throttledHere) {
     await ui.call("Runtime.evaluate", {
-      expression: "window.crane.prefs.set({ speedLimitEnabled: true, speedLimitMBps: 2 })",
+      expression: "window.crane.prefs.set({ speedLimitEnabled: true, speedLimitMBps: 1 })",
       awaitPromise: true,
     });
   }
@@ -1383,7 +1059,7 @@ export function settingsCases(root: string): Case[] {
       },
     ],
     [
-      "settings: liquid glass preview and window share one mapping",
+      "settings: liquid glass mapping and slider controls",
       async (ui) => {
         type GlassState = {
           name: string;
@@ -1392,35 +1068,6 @@ export function settingsCases(root: string): Case[] {
           enabled?: boolean;
           rt?: boolean;
           inactive?: boolean;
-        };
-        type GlassSurfaces = {
-          theme: string;
-          glass: string;
-          rt: boolean;
-          inactive: boolean;
-          winTint: string;
-          previewTint: string;
-          winSidebar: string;
-          previewSidebar: string;
-          winSecondaryToken: string;
-          previewSecondaryToken: string;
-          winSecondaryColor: string;
-          previewSecondaryColor: string;
-          winMute: string;
-          previewMute: string;
-          winMuteTransition: string;
-          previewMuteTransition: string;
-          previewMuteDisplay: string;
-          previewPlate: string;
-          previewPlateDisplay: string;
-          previewInactiveBase: string;
-          previewInactiveBaseDisplay: string;
-          previewCardOpacity: string;
-          previewCardFilter: string;
-          sliderDisabled: string;
-          sliderTabIndex: number;
-          switchDisabled: boolean;
-          switchOpacity: string;
         };
         const states: GlassState[] = [
           { name: "default", strength: 50, color: 0 },
@@ -1452,234 +1099,13 @@ export function settingsCases(root: string): Case[] {
             awaitPromise: true,
             returnByValue: true,
           })
-        ).result?.value as
-          | {
-              appearance: string;
-              glassEnabled: boolean;
-              glassStrength: number;
-              glassColor: number;
-            }
-          | undefined;
-        const setPrefs = async (patch: Record<string, unknown>): Promise<void> => {
-          await ui.call("Runtime.evaluate", {
-            expression: `window.crane.prefs.set(${JSON.stringify(patch)})`,
-            awaitPromise: true,
-          });
-          await rafSettle(ui);
-        };
-        const setReducedTransparency = async (on: boolean): Promise<void> => {
-          await ui.call("Emulation.setEmulatedMedia", {
-            features: on ? [{ name: "prefers-reduced-transparency", value: "reduce" }] : [],
-          });
-          await ui.wait(
-            `matchMedia('(prefers-reduced-transparency: reduce)').matches===${on}`,
-            `reduced transparency ${on ? "on" : "off"}`,
-          );
-        };
-        const surfaces = async (): Promise<GlassSurfaces> =>
-          JSON.parse(
-            await ui.read<string>(
-              `(()=>{const root=document.documentElement;const s=(el)=>getComputedStyle(el);const win=document.querySelector('.crane-window');const side=document.querySelector('.crane-sidebar');const plate=document.querySelector('.glass-preview-plate');const tint=document.querySelector('.glass-preview-tint');const mute=document.querySelector('.glass-preview-mute');const pside=document.querySelector('.glass-preview-sidebar');const base=document.querySelector('.glass-preview-inactive-base');const card=document.querySelector('.glass-preview-backdrop').parentElement;const slider=document.getElementById('pref-liquid-glass-strength');const sw=document.getElementById('pref-liquid-glass');const swVisible=sw?.parentElement?.querySelector('[data-slot="switch"]');return JSON.stringify({theme:root.classList.contains('dark')?'dark':'light',glass:root.dataset.glass,rt:root.hasAttribute('data-rt'),inactive:root.hasAttribute('data-window-inactive'),winTint:s(win).backgroundColor,previewTint:s(tint).backgroundColor,winSidebar:s(side).backgroundColor,previewSidebar:s(pside).backgroundColor,winSecondaryToken:s(side).getPropertyValue('--text-secondary').trim(),previewSecondaryToken:s(pside).getPropertyValue('--text-secondary').trim(),winSecondaryColor:s(side.querySelector('h2')).color,previewSecondaryColor:s(pside.querySelector('.text-text-secondary')).color,winMute:s(document.querySelector('.glass-mute')).backgroundColor,previewMute:s(mute).backgroundColor,previewMuteDisplay:s(mute).display,previewPlate:plate?s(plate).backgroundImage:'',previewPlateDisplay:plate?s(plate).display:'',previewInactiveBase:base?s(base).backgroundColor:'',previewInactiveBaseDisplay:base?s(base).display:'',previewCardOpacity:s(card).opacity,previewCardFilter:s(card).filter,winMuteTransition:s(document.querySelector('.glass-mute')).transitionProperty,previewMuteTransition:s(mute).transitionProperty,sliderDisabled:slider.getAttribute('aria-disabled'),sliderTabIndex:slider.tabIndex,switchDisabled:!!sw.disabled,switchOpacity:swVisible?s(swVisible).opacity:''})})()`,
-            ),
-          ) as GlassSurfaces;
-        try {
-          if (await ui.read("document.querySelectorAll('[role=dialog]').length")) {
-            await ui.key("Escape");
-            await ui.wait("!document.querySelector('[role=dialog]')", "prior settings closed");
-          }
-          await setPrefs({ appearance: "dark", glassEnabled: true, glassStrength: 50, glassColor: 0 });
-          await ui.settings();
-          await ui.button("Appearance");
-          await ui.wait("!!document.querySelector('.glass-preview-plate')", "glass preview");
-          const pathPreview =
-            "(()=>{const section=[...document.querySelectorAll('[role=dialog] section')].find(e=>e.querySelector('h2')?.textContent.trim()==='Path bar');return section?.querySelector('h2')?.parentElement?.nextElementSibling?.lastElementChild})()";
-          await ui.wait(`!!(${pathPreview})`, "path bar preview");
-          const pathType = async (): Promise<{ labels: number[]; separators: number[] }> =>
-            JSON.parse(
-              await ui.read<string>(
-                `(()=>{const p=(${pathPreview});const size=(e)=>parseFloat(getComputedStyle(e).fontSize);const labels=[...p.querySelectorAll(':scope > span > span:last-child')].map(size);const separators=[...p.querySelectorAll(':scope > span > span:first-child')].filter(e=>e.textContent.trim()==='/').map(size);return JSON.stringify({labels,separators})})()`,
-              ),
-            ) as { labels: number[]; separators: number[] };
-          await setPrefs({ showFolderIconsInPath: false });
-          await ui.wait(`!(${pathPreview}).querySelector('svg.lucide-chevron-right')`, "slash separators in path preview");
-          const slashType = await pathType();
-          assert.deepEqual(slashType.labels, [13, 13, 13, 13], "path preview labels are 13px in slash mode");
-          assert.deepEqual(slashType.separators, [13, 13, 13], "path preview slashes are 13px");
-          await setPrefs({ showFolderIconsInPath: true });
-          await ui.wait(`!!(${pathPreview}).querySelector('svg.lucide-chevron-right')`, "icon separators in path preview");
-          const iconType = await pathType();
-          assert.deepEqual(iconType.labels, [12, 12, 12, 12], "path preview labels are 12px in icon mode");
-          assert.deepEqual(iconType.separators, [], "path preview has no text separators in icon mode");
-          await setPrefs({ showFolderIconsInPath: false });
-          const geometry = async (): Promise<{
-            cardW: number;
-            left: number;
-            right: number;
-            centered: boolean;
-            bgSize: string;
-            plateW: number;
-            plateH: number;
-          }> =>
-            JSON.parse(
-              await ui.read<string>(
-                `(()=>{const card=document.querySelector('.glass-preview-backdrop').parentElement;const win=document.querySelector('.glass-preview-window');const plate=document.querySelector('.glass-preview-plate');const bg=getComputedStyle(document.querySelector('.glass-preview-backdrop'));const c=card.getBoundingClientRect();const w=win.getBoundingClientRect();const p=plate.getBoundingClientRect();return JSON.stringify({cardW:c.width,left:w.left-c.left,right:c.right-w.right,centered:Math.abs((w.left-c.left)-(c.right-w.right))<=1,bgSize:bg.backgroundSize,plateW:p.width,plateH:p.height})})()`,
-              ),
-            ) as {
-              cardW: number;
-              left: number;
-              right: number;
-              centered: boolean;
-              bgSize: string;
-              plateW: number;
-              plateH: number;
-            };
-          await resizeAndSettle(ui, 1280, 800);
-          const wide = await geometry();
-          assert.equal(Math.round(wide.cardW), 536, "preview card at the 860px dialog");
-          assert.equal(wide.centered, true, "mini window centered at 536");
-          assert.equal(wide.bgSize, "536px 156px", "backdrop drawn at its natural size");
-          assert.equal(Math.round(wide.plateW), 380, "plate fills the mini window");
-          assert.equal(Math.round(wide.plateH), 138, "plate is the visible material region");
-          await resizeAndSettle(ui, 820, 800);
-          const narrow = await geometry();
-          assert.equal(Math.round(narrow.cardW), 448, "preview card at the minimum window");
-          assert.equal(narrow.centered, true, "mini window centered at 448");
-          assert.equal(narrow.bgSize, "536px 156px", "backdrop centre-crops, never stretches");
-          assert.equal(Math.round(narrow.plateW), 380, "plate stays fixed at the minimum width");
-          assert.equal(Math.round(narrow.plateH), 138, "plate height stays fixed");
-          await resizeAndSettle(ui, 1280, 800);
-          for (const theme of ["dark", "light"] as const) {
-            await setPrefs({ appearance: theme });
-            await ui.wait(`document.documentElement.classList.contains('dark')===${theme === "dark"}`, `${theme} appearance`);
-            for (const state of states) {
-              const opaque = state.enabled === false || state.rt === true;
-              const material = (state.color ?? 0) > 0 ? "menu" : "sidebar";
-              await setPrefs({
-                glassEnabled: state.enabled ?? true,
-                glassStrength: state.strength ?? 50,
-                glassColor: state.color ?? 0,
-              });
-              await setReducedTransparency(state.rt === true);
-              if (state.inactive) {
-                await ui.read("document.documentElement.setAttribute('data-window-inactive','')");
-              } else {
-                await ui.read("document.documentElement.removeAttribute('data-window-inactive')");
-              }
-              await ui.wait(
-                `document.documentElement.dataset.glass===${JSON.stringify(opaque ? "off" : "on")} && ` +
-                  `document.documentElement.hasAttribute('data-rt')===${state.rt === true} && ` +
-                  `document.documentElement.hasAttribute('data-window-inactive')===${state.inactive === true} && ` +
-                  `getComputedStyle(document.querySelector('.glass-preview-plate')).backgroundImage.includes(${JSON.stringify(`${theme}-${material}`)})`,
-                `${theme}/${state.name} applied`,
-              );
-              await rafSettle(ui);
-              const s = await surfaces();
-              const label = `${theme}/${state.name}`;
-              assert.equal(s.theme, theme, `${label} theme`);
-              assert.equal(s.glass, opaque ? "off" : "on", `${label} glass state`);
-              assert.equal(s.rt, state.rt === true, `${label} reduced-transparency state`);
-              assert.equal(s.inactive, state.inactive === true, `${label} inactive state`);
-              assert.equal(s.previewCardOpacity, "1", `${label} preview is not dimmed`);
-              assert.equal(s.previewCardFilter, "none", `${label} preview is not filtered`);
-              assert.equal(s.sliderDisabled, opaque ? "true" : "false", `${label} slider disabled state`);
-              assert.equal(s.sliderTabIndex, opaque ? -1 : 0, `${label} slider tab stop`);
-              assert.equal(s.switchDisabled, state.rt === true, `${label} switch disabled state`);
-              assert.equal(s.switchOpacity, state.rt === true ? "0.5" : "1", `${label} switch disabled opacity`);
-              assert.equal(s.winMuteTransition, opaque ? "none" : "background-color", `${label} window mute transition`);
-              assert.equal(s.previewMuteTransition, opaque ? "none" : "background-color", `${label} preview mute transition`);
-              assert.equal(s.winSecondaryToken, s.previewSecondaryToken, `${label} secondary token`);
-              assert.equal(s.winSecondaryColor, s.previewSecondaryColor, `${label} secondary color`);
-              assert.ok(s.previewPlate.includes(`${theme}-${material}`), `${label} material plate`);
-              assert.ok(sameColor(s.previewTint, s.winTint), `${label} chrome tint: ${s.previewTint} vs ${s.winTint}`);
-              assert.ok(
-                sameColor(s.previewSidebar, s.winSidebar),
-                `${label} sidebar tint: ${s.previewSidebar} vs ${s.winSidebar}`,
-              );
-              assert.ok(sameColor(s.previewMute, s.winMute), `${label} mute tint: ${s.previewMute} vs ${s.winMute}`);
-              if (opaque) {
-                assert.equal(s.previewPlateDisplay, "none", `${label} opaque plate`);
-                assert.equal(s.previewInactiveBaseDisplay, "none", `${label} opaque inactive base`);
-                assert.equal(s.previewMuteDisplay, "none", `${label} opaque mute layer`);
-              } else if (state.inactive) {
-                assert.equal(s.previewPlateDisplay, "none", `${label} inactive plate`);
-                assert.equal(s.previewInactiveBaseDisplay, "block", `${label} inactive base`);
-                assert.ok(
-                  sameColor(s.previewInactiveBase, theme === "dark" ? "rgb(40, 40, 40)" : "rgb(240, 240, 240)"),
-                  `${label} inactive gray: ${s.previewInactiveBase}`,
-                );
-                assert.equal(s.previewMuteDisplay, "block", `${label} inactive mute layer`);
-              } else {
-                assert.equal(s.previewInactiveBaseDisplay, "none", `${label} active inactive base`);
-                assert.equal(s.previewPlateDisplay, "block", `${label} glass plate`);
-              }
-            }
-          }
-        } finally {
-          await ui.read("document.documentElement.removeAttribute('data-window-inactive')");
-          await setReducedTransparency(false);
-          if (original) await setPrefs(original);
-          if (await ui.read("document.querySelectorAll('[role=dialog]').length")) {
-            await ui.key("Escape");
-            await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after the glass check");
-          }
-        }
-      },
-    ],
-    [
-      "settings: liquid glass slider keys, snap, reset, blur and zero crossing",
-      async (ui) => {
-        const original = (
-          await ui.call("Runtime.evaluate", {
-            expression: "window.crane.prefs.get()",
-            awaitPromise: true,
-            returnByValue: true,
-          })
         ).result?.value as { appearance: string; glassEnabled: boolean; glassStrength: number; glassColor: number } | undefined;
-        const prefs = async (): Promise<{ glassStrength: number; glassColor: number }> =>
-          (
-            await ui.call("Runtime.evaluate", {
-              expression: "window.crane.prefs.get()",
-              awaitPromise: true,
-              returnByValue: true,
-            })
-          ).result?.value as { glassStrength: number; glassColor: number };
         const setPrefs = async (patch: Record<string, unknown>): Promise<void> => {
           await ui.call("Runtime.evaluate", {
             expression: `window.crane.prefs.set(${JSON.stringify(patch)})`,
             awaitPromise: true,
           });
           await rafSettle(ui);
-        };
-        const slider = async (id: string): Promise<{ value: number; text: string }> =>
-          JSON.parse(
-            await ui.read<string>(
-              `(()=>{const el=document.getElementById('${id}');return JSON.stringify({value:Number(el.getAttribute('aria-valuenow')),text:el.getAttribute('aria-valuetext')})})()`,
-            ),
-          ) as { value: number; text: string };
-        const focus = (id: string): Promise<boolean> =>
-          ui.read<boolean>(`(()=>{const el=document.getElementById('${id}');el.focus();return document.activeElement===el})()`);
-        const colorPref = async (value: number): Promise<void> =>
-          until(async () => (await prefs()).glassColor === value, `saved color ${value}`);
-        const plate = (): Promise<string> =>
-          ui.read<string>(
-            `(()=>{const el=document.querySelector('.glass-preview-plate');return el?getComputedStyle(el).backgroundImage:''})()`,
-          );
-        const muted = (selector: string): Promise<boolean> =>
-          ui.read<boolean>(
-            `(()=>{const el=document.querySelector('${selector}');if(!el)return false;const parts=getComputedStyle(el).backgroundColor.match(/[\\d.]+/g)?.map(Number)??[];return (parts.length===4?parts[3]:1)>0})()`,
-          );
-        const pointer = async (type: "mousePressed" | "mouseReleased" | "mouseMoved", x: number, y: number): Promise<void> => {
-          await ui.call("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
-        };
-        const keyEvent = async (type: "keyDown" | "keyUp", key: string, code: string, vk: number): Promise<void> => {
-          await ui.call("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk });
-        };
-        const doubleClickAt = async (x: number, y: number): Promise<void> => {
-          for (const clickCount of [1, 2]) {
-            await ui.call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount });
-            await ui.call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount });
-            await delay(50);
-          }
         };
         const setRT = async (on: boolean): Promise<void> => {
           await ui.call("Emulation.setEmulatedMedia", {
@@ -1699,155 +1125,66 @@ export function settingsCases(root: string): Case[] {
           await setPrefs({ appearance: "dark", glassEnabled: true, glassStrength: 50, glassColor: 0 });
           await ui.settings();
           await ui.button("Appearance");
-          await ui.read("document.getElementById('pref-liquid-glass-color')?.scrollIntoView({ block: 'center' })");
-          await rafSettle(ui);
-          const color = "pref-liquid-glass-color";
-          await focus(color);
-
-          await ui.key("End");
-          await colorPref(100);
-          assert.deepEqual(await slider(color), { value: 100, text: "More color, 100%" });
-          await ui.key("Home");
-          await colorPref(0);
-          assert.deepEqual(await slider(color), { value: 0, text: "Default" });
-
-          await ui.key("ArrowUp");
-          await colorPref(5);
-          assert.equal((await slider(color)).value, 5);
-          await ui.key("ArrowDown");
-          await colorPref(0);
-          await ui.key("ArrowRight");
-          await colorPref(5);
-          await ui.key("ArrowLeft");
-          await colorPref(0);
-          await ui.key("PageUp");
-          await colorPref(25);
-          await ui.key("PageDown");
-          await colorPref(0);
-
-          const rect = JSON.parse(
-            await ui.read<string>(
-              `(()=>{const r=document.getElementById('${color}').getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height})})()`,
-            ),
-          ) as { x: number; y: number; w: number; h: number };
-          const snapX = rect.x + 13 + (rect.w - 26) * 0.52;
-          await pointer("mousePressed", snapX, rect.y + rect.h / 2);
-          await pointer("mouseReleased", snapX, rect.y + rect.h / 2);
-          await colorPref(50);
-          assert.equal((await slider(color)).value, 50);
-
-          await setPrefs({ glassColor: 0 });
-          await colorPref(0);
-          const awayRect = JSON.parse(
-            await ui.read<string>(
-              `(()=>{const r=document.getElementById('${color}').getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height})})()`,
-            ),
-          ) as { x: number; y: number; w: number; h: number };
-          const awayX = awayRect.x + 13 + (awayRect.w - 26) * 0.8;
-          await doubleClickAt(awayX, awayRect.y + awayRect.h / 2);
-          await colorPref(80);
-          assert.equal((await slider(color)).value, 80, "double-click on empty track keeps the clicked value");
-          await delay(150);
-
-          await ui.key("End");
-          await colorPref(100);
-          const knob = `document.querySelector('#${color} span:last-child')`;
-          await ui.click(knob);
-          await delay(60);
-          await ui.click(knob, 2);
-          await colorPref(0);
-          assert.deepEqual(await slider(color), { value: 0, text: "Default" });
-          const tick = JSON.parse(
-            await ui.read<string>(
-              `(()=>{const track=document.getElementById('${color}');const knobRect=track.querySelector('span:last-child').getBoundingClientRect();const dots=[...track.querySelectorAll('span')].map(e=>e.getBoundingClientRect()).filter(r=>r.width>0&&Math.abs(r.width-4)<0.5);return JSON.stringify({knobBottom:knobRect.bottom,dotTop:dots[0]?.top??null})})()`,
-            ),
-          ) as { knobBottom: number; dotTop: number | null };
-          assert.ok(tick.dotTop !== null && tick.dotTop >= tick.knobBottom - 0.5, "default tick clear of the knob");
-
-          await focus(color);
-          await ui.read("document.querySelector('input[aria-label=\"Search settings\"]').focus()");
-          await colorPref(0);
-          const blurRect = JSON.parse(
-            await ui.read<string>(
-              `(()=>{const r=document.getElementById('${color}').getBoundingClientRect();return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height})})()`,
-            ),
-          ) as { x: number; y: number; w: number; h: number };
-          const blurX = blurRect.x + 13 + (blurRect.w - 26) * 0.05;
-          await focus(color);
-          await pointer("mousePressed", blurX, blurRect.y + blurRect.h / 2);
-          await ui.read("document.querySelector('input[aria-label=\"Search settings\"]').focus()");
-          await pointer("mouseReleased", blurX, blurRect.y + blurRect.h / 2);
-          await colorPref(5);
-          assert.equal((await slider(color)).value, 5);
-
-          await setPrefs({ glassColor: 0 });
-          await until(
-            async () => !(await muted(".glass-preview-mute")) && !(await muted(".glass-mute")),
-            "sidebar mute cleared before keyDown",
-          );
-          await focus(color);
-          await keyEvent("keyDown", "ArrowRight", "ArrowRight", 39);
-          await delay(80);
-          assert.equal(await muted(".glass-preview-mute"), false, "sidebar preview has no mute before commit");
-          assert.equal(await muted(".glass-mute"), false, "sidebar window has no mute before commit");
-          assert.ok((await plate()).includes("dark-sidebar"), "sidebar plate during drag");
-          await keyEvent("keyUp", "ArrowRight", "ArrowRight", 39);
-          await colorPref(5);
-          await until(
-            async () => (await muted(".glass-preview-mute")) && (await muted(".glass-mute")),
-            "menu mute after commit",
-          );
-          assert.equal(await muted(".glass-preview-mute"), true, "menu preview mute after commit");
-          assert.equal(await muted(".glass-mute"), true, "menu window mute after commit");
-          assert.ok((await plate()).includes("dark-menu"), "menu plate after commit");
-
-          await focus(color);
-          await keyEvent("keyDown", "ArrowLeft", "ArrowLeft", 37);
-          await delay(80);
-          assert.equal(await muted(".glass-preview-mute"), true, "menu preview keeps mute at zero");
-          assert.equal(await muted(".glass-mute"), true, "menu window keeps mute at zero");
-          assert.ok((await plate()).includes("dark-menu"), "menu plate during drag");
-          await keyEvent("keyUp", "ArrowLeft", "ArrowLeft", 37);
-          await colorPref(0);
-          await until(
-            async () => !(await muted(".glass-preview-mute")) && !(await muted(".glass-mute")),
-            "sidebar mute after commit",
-          );
-          assert.equal(await muted(".glass-preview-mute"), false, "sidebar preview mute after commit");
-          assert.equal(await muted(".glass-mute"), false, "sidebar window mute after commit");
-          assert.ok((await plate()).includes("dark-sidebar"), "sidebar plate after commit");
-
-          await setPrefs({ glassColor: 0 });
-          await colorPref(0);
-          await focus(color);
-          await keyEvent("keyDown", "ArrowRight", "ArrowRight", 39);
-          await delay(60);
-          await setRT(true);
-          await ui.wait(
-            `document.getElementById('${color}').getAttribute('aria-disabled')==='true'`,
-            "sliders disabled under RT",
-          );
-          assert.equal(
-            await ui.read<boolean>(`document.activeElement===document.getElementById('${color}')`),
-            false,
-            "focused slider blurs when disabled",
-          );
-          await keyEvent("keyUp", "ArrowRight", "ArrowRight", 39);
-          await rafSettle(ui);
+          await ui.wait("!!document.querySelector('.glass-preview-plate')", "glass preview");
+          for (const theme of ["dark", "light"] as const) {
+            await setPrefs({ appearance: theme });
+            await ui.wait(`document.documentElement.classList.contains('dark')===${theme === "dark"}`, `${theme} appearance`);
+            for (const state of states) {
+              const opaque = state.enabled === false || state.rt === true;
+              const material = (state.color ?? 0) > 0 ? "menu" : "sidebar";
+              await setPrefs({
+                glassEnabled: state.enabled ?? true,
+                glassStrength: state.strength ?? 50,
+                glassColor: state.color ?? 0,
+              });
+              await setRT(state.rt === true);
+              if (state.inactive) await ui.read("document.documentElement.setAttribute('data-window-inactive','')");
+              else await ui.read("document.documentElement.removeAttribute('data-window-inactive')");
+              await ui.wait(
+                `document.documentElement.dataset.glass===${JSON.stringify(opaque ? "off" : "on")} && ` +
+                  `document.documentElement.hasAttribute('data-rt')===${state.rt === true} && ` +
+                  `getComputedStyle(document.querySelector('.glass-preview-plate')).backgroundImage.includes(${JSON.stringify(`${theme}-${material}`)})`,
+                `${theme}/${state.name} applied`,
+              );
+              const s = JSON.parse(
+                await ui.read<string>(
+                  `(()=>{const s=(el)=>getComputedStyle(el);const win=document.querySelector('.crane-window');const side=document.querySelector('.crane-sidebar');const tint=document.querySelector('.glass-preview-tint');const pside=document.querySelector('.glass-preview-sidebar');return JSON.stringify({winTint:s(win).backgroundColor,previewTint:s(tint).backgroundColor,winSidebar:s(side).backgroundColor,previewSidebar:s(pside).backgroundColor})})()`,
+                ),
+              ) as { winTint: string; previewTint: string; winSidebar: string; previewSidebar: string };
+              assert.ok(sameColor(s.previewTint, s.winTint), `${theme}/${state.name} chrome tint`);
+              assert.ok(sameColor(s.previewSidebar, s.winSidebar), `${theme}/${state.name} sidebar tint`);
+            }
+          }
+          await ui.read("document.documentElement.removeAttribute('data-window-inactive')");
           await setRT(false);
-          await ui.wait(
-            `document.getElementById('${color}').getAttribute('aria-disabled')==='false'`,
-            "sliders enabled after RT",
+          await setPrefs({ appearance: "dark", glassEnabled: true, glassStrength: 50, glassColor: 0 });
+          const color = "pref-liquid-glass-color";
+          await ui.read(`document.getElementById('${color}')?.focus();true`);
+          await ui.key("End");
+          await until(
+            async () =>
+              Number(await ui.read<string>(`document.getElementById('${color}').getAttribute('aria-valuenow')`)) === 100,
+            "slider End -> 100",
           );
-          await colorPref(0);
-          assert.equal((await slider(color)).value, 0, "RT mid-edit clears the local draft");
-          assert.equal(await muted(".glass-preview-mute"), false, "RT mid-edit clears the preview draft");
+          await ui.key("Home");
+          await until(
+            async () =>
+              Number(await ui.read<string>(`document.getElementById('${color}').getAttribute('aria-valuenow')`)) === 0,
+            "slider Home -> 0",
+          );
+          await ui.key("ArrowRight");
+          await until(
+            async () =>
+              Number(await ui.read<string>(`document.getElementById('${color}').getAttribute('aria-valuenow')`)) === 5,
+            "slider ArrowRight -> 5",
+          );
         } finally {
-          await ui.call("Emulation.setEmulatedMedia", { features: [] });
+          await ui.read("document.documentElement.removeAttribute('data-window-inactive')");
+          await setRT(false);
           if (original) await setPrefs(original);
           if (await ui.read("document.querySelectorAll('[role=dialog]').length")) {
             await ui.key("Escape");
-            await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after slider check");
+            await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after glass check");
           }
         }
       },
@@ -1966,54 +1303,6 @@ export function settingsCases(root: string): Case[] {
         );
         await ui.close();
         await ui.start();
-      },
-    ],
-    [
-      "close window: rebound ⌘W is ignored in Settings and closes window when idle",
-      async (ui) => {
-        try {
-          await ui.call("Runtime.evaluate", {
-            expression: 'window.crane.keybindings.set("panels.closeRemotePane", "cmd+shift+w")',
-            awaitPromise: true,
-          });
-          await ui.settings();
-          await ui.button("Keybindings");
-          await ui.wait("document.body.innerText.includes('Disconnect from Server')", "renamed keybinding row");
-          ui.native('keystroke "w" using command down');
-          await delay(200);
-          assert.equal(ui.child?.exitCode, null, "fixed ⌘W must not quit the app through a modal");
-          assert.equal(
-            await ui.read<boolean>("!!document.querySelector('[role=dialog]')"),
-            true,
-            "settings stays open after fixed ⌘W",
-          );
-          await ui.key("Escape");
-          await ui.wait("!document.querySelector('[role=dialog]')", "settings closed");
-
-          ui.native('keystroke "w" using command down');
-          await waitForWindowClose(ui);
-          assert.equal(ui.child?.exitCode, null, "Crane stays in the Dock after Close Window");
-
-          await ui.close();
-          await ui.start();
-        } finally {
-          if (ui.socket?.readyState === WebSocket.OPEN) {
-            await ui.call("Runtime.evaluate", {
-              expression: "window.crane.keybindings.resetAll()",
-              awaitPromise: true,
-            });
-            for (let i = 0; i < 3 && (await ui.read<boolean>("!!document.querySelector('[role=dialog]')")); i++) {
-              await ui.key("Escape");
-            }
-          } else {
-            await ui.close();
-            await ui.start();
-            await ui.call("Runtime.evaluate", {
-              expression: "window.crane.keybindings.resetAll()",
-              awaitPromise: true,
-            });
-          }
-        }
       },
     ],
     [

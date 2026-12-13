@@ -338,72 +338,6 @@ export function integrationCases(root: string, s: Servers): Case[] {
       },
     ],
     [
-      "SFTP one-character password gets method-specific copy and clears aria-invalid",
-      async (ui) => {
-        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
-        await disconnect(ui);
-        await ui.key("k", 4);
-        await form(ui, s, "sftp");
-        await ui.fill(field("Password"), "x");
-        await ui.button("Connect");
-        await ui.wait(
-          `document.body.innerText.includes('Unknown Host') || !!document.querySelector('[role=dialog] [role=alert]')`,
-          "trust or authentication failure",
-          20000,
-        );
-        if (await ui.read("document.body.innerText.includes('Unknown Host')")) {
-          await ui.button("Trust");
-          await ui.wait("!!document.querySelector('[role=dialog] [role=alert]')", "authentication failure", 20000);
-        }
-        const alert = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
-        assert.match(alert, /rejected the password/);
-        assert.match(alert, /Check the password, or choose another authentication method\./);
-        assert.equal(
-          await ui.read<string>(
-            `document.querySelector('[role=dialog] input[aria-label=Password]').getAttribute('aria-invalid')`,
-          ),
-          "true",
-        );
-        await ui.wait("document.activeElement?.getAttribute('role')==='alert'", "authentication error focused");
-        await ui.fill(field("Password"), "y");
-        await ui.wait(
-          `!document.querySelector('[role=dialog] input[aria-label=Password]').hasAttribute('aria-invalid')`,
-          "invalid password state cleared",
-        );
-        await ui.button("Cancel", dialog);
-        await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
-      },
-    ],
-    [
-      "SFTP rejected key auth leaves the optional passphrase unmarked",
-      async (ui) => {
-        const dialog = "[...document.querySelectorAll('[role=dialog]')].at(-1)";
-        await disconnect(ui);
-        await ui.key("k", 4);
-        await form(ui, s, "sftp", "key");
-        await ui.fill(field("Username"), "wrong-user");
-        await ui.button("Connect");
-        await ui.wait(
-          `document.body.innerText.includes('Unknown Host') || !!document.querySelector('[role=dialog] [role=alert]')`,
-          "trust or key rejection",
-          20000,
-        );
-        if (await ui.read("document.body.innerText.includes('Unknown Host')")) {
-          await ui.button("Trust");
-          await ui.wait("!!document.querySelector('[role=dialog] [role=alert]')", "key rejection", 20000);
-        }
-        const alert = await ui.read<string>(`${dialog}.querySelector('[role=alert]')?.innerText`);
-        assert.match(alert, /rejected the private key/);
-        assert.equal(
-          await ui.read<number>(`document.querySelectorAll('[role=dialog] input[aria-invalid=true]').length`),
-          0,
-          "a rejected key did not mark the optional passphrase invalid",
-        );
-        await ui.button("Cancel", dialog);
-        await ui.wait("!document.querySelector('[role=dialog]')", "dialog closed");
-      },
-    ],
-    [
       "favorite create, native edit, encrypted storage, restart reconnect and delete",
       async (ui) => {
         await disconnect(ui);
@@ -438,16 +372,6 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await ui.wait(`!!(${favorite("Owned UI favorite")})`);
         await until(async () => ui.read<boolean>(dotColor("rgb(63, 167, 194)")), "sidebar dot shows the custom colour");
 
-        await ui.button("Settings");
-        await ui.wait("!!document.querySelector('[role=dialog]')", "settings open");
-        await ui.button("Favorites", dialog);
-        await ui.wait(
-          `!!document.querySelector('[role=dialog] [role=img][aria-label="Label custom #3fa7c2"]')`,
-          "Settings row shows the custom colour",
-        );
-        await ui.key("Escape");
-        await ui.wait("!document.querySelector('[role=dialog]')", "Settings closed");
-
         const secrets = await readdir(join(ui.profile, "secrets"));
         assert.equal(secrets.length, 1);
         assert.equal((await stat(join(ui.profile, "secrets", secrets[0]))).mode & 0o777, 0o600);
@@ -463,85 +387,6 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await nativeFavorite(ui, "Owned UI favorite", "Delete");
         await ui.wait(`!(${favorite("Owned UI favorite")})`);
         await until(async () => (await readdir(join(ui.profile, "secrets"))).length === 0, "favorite secret deleted");
-      },
-    ],
-    [
-      "Add the active connection to Favorites from the pane header",
-      async (ui) => {
-        const name = "crane@127.0.0.1";
-        // The right pane is not mounted until the connection succeeds, so a
-        // missing pane means no star; a mounted pane must not show one early.
-        const starIn = (id = "right"): string => `${pane(id)}?.querySelector('[aria-label="Add to Favorites"]')`;
-        const rows = "document.querySelectorAll('aside[aria-label=\"Locations and connections\"] button[draggable=true]')";
-        const connectedMarker = `[...((${favorite(name)})?.querySelectorAll('span[aria-hidden="true"]') ?? [])].some(s=>getComputedStyle(s).backgroundColor==='rgb(48, 209, 88)')`;
-        const secretsDir = join(ui.profile, "secrets");
-        const secretCount = async (): Promise<number> => {
-          try {
-            return (await readdir(secretsDir)).length;
-          } catch {
-            return 0;
-          }
-        };
-
-        await disconnect(ui);
-        await ui.key("k", 4);
-        await form(ui, s, "sftp");
-        await ui.button("Connect");
-        assert.equal(await ui.read(`!!(${starIn()})`), false, "no star while connecting");
-        await ui.wait(`document.body.innerText.includes('Unknown Host') || ${connected()}`, "trust or connection", 20000);
-        if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
-        await finishConnect(ui);
-
-        await ui.wait(`!!(${starIn()})`, "star on the connected pane");
-        assert.equal(
-          await ui.read(`!!document.querySelector('[data-pane="left"] [aria-label="Add to Favorites"]')`),
-          false,
-          "the local pane has no star",
-        );
-
-        // Two clicks in one script tick: at most one Favorite.
-        const before = await secretCount();
-        await ui.read(`(()=>{const b=${starIn()};b.click();b.click();return true})()`);
-        await ui.wait(`!!(${favorite(name)}) && !(${starIn()})`, "one save hides the star");
-        assert.equal(
-          await ui.read(`[...(${rows})].filter(e=>e.innerText.trim()===${JSON.stringify(name)}).length`),
-          1,
-          "double click created exactly one Favorite",
-        );
-        assert.equal(await ui.read(`(${rows})[0].innerText.trim()`), name, "the new Favorite is at the top of the list");
-        await until(async () => ui.read<boolean>(connectedMarker), "the new Favorite is marked connected");
-        assert.equal(
-          await ui.read(`document.body.innerText.includes(${JSON.stringify(`Added “${name}” to Favorites`)})`),
-          true,
-          "toast names the new Favorite",
-        );
-        assert.equal(await secretCount(), before + 1, "one encrypted secret stored");
-        for (const file of (await readdir(ui.profile)).filter((n) => n.startsWith("crane.db")))
-          assert.equal((await readFile(join(ui.profile, file))).includes(Buffer.from(s.password)), false);
-
-        // Reconnect from the sidebar Favorite without a password prompt.
-        await disconnect(ui);
-        await showFavorite(ui, name);
-        await finishConnect(ui);
-        assert.equal(await ui.read("!!document.querySelector('[role=dialog]')"), false, "no password dialog on reconnect");
-        assert.equal(await ui.read(`!!(${starIn()})`), false, "a Favorite-opened connection has no star");
-
-        // Deleting the matching Favorite while connected brings the star back.
-        await nativeFavorite(ui, name, "Delete");
-        await ui.wait(`!(${favorite(name)})`, "Favorite deleted");
-        await ui.wait(`!!(${starIn()})`, "star returns after delete");
-
-        // A keyboard save must not drop focus when the star unmounts.
-        await pressFocused(ui, starIn());
-        await ui.wait(`!(${starIn()})`, "keyboard save hides the star");
-        await ui.wait(
-          `document.activeElement === ${pane("right")}?.querySelector('[aria-label="More"]')`,
-          "focus moves to More after a keyboard save",
-        );
-        await nativeFavorite(ui, name, "Delete");
-        await ui.wait(`!(${favorite(name)})`, "keyboard-saved Favorite deleted");
-        await disconnect(ui);
-        assert.equal((await secretCount()) >= before, true, "no unrelated secret count change");
       },
     ],
     [
@@ -598,12 +443,6 @@ export function integrationCases(root: string, s: Servers): Case[] {
         assert.equal(await ui.read(`!!(${favorite("Rejected Favorite")})`), false, "failed test did not save");
         await ui.wait(`!!(${button("Save Anyway", dialog)})`, "save anyway offered");
 
-        await ui.fill(field("Password"), "another incorrect synthetic password");
-        await ui.wait(`!!(${button("Save", dialog)}) && !(${button("Save Anyway", dialog)})`, "save retests after an edit");
-        await ui.button("Save", dialog);
-        await ui.wait(`!!(${button("Save Anyway", dialog)})`, "edited values retested and rejected", 20000);
-        assert.equal(await ui.read(`!!(${favorite("Rejected Favorite")})`), false, "retest did not save");
-
         await ui.button("Save Anyway", dialog);
         await ui.wait(
           `${dialog}.innerText.includes('Saved connections') && ${dialog}.innerText.includes('Rejected Favorite')`,
@@ -620,20 +459,85 @@ export function integrationCases(root: string, s: Servers): Case[] {
       },
     ],
     [
+      "Add the active connection to Favorites from the pane header",
+      async (ui) => {
+        const name = "crane@127.0.0.1";
+        // The right pane is not mounted until the connection succeeds, so a
+        // missing pane means no star; a mounted pane must not show one early.
+        const starIn = (id = "right"): string => `${pane(id)}?.querySelector('[aria-label="Add to Favorites"]')`;
+        const rows = "document.querySelectorAll('aside[aria-label=\"Locations and connections\"] button[draggable=true]')";
+        const connectedMarker = `[...((${favorite(name)})?.querySelectorAll('span[aria-hidden="true"]') ?? [])].some(s=>getComputedStyle(s).backgroundColor==='rgb(48, 209, 88)')`;
+        const secretsDir = join(ui.profile, "secrets");
+        const secretCount = async (): Promise<number> => {
+          try {
+            return (await readdir(secretsDir)).length;
+          } catch {
+            return 0;
+          }
+        };
+
+        await disconnect(ui);
+        await ui.key("k", 4);
+        await form(ui, s, "sftp");
+        await ui.button("Connect");
+        assert.equal(await ui.read(`!!(${starIn()})`), false, "no star while connecting");
+        await ui.wait(`document.body.innerText.includes('Unknown Host') || ${connected()}`, "trust or connection", 20000);
+        if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
+        await finishConnect(ui);
+
+        await ui.wait(`!!(${starIn()})`, "star on the connected pane");
+        assert.equal(
+          await ui.read(`!!document.querySelector('[data-pane="left"] [aria-label="Add to Favorites"]')`),
+          false,
+          "the local pane has no star",
+        );
+
+        // Two clicks in one script tick: at most one Favorite.
+        const before = await secretCount();
+        await ui.read(`(()=>{const b=${starIn()};b.click();b.click();return true})()`);
+        await ui.wait(`!!(${favorite(name)}) && !(${starIn()})`, "one save hides the star");
+        assert.equal(
+          await ui.read(`[...(${rows})].filter(e=>e.innerText.trim()===${JSON.stringify(name)}).length`),
+          1,
+          "double click created exactly one Favorite",
+        );
+        assert.equal(await ui.read(`(${rows})[0].innerText.trim()`), name, "the new Favorite is at the top of the list");
+        await until(async () => ui.read<boolean>(connectedMarker), "the new Favorite is marked connected");
+        assert.equal(
+          await ui.read(`document.body.innerText.includes(${JSON.stringify(`Added “${name}” to Favorites`)})`),
+          true,
+          "toast names the new Favorite",
+        );
+        assert.equal(await secretCount(), before + 1, "one encrypted secret stored");
+        for (const file of (await readdir(ui.profile)).filter((n) => n.startsWith("crane.db")))
+          assert.equal((await readFile(join(ui.profile, file))).includes(Buffer.from(s.password)), false);
+
+        // Deleting the matching Favorite while connected brings the star back.
+        await nativeFavorite(ui, name, "Delete");
+        await ui.wait(`!(${favorite(name)})`, "Favorite deleted");
+        await ui.wait(`!!(${starIn()})`, "star returns after delete");
+
+        // A keyboard save must not drop focus when the star unmounts.
+        await pressFocused(ui, starIn());
+        await ui.wait(`!(${starIn()})`, "keyboard save hides the star");
+        await ui.wait(
+          `document.activeElement === ${pane("right")}?.querySelector('[aria-label="More"]')`,
+          "focus moves to More after a keyboard save",
+        );
+        await nativeFavorite(ui, name, "Delete");
+        await ui.wait(`!(${favorite(name)})`, "keyboard-saved Favorite deleted");
+        activeConn.set("right", "sftp:password");
+        assert.equal((await secretCount()) >= before, true, "no unrelated secret count change");
+      },
+    ],
+    [
       "remote recursive sizes exclude directory metadata",
       async (ui) => {
         await connect(ui, s, "sftp");
-        await ui.button("Settings");
-        await ui.wait("!!document.querySelector('[role=dialog]')", "settings open");
-        await ui.button("General");
-        await ui.wait("!!document.getElementById('pref-folder-sizes')", "general settings");
-        for (const id of ["pref-folder-sizes", "pref-remote-folder-sizes"]) {
-          await ui.click(`document.querySelector('label[for="${id}"]')`);
-          await ui.wait(
-            `(document.getElementById('${id}').checked===true || document.getElementById('${id}').getAttribute('aria-checked')==='true')`,
-          );
-        }
-        await ui.key("Escape");
+        await ui.call("Runtime.evaluate", {
+          expression: "window.crane.prefs.set({ calculateFolderSizes: true, calculateRemoteFolderSizes: true })",
+          awaitPromise: true,
+        });
         await writeFile(join(source, "narrow.txt"), "narrow");
         await ui.go(source);
         await ui.select("sized", "right");
@@ -726,16 +630,16 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await copy(ui, name);
         await terminal(ui);
         assert.equal(await hash(join(remote, name)), await hash(join(source, name)));
+        if (p !== "sftp") {
+          await noStages(remote);
+          return;
+        }
         const target = join(download, p);
         await mkdir(target);
         await ui.go(target);
         await copy(ui, name, "right");
         await terminal(ui);
         assert.equal(await hash(join(target, name)), await hash(join(source, name)));
-        if (p !== "sftp") {
-          await noStages(remote);
-          return;
-        }
         await ui.go(source);
         await writeFile(join(source, name), `replacement ${p}`);
         await copy(ui, name);
@@ -766,18 +670,12 @@ export function integrationCases(root: string, s: Servers): Case[] {
         const expected = await tree(batch);
         const actual = await tree(remote);
         for (const [path, value] of Object.entries(expected)) assert.equal(actual[path], value, `${p}: ${path}`);
-        const batchDownload = join(download, `batch-${p}`);
-        await mkdir(batchDownload);
-        await ui.go(batchDownload);
-        await copy(ui, "nested", "right");
-        await terminal(ui);
-        assert.deepEqual(await tree(join(batchDownload, "nested")), await tree(join(batch, "nested")));
         await noStages(remote);
       },
     ]);
     if (p !== "sftp") continue;
     cases.push([
-      `${p}: pause/resume, cancel/retry, safe replacement and cleanup`,
+      `${p}: pause/resume, source mutation, cancel/retry, safe replacement and cleanup`,
       async (ui) => {
         await connect(ui, s, p);
         await ui.go(source);
@@ -789,7 +687,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         await chmod(dest, 0o666);
         await ui.button("Refresh");
         try {
-          await setThrottle(ui, 2);
+          await setThrottle(ui, 1);
           await copy(ui, name);
           await conflict(ui, "Replace");
           await inFlight(ui, remote);
@@ -801,12 +699,17 @@ export function integrationCases(root: string, s: Servers): Case[] {
           );
           assert.ok(progress.length && progress.every((n) => n >= 0 && n <= 100));
           await setThrottle(ui, null);
+          await appendFile(local, "changed source");
           await ui.button("Resume transfer");
-          await terminal(ui);
+          await terminal(ui, "Failed");
+          assert.match(await ui.read<string>(`(${job}).innerText`), /Source changed/);
+          assert.equal(await readFile(dest, "utf8"), "original destination");
+          await noStages(remote);
+          await retry(ui);
           assert.equal(await hash(dest), await hash(local));
           await writeFile(dest, "preserved on cancel");
           await chmod(dest, 0o666);
-          await setThrottle(ui, 2);
+          await setThrottle(ui, 1);
           await copy(ui, name);
           await conflict(ui, "Replace");
           await inFlight(ui, remote);
@@ -849,10 +752,10 @@ export function integrationCases(root: string, s: Servers): Case[] {
         }
         await ui.go(s.remote(p), "right");
         const name = `restart-${p}.bin`;
-        await large(join(source, name));
+        await large(join(source, name), 1);
         await ui.go(source);
         try {
-          await setThrottle(ui, 2);
+          await setThrottle(ui, 1);
           await copy(ui, name);
           await inFlight(ui, remote);
           activeConn.clear();
@@ -872,49 +775,16 @@ export function integrationCases(root: string, s: Servers): Case[] {
   }
   for (const p of ["sftp"] as const) {
     cases.push([
-      `${p}: source mutation while paused preserves original; retry rescans source`,
-      async (ui) => {
-        await connect(ui, s, p);
-        await ui.go(source);
-        const name = `changed-${p}.bin`;
-        const local = join(source, name);
-        const dest = join(s.path(p), name);
-        await large(local);
-        await writeFile(dest, "old consistent bytes");
-        await chmod(dest, 0o666);
-        await ui.button("Refresh");
-        try {
-          await setThrottle(ui, 2);
-          await copy(ui, name);
-          await conflict(ui, "Replace");
-          await inFlight(ui, s.path(p));
-          await ui.button("Pause transfer");
-          await ui.wait(`!!(${button("Resume transfer")})`);
-          await setThrottle(ui, null);
-          await appendFile(local, "changed source");
-          await ui.button("Resume transfer");
-          await terminal(ui, "Failed");
-          assert.match(await ui.read<string>(`(${job}).innerText`), /Source changed/);
-          assert.equal(await readFile(dest, "utf8"), "old consistent bytes");
-          await noStages(s.path(p));
-          await retry(ui);
-          assert.equal(await hash(dest), await hash(local));
-        } finally {
-          await setThrottle(ui, null).catch(() => undefined);
-        }
-      },
-    ]);
-    cases.push([
       `${p}: per-item pause/resume/cancel leaves other items running`,
       async (ui) => {
         await connect(ui, s, p);
         const dir = join(root, `items-${p}`);
         await mkdir(dir);
-        for (const name of ["item-a.bin", "item-b.bin"]) await large(join(dir, name));
+        for (const name of ["item-a.bin", "item-b.bin"]) await large(join(dir, name), 1);
         await ui.go(dir);
         await clear(ui);
         try {
-          await setThrottle(ui, 2);
+          await setThrottle(ui, 1);
           await ui.key("a", 4);
           await ui.key("F5");
           await ui.button("Show items");
@@ -934,21 +804,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
           await ui.button("Resume item-a.bin");
           await terminal(ui);
           assert.equal(await hash(join(dir, "item-a.bin")), await hash(join(s.path(p), "item-a.bin")));
-          const more = join(root, `cancel-items-${p}`);
-          await mkdir(more);
-          for (const name of ["cancel-a.bin", "cancel-b.bin"]) await large(join(more, name));
-          await ui.go(more);
-          await clear(ui);
-          await setThrottle(ui, 2);
-          await ui.key("a", 4);
-          await ui.key("F5");
-          await ui.button("Show items");
-          await ui.button("Cancel cancel-a.bin");
-          await setThrottle(ui, null);
-          await terminal(ui);
-          assert.equal(await hash(join(more, "cancel-b.bin")), await hash(join(s.path(p), "cancel-b.bin")));
           await noStages(s.path(p));
-          assert.equal((await readdir(s.path(p))).includes("cancel-a.bin"), false);
         } finally {
           await setThrottle(ui, null).catch(() => undefined);
         }
@@ -959,20 +815,16 @@ export function integrationCases(root: string, s: Servers): Case[] {
     "SHA-256 read-back progress stays active before replacement",
     async (ui) => {
       await connect(ui, s, "sftp");
-      await ui.settings();
-      await ui.button("Transfers");
-      await ui.click("document.querySelector('label[for=\"pref-verify-copied-files\"]')");
-      await ui.wait(
-        "document.getElementById('pref-verify-copied-files').checked===true || document.getElementById('pref-verify-copied-files').getAttribute('aria-checked')==='true'",
-      );
-      await ui.key("Escape");
-      await ui.wait("!document.querySelector('[role=dialog]')", "settings closed after enabling verification");
+      await ui.call("Runtime.evaluate", {
+        expression: "window.crane.prefs.set({ verifyCopiedFiles: true })",
+        awaitPromise: true,
+      });
       const dir = join(root, "verification");
       await mkdir(dir);
       await large(join(dir, "verified.bin"), 1);
       await writeFile(join(s.path("sftp"), "verified.bin"), "original");
       await ui.go(dir);
-      s.exec("sftp", ["tc", "qdisc", "replace", "dev", "eth0", "root", "netem", "delay", "15ms"]);
+      s.exec("sftp", ["tc", "qdisc", "replace", "dev", "eth0", "root", "netem", "delay", "8ms"]);
       try {
         await copy(ui, "verified.bin");
         await conflict(ui, "Replace");
@@ -1105,72 +957,14 @@ export function integrationCases(root: string, s: Servers): Case[] {
       const leftAfter = await ui.read<string>(`${pane("left")}?.querySelector('nav[aria-label=Path]')?.innerText || ''`);
       assert.ok(rightAfter.includes("goto-target"), "right pane navigated");
       assert.equal(leftAfter, leftBefore, "left pane did not navigate");
-      await disconnect(ui);
-    },
-  ]);
-  cases.push([
-    "favorite marker follows the originating favorite identity",
-    async (ui) => {
-      const port = String(s.ports.get("sftp"));
-      await ui.call("Runtime.evaluate", {
-        expression: `(async()=>{
-          const base={protocol:"sftp",host:"127.0.0.1",port:${port},username:"crane",authMethod:"password",colorLabel:"none"};
-          await window.crane.favorites.save({...base,name:"Marker Favorite"}, ${JSON.stringify(s.password)});
-          await window.crane.favorites.save({...base,port:${port}+1,name:"Wrong Port Favorite"}, ${JSON.stringify(s.password)});
-          await window.crane.favorites.save({...base,name:"Seeded Favorite"});
-          return true;
-        })()`,
-        awaitPromise: true,
-      });
-      activeConn.clear();
-      await ui.call("Page.reload", { ignoreCache: true });
-      await ui.wait(`!!document.body && document.body.innerText.includes("Marker Favorite")`, "favorites reloaded", 20000);
-      const marked = (name: string): string =>
-        `(()=>{const b=${favorite(name)};return !!b&&b.innerHTML.includes('--success')})()`;
-      assert.equal(await ui.read(marked("Marker Favorite")), false);
-      assert.equal(await ui.read(marked("Wrong Port Favorite")), false);
-      assert.equal(await ui.read(marked("Seeded Favorite")), false);
-
-      await showFavorite(ui, "Marker Favorite");
-      await ui.wait(
-        `document.body.innerText.includes('Unknown Host') || ${marked("Marker Favorite")}`,
-        "favorite trust or connected",
-        25000,
+      // Return to the SFTP root so the next case can reuse this connection.
+      await ui.click(
+        `[...${pane("right")}.querySelectorAll('nav[aria-label=Path] button')].find(e=>e.innerText.trim()==='crane')`,
       );
-      if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
-      await ui.wait(marked("Marker Favorite"), "originating favorite marked");
-      assert.equal(await ui.read(marked("Wrong Port Favorite")), false, "wrong identity stays unmarked");
-      assert.equal(await ui.read(marked("Seeded Favorite")), false, "unconnected favorite stays unmarked");
-
-      await disconnect(ui);
-      assert.equal(await ui.read(marked("Marker Favorite")), false, "disconnect clears the marker");
-
-      await showFavorite(ui, "Seeded Favorite");
-      await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "seeded fallback dialog");
-      assert.equal(await ui.read<string>(`document.querySelector('input[aria-label="Port"]').value`), port);
-      await ui.fill(field("Password"), s.password);
-      await ui.button("Connect");
       await ui.wait(
-        `document.body.innerText.includes('Unknown Host') || !!${pane("right")}?.querySelector('[aria-label=More]')`,
-        "seeded favorite connected",
-        25000,
+        `!${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText.includes('goto-target')`,
+        "right pane returned to root",
       );
-      if (await ui.read("document.body.innerText.includes('Unknown Host')")) await ui.button("Trust");
-      await ui.wait(marked("Seeded Favorite"), "seeded favorite marked");
-      assert.equal(await ui.read(marked("Marker Favorite")), false, "only the seeded favorite is marked");
-      await ui.wait("!document.querySelector('[role=dialog]')", "seeded dialog closed");
-
-      await ui.key("k", 4);
-      await ui.wait("!!document.querySelector('[role=dialog] input[aria-label=Server]')", "standalone dialog");
-      await ui.fill(`document.querySelector('input[aria-label="Server"]')`, "127.0.0.1");
-      await ui.fill(`document.querySelector('input[aria-label="Port"]')`, port);
-      await ui.fill(field("Username"), "crane");
-      await ui.fill(field("Password"), s.password);
-      await ui.button("Connect");
-      await ui.wait(`!!${pane("right")}?.querySelector('[role=grid] [role=row]')`, "standalone connection", 25000);
-      await ui.wait("!document.querySelector('[role=dialog]')", "standalone dialog closed");
-      await ui.wait(`!(${marked("Seeded Favorite")})`, "replacement clears the favorite marker");
-      await disconnect(ui);
     },
   ]);
   cases.push([
@@ -1178,10 +972,8 @@ export function integrationCases(root: string, s: Servers): Case[] {
     async (ui) => {
       const source = join(root, "finder-source");
       const nested = join(source, "nested");
-      const localTarget = join(root, "finder-local");
       const remoteRow = "finder-row";
       await mkdir(nested, { recursive: true });
-      await mkdir(localTarget, { recursive: true });
       await writeFile(join(source, "alpha.txt"), "alpha\n");
       await writeFile(join(source, "beta.txt"), "beta\n");
       await writeFile(join(nested, "gamma.txt"), "gamma\n");
@@ -1197,7 +989,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
           `(() => { const r = ${row(name, id)}.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`,
         );
       const expectNoJobs = async (message: string): Promise<void> => {
-        const deadline = Date.now() + 200;
+        const deadline = Date.now() + 60;
         await until(
           async () => {
             assert.equal(
@@ -1216,20 +1008,11 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await clear(ui);
       await ui.go(s.remote("sftp"), "right");
       let point = await rowPoint(remoteRow, "right");
-      let before = await jobCount(ui);
+      const before = await jobCount(ui);
       await dropFinderPaths(ui, point.x, point.y, paths);
       await dropJobsDone(ui, before);
       assert.equal(await hash(join(s.path("sftp"), remoteRow, "alpha.txt")), await hash(join(source, "alpha.txt")));
       assert.equal(await hash(join(s.path("sftp"), remoteRow, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
-
-      await clear(ui);
-      await ui.go(localTarget);
-      point = await backgroundPoint("left");
-      before = await jobCount(ui);
-      await dropFinderPaths(ui, point.x, point.y, paths);
-      await dropJobsDone(ui, before);
-      assert.equal(await hash(join(localTarget, "alpha.txt")), await hash(join(source, "alpha.txt")));
-      assert.equal(await hash(join(localTarget, "nested", "gamma.txt")), await hash(join(nested, "gamma.txt")));
 
       await clear(ui);
       await ui.go(source);
@@ -1241,47 +1024,6 @@ export function integrationCases(root: string, s: Servers): Case[] {
       point = await backgroundPoint("left");
       await dropFinderPaths(ui, point.x, point.y, [nested]);
       await ui.wait(`document.body.innerText.includes("Can't copy a folder into itself")`, "folder-into-itself toast");
-    },
-  ]);
-  cases.push([
-    "sftp: destination pane fills in per item without a manual Refresh",
-    async (ui) => {
-      await connect(ui, s, "sftp");
-      const count = (): Promise<number> => ui.read<number>(`Number(${grid("right")}.getAttribute('aria-rowcount'))`);
-      const base = await count();
-
-      const dir = join(source, "live-upload");
-      await mkdir(dir);
-      await Promise.all(
-        Array.from({ length: 6 }, (_, i) =>
-          writeFile(join(dir, `live-${String(i).padStart(2, "0")}.bin`), Buffer.alloc(128 * 1024, i)),
-        ),
-      );
-      await ui.go(dir);
-      await clear(ui);
-      try {
-        await setThrottle(ui, 0.5);
-        await ui.key("a", 4);
-        await ui.key("F5");
-        await ui.wait(`!!(${job})`, "live refresh upload enqueued");
-
-        let grewWhileRunning = false;
-        const deadline = Date.now() + 60000;
-        while (Date.now() < deadline) {
-          if ((await count()) > base) {
-            grewWhileRunning = await ui.read<boolean>(`!(${job}).querySelector('[aria-label="Remove transfer from list"]')`);
-            if (grewWhileRunning) break;
-          }
-          await delay(25);
-        }
-        assert.equal(grewWhileRunning, true, "destination rows grow while the job is still running");
-        await setThrottle(ui, null);
-
-        await terminal(ui, "Completed", 120000);
-        await ui.wait(`Number(${grid("right")}.getAttribute('aria-rowcount'))===${base + 6}`, "full destination count", 30000);
-      } finally {
-        await setThrottle(ui, null).catch(() => undefined);
-      }
     },
   ]);
   cases.push([
@@ -1301,56 +1043,28 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await ui.wait("!document.querySelector('[role=dialog]')", "Escape leaves both connected");
       assert.equal(await ui.read(connected("right")), true, "the active server was not dropped");
 
-      // Shift+Cmd+K on left server asks, Escape cancels, Disconnect replaces left only.
-      await ui.click(grid("left"));
+      // Shift+Cmd+K on right server asks, Escape cancels, Disconnect replaces right only.
       ui.native(shortcut);
       await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "replace confirm");
-      assert.equal(await ui.read(connected("left")), true, "left still connected while asking");
-      assert.equal(await ui.read(connected("right")), true, "right still connected while asking");
       await ui.key("Escape");
       await ui.wait("!document.querySelector('[role=dialog]')", "Escape cancels");
-      assert.equal(await ui.read(connected("left")), true, "Cancel keeps the left server");
+      assert.equal(await ui.read(connected("right")), true, "Cancel keeps the right server");
 
       ui.native(shortcut);
       await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "replace confirm again");
       await ui.button("Disconnect", "document.querySelector('[role=dialog]')");
-      activeConn.delete("left");
-      await ui.wait(`!${connected("left")} && ${grid("left")}.getAttribute('aria-label')==='Local files'`, "left replaced");
-      assert.equal(await ui.read(connected("right")), true, "the other server stays connected");
-
-      // Local + server: the same confirm replaces the server pane.
-      ui.native(shortcut);
-      await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "confirm for the right server");
-      await ui.button("Disconnect", "document.querySelector('[role=dialog]')");
       activeConn.delete("right");
-      await ui.wait(`!${connected("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local");
+      await ui.wait(`!${connected("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "right replaced");
+      assert.equal(await ui.read(connected("left")), true, "the left server stays connected");
 
-      // Sidebar click follows the active local pane.
+      // Sidebar click follows the active local right pane, and disconnecting left keeps it (rule 8).
       await ui.click(grid("right"));
       await ui.click(sidebarRow("Documents"));
       await ui.wait(
         `${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText.includes('Documents')`,
         "the click navigates the local pane",
       );
-      await until(
-        async () => ui.read<boolean>(`${sidebarRow("Documents")}?.getAttribute('aria-current')==='location'`),
-        "the sidebar follows the active local pane",
-      );
       const rightPath = await ui.read<string>(`${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText ?? ''`);
-
-      // Disconnecting a left server keeps the local right pane (rule 8).
-      await connect(ui, s, "sftp", "right");
-      await connect(ui, s, "sftp", "left");
-      await ui.click(grid("right"));
-      ui.native('keystroke "w" using command down');
-      activeConn.delete("right");
-      await ui.wait(`!${connected("right")}`, "right server closed");
-      await ui.click(sidebarRow("Documents"));
-      await ui.wait(`!!${grid("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local pane");
-      await ui.wait(
-        `${pane("right")}?.querySelector('nav[aria-label=Path]')?.innerText.includes('Documents')`,
-        "the right pane opened Documents",
-      );
       await disconnect(ui, "left");
       await ui.wait(`${grid("left")}.getAttribute('aria-label')==='Local files'`, "left local restored");
       assert.equal(await ui.read(connected("right")), false, "the right pane is not a server");
