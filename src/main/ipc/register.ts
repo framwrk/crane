@@ -1,14 +1,15 @@
 import * as localFs from "../services/local-fs";
 import * as localOps from "../services/local-ops";
 import { AppChannels, FsChannels, UiChannels } from "@shared/ipc/ipc.constants";
-import type { ContextMenuItem, IpcResult } from "@shared/ipc/ipc.types";
 import { app, ipcMain, shell } from "electron";
 import { downloadUpdate, installUpdate } from "../services/update-downloader";
 import { stopAllWatchers, watchDir } from "../services/local-watch";
+import type { ContextMenuItem } from "@shared/ipc/ipc.types";
 import type { UpdateInfo } from "@shared/update/update.types";
 import { broadcast } from "../utils/broadcast";
 import { checkForUpdate } from "../services/update-checker";
 import { databasePath } from "../services/database";
+import { handle } from "./handle";
 import { isAbsolute } from "path";
 import { isAllowedExternalUrl } from "../utils/navigation-policy";
 import { logFilePath } from "../services/logger";
@@ -20,38 +21,15 @@ import { registerSftpHandlers } from "./sftp";
 import { registerTerminalHandlers } from "./terminal";
 import { registerTransferHandlers } from "./transfer";
 
-/**
- * Every handler returns an IpcResult envelope instead of throwing, so the
- * renderer gets a clean { code, message } rather than Electron's
- * "Error invoking remote method" wrapper. The preload unwraps it.
- */
-function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) => T | Promise<T>): void {
-  ipcMain.handle(channel, async (_event, ...args): Promise<IpcResult<T>> => {
-    try {
-      const value = await fn(...(args as Args));
-      return { ok: true, value };
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      return {
-        ok: false,
-        error: { code: e.code ?? "EUNKNOWN", message: e.message ?? String(err) },
-      };
-    }
-  });
-}
-
 export function registerIpcHandlers(): void {
   handle(FsChannels.list, localFs.listDir);
-  handle(FsChannels.stat, localFs.statEntry);
   handle(FsChannels.homeDir, localFs.homeDir);
   handle(FsChannels.knownFolders, localFs.knownFolders);
   handle(FsChannels.volumes, localFs.volumes);
   handle(FsChannels.eject, localOps.ejectVolume);
-  handle(FsChannels.mkdir, localOps.mkdir);
   handle(FsChannels.mkdirUnique, localOps.mkdirUnique);
   handle(FsChannels.rename, localOps.rename);
   handle(FsChannels.trash, localOps.trash);
-  handle(FsChannels.copy, localOps.copyMany);
   handle(FsChannels.move, localOps.moveMany);
   handle(FsChannels.reveal, localOps.revealInFinder);
   handle(FsChannels.open, localOps.openWithDefault);
@@ -89,7 +67,6 @@ export function registerIpcHandlers(): void {
     contents.once("destroyed", stopAllWatchers);
   });
 
-  handle(AppChannels.version, () => app.getVersion());
   handle(AppChannels.info, () => ({
     version: app.getVersion(),
     electron: process.versions.electron ?? "",

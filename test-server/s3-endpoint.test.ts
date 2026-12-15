@@ -168,7 +168,6 @@ async function collect(stream: Readable): Promise<Buffer> {
 const runActions: [string, (endpoint: S3Endpoint) => Promise<unknown>][] = [
   ["statOrNull", (endpoint) => endpoint.statOrNull("/file.bin")],
   ["fileVersion", (endpoint) => endpoint.fileVersion("/file.bin")],
-  ["listNames", (endpoint) => endpoint.listNames("/")],
   ["listEntries", (endpoint) => endpoint.listEntries("/")],
   ["mkdirp", (endpoint) => endpoint.mkdirp("/folder")],
   ["renameReplacing", (endpoint) => endpoint.renameReplacing("/old.bin", "/new.bin")],
@@ -192,7 +191,6 @@ test("S3Endpoint reports that it cannot resume ranges", () => {
   const { endpoint } = setup();
   expect(endpoint.supportsRanges).toBe(false);
   expect(endpoint.writesMeta).toBe(false);
-  expect(endpoint.kind).toBe("sftp");
 });
 
 test("ranged reads ask for exactly the requested byte range", async () => {

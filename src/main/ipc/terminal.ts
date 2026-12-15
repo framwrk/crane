@@ -2,22 +2,11 @@ import * as pty from "node-pty";
 import { LocalTerminalSessions, type PtyProcess } from "../services/local-terminal-sessions";
 import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/terminal.types";
 import { onSessionStatus, sessionManager } from "./sftp";
-import type { IpcResult } from "@shared/ipc/ipc.types";
 import { TerminalChannels } from "@shared/ipc/ipc.constants";
 import { TerminalSessions } from "../services/ssh/terminal-sessions";
 import { broadcast } from "../utils/broadcast";
+import { handle } from "./handle";
 import { ipcMain } from "electron";
-
-function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) => T | Promise<T>): void {
-  ipcMain.handle(channel, async (_event, ...args): Promise<IpcResult<T>> => {
-    try {
-      return { ok: true, value: await fn(...(args as Args)) };
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      return { ok: false, error: { code: e.code ?? "EUNKNOWN", message: e.message ?? String(err) } };
-    }
-  });
-}
 
 const terminalHooks = {
   onData: (event: TerminalDataEvent) => broadcast(TerminalChannels.data, event),

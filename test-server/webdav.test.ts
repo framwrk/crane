@@ -280,7 +280,7 @@ describe("WebDAV sessions", () => {
     await pipeline(Readable.from([payload]), await endpoint.createWriteStream("/a/b/.file.bin.part"));
     await endpoint.renameReplacing("/a/b/.file.bin.part", "/a/b/file.bin");
     expect(fake.files.get(`${ROOT}/a/b/file.bin`)?.body.equals(payload)).toBe(true);
-    expect(await endpoint.listNames("/a/b")).toEqual(["file.bin"]);
+    expect((await endpoint.listEntries("/a/b")).map((entry) => entry.name)).toEqual(["file.bin"]);
 
     const chunks: Buffer[] = [];
     for await (const chunk of await endpoint.createReadStream("/a/b/file.bin", { end: 9 })) chunks.push(chunk as Buffer);

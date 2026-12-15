@@ -1,11 +1,10 @@
 import type { ConflictAction, TransferRequest } from "@shared/transfer/transfer.types";
 import { onSessionStatus, sessionManager } from "./sftp";
-import type { IpcResult } from "@shared/ipc/ipc.types";
 import { TransferChannels } from "@shared/ipc/ipc.constants";
 import { TransferQueue } from "../services/transfer/transfer-queue";
 import { broadcast } from "../utils/broadcast";
 import { getPreferences } from "../services/prefs-store";
-import { ipcMain } from "electron";
+import { handle } from "./handle";
 import { localDropIdentity } from "../services/transfer/local-drop-identity";
 import { recordTransferHistory } from "../services/transfer/transfer-history";
 import { speedLimitBytesPerSecond } from "@shared/prefs/prefs.utils";
@@ -30,17 +29,6 @@ export const transferQueue = new TransferQueue(
     };
   },
 );
-
-function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) => T | Promise<T>): void {
-  ipcMain.handle(channel, async (_event, ...args): Promise<IpcResult<T>> => {
-    try {
-      return { ok: true, value: await fn(...(args as Args)) };
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      return { ok: false, error: { code: e.code ?? "EUNKNOWN", message: e.message ?? String(err) } };
-    }
-  });
-}
 
 onSessionStatus((event) => transferQueue.handleSessionStatus(event));
 

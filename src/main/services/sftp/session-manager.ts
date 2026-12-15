@@ -856,11 +856,6 @@ export class SessionManager {
     return poolSizeFor(this.mustGet(sessionId).profile) - 1;
   }
 
-  /** Identifies the underlying connection; changes after every reconnect. */
-  connectionGeneration(sessionId: string): number {
-    return this.mustGet(sessionId).generation;
-  }
-
   /** The dedicated browse channel; throws while not connected. */
   browseChannel(sessionId: string): SFTPWrapper {
     const session = this.mustGet(sessionId);

@@ -39,7 +39,6 @@ function abortWith(stream: Readable | TransferWriteStream, signal: AbortSignal |
 }
 
 export class SmbEndpoint implements TransferEndpoint {
-  kind = "sftp" as const;
   supportsRanges = false;
   writesMeta = false;
 
@@ -62,17 +61,6 @@ export class SmbEndpoint implements TransferEndpoint {
     return this.run(async (connection) => {
       const entry = await statSmbOrNull(connection, p);
       return entry ? statFrom(entry) : null;
-    });
-  }
-
-  listNames(dir: string): Promise<string[]> {
-    return this.run(async (connection) => {
-      try {
-        return (await listSmb(connection, dir)).map((entry) => entry.name);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-        throw err;
-      }
     });
   }
 

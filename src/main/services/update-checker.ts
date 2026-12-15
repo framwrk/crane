@@ -1,7 +1,7 @@
 import { compareVersions, parseVersion } from "@shared/version/version.utils";
-import { getPreferences, setPreferenceRow } from "./prefs-store";
 import type { UpdateInfo } from "@shared/update/update.types";
 import { app } from "electron";
+import { getPreferences } from "./prefs-store";
 import { log } from "./logger";
 
 const REPO = "framwrk/crane";
@@ -95,7 +95,6 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
   if (!includePrerelease && res.status === 404) {
     // Every Crane release is a prerelease, so /releases/latest answers 404
     // when prereleases are hidden: that is up to date, not a failure.
-    setPreferenceRow("updates.lastCheck", String(Date.now()));
     return null;
   }
   if ((res.status === 403 || res.status === 429) && res.headers.get("x-ratelimit-remaining") === "0") {
@@ -109,7 +108,6 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     throw asCheckError(err);
   }
   const releases = Array.isArray(body) ? body : [body];
-  setPreferenceRow("updates.lastCheck", String(Date.now()));
 
   const current = app.getVersion();
   let best: { release: GithubRelease; version: string } | null = null;
