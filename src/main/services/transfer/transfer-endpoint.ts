@@ -265,7 +265,7 @@ class SftpEndpoint implements TransferEndpoint {
 
   async createReadStream(p: string, options: ReadOptions = {}): Promise<Readable> {
     options.signal?.throwIfAborted();
-    const lease = await this.sessions.acquireTransferChannel(this.sessionId);
+    const lease = await this.sessions.acquireTransferChannel(this.sessionId, options.signal);
     // Abort even while OPEN is pending; a dead channel may never call it back.
     const abortOpen = (): void => lease.release(true);
     options.signal?.addEventListener("abort", abortOpen, { once: true });
@@ -309,8 +309,12 @@ class SftpEndpoint implements TransferEndpoint {
 
   async createWriteStream(p: string, mode?: number, options: WriteOptions = {}): Promise<TransferWriteStream> {
     options.signal?.throwIfAborted();
-    const lease = await this.sessions.acquireTransferChannel(this.sessionId);
+    const lease = await this.sessions.acquireTransferChannel(this.sessionId, options.signal);
+    // Abort even while OPEN is pending; a dead channel may never call it back.
+    const abortOpen = (): void => lease.release(true);
+    options.signal?.addEventListener("abort", abortOpen, { once: true });
     try {
+      options.signal?.throwIfAborted();
       const stream = await createPipelinedWriteStream(lease.sftp, p, mode, { start: options.start, meta: options.meta });
       let released = false;
       const finish = (broken: boolean): void => {
@@ -332,6 +336,8 @@ class SftpEndpoint implements TransferEndpoint {
     } catch (err) {
       lease.release(true);
       throw err;
+    } finally {
+      options.signal?.removeEventListener("abort", abortOpen);
     }
   }
 

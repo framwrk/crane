@@ -10,11 +10,11 @@ import {
   setConfirmDelete,
   setRenaming,
 } from "./pane.store";
+import { isDirLike, visibleEntries } from "@/lib/entry.utils";
 import type { ContextMenuItem } from "@shared/ipc/ipc.types";
 import type { EndpointRef } from "@shared/transfer/transfer.types";
 import type { Entry } from "@shared/fs/fs.types";
 import { enqueuePaneCopy } from "./transfer.store";
-import { isDirLike } from "@/lib/entry.utils";
 import { localPath } from "@shared/path/path.utils";
 
 interface Clipboard {
@@ -42,8 +42,10 @@ function refreshBoth(): void {
 }
 
 function selectedEntries(id: PaneId): Entry[] {
-  const pane = getState().panes[id];
-  return pane.entries.filter((e) => pane.selected.has(e.name));
+  const app = getState();
+  const pane = app.panes[id];
+  const visible = visibleEntries(pane.entries, pane.sortKey, pane.sortDir, app.showHidden, app.foldersFirst);
+  return visible.filter((e) => pane.selected.has(e.name));
 }
 
 function fail(err: unknown): void {
@@ -68,10 +70,9 @@ function requireLocal(...ids: PaneId[]): boolean {
 
 export function beginRename(id: PaneId): void {
   if (!requireUsable(id)) return;
-  const pane = getState().panes[id];
-  if (pane.selected.size !== 1) return;
-  const name = [...pane.selected][0];
-  setRenaming(id, name);
+  const entries = selectedEntries(id);
+  if (entries.length !== 1) return;
+  setRenaming(id, entries[0].name);
 }
 
 export async function commitRename(id: PaneId, oldName: string, newName: string): Promise<void> {
@@ -250,10 +251,13 @@ export async function undo(): Promise<void> {
 export function openEntry(id: PaneId, entry: Entry): void {
   if (isDirLike(entry)) {
     void navigate(id, entry.path);
-  } else if (getState().panes[id].backend.kind === "local") {
+    return;
+  }
+  const backend = getState().panes[id].backend;
+  if (backend.kind === "local") {
     window.crane.fs.open(entry.path).catch(fail);
-  } else {
-    pushToast("Opening remote files arrives with edit-in-editor (M6)", "info");
+  } else if (backend.kind === "sftp" && entry.kind === "file") {
+    window.crane.edit.open(backend.sessionId, entry.path).catch(fail);
   }
 }
 
@@ -286,7 +290,7 @@ export async function showRowContextMenu(id: PaneId, entry: Entry): Promise<void
     const sessionId = pane.backend.sessionId;
     const other = getState().panes[otherPane(id)].backend;
     const items: ContextMenuItem[] = [
-      { id: "open", label: "Open", enabled: usable && isDirLike(entry) },
+      ...(isDirLike(entry) ? [{ id: "open", label: "Open", enabled: usable }] : []),
       ...(singleRemote && entry.kind === "file" ? [{ id: "edit", label: "Edit in External Editor", enabled: usable }] : []),
       { type: "separator" },
       ...(singleRemote ? [{ id: "rename", label: "Rename", enabled: usable }] : []),

@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils";
 import { displayParts } from "@shared/keybindings/keybinding.utils";
 import { openNewLocalPane } from "@/store/local-pane.store";
 import { showOpenLocalPaneButton } from "@/lib/local-pane.utils";
+import { trashButtonLabel } from "@/lib/toolbar.utils";
 import { useKeybindings } from "@/store/keybinding.store";
 
 function volumeNameFor(cwd: string, volumes: VolumeInfo[]): string {
@@ -190,7 +191,7 @@ export function Toolbar(): React.JSX.Element {
         </div>
         <SingleButton
           icon={Trash2}
-          label="Move to Trash"
+          label={trashButtonLabel(pane.backend)}
           shortcut={key("files.trash")}
           onClick={() => void trashSelection(app.active)}
           disabled={!isUsable(pane) || pane.selected.size === 0}

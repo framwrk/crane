@@ -1,5 +1,6 @@
+import { localPath, remotePath } from "@shared/path/path.utils";
+import type { EndpointRef } from "@shared/transfer/transfer.types";
 import type { PaneState } from "@/store/pane.store";
-import { localPath } from "@shared/path/path.utils";
 
 type FinderDropPane = Pick<PaneState, "view" | "backend" | "cwd" | "loading" | "error">;
 
@@ -68,4 +69,34 @@ export function planFinderDrop(paths: string[], destDir: string, destIsLocal: bo
     skippedSelf,
     skippedSameFolder,
   };
+}
+
+function sameEndpoint(a: EndpointRef, b: EndpointRef): boolean {
+  if (a.kind !== b.kind) return false;
+  return a.kind === "local" || (b.kind === "sftp" && a.sessionId === b.sessionId);
+}
+
+/**
+ * Reject an in-app pane drop when source and destination are on the same
+ * endpoint and the target is the source folder itself or any dragged item
+ * (or a descendant of one).
+ */
+export function isBlockedPaneDrop(args: {
+  from: EndpointRef;
+  to: EndpointRef;
+  sourceBase: string;
+  names: readonly string[];
+  destDir: string;
+}): boolean {
+  if (!sameEndpoint(args.from, args.to)) return false;
+  const pathLib = args.from.kind === "local" ? localPath : remotePath;
+  const sourceBase = pathLib.normalize(args.sourceBase);
+  const destDir = pathLib.normalize(args.destDir);
+  if (sourceBase === destDir) return true;
+  for (const name of args.names) {
+    const srcPath = pathLib.normalize(pathLib.join(sourceBase, name));
+    const prefix = srcPath === "/" ? "/" : `${srcPath}/`;
+    if (destDir === srcPath || destDir.startsWith(prefix)) return true;
+  }
+  return false;
 }

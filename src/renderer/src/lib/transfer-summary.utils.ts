@@ -67,7 +67,48 @@ export function collapsedTransferProgress(input: CollapsedTransferProgressInput)
   return { pct, summary };
 }
 
+/** Stable identity for one conflict prompt; remounting resets apply-to-all. */
+export function conflictPromptKey(prompt: { jobId: string; relPath: string }): string {
+  return `${prompt.jobId}\0${prompt.relPath}`;
+}
+
 /** Spoken value: prepend the percentage only when the summary omits it. */
 export function collapsedProgressText(pct: number, summary: string): string {
   return summary.includes(`${pct}%`) ? summary : `${pct}% · ${summary}`;
+}
+
+function symlinkLabel(count: number): string {
+  return `${count} symlink${count === 1 ? "" : "s"} skipped`;
+}
+
+/** File progress line: transferable files stay <= total, symlinks are noted separately. */
+export function formatFileProgress(
+  doneFiles: number,
+  totalFiles: number,
+  skippedFiles: number,
+  skippedSymlinks: number,
+): string {
+  const parts = [`${doneFiles + skippedFiles} of ${totalFiles}`];
+  if (skippedFiles > 0) parts.push(`${skippedFiles} skipped`);
+  if (skippedSymlinks > 0) parts.push(symlinkLabel(skippedSymlinks));
+  return parts.join(" · ");
+}
+
+/** Completed status copy, keeping skipped files and skipped symlinks distinct. */
+export function formatCompletedDetail(skippedFiles: number, skippedSymlinks: number): { text: string; full: string } {
+  const shortParts: string[] = [];
+  const fullParts: string[] = [];
+  if (skippedFiles > 0) {
+    shortParts.push(`${skippedFiles} skipped`);
+    fullParts.push(`${skippedFiles} skipped`);
+  }
+  if (skippedSymlinks > 0) {
+    shortParts.push(symlinkLabel(skippedSymlinks));
+    fullParts.push(symlinkLabel(skippedSymlinks));
+  }
+  if (shortParts.length === 0) return { text: "Completed", full: "Completed" };
+  return {
+    text: `Completed · ${shortParts.join(" · ")}`,
+    full: `Completed with ${fullParts.join(" and ")}`,
+  };
 }

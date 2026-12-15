@@ -1,6 +1,8 @@
 import {
   collapsedProgressText,
   collapsedTransferProgress,
+  formatCompletedDetail,
+  formatFileProgress,
   formatTransferSize,
   formatTransferSizePair,
   transferPercentOf,
@@ -108,5 +110,29 @@ describe("formatTransferSizePair", () => {
     expect(formatTransferSizePair(126_000_000, 300_000_000)).toBe("126 of 300 MB");
     expect(formatTransferSizePair(0, 300_000_000)).toBe("0 of 300 MB");
     expect(formatTransferSizePair(1_500, 2_000_000)).toBe("2 KB of 2 MB");
+  });
+});
+
+describe("formatFileProgress and formatCompletedDetail", () => {
+  test("keeps processed file count at or below total and notes skipped symlinks separately", () => {
+    expect(formatFileProgress(1, 1, 0, 1)).toBe("1 of 1 · 1 symlink skipped");
+    expect(formatFileProgress(1, 2, 1, 2)).toBe("2 of 2 · 1 skipped · 2 symlinks skipped");
+    expect(formatFileProgress(3, 3, 0, 0)).toBe("3 of 3");
+  });
+
+  test("formats completed status with separate skipped-file and skipped-symlink notes", () => {
+    expect(formatCompletedDetail(0, 0)).toEqual({ text: "Completed", full: "Completed" });
+    expect(formatCompletedDetail(0, 1)).toEqual({
+      text: "Completed · 1 symlink skipped",
+      full: "Completed with 1 symlink skipped",
+    });
+    expect(formatCompletedDetail(2, 0)).toEqual({
+      text: "Completed · 2 skipped",
+      full: "Completed with 2 skipped",
+    });
+    expect(formatCompletedDetail(2, 3)).toEqual({
+      text: "Completed · 2 skipped · 3 symlinks skipped",
+      full: "Completed with 2 skipped and 3 symlinks skipped",
+    });
   });
 });
