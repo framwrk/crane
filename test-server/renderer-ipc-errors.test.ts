@@ -154,9 +154,10 @@ describe("Q25: Renderer IPC rejection handling", () => {
       port: 22,
       username: "deploy",
       authMethod: "key",
-      keyPath: "/Users/tester/.ssh/id_ed25519",
-      hasSecret: false,
-      position: 0,
+      secretStored: false,
+      colorLabel: "none",
+      sortOrder: 0,
+      createdAt: 0,
     };
 
     const result = await favoriteContextMenu(favorite);

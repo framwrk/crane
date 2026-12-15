@@ -272,7 +272,7 @@ const ptyUsable = await (async (): Promise<boolean> => {
     });
     return await new Promise<boolean>((resolve) => {
       let got = false;
-      proc.onData((chunk: Buffer) => {
+      proc.onData((chunk: string | Buffer) => {
         if (chunk.length) got = true;
       });
       setTimeout(() => {
@@ -301,7 +301,7 @@ if (!ptyUsable) {
     try {
       // The fake spawn is replaced with the real node-pty spawn for this check.
       const pty = await import("node-pty");
-      const real = new LocalTerminalSessions((file, args, options) => pty.spawn(file, args, options), {
+      const real = new LocalTerminalSessions((file, args, options) => pty.spawn(file, args, options) as unknown as PtyProcess, {
         onData: (event) => h.data.push(Buffer.from(event.data).toString("utf8")),
         onExit: (event) => h.exits.push(event),
       });

@@ -1,7 +1,7 @@
-import type { ConnectProfile, TerminalExitEvent } from "../src/shared/sftp/sftp.types";
+import type { TerminalDataEvent, TerminalExitEvent } from "../src/shared/terminal/terminal.types";
+import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import { SftpService } from "../src/main/services/sftp/sftp.service";
-import { TerminalDataEvent } from "../src/shared/terminal/terminal.types";
 import { TerminalSessions } from "../src/main/services/ssh/terminal-sessions";
 import assert from "node:assert/strict";
 import { connect } from "node:net";

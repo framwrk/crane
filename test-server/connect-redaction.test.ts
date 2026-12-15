@@ -202,7 +202,7 @@ describe("SSH authentication failures", () => {
   }
 
   test("exhausted credentials get a stable application-owned code and text", () => {
-    const error = connectionError(new Error("All configured authentication methods failed"));
+    const error = connectionError(new Error("All configured authentication methods failed")) as NodeJS.ErrnoException;
     expect(error.code).toBe(SSH_AUTH_EXHAUSTED_CODE);
     expect(error.message).toBe(SSH_AUTH_EXHAUSTED_MESSAGE);
   });

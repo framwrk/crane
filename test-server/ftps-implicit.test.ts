@@ -2,7 +2,7 @@ import { type Socket, createServer } from "node:net";
 import type { ConnectionProtocol } from "../src/shared/sftp/sftp.types";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "bun:test";
 
 async function firstClientByte(protocol: ConnectionProtocol): Promise<number | null> {
   const sockets: Socket[] = [];

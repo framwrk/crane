@@ -80,6 +80,7 @@ test("a completed item re-lists the matching pane once, not another session", as
       sessionId: "s1",
       host: "h",
       username: "u",
+      identity: { protocol: "sftp", host: "h", port: 22, username: "u" },
       status: "connected",
     });
     await pane.navigate("right", "/dest");

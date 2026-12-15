@@ -8,7 +8,12 @@ const root = join(import.meta.dir, "..");
 const config = Bun.YAML.parse(await Bun.file(join(root, "electron-builder.yml")).text()) as Configuration;
 
 test("package and macOS bundle use the Crane release identity", async () => {
-  const pkg = await Bun.file(join(root, "package.json")).json();
+  const pkg = (await Bun.file(join(root, "package.json")).json()) as {
+    name: string;
+    repository: { url: string };
+    scripts: Record<string, string>;
+    trustedDependencies: string[];
+  };
   expect(pkg.name).toBe("crane");
   expect(config.productName).toBe("Crane");
   expect(config.appId).toBe("com.framwrk.crane");
@@ -42,7 +47,12 @@ test("macOS app is ad-hoc signed with library validation disabled", async () => 
 });
 
 test("node-pty unpacks from the asar so its spawn-helper can execute", async () => {
-  const pkg = await Bun.file(join(root, "package.json")).json();
+  const pkg = (await Bun.file(join(root, "package.json")).json()) as {
+    name: string;
+    repository: { url: string };
+    scripts: Record<string, string>;
+    trustedDependencies: string[];
+  };
   expect(config.asarUnpack).toContain("node_modules/node-pty/**");
   expect(String(pkg.scripts.rebuild)).toContain("node-pty");
   expect(pkg.trustedDependencies).toContain("node-pty");

@@ -85,7 +85,7 @@ test("canceling a job clears its pending conflict prompt", async () => {
       totalBytes: 100,
       doneBytes: 0,
       bytesPerSec: 0,
-      speedStats: { averageBytesPerSec: 0, medianBytesPerSec: 0, recentAverageBytesPerSec: 0 },
+      speedStats: { averageBytesPerSec: 0, medianBytesPerSec: 0, recentAverageBytesPerSec: 0, recentMedianBytesPerSec: 0 },
       speedHistory: [],
       currentFiles: [],
       errors: [],

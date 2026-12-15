@@ -68,6 +68,7 @@ test("a mid-drop backend change does not redirect later groups", async () => {
     sessionId: "session-1",
     host: "example.test",
     username: "crane",
+    identity: { protocol: "sftp", host: "example.test", port: 22, username: "crane" },
     status: "connected",
   });
   expect(await navigate("right", "/remote")).toBe(true);

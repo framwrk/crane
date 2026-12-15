@@ -222,7 +222,7 @@ test("R8: the connect save gate covers only the target pane until the save settl
     async () => {
       connectFinished = true;
     },
-    () => pending.promise,
+    () => pending.promise.then((result) => result.favorite),
   );
 
   // The gate is on before the save resolves, and the other pane is untouched.

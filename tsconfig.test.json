@@ -1,0 +1,22 @@
+{
+  "extends": "@electron-toolkit/tsconfig/tsconfig.node.json",
+  "include": [
+    "src/preload/*.d.ts",
+    "src/renderer/src/env.d.ts",
+    "test-server/bun-ambient.d.ts",
+    "test-server/**/*.ts",
+    "test-server/**/*.tsx"
+  ],
+  "exclude": ["test-server/ui/**"],
+  "compilerOptions": {
+    "composite": false,
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "paths": {
+      "@shared/*": ["./src/shared/*"],
+      "@renderer/*": ["./src/renderer/src/*"],
+      "@/*": ["./src/renderer/src/*"]
+    }
+  }
+}

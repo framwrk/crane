@@ -54,7 +54,8 @@ test("the preferences handler syncs the limiter only when the speed limit change
   expect(calls).toEqual([2_500_000]);
 
   calls.length = 0;
-  syncSpeedLimit(on, { ...on, showHidden: true }, limiter);
+  const unchanged = { ...on, showHidden: true };
+  syncSpeedLimit(on, unchanged, limiter);
   expect(calls).toEqual([]);
 
   calls.length = 0;

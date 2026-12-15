@@ -29,8 +29,6 @@ mac:
   target:
     - target: dmg
       arch: arm64
-    - target: zip
-      arch: arm64
   minimumSystemVersion: "13.0"
   extendInfo:
     CFBundleIconName: Icon

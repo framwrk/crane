@@ -6,14 +6,14 @@ same everywhere.
 
 ## Where things live
 
-| Piece | File |
-| --- | --- |
-| Pure registry, reserved keys, key labels, parse/validate/resolve | `src/shared/keybindings/` |
-| Main-owned file, validation, writes, watcher, menu suspension flag | `src/main/services/keybindings-store.ts` |
-| IPC handlers | `src/main/ipc/keybindings.ts` |
-| Renderer state and key → command lookup | `src/renderer/src/store/keybinding.store.ts` |
-| Dispatcher | `handleKeyDown` in `src/renderer/src/windows/App.tsx` |
-| Settings tab | `KeybindingsPanel` in `src/renderer/src/components/settings/SettingsDialog.tsx` |
+| Piece                                                              | File                                                                            |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
+| Pure registry, reserved keys, key labels, parse/validate/resolve   | `src/shared/keybindings/`                                                       |
+| Main-owned file, validation, writes, watcher, menu suspension flag | `src/main/services/keybindings-store.ts`                                        |
+| IPC handlers                                                       | `src/main/ipc/keybindings.ts`                                                   |
+| Renderer state and key → command lookup                            | `src/renderer/src/store/keybinding.store.ts`                                    |
+| Dispatcher                                                         | `handleKeyDown` in `src/renderer/src/windows/App.tsx`                           |
+| Settings tab                                                       | `KeybindingsPanel` in `src/renderer/src/components/settings/SettingsDialog.tsx` |
 
 `src/shared/keybindings/keybinding.constants.ts` is the source of truth. `KEYBINDING_COMMANDS`
 holds each command's id, group, title, single default key, and runtime scope in registry order.
@@ -93,7 +93,6 @@ Close Window with the mouse and the red traffic-light button still run the close
 The close fallback applies only when the key pressed is ⌘W. A Disconnect from Server shortcut on
 another key never closes the window, even with nothing connected. Closing through any path still
 runs the close confirmation when servers, transfers, or pending edit uploads are active.
-
 
 ## Why there is no `watchWindowShortcuts` or stock View menu
 

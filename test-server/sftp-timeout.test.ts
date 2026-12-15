@@ -56,7 +56,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
 
     const err = await service.list("s1", "/").catch((e) => e as NodeJS.ErrnoException);
     expect(err).toBeInstanceOf(Error);
-    expect(err.code).toBe("ETIMEDOUT");
+    expect((err as NodeJS.ErrnoException).code).toBe("ETIMEDOUT");
     expect(invalidated).toBe(1);
   });
 
@@ -83,7 +83,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
 
       const err = await run(service).catch((e) => e as NodeJS.ErrnoException);
       expect(err, `${name} should reject with Error`).toBeInstanceOf(Error);
-      expect(err.code, `${name} should reject with ETIMEDOUT`).toBe("ETIMEDOUT");
+      expect((err as NodeJS.ErrnoException).code, `${name} should reject with ETIMEDOUT`).toBe("ETIMEDOUT");
       expect(invalidated, `${name} should invalidate browse channel`).toBe(1);
       if (name === "readBytes") {
         expect(sftp.streams[0]?.destroyed).toBe(true);
@@ -140,7 +140,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
 
     const err = await service.list("s1", "/").catch((e) => e as NodeJS.ErrnoException);
     expect(err).toBeInstanceOf(Error);
-    expect(err.code).toBe("ETIMEDOUT");
+    expect((err as NodeJS.ErrnoException).code).toBe("ETIMEDOUT");
     expect(closed).toBe(true);
   });
 
@@ -160,7 +160,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
     const sizes = new FolderSizes(sessions, { timeoutMs: 40 });
     const err = await sizes.get({ kind: "sftp", sessionId: "s1" }, "/tree").catch((e) => e as NodeJS.ErrnoException);
     expect(err).toBeInstanceOf(Error);
-    expect(err.code).toBe("ETIMEDOUT");
+    expect((err as NodeJS.ErrnoException).code).toBe("ETIMEDOUT");
     expect(releasedBroken).toBe(true);
   });
 
@@ -188,24 +188,20 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
     const sizes = new FolderSizes(sessions, { timeoutMs: 40 });
     const err = await sizes.get({ kind: "sftp", sessionId: "s1" }, "/tree").catch((e) => e as NodeJS.ErrnoException);
     expect(err).toBeInstanceOf(Error);
-    expect(err.code).toBe("ETIMEDOUT");
+    expect((err as NodeJS.ErrnoException).code).toBe("ETIMEDOUT");
     expect(closed).toBe(true);
     expect(releasedBroken).toBe(true);
   });
 
   test("hanging SCP exec rejects with ETIMEDOUT and closes the channel", async () => {
     let channelClosed = false;
-    const fakeChannel = Object.assign(new PassThrough(), {
-      stderr: new PassThrough(),
-      end() {
-        // Sending the script to remote stdin does not emit stdout or end the channel.
-        return this;
-      },
-      close() {
-        channelClosed = true;
-        this.emit("close");
-      },
-    });
+    const fakeChannel = new PassThrough() as PassThrough & { stderr: PassThrough; close: () => void };
+    fakeChannel.stderr = new PassThrough();
+    fakeChannel.end = (() => fakeChannel) as typeof fakeChannel.end;
+    fakeChannel.close = () => {
+      channelClosed = true;
+      fakeChannel.emit("close");
+    };
     const fakeClient = {
       exec(_cmd: string, cb: (err: Error | null, stream: unknown) => void) {
         cb(null, fakeChannel);
@@ -224,7 +220,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
 
     const err = await sumScp(conn, "/tree", 40).catch((e) => e as NodeJS.ErrnoException);
     expect(err).toBeInstanceOf(Error);
-    expect(err.code).toBe("ETIMEDOUT");
+    expect((err as NodeJS.ErrnoException).code).toBe("ETIMEDOUT");
     expect(channelClosed).toBe(true);
   });
 });

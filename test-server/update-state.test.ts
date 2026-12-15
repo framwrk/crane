@@ -121,14 +121,19 @@ describe("reduceUpdateState", () => {
         state: { status: "downloading", version: "0.13.0", receivedBytes: 90, totalBytes: 100 },
       }),
     ).toBe(progress);
-    expect(reduceUpdateState(progress, { type: "download-progress", state: { status: "done", version: "0.12.0" } })).toEqual({
+    expect(
+      reduceUpdateState(progress, {
+        type: "download-progress",
+        state: { status: "done", version: "0.12.0", receivedBytes: 100, totalBytes: 100 },
+      }),
+    ).toEqual({
       status: "ready",
       info: info(),
     });
     expect(
       reduceUpdateState(progress, {
         type: "download-progress",
-        state: { status: "error", version: "0.12.0", error: "network" },
+        state: { status: "error", version: "0.12.0", receivedBytes: 40, totalBytes: 100, error: "network" },
       }),
     ).toEqual({ status: "available", info: info(), error: "network" });
   });

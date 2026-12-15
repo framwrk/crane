@@ -1,0 +1,21 @@
+# Security Policy
+
+## Reporting a Vulnerability
+
+Please do not open public GitHub issues for suspected security vulnerabilities.
+
+Report security issues privately through GitHub Security Advisories at:
+https://github.com/framwrk/crane/security/advisories/new
+
+Include as much detail as possible: affected Crane version, macOS version, steps to reproduce, and any relevant redacted excerpts from `crane.log`. We will acknowledge receipt and coordinate a fix before public disclosure.
+
+## Supported Versions
+
+Only the latest release on `main` receives security fixes during the `0.x` beta.
+
+## Threat Model
+
+- **Credentials and secrets:** Saved passwords, passphrases, and cloud access keys are encrypted at rest via Electron's `safeStorage` (backed by the macOS Keychain) and stored under `~/Library/Application Support/Crane/secrets/`. Private SSH keys stay on disk where the user places them and are read only in the main process.
+- **Host keys and TLS certificates:** SSH/SFTP/SCP host keys are stored per `(host, port, key_type)` in `crane.db` and verified on first use (TOFU); fingerprint changes prompt before connecting. FTPS, WebDAV, and S3 use TLS verification by default unless the user explicitly opts out for a self-signed server.
+- **Renderer isolation:** The renderer runs sandboxed with `contextIsolation: true`, `nodeIntegration: false`, navigation guards, and an explicit IPC preload bridge.
+- **Update channel:** Update checks query GitHub Releases over HTTPS with bounded timeouts. Downloaded DMG assets are verified against published SHA-256 checksums before mounting. Beta builds are currently ad-hoc signed rather than Developer ID notarized.

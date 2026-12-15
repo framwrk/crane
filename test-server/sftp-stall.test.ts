@@ -9,7 +9,7 @@ import { promises as fs } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { tmpdir } from "node:os";
 
 const { STATUS_CODE } = utils.sftp;
@@ -75,12 +75,12 @@ async function startStallingSftpServer(root: string, options: StallingSftpServer
   const statAttrs = (
     st: Awaited<ReturnType<typeof fs.lstat>>,
   ): { mode: number; uid: number; gid: number; size: number; atime: number; mtime: number } => ({
-    mode: st.mode,
-    uid: st.uid,
-    gid: st.gid,
-    size: st.size,
-    atime: Math.floor(st.atimeMs / 1000),
-    mtime: Math.floor(st.mtimeMs / 1000),
+    mode: Number(st.mode),
+    uid: Number(st.uid),
+    gid: Number(st.gid),
+    size: Number(st.size),
+    atime: Math.floor(Number(st.atimeMs) / 1000),
+    mtime: Math.floor(Number(st.mtimeMs) / 1000),
   });
 
   const server = new SshServer({ hostKeys: [HOST_KEY] }, (client) => {
@@ -284,7 +284,6 @@ async function startStallingSftpServer(root: string, options: StallingSftpServer
 
 test(
   "a stalled SFTP upload is marked failed instead of staying running at 0 B/s across repeated stall retries",
-  { timeout: 15_000 },
   async () => {
     const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "crane-sftp-stall-")));
     const localDir = join(root, "local");
@@ -376,11 +375,11 @@ test(
       await fs.rm(root, { recursive: true, force: true });
     }
   },
+  { timeout: 15_000 },
 );
 
 test(
   "killing SFTP sessions mid-upload marks the stalled transfer failed instead of hanging in running state",
-  { timeout: 15_000 },
   async () => {
     const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "crane-sftp-kill-")));
     const localDir = join(root, "local");
@@ -484,4 +483,5 @@ test(
       await fs.rm(root, { recursive: true, force: true });
     }
   },
+  { timeout: 15_000 },
 );

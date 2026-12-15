@@ -2,7 +2,7 @@ import { type Server, type Socket, createServer } from "node:net";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import type { SessionStatusEvent } from "../src/shared/sftp/sftp.types";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test } from "bun:test";
 
 async function silentServer(): Promise<{ server: Server; port: number; sockets: Socket[] }> {
   const sockets: Socket[] = [];

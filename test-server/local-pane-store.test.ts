@@ -70,7 +70,7 @@ function installWindow(list?: (path: string) => Promise<DirListing>): Mock {
         disconnect: async (sessionId: string) => {
           mock.disconnects.push(sessionId);
         },
-        list: (sessionId: string, path: string) => Promise.resolve({ path, entries: [], availBytes: null }),
+        list: (_sessionId: string, path: string) => Promise.resolve({ path, entries: [], availBytes: null }),
       },
       folderSize: { invalidate: async () => {} },
     },
