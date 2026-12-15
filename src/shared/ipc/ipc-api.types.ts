@@ -2,7 +2,7 @@ import type { CommandId, KeybindingsState } from "../keybindings/keybinding.type
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "../transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "../sftp/sftp.types";
 import type { ContextMenuItem, IpcResult } from "./ipc.types";
-import type { DirListing, Entry, KnownFolders, PreviewData, VolumeInfo } from "../fs/fs.types";
+import type { DirListing, KnownFolders, PreviewData, VolumeInfo } from "../fs/fs.types";
 import type { EditEventPayload, RecoveredEditsNotice } from "../edit/edit.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "../favorite/favorite.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "../terminal/terminal.types";
@@ -48,7 +48,6 @@ export interface LocalDropIdentity {
 export interface CraneApi {
   fs: {
     list(dirPath: string): Promise<DirListing>;
-    stat(p: string): Promise<Entry>;
     homeDir(): Promise<string>;
     knownFolders(): Promise<KnownFolders>;
     volumes(): Promise<VolumeInfo[]>;
@@ -56,12 +55,9 @@ export interface CraneApi {
     eject(path: string): Promise<void>;
     /** Create "untitled folder" (auto-numbered) in parentDir; returns its path. */
     mkdirUnique(parentDir: string): Promise<string>;
-    mkdir(p: string): Promise<void>;
     /** Rename; rejects with EEXIST rather than overwriting. */
     rename(from: string, to: string): Promise<void>;
     trash(paths: string[]): Promise<void>;
-    /** Copy sources into destDir; rejects with EEXIST rather than overwriting. */
-    copy(sources: string[], destDir: string): Promise<string[]>;
     /** Move sources into destDir; rejects with EEXIST rather than overwriting. */
     move(sources: string[], destDir: string): Promise<string[]>;
     reveal(p: string): Promise<void>;
@@ -81,9 +77,6 @@ export interface CraneApi {
     disconnect(sessionId: string): Promise<void>;
     reconnect(sessionId: string): Promise<void>;
     list(sessionId: string, dirPath: string): Promise<DirListing>;
-    stat(sessionId: string, p: string): Promise<Entry>;
-    realpath(sessionId: string, p: string): Promise<string>;
-    mkdir(sessionId: string, p: string): Promise<void>;
     /** Create "untitled folder" (auto-numbered); returns the created name. */
     mkdirUnique(sessionId: string, dirPath: string): Promise<string>;
     /** Rename; rejects with EEXIST rather than overwriting. */
@@ -158,7 +151,6 @@ export interface CraneApi {
     respond(requestId: string, trust: boolean): Promise<void>;
   };
   app: {
-    version(): Promise<string>;
     /** Runtime versions and platform details for Settings → About. */
     info(): Promise<AppInfo>;
     /** Manual check; resolves with info when an update exists, else null. */

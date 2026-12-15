@@ -4,23 +4,11 @@ import type { ConnectProfile, ConnectResult } from "@shared/sftp/sftp.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import { isSsh, isWebDav, verifiesTls } from "@shared/sftp/sftp.utils";
 import { FavoriteChannels } from "@shared/ipc/ipc.constants";
-import type { IpcResult } from "@shared/ipc/ipc.types";
-import { ipcMain } from "electron";
+import { handle } from "./handle";
 import { parseS3Secret } from "../services/s3/s3-secret";
 import { readSecret } from "../services/secrets";
 import { saveSessionAsFavorite } from "../services/favorite-from-session";
 import { sessionManager } from "./sftp";
-
-function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) => T | Promise<T>): void {
-  ipcMain.handle(channel, async (_event, ...args): Promise<IpcResult<T>> => {
-    try {
-      return { ok: true, value: await fn(...(args as Args)) };
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      return { ok: false, error: { code: e.code ?? "EUNKNOWN", message: e.message ?? String(err) } };
-    }
-  });
-}
 
 async function connectFavorite(id: string, attemptId?: string): Promise<ConnectResult & { favorite: Favorite }> {
   const favorite = store.getFavorite(id);

@@ -8,21 +8,9 @@ import {
   setCommandKey,
   setKeybindingRecording,
 } from "../services/keybindings-store";
-import type { IpcResult } from "@shared/ipc/ipc.types";
 import { KeybindingChannels } from "@shared/ipc/ipc.constants";
 import { broadcast } from "../utils/broadcast";
-import { ipcMain } from "electron";
-
-function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) => T | Promise<T>): void {
-  ipcMain.handle(channel, async (_event, ...args): Promise<IpcResult<T>> => {
-    try {
-      return { ok: true, value: await fn(...(args as Args)) };
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      return { ok: false, error: { code: e.code ?? "EUNKNOWN", message: e.message ?? String(err) } };
-    }
-  });
-}
+import { handle } from "./handle";
 
 export function registerKeybindingHandlers(): void {
   onKeybindingsChange((state: KeybindingsState) => broadcast(KeybindingChannels.changed, state));

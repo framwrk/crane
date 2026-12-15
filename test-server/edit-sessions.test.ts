@@ -33,7 +33,6 @@ const tempRoot = mkdtempSync(join(tmpdir(), "crane-edits-"));
 let userDataRoot = "";
 
 class FakeEndpoint implements TransferEndpoint {
-  kind = "sftp" as const;
   files = new Map<string, Buffer>();
   parts = new Map<string, Buffer>();
   uploads: Buffer[] = [];
@@ -51,10 +50,6 @@ class FakeEndpoint implements TransferEndpoint {
     const data = this.files.get(p);
     if (!data) return null;
     return { size: data.length, mtimeMs: 0, mode: 0o100644, isDir: false, isSymlink: false };
-  }
-
-  async listNames(): Promise<string[]> {
-    return [...this.files.keys()];
   }
 
   async listEntries(): Promise<{ name: string; stat: EndpointStat }[]> {

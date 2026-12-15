@@ -50,7 +50,7 @@ export interface ConnectProfile {
   keepaliveIntervalMs?: number;
   /** Negotiate zlib compression — worth it on slow links, a cost on fast ones. */
   compression?: boolean;
-  /** Max concurrent transfer channels for this session (1–8). */
+  /** Max concurrent transfer channels for this session (1–7). */
   concurrency?: number;
   /** Whether FTPS and WebDAVS validate the server certificate. Defaults to true. */
   tlsRejectUnauthorized?: boolean;
