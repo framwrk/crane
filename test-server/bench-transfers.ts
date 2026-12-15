@@ -66,12 +66,20 @@ function run(request: TransferRequest): Promise<TransferJobSnapshot> {
   });
 }
 
+function tclEscape(value: string): string {
+  return value
+    .replace(/[\\"$[\]]/g, "\\$&")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n");
+}
+
 function sftpCli(commands: string[], label: string): void {
+  const escapedPassword = tclEscape(PASSWORD);
   const lines = [
     "set timeout 900",
     `spawn /usr/bin/sftp -q -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR ${SFTP_ARGS} -P ${PORT} crane@127.0.0.1`,
     "expect {",
-    '  -re "password:" { send "crane\\r" }',
+    `  -re "password:" { send "${escapedPassword}\\r" }`,
     `  timeout { puts "AUTH-${label}"; exit 1 }`,
     "}",
     "expect {",

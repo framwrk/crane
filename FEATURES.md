@@ -37,13 +37,13 @@ combination: local and local, local and server, or two servers. The left pane st
 and the right pane starts empty; it appears when you connect a server or open a second Local pane
 with **⇧⌘K**, the **Open New Local Pane** toolbar button, or **File → Open New Local Pane**.
 
-| Region             | What it is                                                                                                                                                                                     |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Open New Local Pane (shown while fewer than two Local panes are open), Refresh, New Folder, Move to Trash, and Get Info. Acts on the **active pane**. |
+| Region             | What it is                                                                                                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Open New Local Pane (shown while fewer than two Local panes are open), Refresh, New Folder, Move to Trash, and Get Info. Acts on the **active pane**.                                             |
 | **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one for Open in New Pane or Eject), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), Favorites, and a footer with Settings (left) and Update (right). |
-| **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                            |
-| **Transfer panel** | Floating transfer queue in the notification corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                          |
-| **Inspector**      | Right-hand info panel. Toggle with **⌘I**.                                                                                                                                                     |
+| **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                                                                                                |
+| **Transfer panel** | Floating transfer queue in the notification corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                                                                                              |
+| **Inspector**      | Right-hand info panel. Toggle with **⌘I**.                                                                                                                                                                                                                         |
 
 **The active pane** is marked by a faint accent-tinted hairline under its header and full-strength
 labels; the other pane's labels are muted. Every toolbar button and keyboard shortcut applies to
@@ -201,18 +201,18 @@ first; Cancel leaves the server connected. With two servers it replaces the acti
 a sidebar location opens it in the active Local pane, in the other pane when that one is local, or
 asks before replacing a server.
 
-| Field                               | Notes                                                                                                                               |
-| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| **Protocol**                        | SFTP or SCP (with an SSH terminal), FTP, explicit FTPS, implicit FTPS, S3, SMB, WebDAV, or WebDAVS. SFTP is selected by default.    |
-| **Server**                          | Hostname or IP.                                                                                                                     |
-| **Port**                            | Defaults to 22 for SFTP and SCP, 21 for FTP and FTPS, 990 for implicit FTPS, 445 for SMB, and 80 or 443 for WebDAV or WebDAVS.      |
-| **Username**                        |                                                                                                                                     |
-| **Authenticate**                    | Equal-width **Password**, **Private Key**, and **SSH Agent** buttons (the last two for SFTP and SCP).                               |
-| **Password** / **Key + Passphrase** | Key auth takes a path to your private key; the passphrase field appears with it. Agent auth uses keys already loaded in your agent. |
-| **Remote Path**                     | Where to start browsing. Blank means your home directory, the SMB share root, or the WebDAV server path.                            |
-| **Local Path**                      | Optional. Opens this folder in the left pane when connecting the right pane, if the left pane is still local.                       |
-| **Favorite name**                   | Shown while **Save as Favorite** is on; names the saved entry.                                                                      |
-| **Note**                            | Free text, shown when editing the favorite.                                                                                         |
+| Field                               | Notes                                                                                                                                                                                     |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Protocol**                        | SFTP or SCP (with an SSH terminal), FTP, explicit FTPS, implicit FTPS, S3, SMB, WebDAV, or WebDAVS. SFTP is selected by default.                                                          |
+| **Server**                          | Hostname or IP.                                                                                                                                                                           |
+| **Port**                            | Defaults to 22 for SFTP and SCP, 21 for FTP and FTPS, 990 for implicit FTPS, 445 for SMB, and 80 or 443 for WebDAV or WebDAVS.                                                            |
+| **Username**                        |                                                                                                                                                                                           |
+| **Authenticate**                    | Equal-width **Password**, **Private Key**, and **SSH Agent** buttons (the last two for SFTP and SCP).                                                                                     |
+| **Password** / **Key + Passphrase** | Key auth takes a path to your private key; the passphrase field appears with it. Agent auth uses keys already loaded in your agent.                                                       |
+| **Remote Path**                     | Where to start browsing. Blank means your home directory, the SMB share root, or the WebDAV server path.                                                                                  |
+| **Local Path**                      | Optional. Opens this folder in the left pane when connecting the right pane, if the left pane is still local.                                                                             |
+| **Favorite name**                   | Shown while **Save as Favorite** is on; names the saved entry.                                                                                                                            |
+| **Note**                            | Free text, shown when editing the favorite.                                                                                                                                               |
 | **Label**                           | A color dot for spotting a favorite in a long list: seven presets plus **Custom**, which opens a Color picker with a color area, hue slider, hex code and, when available, an eyedropper. |
 
 Crane keeps a custom port when you switch protocols. In **Local Path**, `~` expands to your home folder (for example `~/Downloads`).
@@ -471,13 +471,13 @@ connection, and the fingerprint alone cannot tell you which. Choose **Cancel** t
 Saved connections live in the Favorites section of the sidebar, each with its color dot. The dot shows
 the chosen label color, including a custom color picked in the Color picker.
 
-| Action   | How                                                                                                          |
-| -------- | ------------------------------------------------------------------------------------------------------------ |
+| Action   | How                                                                                                                                                                     |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Save one | Turn on **Save as Favorite** in Quick Connect, then connect; click ★ **Add to Favorites** in a connected pane's header; or add one directly in **Settings → Favorites** |
-| Connect  | Click it in the sidebar                                                                                      |
-| Edit     | Right-click → **Edit**                                                                                       |
-| Delete   | Right-click → **Delete**                                                                                     |
-| Reorder  | Drag it up or down the list                                                                                  |
+| Connect  | Click it in the sidebar                                                                                                                                                 |
+| Edit     | Right-click → **Edit**                                                                                                                                                  |
+| Delete   | Right-click → **Delete**                                                                                                                                                |
+| Reorder  | Drag it up or down the list                                                                                                                                             |
 
 **Settings → Favorites** lists every saved connection in one place to connect, edit, reorder, or
 delete it. See [Settings](#settings).
@@ -764,17 +764,17 @@ Favorites** in a connected pane's header; the tab adds them without connecting a
 
 ### Transfers
 
-| Setting                              | Default      | What it does                                                                                             |
-| ------------------------------------ | ------------ | -------------------------------------------------------------------------------------------------------- |
-| **Default concurrency**              | 4            | 1-7. Seeds the concurrency field in Quick Connect; existing connections are unchanged.                   |
+| Setting                              | Default        | What it does                                                                                                                                                                                                                        |
+| ------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Default concurrency**              | 4              | 1-7. Seeds the concurrency field in Quick Connect; existing connections are unchanged.                                                                                                                                              |
 | **Speed limit**                      | Off (100 Mbps) | 0.8-8,000 Mbps (0.1-1,000 MB/s), decimals allowed. One budget for all network transfers and network SHA-256 reads; server-to-server copies run at about half; local copies unlimited; limit waits never count toward Stall timeout. |
-| **Default keepalive**                | 15 s         | 0-300. Seeds the keepalive field; 0 disables keepalive.                                                  |
-| **Reconnect automatically**          | On           | Reconnect dropped sessions with backoff instead of disconnecting.                                        |
-| **Verify copied files with SHA-256** | Off          | Reread full source and staged destination before replacement; adds traffic and requires read permission. |
-| **Stall timeout**                    | 60 s         | Abandon a file after this long without progress.                                                         |
-| **Retries per file**                 | 5            | Per-file retries after a dead channel before reporting failure.                                          |
-| **Speed units**                      | Bits (Mbps)  | Display transfer speeds and the speed limit in bits per second (bps–Tbps) or bytes per second (B/s–TB/s); file sizes stay in bytes. |
-| **Speed window**                     | 30 s         | Trailing window for the transfer panel's average and median speeds.                                      |
+| **Default keepalive**                | 15 s           | 0-300. Seeds the keepalive field; 0 disables keepalive.                                                                                                                                                                             |
+| **Reconnect automatically**          | On             | Reconnect dropped sessions with backoff instead of disconnecting.                                                                                                                                                                   |
+| **Verify copied files with SHA-256** | Off            | Reread full source and staged destination before replacement; adds traffic and requires read permission.                                                                                                                            |
+| **Stall timeout**                    | 60 s           | Abandon a file after this long without progress.                                                                                                                                                                                    |
+| **Retries per file**                 | 5              | Per-file retries after a dead channel before reporting failure.                                                                                                                                                                     |
+| **Speed units**                      | Bits (Mbps)    | Display transfer speeds and the speed limit in bits per second (bps–Tbps) or bytes per second (B/s–TB/s); file sizes stay in bytes.                                                                                                 |
+| **Speed window**                     | 30 s           | Trailing window for the transfer panel's average and median speeds.                                                                                                                                                                 |
 
 ### Keybindings
 
@@ -945,14 +945,14 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 
 ### Panels
 
-| Key      | Action                                          |
-| -------- | ----------------------------------------------- |
-| `⌘I`     | Toggle inspector                                |
-| `⌘K`     | Connect to server                               |
-| `⇧⌘K`   | Open New Local Pane                             |
+| Key      | Action                                                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `⌘I`     | Toggle inspector                                                                                                              |
+| `⌘K`     | Connect to server                                                                                                             |
+| `⇧⌘K`    | Open New Local Pane                                                                                                           |
 | `⌘W`     | Disconnect from server; with two Local panes, close the active one; otherwise close the window when no other command holds ⌘W |
-| `⌃&#96;` | Toggle the terminal on the active pane        |
-| `⌘,`     | Settings                                        |
+| `⌃&#96;` | Toggle the terminal on the active pane                                                                                        |
+| `⌘,`     | Settings                                                                                                                      |
 
 ---
 

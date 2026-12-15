@@ -23,7 +23,7 @@ mock.module("electron", () => ({
   },
 }));
 
-fs.rename = async (from: string, to: string) => {
+fs.rename = async (from, to) => {
   if (failRenameWithExdev) {
     failRenameWithExdev = false;
     const err: NodeJS.ErrnoException = new Error("EXDEV: cross-device link not permitted");

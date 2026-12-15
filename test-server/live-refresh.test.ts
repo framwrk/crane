@@ -26,7 +26,15 @@ function entry(name: string, patch: Partial<Entry> = {}): Entry {
 }
 
 function backend(sessionId: string): PaneTarget["backend"] {
-  return { kind: "sftp", protocol: "sftp", sessionId, host: "h", username: "u", status: "connected" };
+  return {
+    kind: "sftp",
+    protocol: "sftp",
+    sessionId,
+    host: "h",
+    username: "u",
+    identity: { protocol: "sftp", host: "h", port: 22, username: "u" },
+    status: "connected",
+  };
 }
 
 function remotePane(id: PaneTarget["id"], sessionId: string, cwd: string): PaneTarget {

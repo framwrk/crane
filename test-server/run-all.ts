@@ -1,3 +1,5 @@
+export {};
+
 const start = performance.now();
 const suites: Array<{ name: string; cmd: string[] }> = [
   { name: "offline", cmd: ["bun", "run", "test-server/run-offline.ts"] },

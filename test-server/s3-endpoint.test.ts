@@ -448,7 +448,7 @@ test("refuses to resume an upload from a byte offset", async () => {
 
 test("setMeta is a no-op", async () => {
   const { client, endpoint } = setup();
-  await expect(endpoint.setMeta("/file.bin", { mtimeMs: 1_700_000_000_000, mode: 0o600 })).resolves.toBeUndefined();
+  await expect(endpoint.setMeta()).resolves.toBeUndefined();
   expect(client.calls).toHaveLength(0);
 });
 

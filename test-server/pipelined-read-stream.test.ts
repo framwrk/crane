@@ -180,7 +180,7 @@ describe("pipelined SFTP read stream pacing", () => {
     const rate = 2_000_000;
     const holders: { stream: Readable | null }[] = [];
     const budgets: number[] = [];
-    const streams = [];
+    const streams: Readable[] = [];
     for (let i = 0; i < 3; i++) {
       const holder: { stream: Readable | null } = { stream: null };
       holders.push(holder);

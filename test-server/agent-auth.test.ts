@@ -7,7 +7,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { once } from "node:events";
 import { promisify } from "node:util";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { tmpdir } from "node:os";
 
 const execFileAsync = promisify(execFile);
@@ -91,7 +91,7 @@ async function startSshServer(hostKeyPath: string, publicKeyPath: string): Promi
                 {
                   filename: "/home/crane",
                   longname: "drwxr-xr-x 1 crane crane 0 Jan 1 00:00 .",
-                  attrs: {},
+                  attrs: { mode: 0o40755, uid: 0, gid: 0, size: 0, atime: 0, mtime: 0 },
                 },
               ]);
             });
@@ -110,7 +110,7 @@ async function closeServer(server: SshServer): Promise<void> {
   if (!server.listening) return;
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
-    server.closeAllConnections();
+    (server as SshServer & { closeAllConnections?: () => void }).closeAllConnections?.();
   });
 }
 
@@ -127,66 +127,78 @@ test("agent auth rejects a missing or empty SSH_AUTH_SOCK", async () => {
   }
 });
 
-test("agent auth reports a dead socket", { timeout: 20000 }, async () => {
-  const directory = await fs.mkdtemp(join(tmpdir(), "crane-agent-dead-"));
-  const agent = await startAgent(directory);
-  const previous = process.env.SSH_AUTH_SOCK;
-  agent.process.kill("SIGKILL");
-  await once(agent.process, "exit");
-  await fs.access(agent.socketPath);
-  process.env.SSH_AUTH_SOCK = agent.socketPath;
-  try {
-    await assert.rejects(manager().connect(agentProfile()), /Unable to connect to the SSH agent/);
-  } finally {
-    restoreAgentSocket(previous);
-    await fs.rm(directory, { recursive: true, force: true });
-  }
-});
-
-test("agent auth reports an agent with no usable keys", { timeout: 20000 }, async () => {
-  const directory = await fs.mkdtemp(join(tmpdir(), "crane-agent-empty-"));
-  const agent = await startAgent(directory);
-  const previous = process.env.SSH_AUTH_SOCK;
-  process.env.SSH_AUTH_SOCK = agent.socketPath;
-  try {
-    await assert.rejects(manager().connect(agentProfile()), /has no usable keys/);
-  } finally {
-    restoreAgentSocket(previous);
-    await stopAgent(agent.process);
-    await fs.rm(directory, { recursive: true, force: true });
-  }
-});
-
-test("agent auth connects using a key from a local ssh-agent", { timeout: 30000 }, async () => {
-  const directory = await fs.mkdtemp(join(tmpdir(), "crane-agent-auth-"));
-  const agent = await startAgent(directory);
-  const userKeyPath = join(directory, "id_ed25519");
-  const hostKeyPath = join(directory, "host_ed25519");
-  const previous = process.env.SSH_AUTH_SOCK;
-  let sessions: SessionManager | undefined;
-  let sessionId: string | undefined;
-  let server: SshServer | undefined;
-  try {
-    await generateKey(userKeyPath);
-    await generateKey(hostKeyPath);
-    await execFileAsync("ssh-add", [userKeyPath], {
-      env: { ...process.env, SSH_AUTH_SOCK: agent.socketPath },
-    });
-    const sshServer = await startSshServer(hostKeyPath, `${userKeyPath}.pub`);
-    server = sshServer.server;
+test(
+  "agent auth reports a dead socket",
+  async () => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "crane-agent-dead-"));
+    const agent = await startAgent(directory);
+    const previous = process.env.SSH_AUTH_SOCK;
+    agent.process.kill("SIGKILL");
+    await once(agent.process, "exit");
+    await fs.access(agent.socketPath);
     process.env.SSH_AUTH_SOCK = agent.socketPath;
+    try {
+      await assert.rejects(manager().connect(agentProfile()), /Unable to connect to the SSH agent/);
+    } finally {
+      restoreAgentSocket(previous);
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  },
+  { timeout: 20000 },
+);
 
-    sessions = manager();
-    const result = await sessions.connect(agentProfile(sshServer.port));
-    sessionId = result.sessionId;
-    assert.equal(result.initialPath, "/home/crane");
-    sessions.disconnect(sessionId);
-    sessionId = undefined;
-  } finally {
-    if (sessionId && sessions) sessions.disconnect(sessionId);
-    restoreAgentSocket(previous);
-    if (server) await closeServer(server);
-    await stopAgent(agent.process);
-    await fs.rm(directory, { recursive: true, force: true });
-  }
-});
+test(
+  "agent auth reports an agent with no usable keys",
+  async () => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "crane-agent-empty-"));
+    const agent = await startAgent(directory);
+    const previous = process.env.SSH_AUTH_SOCK;
+    process.env.SSH_AUTH_SOCK = agent.socketPath;
+    try {
+      await assert.rejects(manager().connect(agentProfile()), /has no usable keys/);
+    } finally {
+      restoreAgentSocket(previous);
+      await stopAgent(agent.process);
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  },
+  { timeout: 20000 },
+);
+
+test(
+  "agent auth connects using a key from a local ssh-agent",
+  async () => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "crane-agent-auth-"));
+    const agent = await startAgent(directory);
+    const userKeyPath = join(directory, "id_ed25519");
+    const hostKeyPath = join(directory, "host_ed25519");
+    const previous = process.env.SSH_AUTH_SOCK;
+    let sessions: SessionManager | undefined;
+    let sessionId: string | undefined;
+    let server: SshServer | undefined;
+    try {
+      await generateKey(userKeyPath);
+      await generateKey(hostKeyPath);
+      await execFileAsync("ssh-add", [userKeyPath], {
+        env: { ...process.env, SSH_AUTH_SOCK: agent.socketPath },
+      });
+      const sshServer = await startSshServer(hostKeyPath, `${userKeyPath}.pub`);
+      server = sshServer.server;
+      process.env.SSH_AUTH_SOCK = agent.socketPath;
+
+      sessions = manager();
+      const result = await sessions.connect(agentProfile(sshServer.port));
+      sessionId = result.sessionId;
+      assert.equal(result.initialPath, "/home/crane");
+      sessions.disconnect(sessionId);
+      sessionId = undefined;
+    } finally {
+      if (sessionId && sessions) sessions.disconnect(sessionId);
+      restoreAgentSocket(previous);
+      if (server) await closeServer(server);
+      await stopAgent(agent.process);
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  },
+  { timeout: 30000 },
+);

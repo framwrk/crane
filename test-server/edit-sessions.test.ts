@@ -242,7 +242,7 @@ function makeEditedFolder(server: string, name: string, fileName: string, conten
   return folder;
 }
 
-function relaunch(options: Parameters<typeof EditSessions>[2] = {}): EditSessionsClass {
+function relaunch(options: ConstructorParameters<typeof EditSessions>[2] = {}): EditSessionsClass {
   return new EditSessions(
     { host: () => "server.example" } as unknown as SessionManager,
     (event) => events.push(event),

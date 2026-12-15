@@ -69,6 +69,7 @@ function pendingListing(): {
     sessionId: "old-session",
     host: "localhost",
     username: "crane",
+    identity: { protocol: "sftp", host: "localhost", port: 22, username: "crane" },
     status: "connected",
   });
   return { resolve, reject };

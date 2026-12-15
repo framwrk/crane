@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { randomBytes } from "node:crypto";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { tmpdir } from "node:os";
 
 const CHUNK = 8 * 1024 * 1024;
@@ -155,41 +155,45 @@ function remoteHarness(
   };
 }
 
-test("2,100 mixed files, empty folders, duplicate selection and symlinks", { timeout: 30000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.mkdir(`${f.source}/tree/empty`, { recursive: true });
-    const files = Array.from({ length: 2100 }, (_, i) => [`file-${i}`, Buffer.alloc(i % 257, i % 256)] as const);
-    for (let i = 0; i < files.length; i += 50)
-      await Promise.all(files.slice(i, i + 50).map(([name, bytes]) => fs.writeFile(`${f.source}/tree/${name}`, bytes)));
-    await fs.symlink(f.source, `${f.source}/tree/loop`);
-    let scans = 0;
-    const source = wrap(f.local, {
-      statOrNull: async (p) => {
-        scans++;
-        return f.local.statOrNull(p);
-      },
-    });
-    let updates = 0;
-    const h = harness(source, f.local, "replace", () => updates++);
-    const result = await h.run(f.source, f.dest, ["tree", "tree"]);
-    assert.equal(result.state, "completed", JSON.stringify(result.errors));
-    assert.equal(result.doneFiles, 2100);
-    assert.equal(result.totalFiles, 2100);
-    assert.equal(result.skippedFiles, 1);
-    assert.equal(
-      result.doneBytes,
-      files.reduce((sum, [, b]) => sum + b.length, 0),
-    );
-    assert.equal(scans, 4201, "readdir metadata should avoid re-statting each child while scanning");
-    assert(updates < 200, "per-file completion must not flood renderer IPC");
-    assert((await fs.stat(`${f.dest}/tree/empty`)).isDirectory());
-    for (const [name, bytes] of files) assert.deepEqual(await fs.readFile(`${f.dest}/tree/${name}`), bytes);
-    assert(!(await fs.readdir(`${f.dest}/tree`)).some((name) => name.endsWith(".crane-part")));
-  } finally {
-    await f.cleanup();
-  }
-});
+test(
+  "2,100 mixed files, empty folders, duplicate selection and symlinks",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.mkdir(`${f.source}/tree/empty`, { recursive: true });
+      const files = Array.from({ length: 2100 }, (_, i) => [`file-${i}`, Buffer.alloc(i % 257, i % 256)] as const);
+      for (let i = 0; i < files.length; i += 50)
+        await Promise.all(files.slice(i, i + 50).map(([name, bytes]) => fs.writeFile(`${f.source}/tree/${name}`, bytes)));
+      await fs.symlink(f.source, `${f.source}/tree/loop`);
+      let scans = 0;
+      const source = wrap(f.local, {
+        statOrNull: async (p) => {
+          scans++;
+          return f.local.statOrNull(p);
+        },
+      });
+      let updates = 0;
+      const h = harness(source, f.local, "replace", () => updates++);
+      const result = await h.run(f.source, f.dest, ["tree", "tree"]);
+      assert.equal(result.state, "completed", JSON.stringify(result.errors));
+      assert.equal(result.doneFiles, 2100);
+      assert.equal(result.totalFiles, 2100);
+      assert.equal(result.skippedFiles, 1);
+      assert.equal(
+        result.doneBytes,
+        files.reduce((sum, [, b]) => sum + b.length, 0),
+      );
+      assert.equal(scans, 4201, "readdir metadata should avoid re-statting each child while scanning");
+      assert(updates < 200, "per-file completion must not flood renderer IPC");
+      assert((await fs.stat(`${f.dest}/tree/empty`)).isDirectory());
+      for (const [name, bytes] of files) assert.deepEqual(await fs.readFile(`${f.dest}/tree/${name}`), bytes);
+      assert(!(await fs.readdir(`${f.dest}/tree`)).some((name) => name.endsWith(".crane-part")));
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 30000 },
+);
 
 test("failed concurrent file cannot erase another file's completed bytes", async () => {
   const f = await fixture();
@@ -634,280 +638,311 @@ test("small-file reads are bounded to the enumerated size", async () => {
   }
 });
 
-test("a worker starts the next file before the previous commit finishes", { timeout: 5000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/a`, Buffer.alloc(4096, 1));
-    await fs.writeFile(`${f.source}/b`, Buffer.alloc(4096, 2));
-    let commits = 0;
-    let writes = 0;
-    let releaseFirstCommit: (() => void) | null = null;
-    const secondWriteStarted = new Promise<void>((resolve) => {
-      releaseFirstCommit = resolve;
-    });
-    const dest = wrap(f.local, {
-      setMeta: async (p, meta) => {
-        if (commits++ === 0) await secondWriteStarted;
-        return f.local.setMeta(p, meta);
-      },
-      createWriteStream: async (p, mode, options) => {
-        const stream = await f.local.createWriteStream(p, mode, options);
-        if (++writes === 2) releaseFirstCommit?.();
-        return stream;
-      },
-    });
-    const h = harness(f.local, dest, "replace", undefined, 1);
-    const result = await h.run(f.source, f.dest, ["a", "b"]);
-    assert.equal(result.state, "completed", JSON.stringify(result.errors));
-    assert.equal(result.doneFiles, 2);
-    assert.deepEqual(await fs.readdir(f.dest), ["a", "b"]);
-  } finally {
-    await f.cleanup();
-  }
-});
-
-for (const verification of ["metadata", "sha256"] as const) {
-  test(`${verification}: same-session copies do not deadlock the shared channel pool`, { timeout: 5000 }, async () => {
+test(
+  "a worker starts the next file before the previous commit finishes",
+  async () => {
     const f = await fixture();
     try {
       await fs.writeFile(`${f.source}/a`, Buffer.alloc(4096, 1));
       await fs.writeFile(`${f.source}/b`, Buffer.alloc(4096, 2));
-      const pooled = withChannelPool(f.local, 2);
-      const waiters = new Map<string, (s: TransferJobSnapshot) => void>();
-      const queue = new TransferQueue(
-        { status: () => "connected", transferConcurrency: () => 1 } as unknown as SessionManager,
-        {
-          onUpdate: () => {},
-          onConflict: (p) => queue.resolveConflict(p.jobId, "replace", true),
-          record: (s) => waiters.get(s.id)?.(s),
-        },
-        1,
-        () => pooled,
-      );
-      const id = queue.enqueue({
-        verification,
-        from: { kind: "sftp", sessionId: "same" },
-        to: { kind: "sftp", sessionId: "same" },
-        sourceBase: f.source,
-        destDir: f.dest,
-        names: ["a", "b"],
+      let commits = 0;
+      let writes = 0;
+      let releaseFirstCommit: (() => void) | null = null;
+      const secondWriteStarted = new Promise<void>((resolve) => {
+        releaseFirstCommit = resolve;
       });
-      const result = await new Promise<TransferJobSnapshot>((resolve) => waiters.set(id, resolve));
+      const dest = wrap(f.local, {
+        setMeta: async (p, meta) => {
+          if (commits++ === 0) await secondWriteStarted;
+          return f.local.setMeta(p, meta);
+        },
+        createWriteStream: async (p, mode, options) => {
+          const stream = await f.local.createWriteStream(p, mode, options);
+          if (++writes === 2) releaseFirstCommit?.();
+          return stream;
+        },
+      });
+      const h = harness(f.local, dest, "replace", undefined, 1);
+      const result = await h.run(f.source, f.dest, ["a", "b"]);
       assert.equal(result.state, "completed", JSON.stringify(result.errors));
-      assert.deepEqual((await fs.readdir(f.dest)).sort(), ["a", "b"]);
+      assert.equal(result.doneFiles, 2);
+      assert.deepEqual(await fs.readdir(f.dest), ["a", "b"]);
     } finally {
       await f.cleanup();
     }
-  });
+  },
+  { timeout: 5000 },
+);
+
+for (const verification of ["metadata", "sha256"] as const) {
+  test(
+    `${verification}: same-session copies do not deadlock the shared channel pool`,
+    async () => {
+      const f = await fixture();
+      try {
+        await fs.writeFile(`${f.source}/a`, Buffer.alloc(4096, 1));
+        await fs.writeFile(`${f.source}/b`, Buffer.alloc(4096, 2));
+        const pooled = withChannelPool(f.local, 2);
+        const waiters = new Map<string, (s: TransferJobSnapshot) => void>();
+        const queue = new TransferQueue(
+          { status: () => "connected", transferConcurrency: () => 1 } as unknown as SessionManager,
+          {
+            onUpdate: () => {},
+            onConflict: (p) => queue.resolveConflict(p.jobId, "replace", true),
+            record: (s) => waiters.get(s.id)?.(s),
+          },
+          1,
+          () => pooled,
+        );
+        const id = queue.enqueue({
+          verification,
+          from: { kind: "sftp", sessionId: "same" },
+          to: { kind: "sftp", sessionId: "same" },
+          sourceBase: f.source,
+          destDir: f.dest,
+          names: ["a", "b"],
+        });
+        const result = await new Promise<TransferJobSnapshot>((resolve) => waiters.set(id, resolve));
+        assert.equal(result.state, "completed", JSON.stringify(result.errors));
+        assert.deepEqual((await fs.readdir(f.dest)).sort(), ["a", "b"]);
+      } finally {
+        await f.cleanup();
+      }
+    },
+    { timeout: 5000 },
+  );
 }
 
-test("remote-to-remote transfers report live progress and complete", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    const payload = Buffer.alloc(CHUNK / 2, 41);
-    await fs.writeFile(`${f.source}/a`, payload);
-    const source = wrap(f.local, {
-      createReadStream: async (p, options) => {
-        const read = await f.local.createReadStream(p, options);
-        return Readable.from(
-          (async function* () {
-            for await (const chunk of read) {
-              yield chunk;
-              await new Promise((r) => setTimeout(r, 50));
-            }
-          })(),
-        );
-      },
-    });
-    const updates: TransferJobSnapshot[] = [];
-    const h = remoteHarness(source, f.local, "replace", (s) => {
-      if (s.state === "running") updates.push(s);
-    });
-    const result = await h.run(f.source, f.dest, ["a"]);
-    assert.equal(result.state, "completed", JSON.stringify(result.errors));
-    assert.equal(result.doneBytes, payload.length);
-    assert(
-      updates.some((s) => s.doneBytes > 0 && s.doneBytes < s.totalBytes),
-      "expected progress before the remote-to-remote file finished",
-    );
-    assert(result.speedStats.averageBytesPerSec > 0, "expected an average speed after a paced transfer");
-    assert(result.speedStats.medianBytesPerSec > 0, "expected a median speed after a paced transfer");
-    assert(result.speedStats.recentAverageBytesPerSec > 0, "expected a recent average speed after a paced transfer");
-    assert(result.speedHistory.length >= 2, "expected speed history for the graph");
-    assert(
-      result.speedHistory.some((point) => point.bytesPerSec > 0),
-      "expected the speed graph to show measured throughput",
-    );
-    assert(result.items[0]?.speedHistory.length >= 2, "expected per-item speed history for the graph");
-    assert(typeof result.finishedAt === "number", "expected a stable finish time for completed jobs");
-    assert(result.finishedAt >= result.startedAt, "expected the finish time to follow the start time");
-    assert.deepEqual(await fs.readFile(`${f.dest}/a`), payload);
-    assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
-  } finally {
-    await f.cleanup();
-  }
-});
-
-test("remote-to-remote cancel mid-file cleans destination staging and keeps the original", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/a`, Buffer.alloc(CHUNK * 2, 27));
-    await fs.writeFile(`${f.dest}/a`, "original");
-    let canceled = false;
-    const source = wrap(f.local, {
-      createReadStream: async (p, options) => {
-        const read = await f.local.createReadStream(p, options);
-        if (canceled) return read;
-        canceled = true;
-        return Readable.from(
-          (async function* () {
-            let emitted = 0;
-            for await (const chunk of read) {
-              emitted += chunk.length;
-              yield chunk;
-              if (emitted >= CHUNK / 2) {
-                h.queue.cancel(h.queue.snapshots()[0].id);
-                break;
+test(
+  "remote-to-remote transfers report live progress and complete",
+  async () => {
+    const f = await fixture();
+    try {
+      const payload = Buffer.alloc(CHUNK / 2, 41);
+      await fs.writeFile(`${f.source}/a`, payload);
+      const source = wrap(f.local, {
+        createReadStream: async (p, options) => {
+          const read = await f.local.createReadStream(p, options);
+          return Readable.from(
+            (async function* () {
+              for await (const chunk of read) {
+                yield chunk;
+                await new Promise((r) => setTimeout(r, 50));
               }
-            }
-          })(),
-        );
-      },
-    });
-    const h = remoteHarness(source, f.local);
-    const result = await h.run(f.source, f.dest, ["a"]);
-    assert.equal(result.state, "canceled");
-    assert.equal(result.doneBytes, 0);
-    assert.deepEqual(await fs.readdir(f.dest), ["a"]);
-    assert.equal(await fs.readFile(`${f.dest}/a`, "utf8"), "original");
-    assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
-  } finally {
-    await f.cleanup();
-  }
-});
-
-test("remote-to-remote conflicts keep both files", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/a`, "new");
-    await fs.writeFile(`${f.dest}/a`, "original");
-    const result = await remoteHarness(f.local, f.local, "keepBoth").run(f.source, f.dest, ["a"]);
-    assert.equal(result.state, "completed", JSON.stringify(result.errors));
-    assert.deepEqual((await fs.readdir(f.dest)).sort(), ["a", "a (2)"]);
-    assert.equal(await fs.readFile(`${f.dest}/a`, "utf8"), "original");
-    assert.equal(await fs.readFile(`${f.dest}/a (2)`, "utf8"), "new");
-  } finally {
-    await f.cleanup();
-  }
-});
-
-test("remote-to-remote cancel stops conflict detection instead of scanning every folder", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    for (const name of ["a", "b", "c"]) {
-      await fs.mkdir(`${f.source}/tree/${name}`, { recursive: true });
-      await fs.writeFile(`${f.source}/tree/${name}/file`, name);
-      await fs.mkdir(`${f.dest}/tree/${name}`, { recursive: true });
+            })(),
+          );
+        },
+      });
+      const updates: TransferJobSnapshot[] = [];
+      const h = remoteHarness(source, f.local, "replace", (s) => {
+        if (s.state === "running") updates.push(s);
+      });
+      const result = await h.run(f.source, f.dest, ["a"]);
+      assert.equal(result.state, "completed", JSON.stringify(result.errors));
+      assert.equal(result.doneBytes, payload.length);
+      assert(
+        updates.some((s) => s.doneBytes > 0 && s.doneBytes < s.totalBytes),
+        "expected progress before the remote-to-remote file finished",
+      );
+      assert(result.speedStats.averageBytesPerSec > 0, "expected an average speed after a paced transfer");
+      assert(result.speedStats.medianBytesPerSec > 0, "expected a median speed after a paced transfer");
+      assert(result.speedStats.recentAverageBytesPerSec > 0, "expected a recent average speed after a paced transfer");
+      assert(result.speedHistory.length >= 2, "expected speed history for the graph");
+      assert(
+        result.speedHistory.some((point) => point.bytesPerSec > 0),
+        "expected the speed graph to show measured throughput",
+      );
+      assert(result.items[0]?.speedHistory.length >= 2, "expected per-item speed history for the graph");
+      assert(typeof result.finishedAt === "number", "expected a stable finish time for completed jobs");
+      assert(result.finishedAt >= result.startedAt, "expected the finish time to follow the start time");
+      assert.deepEqual(await fs.readFile(`${f.dest}/a`), payload);
+      assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
+    } finally {
+      await f.cleanup();
     }
-    let destLists = 0;
-    const dest = wrap(f.local, {
-      listEntries: async (p) => {
-        destLists++;
-        if (destLists === 3) h.queue.cancel(h.queue.snapshots()[0].id);
-        return f.local.listEntries(p);
-      },
-    });
-    const h = remoteHarness(f.local, dest);
-    const result = await h.run(f.source, f.dest, ["tree"]);
-    assert.equal(result.state, "canceled");
-    assert.equal(destLists, 3, "conflict detection must stop at the cancellation point");
-    assert.deepEqual(await fs.readdir(`${f.dest}/tree/a`), [], "no file may be copied after cancellation");
-  } finally {
-    await f.cleanup();
-  }
-});
+  },
+  { timeout: 15000 },
+);
 
-test("remote-to-remote cancel during scan reports partial progress and stops scanning", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    const first = Buffer.alloc(4096, 3);
-    await fs.writeFile(`${f.source}/a`, first);
-    for (const name of ["a", "b", "c"]) {
-      await fs.mkdir(`${f.source}/tree/${name}`, { recursive: true });
-      await fs.writeFile(`${f.source}/tree/${name}/file`, name);
-    }
-    let sourceLists = 0;
-    const source = wrap(f.local, {
-      listEntries: async (p) => {
-        const entries = await f.local.listEntries(p);
-        if (++sourceLists === 2) h.queue.cancel(h.queue.snapshots()[0].id);
-        return entries;
-      },
-    });
-    const updates: TransferJobSnapshot[] = [];
-    const h = remoteHarness(source, f.local, "replace", (s) => updates.push(s));
-    const result = await h.run(f.source, f.dest, ["a", "tree"]);
-    assert.equal(result.state, "canceled");
-    assert.equal(sourceLists, 2, "cancellation must stop the source scan");
-    assert.equal(result.totalFiles, 1);
-    assert.equal(result.totalBytes, first.length);
-    assert.equal(result.doneBytes, 0);
-    const canceled = updates.filter((s) => s.state === "canceled");
-    assert(canceled.length > 0, "expected the transfer panel to receive a canceled update");
-    assert.equal(canceled.at(-1)?.totalFiles, 1);
-    assert.equal(canceled.at(-1)?.totalBytes, first.length);
-    assert.deepEqual(await fs.readdir(f.dest), []);
-  } finally {
-    await f.cleanup();
-  }
-});
-
-test("remote-to-remote cancel after a completed file reports partial byte progress", { timeout: 30000 }, async () => {
-  const f = await fixture();
-  try {
-    const first = Buffer.alloc(4096, 5);
-    await fs.writeFile(`${f.source}/a`, first);
-    await fs.writeFile(`${f.source}/b`, Buffer.alloc(CHUNK * 2, 6));
-    let canceled = false;
-    const source = wrap(f.local, {
-      createReadStream: async (p, options) => {
-        const read = await f.local.createReadStream(p, options);
-        if (!p.endsWith("/b") || canceled) return read;
-        canceled = true;
-        for (let i = 0; i < 500 && h.queue.snapshots()[0].doneFiles === 0; i++)
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        return Readable.from(
-          (async function* () {
-            let emitted = 0;
-            for await (const chunk of read) {
-              emitted += chunk.length;
-              yield chunk;
-              if (emitted >= CHUNK / 2) {
-                h.queue.cancel(h.queue.snapshots()[0].id);
-                break;
+test(
+  "remote-to-remote cancel mid-file cleans destination staging and keeps the original",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/a`, Buffer.alloc(CHUNK * 2, 27));
+      await fs.writeFile(`${f.dest}/a`, "original");
+      let canceled = false;
+      const source = wrap(f.local, {
+        createReadStream: async (p, options) => {
+          const read = await f.local.createReadStream(p, options);
+          if (canceled) return read;
+          canceled = true;
+          return Readable.from(
+            (async function* () {
+              let emitted = 0;
+              for await (const chunk of read) {
+                emitted += chunk.length;
+                yield chunk;
+                if (emitted >= CHUNK / 2) {
+                  h.queue.cancel(h.queue.snapshots()[0].id);
+                  break;
+                }
               }
-            }
-          })(),
-        );
-      },
-    });
-    const h = remoteHarness(source, f.local);
-    const result = await h.run(f.source, f.dest, ["a", "b"]);
-    assert.equal(result.state, "canceled");
-    assert.equal(result.doneFiles, 1);
-    assert.equal(result.doneBytes, first.length);
-    assert.equal(result.totalFiles, 2);
-    assert.equal(result.totalBytes, first.length + CHUNK * 2);
-    assert.deepEqual(await fs.readFile(`${f.dest}/a`), first);
-    assert.deepEqual(await fs.readdir(f.dest), ["a"]);
-  } finally {
-    await f.cleanup();
-  }
-});
+            })(),
+          );
+        },
+      });
+      const h = remoteHarness(source, f.local);
+      const result = await h.run(f.source, f.dest, ["a"]);
+      assert.equal(result.state, "canceled");
+      assert.equal(result.doneBytes, 0);
+      assert.deepEqual(await fs.readdir(f.dest), ["a"]);
+      assert.equal(await fs.readFile(`${f.dest}/a`, "utf8"), "original");
+      assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
+
+test(
+  "remote-to-remote conflicts keep both files",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/a`, "new");
+      await fs.writeFile(`${f.dest}/a`, "original");
+      const result = await remoteHarness(f.local, f.local, "keepBoth").run(f.source, f.dest, ["a"]);
+      assert.equal(result.state, "completed", JSON.stringify(result.errors));
+      assert.deepEqual((await fs.readdir(f.dest)).sort(), ["a", "a (2)"]);
+      assert.equal(await fs.readFile(`${f.dest}/a`, "utf8"), "original");
+      assert.equal(await fs.readFile(`${f.dest}/a (2)`, "utf8"), "new");
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
+
+test(
+  "remote-to-remote cancel stops conflict detection instead of scanning every folder",
+  async () => {
+    const f = await fixture();
+    try {
+      for (const name of ["a", "b", "c"]) {
+        await fs.mkdir(`${f.source}/tree/${name}`, { recursive: true });
+        await fs.writeFile(`${f.source}/tree/${name}/file`, name);
+        await fs.mkdir(`${f.dest}/tree/${name}`, { recursive: true });
+      }
+      let destLists = 0;
+      const dest = wrap(f.local, {
+        listEntries: async (p) => {
+          destLists++;
+          if (destLists === 3) h.queue.cancel(h.queue.snapshots()[0].id);
+          return f.local.listEntries(p);
+        },
+      });
+      const h = remoteHarness(f.local, dest);
+      const result = await h.run(f.source, f.dest, ["tree"]);
+      assert.equal(result.state, "canceled");
+      assert.equal(destLists, 3, "conflict detection must stop at the cancellation point");
+      assert.deepEqual(await fs.readdir(`${f.dest}/tree/a`), [], "no file may be copied after cancellation");
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
+
+test(
+  "remote-to-remote cancel during scan reports partial progress and stops scanning",
+  async () => {
+    const f = await fixture();
+    try {
+      const first = Buffer.alloc(4096, 3);
+      await fs.writeFile(`${f.source}/a`, first);
+      for (const name of ["a", "b", "c"]) {
+        await fs.mkdir(`${f.source}/tree/${name}`, { recursive: true });
+        await fs.writeFile(`${f.source}/tree/${name}/file`, name);
+      }
+      let sourceLists = 0;
+      const source = wrap(f.local, {
+        listEntries: async (p) => {
+          const entries = await f.local.listEntries(p);
+          if (++sourceLists === 2) h.queue.cancel(h.queue.snapshots()[0].id);
+          return entries;
+        },
+      });
+      const updates: TransferJobSnapshot[] = [];
+      const h = remoteHarness(source, f.local, "replace", (s) => updates.push(s));
+      const result = await h.run(f.source, f.dest, ["a", "tree"]);
+      assert.equal(result.state, "canceled");
+      assert.equal(sourceLists, 2, "cancellation must stop the source scan");
+      assert.equal(result.totalFiles, 1);
+      assert.equal(result.totalBytes, first.length);
+      assert.equal(result.doneBytes, 0);
+      const canceled = updates.filter((s) => s.state === "canceled");
+      assert(canceled.length > 0, "expected the transfer panel to receive a canceled update");
+      assert.equal(canceled.at(-1)?.totalFiles, 1);
+      assert.equal(canceled.at(-1)?.totalBytes, first.length);
+      assert.deepEqual(await fs.readdir(f.dest), []);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
+
+test(
+  "remote-to-remote cancel after a completed file reports partial byte progress",
+  async () => {
+    const f = await fixture();
+    try {
+      const first = Buffer.alloc(4096, 5);
+      await fs.writeFile(`${f.source}/a`, first);
+      await fs.writeFile(`${f.source}/b`, Buffer.alloc(CHUNK * 2, 6));
+      let canceled = false;
+      const source = wrap(f.local, {
+        createReadStream: async (p, options) => {
+          const read = await f.local.createReadStream(p, options);
+          if (!p.endsWith("/b") || canceled) return read;
+          canceled = true;
+          for (let i = 0; i < 500 && h.queue.snapshots()[0].doneFiles === 0; i++)
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          return Readable.from(
+            (async function* () {
+              let emitted = 0;
+              for await (const chunk of read) {
+                emitted += chunk.length;
+                yield chunk;
+                if (emitted >= CHUNK / 2) {
+                  h.queue.cancel(h.queue.snapshots()[0].id);
+                  break;
+                }
+              }
+            })(),
+          );
+        },
+      });
+      const h = remoteHarness(source, f.local);
+      const result = await h.run(f.source, f.dest, ["a", "b"]);
+      assert.equal(result.state, "canceled");
+      assert.equal(result.doneFiles, 1);
+      assert.equal(result.doneBytes, first.length);
+      assert.equal(result.totalFiles, 2);
+      assert.equal(result.totalBytes, first.length + CHUNK * 2);
+      assert.deepEqual(await fs.readFile(`${f.dest}/a`), first);
+      assert.deepEqual(await fs.readdir(f.dest), ["a"]);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 30000 },
+);
 
 test(
   "retrying a canceled remote-to-remote transfer keeps completed files and finishes the rest",
-  { timeout: 30000 },
   async () => {
     const f = await fixture();
     try {
@@ -967,129 +1002,142 @@ test(
       await f.cleanup();
     }
   },
+  { timeout: 30000 },
 );
 
-test("retry copies a completed file again when the source changed after cancel", { timeout: 30000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/a`, Buffer.alloc(4096, 5));
-    await fs.writeFile(`${f.source}/b`, Buffer.alloc(CHUNK * 2, 6));
-    let canceled = false;
-    let firstReads = 0;
-    const source = wrap(f.local, {
-      createReadStream: async (p, options) => {
-        if (p.endsWith("/a")) firstReads++;
-        const read = await f.local.createReadStream(p, options);
-        if (!p.endsWith("/b") || canceled) return read;
-        canceled = true;
-        for (let i = 0; i < 500 && h.queue.snapshots()[0].doneFiles === 0; i++)
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        return Readable.from(
-          (async function* () {
-            let emitted = 0;
-            for await (const chunk of read) {
-              emitted += chunk.length;
-              yield chunk;
-              if (emitted >= CHUNK / 2) {
-                h.queue.cancel(h.queue.snapshots()[0].id);
-                break;
+test(
+  "retry copies a completed file again when the source changed after cancel",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/a`, Buffer.alloc(4096, 5));
+      await fs.writeFile(`${f.source}/b`, Buffer.alloc(CHUNK * 2, 6));
+      let canceled = false;
+      let firstReads = 0;
+      const source = wrap(f.local, {
+        createReadStream: async (p, options) => {
+          if (p.endsWith("/a")) firstReads++;
+          const read = await f.local.createReadStream(p, options);
+          if (!p.endsWith("/b") || canceled) return read;
+          canceled = true;
+          for (let i = 0; i < 500 && h.queue.snapshots()[0].doneFiles === 0; i++)
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          return Readable.from(
+            (async function* () {
+              let emitted = 0;
+              for await (const chunk of read) {
+                emitted += chunk.length;
+                yield chunk;
+                if (emitted >= CHUNK / 2) {
+                  h.queue.cancel(h.queue.snapshots()[0].id);
+                  break;
+                }
               }
-            }
-          })(),
-        );
-      },
-    });
-    const h = remoteHarness(source, f.local);
-    const canceledSnapshot = await h.run(f.source, f.dest, ["a", "b"]);
-    assert.equal(canceledSnapshot.state, "canceled");
-    assert.equal(canceledSnapshot.doneFiles, 1);
+            })(),
+          );
+        },
+      });
+      const h = remoteHarness(source, f.local);
+      const canceledSnapshot = await h.run(f.source, f.dest, ["a", "b"]);
+      assert.equal(canceledSnapshot.state, "canceled");
+      assert.equal(canceledSnapshot.doneFiles, 1);
 
-    const updated = Buffer.alloc(8192, 7);
-    await fs.writeFile(`${f.source}/a`, updated);
+      const updated = Buffer.alloc(8192, 7);
+      await fs.writeFile(`${f.source}/a`, updated);
 
-    h.queue.retry(h.queue.snapshots()[0].id);
-    let retried: TransferJobSnapshot | undefined;
-    for (let i = 0; i < 1500; i++) {
-      const snapshot = h.queue.snapshots()[0];
-      if (snapshot.state === "completed" || snapshot.state === "failed") {
-        retried = snapshot;
-        break;
+      h.queue.retry(h.queue.snapshots()[0].id);
+      let retried: TransferJobSnapshot | undefined;
+      for (let i = 0; i < 1500; i++) {
+        const snapshot = h.queue.snapshots()[0];
+        if (snapshot.state === "completed" || snapshot.state === "failed") {
+          retried = snapshot;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert(retried, "retry did not settle");
+      assert.equal(retried.state, "completed", JSON.stringify(retried.errors));
+      assert.equal(firstReads, 2, "a changed source must be copied again");
+      assert.deepEqual(await fs.readFile(`${f.dest}/a`), updated);
+      assert.deepEqual((await fs.readdir(f.dest)).sort(), ["a", "b"]);
+    } finally {
+      await f.cleanup();
     }
-    assert(retried, "retry did not settle");
-    assert.equal(retried.state, "completed", JSON.stringify(retried.errors));
-    assert.equal(firstReads, 2, "a changed source must be copied again");
-    assert.deepEqual(await fs.readFile(`${f.dest}/a`), updated);
-    assert.deepEqual((await fs.readdir(f.dest)).sort(), ["a", "b"]);
-  } finally {
-    await f.cleanup();
-  }
-});
+  },
+  { timeout: 30000 },
+);
 
-test("remote-to-remote partial failure keeps completed files and removes staging", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/bad`, Buffer.alloc(4096, 8));
-    await fs.writeFile(`${f.source}/good`, Buffer.alloc(8192, 7));
-    const source = wrap(f.local, {
-      createReadStream: async (p, options) =>
-        p.endsWith("/bad")
-          ? Readable.from(
-              (async function* () {
-                yield Buffer.alloc(2048);
-                await new Promise((r) => setTimeout(r, 20));
-                throw new Error("Remote read failed");
-              })(),
-            )
-          : f.local.createReadStream(p, options),
-    });
-    const result = await remoteHarness(source, f.local).run(f.source, f.dest, ["good", "bad"]);
-    assert.equal(result.state, "failed");
-    assert.equal(result.doneFiles, 1);
-    assert.equal(result.doneBytes, 8192, "the failed file's rolled-back bytes must not count");
-    assert.deepEqual((await fs.readdir(f.dest)).sort(), ["good"]);
-    assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
-  } finally {
-    await f.cleanup();
-  }
-});
+test(
+  "remote-to-remote partial failure keeps completed files and removes staging",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/bad`, Buffer.alloc(4096, 8));
+      await fs.writeFile(`${f.source}/good`, Buffer.alloc(8192, 7));
+      const source = wrap(f.local, {
+        createReadStream: async (p, options) =>
+          p.endsWith("/bad")
+            ? Readable.from(
+                (async function* () {
+                  yield Buffer.alloc(2048);
+                  await new Promise((r) => setTimeout(r, 20));
+                  throw new Error("Remote read failed");
+                })(),
+              )
+            : f.local.createReadStream(p, options),
+      });
+      const result = await remoteHarness(source, f.local).run(f.source, f.dest, ["good", "bad"]);
+      assert.equal(result.state, "failed");
+      assert.equal(result.doneFiles, 1);
+      assert.equal(result.doneBytes, 8192, "the failed file's rolled-back bytes must not count");
+      assert.deepEqual((await fs.readdir(f.dest)).sort(), ["good"]);
+      assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
 
-test("running jobs are re-broadcast with live true-counter progress", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/a`, Buffer.alloc(8 * 1024 * 1024, 33));
-    const source = wrap(f.local, {
-      createReadStream: async () =>
-        Readable.from(
-          (async function* () {
-            for (let i = 0; i < 16; i++) {
-              yield Buffer.alloc(512 * 1024, 33);
-              await new Promise((r) => setTimeout(r, 50));
-            }
-          })(),
-        ),
-    });
-    const updates: TransferJobSnapshot[] = [];
-    const h = harness(source, f.local, "replace", (s) => {
-      if (s.state === "running") updates.push(s);
-    });
-    const result = await h.run(f.source, f.dest, ["a"]);
-    assert.equal(result.state, "completed", JSON.stringify(result.errors));
-    const deltas = updates.slice(1).map((s, i) => s.doneBytes - updates[i].doneBytes);
-    assert(
-      deltas.some((d) => d > 0 && d < CHUNK),
-      "expected progress steps smaller than one 8 MiB chunk",
-    );
-    const atTotal = updates.filter((s) => s.doneBytes >= s.totalBytes).length;
-    assert(atTotal <= 2, `bar sat at 100% for ${atTotal} ticks while bytes remained`);
-    assert(updates.length - atTotal >= 3, "expected mostly partial progress");
-    const record = h.records[0];
-    assert.equal(record.doneBytes, result.totalBytes);
-  } finally {
-    await f.cleanup();
-  }
-});
+test(
+  "running jobs are re-broadcast with live true-counter progress",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/a`, Buffer.alloc(8 * 1024 * 1024, 33));
+      const source = wrap(f.local, {
+        createReadStream: async () =>
+          Readable.from(
+            (async function* () {
+              for (let i = 0; i < 16; i++) {
+                yield Buffer.alloc(512 * 1024, 33);
+                await new Promise((r) => setTimeout(r, 50));
+              }
+            })(),
+          ),
+      });
+      const updates: TransferJobSnapshot[] = [];
+      const h = harness(source, f.local, "replace", (s) => {
+        if (s.state === "running") updates.push(s);
+      });
+      const result = await h.run(f.source, f.dest, ["a"]);
+      assert.equal(result.state, "completed", JSON.stringify(result.errors));
+      const deltas = updates.slice(1).map((s, i) => s.doneBytes - updates[i].doneBytes);
+      assert(
+        deltas.some((d) => d > 0 && d < CHUNK),
+        "expected progress steps smaller than one 8 MiB chunk",
+      );
+      const atTotal = updates.filter((s) => s.doneBytes >= s.totalBytes).length;
+      assert(atTotal <= 2, `bar sat at 100% for ${atTotal} ticks while bytes remained`);
+      assert(updates.length - atTotal >= 3, "expected mostly partial progress");
+      const record = h.records[0];
+      assert.equal(record.doneBytes, result.totalBytes);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
 
 test("pausing one item holds its files while the rest of the job continues", async () => {
   const f = await fixture();
@@ -1680,108 +1728,120 @@ async function waitUntil(check: () => boolean, description: string, timeout = 50
   throw new Error(`Deadline exceeded: ${description}`);
 }
 
-test("speed limit charges each remote side of a job", { timeout: 20000 }, async () => {
-  const f = await fixture();
-  try {
-    const size = 200_000;
-    await fs.writeFile(`${f.source}/file`, Buffer.alloc(size, 1));
-    const cases: { name: string; from: TransferRequest["from"]; to: TransferRequest["to"]; factor: number }[] = [
-      { name: "upload", from: { kind: "local" }, to: { kind: "sftp", sessionId: "dest" }, factor: 1 },
-      { name: "download", from: { kind: "sftp", sessionId: "source" }, to: { kind: "local" }, factor: 1 },
-      {
-        name: "server-to-server across sessions",
-        from: { kind: "sftp", sessionId: "source" },
-        to: { kind: "sftp", sessionId: "dest" },
-        factor: 2,
-      },
-      {
-        name: "server-to-server in one session",
-        from: { kind: "sftp", sessionId: "source" },
-        to: { kind: "sftp", sessionId: "source" },
-        factor: 2,
-      },
-      { name: "local copy", from: { kind: "local" }, to: { kind: "local" }, factor: 0 },
-    ];
-    for (const entry of cases) {
-      const { limiter, charged } = recordingLimiter();
-      const h = limitedQueue(f.local, limiter);
-      const result = await h.run({
-        from: entry.from,
-        to: entry.to,
-        sourceBase: f.source,
-        destDir: f.dest,
-        names: ["file"],
-      });
-      assert.equal(result.state, "completed", `${entry.name}: ${JSON.stringify(result.errors)}`);
-      assert.equal(charged(), size * entry.factor, entry.name);
-      await fs.rm(`${f.dest}/file`, { force: true });
+test(
+  "speed limit charges each remote side of a job",
+  async () => {
+    const f = await fixture();
+    try {
+      const size = 200_000;
+      await fs.writeFile(`${f.source}/file`, Buffer.alloc(size, 1));
+      const cases: { name: string; from: TransferRequest["from"]; to: TransferRequest["to"]; factor: number }[] = [
+        { name: "upload", from: { kind: "local" }, to: { kind: "sftp", sessionId: "dest" }, factor: 1 },
+        { name: "download", from: { kind: "sftp", sessionId: "source" }, to: { kind: "local" }, factor: 1 },
+        {
+          name: "server-to-server across sessions",
+          from: { kind: "sftp", sessionId: "source" },
+          to: { kind: "sftp", sessionId: "dest" },
+          factor: 2,
+        },
+        {
+          name: "server-to-server in one session",
+          from: { kind: "sftp", sessionId: "source" },
+          to: { kind: "sftp", sessionId: "source" },
+          factor: 2,
+        },
+        { name: "local copy", from: { kind: "local" }, to: { kind: "local" }, factor: 0 },
+      ];
+      for (const entry of cases) {
+        const { limiter, charged } = recordingLimiter();
+        const h = limitedQueue(f.local, limiter);
+        const result = await h.run({
+          from: entry.from,
+          to: entry.to,
+          sourceBase: f.source,
+          destDir: f.dest,
+          names: ["file"],
+        });
+        assert.equal(result.state, "completed", `${entry.name}: ${JSON.stringify(result.errors)}`);
+        assert.equal(charged(), size * entry.factor, entry.name);
+        await fs.rm(`${f.dest}/file`, { force: true });
+      }
+    } finally {
+      await f.cleanup();
     }
-  } finally {
-    await f.cleanup();
-  }
-});
+  },
+  { timeout: 20000 },
+);
 
-test("seven channels and two jobs share one limiter", { timeout: 30000 }, async () => {
-  const f = await fixture();
-  try {
-    const size = 64 * 1024;
-    const namesA = ["a1", "a2", "a3", "a4"];
-    const namesB = ["b1", "b2", "b3", "b4"];
-    for (const name of [...namesA, ...namesB]) await fs.writeFile(`${f.source}/${name}`, Buffer.alloc(size, 2));
-    const { limiter, charged } = recordingLimiter();
-    const h = limitedQueue(f.local, limiter, {}, 7);
-    const [a, b] = await Promise.all([
-      h.run({
-        from: { kind: "local" },
-        to: { kind: "sftp", sessionId: "dest" },
-        sourceBase: f.source,
-        destDir: f.dest,
-        names: namesA,
-      }),
-      h.run({
-        from: { kind: "sftp", sessionId: "source" },
-        to: { kind: "sftp", sessionId: "dest-two" },
-        sourceBase: f.source,
-        destDir: f.dest,
-        names: namesB,
-      }),
-    ]);
-    assert.equal(a.state, "completed", JSON.stringify(a.errors));
-    assert.equal(b.state, "completed", JSON.stringify(b.errors));
-    assert.equal(charged(), size * (namesA.length + namesB.length * 2));
-  } finally {
-    await f.cleanup();
-  }
-});
-
-test("SHA-256 verification charges network sides only", { timeout: 20000 }, async () => {
-  const f = await fixture();
-  try {
-    const size = 128 * 1024;
-    await fs.writeFile(`${f.source}/file`, Buffer.alloc(size, 3));
-    const cases: { name: string; from: TransferRequest["from"]; to: TransferRequest["to"]; factor: number }[] = [
-      { name: "download", from: { kind: "sftp", sessionId: "source" }, to: { kind: "local" }, factor: 2 },
-      { name: "upload", from: { kind: "local" }, to: { kind: "sftp", sessionId: "dest" }, factor: 2 },
-      { name: "local copy", from: { kind: "local" }, to: { kind: "local" }, factor: 0 },
-    ];
-    for (const entry of cases) {
+test(
+  "seven channels and two jobs share one limiter",
+  async () => {
+    const f = await fixture();
+    try {
+      const size = 64 * 1024;
+      const namesA = ["a1", "a2", "a3", "a4"];
+      const namesB = ["b1", "b2", "b3", "b4"];
+      for (const name of [...namesA, ...namesB]) await fs.writeFile(`${f.source}/${name}`, Buffer.alloc(size, 2));
       const { limiter, charged } = recordingLimiter();
-      const h = limitedQueue(f.local, limiter, { verification: "sha256" });
-      const result = await h.run({
-        from: entry.from,
-        to: entry.to,
-        sourceBase: f.source,
-        destDir: f.dest,
-        names: ["file"],
-      });
-      assert.equal(result.state, "completed", `${entry.name}: ${JSON.stringify(result.errors)}`);
-      assert.equal(charged(), size * entry.factor, entry.name);
-      await fs.rm(`${f.dest}/file`, { force: true });
+      const h = limitedQueue(f.local, limiter, {}, 7);
+      const [a, b] = await Promise.all([
+        h.run({
+          from: { kind: "local" },
+          to: { kind: "sftp", sessionId: "dest" },
+          sourceBase: f.source,
+          destDir: f.dest,
+          names: namesA,
+        }),
+        h.run({
+          from: { kind: "sftp", sessionId: "source" },
+          to: { kind: "sftp", sessionId: "dest-two" },
+          sourceBase: f.source,
+          destDir: f.dest,
+          names: namesB,
+        }),
+      ]);
+      assert.equal(a.state, "completed", JSON.stringify(a.errors));
+      assert.equal(b.state, "completed", JSON.stringify(b.errors));
+      assert.equal(charged(), size * (namesA.length + namesB.length * 2));
+    } finally {
+      await f.cleanup();
     }
-  } finally {
-    await f.cleanup();
-  }
-});
+  },
+  { timeout: 30000 },
+);
+
+test(
+  "SHA-256 verification charges network sides only",
+  async () => {
+    const f = await fixture();
+    try {
+      const size = 128 * 1024;
+      await fs.writeFile(`${f.source}/file`, Buffer.alloc(size, 3));
+      const cases: { name: string; from: TransferRequest["from"]; to: TransferRequest["to"]; factor: number }[] = [
+        { name: "download", from: { kind: "sftp", sessionId: "source" }, to: { kind: "local" }, factor: 2 },
+        { name: "upload", from: { kind: "local" }, to: { kind: "sftp", sessionId: "dest" }, factor: 2 },
+        { name: "local copy", from: { kind: "local" }, to: { kind: "local" }, factor: 0 },
+      ];
+      for (const entry of cases) {
+        const { limiter, charged } = recordingLimiter();
+        const h = limitedQueue(f.local, limiter, { verification: "sha256" });
+        const result = await h.run({
+          from: entry.from,
+          to: entry.to,
+          sourceBase: f.source,
+          destDir: f.dest,
+          names: ["file"],
+        });
+        assert.equal(result.state, "completed", `${entry.name}: ${JSON.stringify(result.errors)}`);
+        assert.equal(charged(), size * entry.factor, entry.name);
+        await fs.rm(`${f.dest}/file`, { force: true });
+      }
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 20000 },
+);
 
 test("the queue asks for paced copy and verification reads", async () => {
   const f = await fixture();
@@ -1811,136 +1871,156 @@ test("the queue asks for paced copy and verification reads", async () => {
   }
 });
 
-test("limit waits do not trigger the stall timeout", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/slow`, Buffer.alloc(30_000, 4));
-    const limiter = new TransferRateLimiter();
-    limiter.setRate(100_000);
-    // Pre-charge the bucket so the job's first grant waits about 600 ms,
-    // four times the stall timeout. It must still complete.
-    await limiter.acquire(60_000, new AbortController().signal);
-    const h = limitedQueue(f.local, limiter, { stallTimeoutMs: 150, maxChannelRetries: 0 });
-    const result = await h.run({
-      from: { kind: "local" },
-      to: { kind: "sftp", sessionId: "dest" },
-      sourceBase: f.source,
-      destDir: f.dest,
-      names: ["slow"],
-    });
-    assert.equal(result.state, "completed", JSON.stringify(result.errors));
-    assert.equal(result.doneBytes, 30_000);
-  } finally {
-    await f.cleanup();
-  }
-});
+test(
+  "limit waits do not trigger the stall timeout",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/slow`, Buffer.alloc(30_000, 4));
+      const limiter = new TransferRateLimiter();
+      limiter.setRate(100_000);
+      // Pre-charge the bucket so the job's first grant waits about 600 ms,
+      // four times the stall timeout. It must still complete.
+      await limiter.acquire(60_000, new AbortController().signal);
+      const h = limitedQueue(f.local, limiter, { stallTimeoutMs: 150, maxChannelRetries: 0 });
+      const result = await h.run({
+        from: { kind: "local" },
+        to: { kind: "sftp", sessionId: "dest" },
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: ["slow"],
+      });
+      assert.equal(result.state, "completed", JSON.stringify(result.errors));
+      assert.equal(result.doneBytes, 30_000);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
 
-test("a destination that never completes still stalls at 0.1 MB/s", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/stuck`, Buffer.alloc(64_000, 9));
-    const limiter = new TransferRateLimiter();
-    limiter.setRate(100_000);
-    const stuck = wrap(f.local, {
-      createWriteStream: async () =>
-        new Writable({
-          write(_chunk, _encoding, callback) {
-            void callback; // Deliberately never completes.
-          },
-        }),
-    });
-    const h = limitedQueue(stuck, limiter, { stallTimeoutMs: 100, maxChannelRetries: 0 });
-    const result = await h.run({
-      from: { kind: "local" },
-      to: { kind: "sftp", sessionId: "dest" },
-      sourceBase: f.source,
-      destDir: f.dest,
-      names: ["stuck"],
-    });
-    assert.equal(result.state, "failed", JSON.stringify(result.errors));
-    assert.match(result.errors[0].message, /stalled/);
-  } finally {
-    await f.cleanup();
-  }
-});
+test(
+  "a destination that never completes still stalls at 0.1 MB/s",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/stuck`, Buffer.alloc(64_000, 9));
+      const limiter = new TransferRateLimiter();
+      limiter.setRate(100_000);
+      const stuck = wrap(f.local, {
+        createWriteStream: async () =>
+          new Writable({
+            write(_chunk, _encoding, callback) {
+              void callback; // Deliberately never completes.
+            },
+          }),
+      });
+      const h = limitedQueue(stuck, limiter, { stallTimeoutMs: 100, maxChannelRetries: 0 });
+      const result = await h.run({
+        from: { kind: "local" },
+        to: { kind: "sftp", sessionId: "dest" },
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: ["stuck"],
+      });
+      assert.equal(result.state, "failed", JSON.stringify(result.errors));
+      assert.match(result.errors[0].message, /stalled/);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
 
-test("lowering or turning off the limit mid-file never fails or restarts it", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/live`, Buffer.alloc(40_000, 5));
-    const limiter = new TransferRateLimiter();
-    limiter.setRate(50_000);
-    const h = limitedQueue(f.local, limiter);
-    const started = h.start({
-      from: { kind: "local" },
-      to: { kind: "sftp", sessionId: "dest" },
-      sourceBase: f.source,
-      destDir: f.dest,
-      names: ["live"],
-    });
-    setTimeout(() => limiter.setRate(20_000), 150);
-    setTimeout(() => limiter.setRate(null), 450);
-    const result = await started.done;
-    assert.equal(result.state, "completed", JSON.stringify(result.errors));
-    assert.equal(result.doneFiles, 1);
-    assert.equal(result.items[0]?.doneFiles, 1);
-    assert.deepEqual(result.errors, []);
-  } finally {
-    await f.cleanup();
-  }
-});
+test(
+  "lowering or turning off the limit mid-file never fails or restarts it",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/live`, Buffer.alloc(40_000, 5));
+      const limiter = new TransferRateLimiter();
+      limiter.setRate(50_000);
+      const h = limitedQueue(f.local, limiter);
+      const started = h.start({
+        from: { kind: "local" },
+        to: { kind: "sftp", sessionId: "dest" },
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: ["live"],
+      });
+      setTimeout(() => limiter.setRate(20_000), 150);
+      setTimeout(() => limiter.setRate(null), 450);
+      const result = await started.done;
+      assert.equal(result.state, "completed", JSON.stringify(result.errors));
+      assert.equal(result.doneFiles, 1);
+      assert.equal(result.items[0]?.doneFiles, 1);
+      assert.deepEqual(result.errors, []);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
 
-test("pausing one job frees the budget for another", { timeout: 15000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/a-large`, Buffer.alloc(200_000, 6));
-    await fs.writeFile(`${f.source}/b-small`, Buffer.alloc(10_000, 7));
-    const limiter = new TransferRateLimiter();
-    limiter.setRate(50_000);
-    const h = limitedQueue(f.local, limiter, {}, 3);
-    const first = h.start({
-      from: { kind: "local" },
-      to: { kind: "sftp", sessionId: "dest-a" },
-      sourceBase: f.source,
-      destDir: f.dest,
-      names: ["a-large"],
-    });
-    await waitUntil(() => limiter.pending > 0, "first job waits for budget");
-    h.queue.pause(first.id);
-    await waitUntil(() => limiter.pending === 0, "paused job releases its waiter");
-    const second = await h.run({
-      from: { kind: "local" },
-      to: { kind: "sftp", sessionId: "dest-b" },
-      sourceBase: f.source,
-      destDir: f.dest,
-      names: ["b-small"],
-    });
-    assert.equal(second.state, "completed", JSON.stringify(second.errors));
-    h.queue.cancel(first.id);
-  } finally {
-    await f.cleanup();
-  }
-});
+test(
+  "pausing one job frees the budget for another",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/a-large`, Buffer.alloc(200_000, 6));
+      await fs.writeFile(`${f.source}/b-small`, Buffer.alloc(10_000, 7));
+      const limiter = new TransferRateLimiter();
+      limiter.setRate(50_000);
+      const h = limitedQueue(f.local, limiter, {}, 3);
+      const first = h.start({
+        from: { kind: "local" },
+        to: { kind: "sftp", sessionId: "dest-a" },
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: ["a-large"],
+      });
+      await waitUntil(() => limiter.pending > 0, "first job waits for budget");
+      h.queue.pause(first.id);
+      await waitUntil(() => limiter.pending === 0, "paused job releases its waiter");
+      const second = await h.run({
+        from: { kind: "local" },
+        to: { kind: "sftp", sessionId: "dest-b" },
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: ["b-small"],
+      });
+      assert.equal(second.state, "completed", JSON.stringify(second.errors));
+      h.queue.cancel(first.id);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 15000 },
+);
 
-test("reported speeds follow the limit", { timeout: 20000 }, async () => {
-  const f = await fixture();
-  try {
-    await fs.writeFile(`${f.source}/metered`, Buffer.alloc(2 * 1024 * 1024, 8));
-    const limiter = new TransferRateLimiter();
-    limiter.setRate(1_000_000);
-    const h = limitedQueue(f.local, limiter);
-    const result = await h.run({
-      from: { kind: "local" },
-      to: { kind: "sftp", sessionId: "dest" },
-      sourceBase: f.source,
-      destDir: f.dest,
-      names: ["metered"],
-    });
-    assert.equal(result.state, "completed", JSON.stringify(result.errors));
-    const measured = result.speedStats.recentAverageBytesPerSec;
-    assert(measured >= 900_000, `measured ${measured} B/s`);
-    assert(measured <= 1_100_000, `measured ${measured} B/s`);
-  } finally {
-    await f.cleanup();
-  }
-});
+test(
+  "reported speeds follow the limit",
+  async () => {
+    const f = await fixture();
+    try {
+      await fs.writeFile(`${f.source}/metered`, Buffer.alloc(2 * 1024 * 1024, 8));
+      const limiter = new TransferRateLimiter();
+      limiter.setRate(1_000_000);
+      const h = limitedQueue(f.local, limiter);
+      const result = await h.run({
+        from: { kind: "local" },
+        to: { kind: "sftp", sessionId: "dest" },
+        sourceBase: f.source,
+        destDir: f.dest,
+        names: ["metered"],
+      });
+      assert.equal(result.state, "completed", JSON.stringify(result.errors));
+      const measured = result.speedStats.recentAverageBytesPerSec;
+      assert(measured >= 900_000, `measured ${measured} B/s`);
+      assert(measured <= 1_100_000, `measured ${measured} B/s`);
+    } finally {
+      await f.cleanup();
+    }
+  },
+  { timeout: 20000 },
+);

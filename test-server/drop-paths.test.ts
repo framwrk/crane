@@ -64,6 +64,7 @@ describe("canAcceptFinderDrop", () => {
     sessionId: "session",
     host: "example.test",
     username: "crane",
+    identity: { protocol: "sftp", host: "example.test", port: 22, username: "crane" },
   } as const;
 
   test("accepts Finder files on a usable, connected pane", () => {

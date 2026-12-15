@@ -147,7 +147,7 @@ test("a download failure shows exactly one toast across broadcast and rejection"
   const before = getState().toasts.length;
   let rejectDownload!: (error: Error) => void;
   downloadImpl = () =>
-    new Promise<string>((_resolve, reject) => {
+    new Promise((_resolve, reject) => {
       rejectDownload = reject;
     });
 

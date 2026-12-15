@@ -5,3 +5,5 @@ LICENSE.md
 tsconfig.json
 tsconfig.*.json
 src/renderer/src/components/ui
+build/Icon.icon
+src/renderer/src/assets/glass-plates/*/meta.json

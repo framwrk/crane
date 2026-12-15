@@ -5,7 +5,7 @@ import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { tmpdir } from "node:os";
 
 const CHUNK = 8 * 1024 * 1024;

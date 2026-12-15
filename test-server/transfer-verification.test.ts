@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import type { TransferEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import assert from "node:assert/strict";
 import { digestEndpoint } from "../src/main/services/transfer/transfer-verification";
-import { test } from "node:test";
+import { test } from "bun:test";
 
 for (const [bytes, expected] of [
   ["", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],

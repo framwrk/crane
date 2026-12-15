@@ -186,7 +186,7 @@ bun run server
 The servers simulate a constrained connection by default for uploads, downloads, and FTP and FTPS
 passive data connections. Choose a profile when starting or recreating them:
 
-| `CRANE_TEST_NETWORK` | Download     | Upload       | Added delay, each direction | Packet loss, each direction |
+| `CRANE_TEST_NETWORK`  | Download     | Upload       | Added delay, each direction | Packet loss, each direction |
 | --------------------- | ------------ | ------------ | --------------------------- | --------------------------- |
 | `performant`          | 1000 Mbit/s  | 1000 Mbit/s  | 1 ms                        | 0%                          |
 | `optimal`             | 100 Mbit/s   | 50 Mbit/s    | 10 ms ± 2 ms                | 0%                          |
@@ -244,12 +244,12 @@ docker compose exec sftp test-server-network status
 
 Connect from Crane with these test-only credentials:
 
-| Protocol      | Server      | Port   | Username | Password | Remote path    |
-| ------------- | ----------- | ------ | -------- | -------- | -------------- |
-| SFTP          | `localhost` | `2222` | `crane` | `crane` | `/home/crane` |
-| FTP           | `localhost` | `2121` | `crane` | `crane` | `/`            |
-| Explicit FTPS | `localhost` | `2122` | `crane` | `crane` | `/`            |
-| SCP only      | `localhost` | `2223` | `crane` | `crane` | `/home/crane` |
+| Protocol      | Server      | Port   | Username | Password | Remote path   |
+| ------------- | ----------- | ------ | -------- | -------- | ------------- |
+| SFTP          | `localhost` | `2222` | `crane`  | `crane`  | `/home/crane` |
+| FTP           | `localhost` | `2121` | `crane`  | `crane`  | `/`           |
+| Explicit FTPS | `localhost` | `2122` | `crane`  | `crane`  | `/`           |
+| SCP only      | `localhost` | `2223` | `crane`  | `crane`  | `/home/crane` |
 
 The SCP-only server (sshd without an SFTP subsystem) is opt-in: start it with
 `docker compose --profile scp up -d --build --wait scp`, then run `bun run test:scp`.

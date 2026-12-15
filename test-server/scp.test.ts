@@ -14,7 +14,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { promisify } from "node:util";
-import { test } from "node:test";
+import { test } from "bun:test";
 import { tmpdir } from "node:os";
 
 const execFileAsync = promisify(execFile);

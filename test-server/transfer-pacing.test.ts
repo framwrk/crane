@@ -149,7 +149,7 @@ describe("SFTP endpoint pacing", () => {
     transferRateLimiter.setRate(rate);
     const holders: { stream: Readable | null }[] = [];
     const budgets: number[] = [];
-    const wallets = [];
+    const wallets: Array<ReturnType<typeof fakeSftp>> = [];
     for (let i = 0; i < 3; i++) {
       const holder: { stream: Readable | null } = { stream: null };
       holders.push(holder);

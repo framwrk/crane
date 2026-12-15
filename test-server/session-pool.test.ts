@@ -9,7 +9,7 @@ import { createPipelinedWriteStream } from "../src/main/services/sftp/pipelined-
 import { digestEndpoint } from "../src/main/services/transfer/transfer-verification";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { pipeline } from "node:stream/promises";
-import { test } from "node:test";
+import { test } from "bun:test";
 
 function poolFixture(): {
   manager: SessionManager;

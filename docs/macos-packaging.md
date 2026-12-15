@@ -80,8 +80,7 @@ Verify that:
   `build/Release/spawn-helper` is the copy that works. The package excludes node-pty's
   build-time weight (`prebuilds`, `deps`, `third_party`, `src`), so the published prebuild
   helpers never reach the app and only `lib/` and `build/Release` ship.
-- The distributable ZIP contains the same `Info.plist` and `app.asar` as the inspected
-  app. Run `unzip -tq` on the ZIP and `hdiutil verify` on the DMG to check their integrity.
+- Run `hdiutil verify` on the DMG to check its integrity.
 
 To preserve an existing `dist/mac-arm64` build, pass
 `--config.directories.output=dist/packaging-check` to `bun run build:mac` and adjust the
@@ -125,11 +124,11 @@ full-bleed square of the default appearance; Settings rounds it in CSS.
 ## Release workflow
 
 - Push a `vMAJOR.MINOR.PATCH` tag only after its commit is on `main` and its version matches `package.json`.
-- [Release CI](../.github/workflows/release.yml) runs lint, typechecks, and offline tests, rebuilds native
-  modules, then builds and verifies the unsigned arm64 package. It does not run the UI suite.
-- `bash scripts/verify-release.sh vX.Y.Z` checks the DMG and app version and writes `dist/checksums.txt`.
-  The release publishes the DMG and checksums; the locally built ZIP is not uploaded. Versions below
-  1.0.0 are marked as GitHub prereleases.
+- [Release CI](../.github/workflows/release.yml) runs formatting, lint, typechecks, and offline tests, rebuilds native
+  modules, then builds and verifies the unsigned arm64 DMG package. It does not run the UI suite.
+- `bash scripts/verify-release.sh vX.Y.Z` verifies the DMG, locates `Crane.app` under `dist/`, checks the app
+  version, `Info.plist` usage descriptions, and `app.asar` contents, and writes `dist/checksums.txt`.
+  The release publishes the DMG and checksums. Versions below 1.0.0 are marked as GitHub prereleases.
 - `bash scripts/preview-release-notes.sh X.Y.Z` previews GitHub-generated notes with an authenticated
   `gh` CLI. It reads remote history and does not publish anything.
 - On a new macOS major, re-run `bun run capture:glass-plates` and follow

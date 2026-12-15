@@ -72,7 +72,11 @@ test("every check fetches GitHub again with no HTTP cache", async () => {
 });
 
 test("a same-version release means the app is current", async () => {
-  latestRelease = { ...latestRelease, tag_name: "v0.12.0", html_url: "https://github.com/framwrk/crane/releases/tag/v0.12.0" };
+  latestRelease = {
+    ...(latestRelease as Record<string, unknown>),
+    tag_name: "v0.12.0",
+    html_url: "https://github.com/framwrk/crane/releases/tag/v0.12.0",
+  };
   fetchCalls = [];
   const result: UpdateInfo | null = await checker.checkForUpdate();
   expect(result).toBeNull();
