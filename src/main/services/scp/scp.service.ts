@@ -38,16 +38,16 @@ export async function statScpOrNull(connection: ScpConnection, path: string, tim
 }
 
 /** Sum file sizes below root. Symlinks are listed by lstat and never descended into. */
-export async function sumScp(connection: ScpConnection, root: string): Promise<number> {
+export async function sumScp(connection: ScpConnection, root: string, timeoutMs?: number): Promise<number> {
   let total = 0;
   const stack = [root];
   while (stack.length > 0) {
     const dir = stack.pop()!;
     let entries: Entry[];
     try {
-      entries = await listScp(connection, dir);
+      entries = await listScp(connection, dir, timeoutMs);
     } catch (err) {
-      if (connection.closed) throw err;
+      if (connection.closed || (err as NodeJS.ErrnoException).code === "ETIMEDOUT") throw err;
       continue;
     }
     for (const entry of entries) {
@@ -113,7 +113,7 @@ export class ScpService {
     return Buffer.concat(chunks);
   }
 
-  folderSize(sessionId: string, p: string): Promise<number> {
-    return sumScp(this.connection(sessionId), p);
+  folderSize(sessionId: string, p: string, timeoutMs?: number): Promise<number> {
+    return sumScp(this.connection(sessionId), p, timeoutMs);
   }
 }

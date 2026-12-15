@@ -6,14 +6,20 @@ import { type HostKeyDecisionInput, SessionManager } from "../services/sftp/sess
 import type { PreviewData, SizeTarget } from "@shared/fs/fs.types";
 import { EditSessions } from "../services/edit-sessions";
 import { FolderSizes } from "../services/folder-size.service";
+import { HostKeyPrompter } from "../services/sftp/host-key-prompt";
 import type { IpcResult } from "@shared/ipc/ipc.types";
 import type { SessionStatusEvent } from "@shared/sftp/sftp.types";
 import { SftpService } from "../services/sftp/sftp.service";
 import { broadcast } from "../utils/broadcast";
 import { getPreferences } from "../services/prefs-store";
+import { log } from "../services/logger";
 import { randomUUID } from "crypto";
 
-const pendingPrompts = new Map<string, (trust: boolean) => void>();
+const hostKeyPrompter = new HostKeyPrompter({
+  getWindows: () => BrowserWindow.getAllWindows(),
+  channel: HostKeyChannels.verify,
+  log: (message) => log("warn", message),
+});
 
 async function verifyHostKey(input: HostKeyDecisionInput): Promise<boolean> {
   const known = hostKeys.getKnownKey(input.host, input.port, input.keyType);
@@ -30,11 +36,7 @@ async function verifyHostKey(input: HostKeyDecisionInput): Promise<boolean> {
     status: known ? "mismatch" : "new",
     ...(known ? { knownFingerprint: known.fingerprint } : {}),
   };
-  const trusted = await new Promise<boolean>((resolve) => {
-    pendingPrompts.set(prompt.requestId, resolve);
-    broadcast(HostKeyChannels.verify, prompt);
-  });
-  pendingPrompts.delete(prompt.requestId);
+  const trusted = await hostKeyPrompter.prompt(prompt);
   if (trusted) {
     hostKeys.trustKey(input.host, input.port, input.keyType, input.fingerprint);
   }
@@ -134,7 +136,7 @@ export function registerSftpHandlers(): void {
   handle(EditChannels.revealRecovered, () => editSessions.revealRecovered());
   handle(EditChannels.dismissRecovered, (ids: string[]) => editSessions.dismissRecovered(ids));
   handle(HostKeyChannels.respond, (requestId: string, trust: boolean) => {
-    pendingPrompts.get(requestId)?.(trust);
+    hostKeyPrompter.respond(requestId, trust);
   });
   handle(UiChannels.pickFile, async (title: string): Promise<string | null> => {
     const win = BrowserWindow.getAllWindows()[0];

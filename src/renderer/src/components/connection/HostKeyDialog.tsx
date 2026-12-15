@@ -1,6 +1,6 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ShieldAlert, ShieldQuestion } from "lucide-react";
-import { shiftHostKeyPrompt, useAppState } from "@/store/pane.store";
+import { invokeOrToast, shiftHostKeyPrompt, useAppState } from "@/store/pane.store";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -15,7 +15,7 @@ export function HostKeyDialog(): React.JSX.Element | null {
   const mismatch = prompt.status === "mismatch";
 
   function respond(trust: boolean): void {
-    void window.crane.hostKeys.respond(prompt.requestId, trust);
+    void invokeOrToast(window.crane.hostKeys.respond(prompt.requestId, trust), "Host key verification failed");
     shiftHostKeyPrompt();
   }
 
