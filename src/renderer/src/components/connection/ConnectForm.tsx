@@ -734,9 +734,12 @@ export function ConnectForm({
           variant="outline"
           className="h-7 shrink-0"
           onClick={() => {
-            void window.crane.ui.pickFile("Choose Private Key").then((p) => {
-              if (p) setKeyPath(p);
-            });
+            void window.crane.ui
+              .pickFile("Choose Private Key")
+              .then((p) => {
+                if (p) setKeyPath(p);
+              })
+              .catch(() => {});
           }}
         >
           Choose…

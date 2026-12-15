@@ -109,11 +109,14 @@ export function initTransferEvents(): void {
     set({ prompts: [...state.prompts, prompt] });
     setConflictPromptCount(state.prompts.length);
   });
-  void window.crane.transfer.snapshots().then((snapshots) => {
-    const known = new Set(state.jobs.map((j) => j.id));
-    const missing = snapshots.filter((s) => !known.has(s.id) && !removedIds.has(s.id));
-    if (missing.length > 0) set({ jobs: [...missing, ...state.jobs] });
-  });
+  void window.crane.transfer
+    .snapshots()
+    .then((snapshots) => {
+      const known = new Set(state.jobs.map((j) => j.id));
+      const missing = snapshots.filter((s) => !known.has(s.id) && !removedIds.has(s.id));
+      if (missing.length > 0) set({ jobs: [...missing, ...state.jobs] });
+    })
+    .catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
 }
 
 function setPrompts(prompts: ConflictPrompt[]): void {
@@ -128,7 +131,9 @@ export function setPanelExpanded(expanded: boolean): void {
 export function answerConflict(action: ConflictAction, applyToAll: boolean): void {
   const prompt = state.prompts[0];
   if (!prompt) return;
-  void window.crane.transfer.resolveConflict(prompt.jobId, action, applyToAll);
+  void window.crane.transfer
+    .resolveConflict(prompt.jobId, action, applyToAll)
+    .catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
   setPrompts(applyToAll ? state.prompts.filter((p) => p.jobId !== prompt.jobId) : state.prompts.slice(1));
 }
 
@@ -143,7 +148,7 @@ export function itemAction(id: string, name: string, action: "pause" | "resume" 
 export function removeJob(id: string): void {
   removedIds.add(id);
   jobItems.delete(id);
-  void window.crane.transfer.remove(id);
+  void window.crane.transfer.remove(id).catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
   set({ jobs: state.jobs.filter((j) => j.id !== id), announcement: "" });
 }
 
@@ -151,7 +156,9 @@ export function clearFinishedJobs(): void {
   for (const job of state.jobs.filter((j) => TERMINAL_TRANSFER_STATES.includes(j.state))) {
     removedIds.add(job.id);
     jobItems.delete(job.id);
-    void window.crane.transfer.remove(job.id);
+    void window.crane.transfer
+      .remove(job.id)
+      .catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
   }
   set({ jobs: state.jobs.filter((j) => !TERMINAL_TRANSFER_STATES.includes(j.state)), announcement: "" });
 }

@@ -47,9 +47,12 @@ export function initSftpEvents(): void {
     }
   });
   window.crane.edit.onRecoveredNotice((notice) => setRecoveredEditsNotice(notice));
-  void window.crane.edit.recoveredNotice().then((notice) => {
-    if (notice && !getState().recoveredEditsNotice) setRecoveredEditsNotice(notice);
-  });
+  void window.crane.edit
+    .recoveredNotice()
+    .then((notice) => {
+      if (notice && !getState().recoveredEditsNotice) setRecoveredEditsNotice(notice);
+    })
+    .catch(() => {});
 }
 
 /**
