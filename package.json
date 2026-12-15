@@ -65,7 +65,7 @@
     "@aws-sdk/lib-storage": "^3.1172.0",
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
-    "basic-ftp": "^6.2.1",
+    "basic-ftp": "^6.2.6",
     "better-sqlite3": "^13.0.2",
     "fast-xml-parser": "^5.12.1",
     "node-pty": "^1.1.0",
