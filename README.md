@@ -58,7 +58,7 @@ remote hosts.
 - **Automatic recovery:** a dropped Wi-Fi connection or a sleeping laptop pauses the queue, and
   Crane resumes it with backoff after the connection returns. Large SFTP transfers keep a deep
   request pipeline in flight — so throughput is not one round trip per chunk — and resume from the
-  last destination-confirmed byte. Crane abandons stalled channels and retries them on fresh ones.
+  last destination-confirmed byte. Crane abandons stalled channels after the stall timeout and marks the transfer failed so it can be retried.
 - **Keyboard-first:** F5 to copy across panes, F6 to move between local panes, ⌘K to connect, Return to rename, ⌘⌫
   to move files to the Trash, and ⌘⇧. for hidden files. Every shortcut is customizable in Settings →
   Keybindings. The full list, including the known limitations, is in [FEATURES.md](FEATURES.md).

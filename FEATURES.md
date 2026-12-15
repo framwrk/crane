@@ -633,10 +633,11 @@ through pauses and automatic recovery. The **Retry** button re-scans and copies 
 canceled or failed attempt already completed stay in place when the source is unchanged, and only
 the remaining files are copied. Conflicts are checked again for the rest.
 
-**If a transfer stalls** (no bytes for 60 seconds), Crane abandons that channel and retries with a
-fresh one. Crane retries transient stream and metadata failures up to five times with backoff;
-permission and disk errors fail without repeated attempts. Network loss pauses the job during
-scanning, directory creation, and copying until the session reconnects.
+**If a transfer stalls** (no bytes for 60 seconds, configurable via **Stall timeout**), Crane abandons
+that channel and marks the transfer failed so you can **Retry** it once the connection recovers. Crane
+retries transient stream and metadata failures up to five times with backoff; permission and disk errors
+fail without repeated attempts. Network loss pauses the job during scanning, directory creation, and
+copying until the session reconnects.
 
 Cancellation cleans up the job's temporary files when the destination is reachable. A crash or an
 unreachable server can leave identifiable partial files behind. Crane keeps checkpoints in memory,

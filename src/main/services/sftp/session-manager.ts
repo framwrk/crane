@@ -237,6 +237,7 @@ export class SessionManager {
   private sessions = new Map<string, Session>();
   private seq = 0;
   private attempts = new Map<string, () => void>();
+  private readonly closedChannels = new WeakSet<SFTPWrapper>();
 
   constructor(
     private hooks: SessionManagerHooks,
@@ -957,8 +958,11 @@ export class SessionManager {
       release: onceRelease((broken) => this.releaseTransferChannel(session, sftp, broken, leaseGeneration)),
     });
 
-    const pooled = session.pool.free.pop();
-    if (pooled) return lease(pooled);
+    while (session.pool.free.length > 0) {
+      const pooled = session.pool.free.pop()!;
+      if (!this.closedChannels.has(pooled)) return lease(pooled);
+      session.pool.total = Math.max(0, session.pool.total - 1);
+    }
 
     if (session.pool.total < poolSizeFor(session.profile)) {
       session.pool.total++;
@@ -972,6 +976,16 @@ export class SessionManager {
           throw new Error("Connection replaced");
         }
         sftp.on("error", () => {});
+        sftp.once("close", () => {
+          this.closedChannels.add(sftp);
+          const idx = session.pool.free.indexOf(sftp);
+          if (idx !== -1) {
+            session.pool.free.splice(idx, 1);
+            if (session.generation === leaseGeneration) {
+              session.pool.total = Math.max(0, session.pool.total - 1);
+            }
+          }
+        });
         return lease(sftp);
       } catch (err) {
         if (session.generation === leaseGeneration) {
@@ -1100,7 +1114,7 @@ export class SessionManager {
       }
       return;
     }
-    if (broken) {
+    if (broken || this.closedChannels.has(sftp)) {
       session.pool.total = Math.max(0, session.pool.total - 1);
       for (const waiter of session.pool.waiters.splice(0)) waiter.reject(new Error("Channel closed"));
       try {

@@ -53,6 +53,15 @@ const SPEED_MIN_SAMPLE_MS = 100;
 const CHUNK_THRESHOLD = 16 * 1024 * 1024;
 const SHUTDOWN_TIMEOUT_MS = 5_000;
 
+class TransferStallError extends Error {
+  readonly code = "ETIMEDOUT";
+
+  constructor(seconds: number) {
+    super(`Transfer stalled: no progress for ${seconds}s`);
+    this.name = "TransferStallError";
+  }
+}
+
 interface PlanItem {
   name: string;
   totalFiles: number;
@@ -873,8 +882,8 @@ export class TransferQueue {
       clearTimeout(timer);
       const stallTimeoutMs = this.stallTimeoutMs;
       timer = setTimeout(() => {
-        const seconds = Math.round(stallTimeoutMs / 1000);
-        const error = Object.assign(new Error(`Transfer stalled: no progress for ${seconds}s`), { code: "ETIMEDOUT" });
+        const seconds = Math.max(1, Math.round(stallTimeoutMs / 1000));
+        const error = new TransferStallError(seconds);
         flight.abort?.(error);
         controller.abort();
       }, stallTimeoutMs);
@@ -945,7 +954,7 @@ export class TransferQueue {
         onResume: armStall,
       });
     try {
-      if (verify) armStall();
+      armStall();
       await Promise.race([checkSource(), aborted]);
       if (file.checkpoint > 0) {
         const part = await Promise.race([job.to.statOrNull(partPath), aborted]);
@@ -1095,7 +1104,7 @@ export class TransferQueue {
           this.setAutoPaused(job, true);
           retry = true;
         } else if (job.userPaused || job.autoPaused || item.userPaused || flight.paused) retry = true;
-        else if (this.isChannelError(err)) {
+        else if (!(err instanceof TransferStallError) && this.isChannelError(err)) {
           const attempts = (job.retries.get(file.relPath) ?? 0) + 1;
           job.retries.set(file.relPath, attempts);
           if (attempts <= this.maxChannelRetries) {
