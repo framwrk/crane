@@ -39,7 +39,7 @@ with **⇧⌘K**, the **Open New Local Pane** toolbar button, or **File → Open
 
 | Region             | What it is                                                                                                                                                                                     |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Open New Local Pane (shown while fewer than two Local panes are open), Refresh, New Folder, Move to Trash, and Get Info. Acts on the **active pane**. |
+| **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Open New Local Pane (shown while fewer than two Local panes are open), Refresh, New Folder, Move to Trash (or Delete on remote panes), and Get Info. Acts on the **active pane**. |
 | **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one for Open in New Pane or Eject), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), Favorites, and a footer with Settings (left) and Update (right). |
 | **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                            |
 | **Transfer panel** | Floating transfer queue in the notification corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                          |
@@ -501,8 +501,8 @@ Once a pane is connected, most local operations work the same way:
 - **Delete**: ⌘⌫ (permanent, with a confirmation dialog; there is no server-side Trash)
 - **Change permissions**: in [the inspector](#the-inspector)
 
-**Right-click a remote file**: Open · Edit in External Editor · Copy · Transfer to Local or the other
-server · Rename · Delete · Refresh.
+**Right-click a remote file**: Edit in External Editor · Copy · Transfer to Local or the other
+server · Rename · Delete · Refresh. Right-clicking a remote folder shows **Open** instead of Edit.
 
 **Moves involving any remote pane are unsupported.** Copy the files, verify the result, then delete
 the originals. F6 only moves between local panes.
@@ -680,7 +680,7 @@ so their permissions are read-only. Local permissions are read-only.
 
 ## Editing remote files
 
-Right-click a remote file → **Edit in External Editor**.
+Double-click a remote file, or right-click it → **Edit in External Editor**.
 
 Crane downloads the file to its application data folder, opens it in your
 default app for that file type, and polls for changes. The download is staged privately and published

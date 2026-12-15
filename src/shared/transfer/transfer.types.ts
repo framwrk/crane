@@ -62,6 +62,7 @@ export interface TransferItemSnapshot {
   totalFiles: number;
   doneFiles: number;
   skippedFiles: number;
+  skippedSymlinks: number;
   totalBytes: number;
   doneBytes: number;
   bytesPerSec: number;
@@ -94,6 +95,7 @@ export interface TransferJobSnapshot {
   totalFiles: number;
   doneFiles: number;
   skippedFiles: number;
+  skippedSymlinks: number;
   totalBytes: number;
   doneBytes: number;
   bytesPerSec: number;

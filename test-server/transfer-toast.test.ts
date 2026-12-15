@@ -16,6 +16,7 @@ function failedJob(id: string): TransferJobSnapshot {
     totalFiles: 1,
     doneFiles: 0,
     skippedFiles: 0,
+    skippedSymlinks: 0,
     totalBytes: 1,
     doneBytes: 0,
     bytesPerSec: 0,

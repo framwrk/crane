@@ -3,6 +3,7 @@ import type { Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } fr
 import type { Preferences, RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
 import { focusPaneFiles, focusPaneTerminal } from "../lib/pane-focus.utils";
 import { localPath, remotePath } from "@shared/path/path.utils";
+import { pruneSelectionToVisible, visibleEntries } from "../lib/entry.utils";
 import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { Favorite } from "@shared/favorite/favorite.types";
@@ -375,7 +376,12 @@ export async function navigate(
       historyIndex = history.length - 1;
     }
     const keepSelection = samePath;
-    const names = keepSelection ? new Set(listing.entries.map((e) => e.name)) : null;
+    const pruned = keepSelection
+      ? pruneSelectionToVisible(
+          prev,
+          visibleEntries(listing.entries, prev.sortKey, prev.sortDir, state.showHidden, state.foldersFirst),
+        )
+      : null;
     // A completed listing may retry an arm that failed earlier.
     unarmedPath[id] = undefined;
     setPane(id, {
@@ -385,9 +391,7 @@ export async function navigate(
       ...(opts.quiet ? {} : { loading: false, error: null }),
       history,
       historyIndex: toIndex ?? historyIndex,
-      ...(names
-        ? { selected: new Set([...prev.selected].filter((n) => names.has(n))) }
-        : { selected: new Set<string>(), focused: null, anchor: null, renaming: null }),
+      ...(pruned ?? { selected: new Set<string>(), focused: null, anchor: null, renaming: null }),
     });
     lastListedAt[id] = Date.now();
     if (pendingNav[id]?.gen === gen) pendingNav[id] = null;
@@ -630,8 +634,19 @@ export function setSort(id: PaneId, key: SortKey): void {
   }
 }
 
+function prunePaneForVisibility(pane: PaneState, showHidden: boolean, foldersFirst: boolean): PaneState {
+  const visible = visibleEntries(pane.entries, pane.sortKey, pane.sortDir, showHidden, foldersFirst);
+  return { ...pane, ...pruneSelectionToVisible(pane, visible) };
+}
+
 export function setShowHidden(show: boolean): void {
-  setApp({ showHidden: show });
+  setApp({
+    showHidden: show,
+    panes: {
+      left: prunePaneForVisibility(state.panes.left, show, state.foldersFirst),
+      right: prunePaneForVisibility(state.panes.right, show, state.foldersFirst),
+    },
+  });
   void window.crane.prefs.set({ showHidden: show });
 }
 
@@ -974,7 +989,15 @@ export function moveFocus(id: PaneId, delta: number, extend: boolean, visible: r
 /** Adopt preferences from main at launch and on every prefs:changed event. */
 export function applyPreferences(next: Preferences): void {
   const sortChanged = next.defaultSortKey !== state.defaultSortKey || next.defaultSortDir !== state.defaultSortDir;
+  const hiddenChanged = next.showHidden !== state.showHidden;
+  const panes = hiddenChanged
+    ? {
+        left: prunePaneForVisibility(state.panes.left, next.showHidden, next.foldersFirst),
+        right: prunePaneForVisibility(state.panes.right, next.showHidden, next.foldersFirst),
+      }
+    : state.panes;
   setApp({
+    panes,
     showHidden: next.showHidden,
     defaultConcurrency: next.defaultConcurrency,
     calculateFolderSizes: next.calculateFolderSizes,
