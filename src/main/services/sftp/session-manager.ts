@@ -87,6 +87,7 @@ interface Session {
   webdav: WebDavConnection | null;
   scp: ScpConnection | null;
   sftp: SFTPWrapper | null;
+  browseOpening?: Promise<SFTPWrapper> | null;
   pool: ChannelPool;
   ftpPool: FtpPool;
   status: SessionStatus;
@@ -239,6 +240,7 @@ export class SessionManager {
   private sessions = new Map<string, Session>();
   private seq = 0;
   private attempts = new Map<string, () => void>();
+  private readonly closedChannels = new WeakSet<SFTPWrapper>();
 
   constructor(
     private hooks: SessionManagerHooks,
@@ -371,20 +373,25 @@ export class SessionManager {
     const open = async (): Promise<ConnectResult> => {
       try {
         await this.dial(session);
+        // A disconnect during a late handshake must dispose the result instead
+        // of leaving an untracked live client behind.
+        if (session.closing || !this.sessions.has(id)) {
+          this.disposeSession(session);
+          throw new ConnectionCancelledError();
+        }
+        session.client?.on("close", () => this.handleDrop(session));
+        this.watchFtpDrop(session);
+        const initialPath = await this.resolveInitialPath(session);
+        if (session.closing || !this.sessions.has(id)) {
+          this.disposeSession(session);
+          throw new ConnectionCancelledError();
+        }
+        return { sessionId: id, initialPath };
       } catch (err) {
+        this.disposeSession(session);
         this.sessions.delete(id);
         throw err;
       }
-      // A disconnect during a late handshake must dispose the result instead
-      // of leaving an untracked live client behind.
-      if (session.closing || !this.sessions.has(id)) {
-        this.disposeSession(session);
-        throw new ConnectionCancelledError();
-      }
-      session.client?.on("close", () => this.handleDrop(session));
-      this.watchFtpDrop(session);
-      const initialPath = await this.resolveInitialPath(session);
-      return { sessionId: id, initialPath };
     };
     if (!attemptId) return open();
 
@@ -421,6 +428,8 @@ export class SessionManager {
   /** Release a session's clients and pools without emitting a status event. */
   private disposeSession(session: Session): void {
     session.closing = true;
+    session.sftp = null;
+    session.browseOpening = null;
     session.client?.destroy();
     session.ftp?.close();
     session.s3?.destroy();
@@ -452,35 +461,63 @@ export class SessionManager {
       await this.dialFtp(session);
       return;
     }
+    const expectedGeneration = session.generation;
     const config = await this.buildConnectConfig(session.profile);
+    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
+      throw new ConnectionCancelledError();
+    }
     const client = session.client;
     if (!client) throw new Error("No SSH client");
-    await new Promise<void>((resolve, reject) => {
-      const onError = (err: Error): void => {
-        cleanup();
-        reject(connectionError(err));
-      };
-      const onReady = (): void => {
-        cleanup();
-        resolve();
-      };
-      const cleanup = (): void => {
-        client.removeListener("ready", onReady);
-        client.removeListener("error", onError);
-      };
-      client.once("ready", onReady);
-      client.once("error", onError);
-      client.connect(config);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (err: Error): void => {
+          cleanup();
+          reject(connectionError(err));
+        };
+        const onReady = (): void => {
+          cleanup();
+          resolve();
+        };
+        const cleanup = (): void => {
+          client.removeListener("ready", onReady);
+          client.removeListener("error", onError);
+        };
+        client.once("ready", onReady);
+        client.once("error", onError);
+        client.connect(config);
+      });
+    } catch (err) {
+      client.destroy();
+      throw err;
+    }
+    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
+      client.destroy();
+      return;
+    }
     try {
       if (protocol === "scp") {
         const scp = await ScpConnection.open(client, poolSizeFor(session.profile));
+        if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
+          scp.close();
+          client.destroy();
+          return;
+        }
         this.closeScp(session);
         session.scp = scp;
       } else {
-        session.sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
-          client.sftp((err, sftp) => (err ? reject(sftpError(err)) : resolve(sftp)));
+        const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
+          client.sftp((err, ch) => (err ? reject(sftpError(err)) : resolve(ch)));
         });
+        if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
+          try {
+            sftp.end();
+          } catch {
+            // already closed
+          }
+          client.destroy();
+          return;
+        }
+        session.sftp = sftp;
       }
     } catch (err) {
       client.end();
@@ -488,6 +525,10 @@ export class SessionManager {
     }
     // Post-handshake errors must not become uncaught exceptions.
     client.on("error", () => {});
+    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
+      client.destroy();
+      return;
+    }
     session.reconnectAttempt = 0;
     session.dropNotified = false;
     this.resetPool(session, new Error("Connection replaced"));
@@ -519,6 +560,7 @@ export class SessionManager {
   }
 
   private async dialFtp(session: Session): Promise<void> {
+    const expectedGeneration = session.generation;
     // Publish the client before the greeting so a bulk disconnect can close a
     // handshake that has no tracked client yet.
     let pending: FtpClient | null = null;
@@ -529,7 +571,7 @@ export class SessionManager {
       if (session.ftp === pending) session.ftp = null;
       throw err;
     });
-    if (session.closing || !this.sessions.has(session.id)) {
+    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
       client.close();
       if (session.ftp === client) session.ftp = null;
       return;
@@ -543,6 +585,7 @@ export class SessionManager {
   }
 
   private async dialS3(session: Session): Promise<void> {
+    const expectedGeneration = session.generation;
     const config = s3ConfigFromProfile(session.profile);
     const credentials = credentialsFromProfile(session.profile);
     const client = createS3Client(config, credentials);
@@ -563,6 +606,10 @@ export class SessionManager {
       client.destroy();
       throw normalizeS3Error(err);
     }
+    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
+      client.destroy();
+      return;
+    }
     session.s3?.destroy();
     session.s3 = client;
     session.s3Target = target;
@@ -575,7 +622,12 @@ export class SessionManager {
   }
 
   private async dialSmb(session: Session): Promise<void> {
+    const expectedGeneration = session.generation;
     const connection = await openSmbConnection(session.profile);
+    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
+      connection.close();
+      return;
+    }
     this.closeSmb(session);
     session.smb = connection;
     connection.onClose(() => {
@@ -596,7 +648,12 @@ export class SessionManager {
   }
 
   private async dialWebDav(session: Session): Promise<void> {
+    const expectedGeneration = session.generation;
     const connection = await openWebDavConnection(session.profile);
+    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
+      connection.close();
+      return;
+    }
     this.closeWebDav(session);
     session.webdav = connection;
     session.reconnectAttempt = 0;
@@ -693,6 +750,7 @@ export class SessionManager {
     if (session.dropNotified) return;
     session.dropNotified = true;
     session.sftp = null;
+    session.browseOpening = null;
     session.s3?.destroy();
     session.s3 = null;
     this.closeSmb(session);
@@ -801,6 +859,8 @@ export class SessionManager {
     const session = this.sessions.get(sessionId);
     if (!session) return;
     session.closing = true;
+    session.sftp = null;
+    session.browseOpening = null;
     if (session.reconnectTimer) clearTimeout(session.reconnectTimer);
     session.client?.end();
     session.ftp?.close();
@@ -872,6 +932,72 @@ export class SessionManager {
       throw err;
     }
     return session.sftp;
+  }
+
+  /**
+   * Drop a stuck or broken browse SFTP channel so the next browse call opens
+   * a fresh one on the existing SSH transport.
+   */
+  invalidateBrowseChannel(sessionId: string, expected?: SFTPWrapper): void {
+    const session = this.sessions.get(sessionId);
+    if (!session || !session.sftp) return;
+    if (expected && session.sftp !== expected) return;
+    const stale = session.sftp;
+    session.sftp = null;
+    try {
+      stale.end();
+    } catch {
+      // already closed
+    }
+  }
+
+  /** Return the dedicated browse channel, reopening it if previously invalidated. */
+  async ensureBrowseChannel(sessionId: string): Promise<SFTPWrapper> {
+    const session = this.mustGet(sessionId);
+    if (session.status !== "connected" || session.closing) {
+      const err: NodeJS.ErrnoException = new Error("Not connected");
+      err.code = "ENOTCONN";
+      throw err;
+    }
+    if (session.sftp) return session.sftp;
+    if (session.browseOpening) return session.browseOpening;
+    const client = session.client;
+    if (!client) {
+      const err: NodeJS.ErrnoException = new Error("Not connected");
+      err.code = "ENOTCONN";
+      throw err;
+    }
+    const generation = session.generation;
+    const opening = boundedAcquire(
+      new Promise<SFTPWrapper>((resolve, reject) => client.sftp((err, ch) => (err ? reject(err) : resolve(ch)))),
+      (channel) => {
+        try {
+          channel.end();
+        } catch {
+          // already closed
+        }
+      },
+    ).then((sftp) => {
+      if (session.generation !== generation || session.status !== "connected" || session.closing) {
+        try {
+          sftp.end();
+        } catch {
+          // already closed
+        }
+        const err: NodeJS.ErrnoException = new Error("Not connected");
+        err.code = "ENOTCONN";
+        throw err;
+      }
+      sftp.on("error", () => {});
+      session.sftp = sftp;
+      return sftp;
+    });
+    session.browseOpening = opening;
+    try {
+      return await opening;
+    } finally {
+      if (session.browseOpening === opening) session.browseOpening = null;
+    }
   }
 
   /** Dedicated FTP client. Callers must serialize operations on it. */
@@ -959,8 +1085,11 @@ export class SessionManager {
       release: onceRelease((broken) => this.releaseTransferChannel(session, sftp, broken, leaseGeneration)),
     });
 
-    const pooled = session.pool.free.pop();
-    if (pooled) return lease(pooled);
+    while (session.pool.free.length > 0) {
+      const pooled = session.pool.free.pop()!;
+      if (!this.closedChannels.has(pooled)) return lease(pooled);
+      session.pool.total = Math.max(0, session.pool.total - 1);
+    }
 
     if (session.pool.total < poolSizeFor(session.profile)) {
       session.pool.total++;
@@ -974,6 +1103,16 @@ export class SessionManager {
           throw new Error("Connection replaced");
         }
         sftp.on("error", () => {});
+        sftp.once("close", () => {
+          this.closedChannels.add(sftp);
+          const idx = session.pool.free.indexOf(sftp);
+          if (idx !== -1) {
+            session.pool.free.splice(idx, 1);
+            if (session.generation === leaseGeneration) {
+              session.pool.total = Math.max(0, session.pool.total - 1);
+            }
+          }
+        });
         return lease(sftp);
       } catch (err) {
         if (session.generation === leaseGeneration) {
@@ -1102,7 +1241,7 @@ export class SessionManager {
       }
       return;
     }
-    if (broken) {
+    if (broken || this.closedChannels.has(sftp)) {
       session.pool.total = Math.max(0, session.pool.total - 1);
       for (const waiter of session.pool.waiters.splice(0)) waiter.reject(new Error("Channel closed"));
       try {
