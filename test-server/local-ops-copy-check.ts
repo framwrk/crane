@@ -1,8 +1,8 @@
 /**
- * Runs a copy or cross-volume move in its own process. Bun's `mock.module`
- * registry is shared by every test file in one `bun test` run, and local-ops
- * imports `shell` from electron; mocking electron here would otherwise hide
- * the `app` export that test-server/update-download.test.ts relies on.
+ * Runs a cross-volume move in its own process. Bun's `mock.module` registry is
+ * shared by every test file in one `bun test` run, and local-ops imports
+ * `shell` from electron; mocking electron here would otherwise hide the `app`
+ * export that test-server/update-download.test.ts relies on.
  */
 import { chmod, mkdir, mkdtemp, rm, stat, utimes, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -33,10 +33,7 @@ fs.rename = async (from, to) => {
   return realRename(from, to);
 };
 
-const { copyMany, moveMany } = await import("../src/main/services/local-ops");
-
-const mode = process.argv[2];
-assert.ok(mode === "copy" || mode === "exdev", `unknown mode: ${mode}`);
+const { moveMany } = await import("../src/main/services/local-ops");
 
 const root = await mkdtemp(join(tmpdir(), "crane-local-ops-"));
 try {
@@ -47,14 +44,9 @@ try {
   await utimes(src, mtime, mtime);
 
   const destDir = join(root, "dest");
-  let dest: string;
-  if (mode === "copy") {
-    [dest] = await copyMany([src], destDir);
-  } else {
-    failRenameWithExdev = true;
-    [dest] = await moveMany([src], destDir);
-    await assert.rejects(stat(src), { code: "ENOENT" });
-  }
+  failRenameWithExdev = true;
+  const [dest] = await moveMany([src], destDir);
+  await assert.rejects(stat(src), { code: "ENOENT" });
 
   const stats = await stat(dest);
   assert.ok(Math.abs(stats.mtimeMs - mtime.getTime()) <= 1, `mtime changed: expected ${mtime.getTime()}, got ${stats.mtimeMs}`);

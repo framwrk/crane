@@ -54,7 +54,6 @@ function statFrom(isDir: boolean, size: number, mtimeMs: number, etag?: string):
 }
 
 export class S3Endpoint implements TransferEndpoint {
-  kind = "sftp" as const;
   /** S3-involved files restart from zero; this endpoint never resumes. */
   supportsRanges = false;
   writesMeta = false;
@@ -100,13 +99,6 @@ export class S3Endpoint implements TransferEndpoint {
   async fileSize(p: string): Promise<number> {
     const version = await this.fileVersion(p);
     return version.size;
-  }
-
-  listNames(dir: string): Promise<string[]> {
-    return this.run(async (client, target) => {
-      const listing = await listDirectory(client, target, dir);
-      return [...listing.dirs, ...listing.files].map((entry) => entry.name);
-    });
   }
 
   listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]> {

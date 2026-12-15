@@ -3,6 +3,7 @@ import type { Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } fr
 import type { Preferences, RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
 import { focusPaneFiles, focusPaneTerminal } from "../lib/pane-focus.utils";
 import { localPath, remotePath } from "@shared/path/path.utils";
+import { pruneSelectionToVisible, visibleEntries } from "../lib/entry.utils";
 import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { Favorite } from "@shared/favorite/favorite.types";
@@ -375,7 +376,12 @@ export async function navigate(
       historyIndex = history.length - 1;
     }
     const keepSelection = samePath;
-    const names = keepSelection ? new Set(listing.entries.map((e) => e.name)) : null;
+    const pruned = keepSelection
+      ? pruneSelectionToVisible(
+          prev,
+          visibleEntries(listing.entries, prev.sortKey, prev.sortDir, state.showHidden, state.foldersFirst),
+        )
+      : null;
     // A completed listing may retry an arm that failed earlier.
     unarmedPath[id] = undefined;
     setPane(id, {
@@ -385,9 +391,7 @@ export async function navigate(
       ...(opts.quiet ? {} : { loading: false, error: null }),
       history,
       historyIndex: toIndex ?? historyIndex,
-      ...(names
-        ? { selected: new Set([...prev.selected].filter((n) => names.has(n))) }
-        : { selected: new Set<string>(), focused: null, anchor: null, renaming: null }),
+      ...(pruned ?? { selected: new Set<string>(), focused: null, anchor: null, renaming: null }),
     });
     lastListedAt[id] = Date.now();
     if (pendingNav[id]?.gen === gen) pendingNav[id] = null;
@@ -409,7 +413,7 @@ export function isUsable(pane: PaneState): boolean {
 export function refresh(id: PaneId): void {
   const pane = state.panes[id];
   if (!pane.cwd) return;
-  void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
+  void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd).catch(() => {});
   void navigate(id, pane.cwd, "none");
 }
 
@@ -489,7 +493,7 @@ async function fireAutoRefresh(id: PaneId): Promise<void> {
   auto.inFlight = true;
   const epoch = auto.epoch;
   try {
-    void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd);
+    void window.crane.folderSize.invalidate(sizeTarget(pane.backend), pane.cwd).catch(() => {});
     await navigate(id, pane.cwd, "none", undefined, { quiet: true });
   } finally {
     // A reset (backend swap or user navigation) already handed this pane to a
@@ -630,9 +634,20 @@ export function setSort(id: PaneId, key: SortKey): void {
   }
 }
 
+function prunePaneForVisibility(pane: PaneState, showHidden: boolean, foldersFirst: boolean): PaneState {
+  const visible = visibleEntries(pane.entries, pane.sortKey, pane.sortDir, showHidden, foldersFirst);
+  return { ...pane, ...pruneSelectionToVisible(pane, visible) };
+}
+
 export function setShowHidden(show: boolean): void {
-  setApp({ showHidden: show });
-  void window.crane.prefs.set({ showHidden: show });
+  setApp({
+    showHidden: show,
+    panes: {
+      left: prunePaneForVisibility(state.panes.left, show, state.foldersFirst),
+      right: prunePaneForVisibility(state.panes.right, show, state.foldersFirst),
+    },
+  });
+  void invokeOrToast(window.crane.prefs.set({ showHidden: show }), "Couldn't save preference");
 }
 
 export function setGoToOpen(open: boolean): void {
@@ -904,6 +919,26 @@ export function pushToast(message: string, kind: Toast["kind"] = "error"): numbe
   return toast.id;
 }
 
+export function ipcErrorMessage(err: unknown, fallback = "Operation failed"): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === "string" && err) return err;
+  return fallback;
+}
+
+/**
+ * Run a renderer IPC promise, surfacing rejections as an error toast instead of
+ * leaving an unhandled rejection. Returns `null` when the call fails.
+ */
+export async function invokeOrToast<T>(promise: Promise<T>, context?: string): Promise<T | null> {
+  try {
+    return await promise;
+  } catch (err) {
+    const detail = ipcErrorMessage(err);
+    pushToast(context ? `${context}: ${detail}` : detail, "error");
+    return null;
+  }
+}
+
 function removeToast(id: number): void {
   setApp({ toasts: state.toasts.filter((t) => t.id !== id) });
 }
@@ -974,7 +1009,15 @@ export function moveFocus(id: PaneId, delta: number, extend: boolean, visible: r
 /** Adopt preferences from main at launch and on every prefs:changed event. */
 export function applyPreferences(next: Preferences): void {
   const sortChanged = next.defaultSortKey !== state.defaultSortKey || next.defaultSortDir !== state.defaultSortDir;
+  const hiddenChanged = next.showHidden !== state.showHidden;
+  const panes = hiddenChanged
+    ? {
+        left: prunePaneForVisibility(state.panes.left, next.showHidden, next.foldersFirst),
+        right: prunePaneForVisibility(state.panes.right, next.showHidden, next.foldersFirst),
+      }
+    : state.panes;
   setApp({
+    panes,
     showHidden: next.showHidden,
     defaultConcurrency: next.defaultConcurrency,
     calculateFolderSizes: next.calculateFolderSizes,
@@ -999,20 +1042,52 @@ export function applyPreferences(next: Preferences): void {
 
 export async function initApp(): Promise<void> {
   initLiveRefresh();
-  const [home, folders, vols, prefs] = await Promise.all([
-    window.crane.fs.homeDir(),
-    window.crane.fs.knownFolders(),
-    window.crane.fs.volumes(),
-    window.crane.prefs.get(),
-  ]);
-  setApp({ knownFolders: folders, volumes: vols });
-  applyPreferences(prefs);
-  window.crane.prefs.onChange(applyPreferences);
-  await navigate("left", home, "replace");
+  try {
+    const [homeRes, foldersRes, volsRes, prefsRes] = await Promise.allSettled([
+      window.crane.fs.homeDir(),
+      window.crane.fs.knownFolders(),
+      window.crane.fs.volumes(),
+      window.crane.prefs.get(),
+    ]);
+
+    if (foldersRes.status === "fulfilled" || volsRes.status === "fulfilled") {
+      setApp({
+        ...(foldersRes.status === "fulfilled" ? { knownFolders: foldersRes.value } : {}),
+        ...(volsRes.status === "fulfilled" ? { volumes: volsRes.value } : {}),
+      });
+    }
+    if (foldersRes.status === "rejected") {
+      pushToast(`Couldn't load sidebar folders: ${ipcErrorMessage(foldersRes.reason)}`, "error");
+    }
+    if (volsRes.status === "rejected") {
+      pushToast(`Couldn't load volumes: ${ipcErrorMessage(volsRes.reason)}`, "error");
+    }
+
+    if (prefsRes.status === "fulfilled") {
+      applyPreferences(prefsRes.value);
+    } else {
+      pushToast(`Couldn't load preferences: ${ipcErrorMessage(prefsRes.reason)}`, "error");
+    }
+    window.crane.prefs.onChange(applyPreferences);
+
+    if (homeRes.status === "fulfilled") {
+      await navigate("left", homeRes.value, "replace");
+    } else {
+      const message = ipcErrorMessage(homeRes.reason, "Couldn't open home folder");
+      setPane("left", { loading: false, error: { path: "", message } });
+      pushToast(`Couldn't open home folder: ${message}`, "error");
+    }
+  } catch (err) {
+    const message = ipcErrorMessage(err, "Couldn't initialize app");
+    setPane("left", { loading: false, error: { path: "", message } });
+    pushToast(message, "error");
+  }
 }
 
 export function loadVolumes(): void {
-  void window.crane.fs.volumes().then((vols) => setApp({ volumes: vols }));
+  void invokeOrToast(window.crane.fs.volumes(), "Couldn't refresh volumes").then((vols) => {
+    if (vols) setApp({ volumes: vols });
+  });
 }
 
 /** Eject a volume, refresh the sidebar, and move any pane inside it back Home. */

@@ -12,6 +12,44 @@ import { isWebDav } from "@shared/sftp/sftp.utils";
 import { mapLimit } from "../../utils/concurrency";
 
 const SYMLINK_STAT_CONCURRENCY = 8;
+export const DEFAULT_BROWSE_TIMEOUT_MS = 20_000;
+
+function timeoutError(message: string): NodeJS.ErrnoException {
+  const err: NodeJS.ErrnoException = new Error(message);
+  err.code = "ETIMEDOUT";
+  return err;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string, onTimeout?: () => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        onTimeout?.();
+      } catch {
+        // Ignore cleanup errors on timeout.
+      }
+      reject(timeoutError(message));
+    }, timeoutMs);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
 
 function joinRemote(dir: string, name: string): string {
   return dir === "/" ? `/${name}` : `${dir}/${name}`;
@@ -48,21 +86,78 @@ export class SftpService {
   private scp: ScpService;
   private smb: SmbService;
   private webdav: WebDavService;
+  private timeoutMs: number;
 
-  constructor(private sessions: SessionManager) {
+  constructor(
+    private sessions: SessionManager,
+    options?: { timeoutMs?: number },
+  ) {
+    this.timeoutMs = options?.timeoutMs ?? DEFAULT_BROWSE_TIMEOUT_MS;
     this.s3 = new S3Service(sessions);
     this.scp = new ScpService(sessions);
     this.smb = new SmbService(sessions);
     this.webdav = new WebDavService(sessions);
   }
 
-  private sftp(sessionId: string): SFTPWrapper {
+  private async getBrowseChannel(sessionId: string): Promise<SFTPWrapper> {
+    if (typeof this.sessions.ensureBrowseChannel === "function") {
+      return this.sessions.ensureBrowseChannel(sessionId);
+    }
     return this.sessions.browseChannel(sessionId);
   }
 
-  private withFtp<T>(sessionId: string, fn: (client: FtpClient) => Promise<T>): Promise<T> {
+  private async runSftp<T>(
+    sessionId: string,
+    label: string,
+    op: (sftp: SFTPWrapper, resolve: (value: T) => void, reject: (err: Error) => void) => void,
+  ): Promise<T> {
+    const sftp = await this.getBrowseChannel(sessionId);
+    return this.runOnSftp(sessionId, sftp, label, op);
+  }
+
+  private runOnSftp<T>(
+    sessionId: string,
+    sftp: SFTPWrapper,
+    label: string,
+    op: (sftp: SFTPWrapper, resolve: (value: T) => void, reject: (err: Error) => void) => void,
+  ): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this.sessions.invalidateBrowseChannel?.(sessionId, sftp);
+        reject(timeoutError(`SFTP ${label} timed out`));
+      }, this.timeoutMs);
+      timer.unref?.();
+      const finishResolve = (value: T): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const finishReject = (err: Error): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
+      try {
+        op(sftp, finishResolve, finishReject);
+      } catch (err) {
+        finishReject(err as Error);
+      }
+    });
+  }
+
+  private withFtp<T>(sessionId: string, label: string, fn: (client: FtpClient) => Promise<T>): Promise<T> {
     const previous = this.ftpTails.get(sessionId) ?? Promise.resolve();
-    const operation = previous.catch(() => {}).then(() => fn(this.sessions.browseFtpClient(sessionId)));
+    const operation = previous
+      .catch(() => {})
+      .then(() => {
+        const ftp = this.sessions.browseFtpClient(sessionId);
+        return withTimeout(fn(ftp), this.timeoutMs, `FTP ${label} timed out`, () => ftp.close());
+      });
     const tail = operation.then(
       () => undefined,
       () => undefined,
@@ -81,12 +176,15 @@ export class SftpService {
     if (this.sessions.protocol(sessionId) === "scp") return this.scp.list(sessionId, dirPath);
     if (this.sessions.protocol(sessionId) !== "sftp") {
       assertSafeFtpPath(dirPath);
-      const entries = await this.withFtp(sessionId, (ftp) => ftp.list(dirPath));
+      const entries = await this.withFtp(sessionId, "list", (ftp) => ftp.list(dirPath));
       return { path: dirPath, entries: entries.map((entry) => ftpEntry(dirPath, entry)), availBytes: null };
     }
-    const sftp = this.sftp(sessionId);
-    const raw = await new Promise<{ filename: string; attrs: { size: number; mtime: number; mode: number } }[]>(
-      (resolve, reject) => sftp.readdir(dirPath, (err, entries) => (err ? reject(err) : resolve(entries))),
+    const sftp = await this.getBrowseChannel(sessionId);
+    const raw = await this.runOnSftp<{ filename: string; attrs: { size: number; mtime: number; mode: number } }[]>(
+      sessionId,
+      sftp,
+      "readdir",
+      (ch, resolve, reject) => ch.readdir(dirPath, (err, entries) => (err ? reject(err) : resolve(entries))),
     );
 
     const entries: Entry[] = raw.map((r) => {
@@ -106,7 +204,7 @@ export class SftpService {
     const links = entries.filter((e) => e.kind === "symlink");
     await mapLimit(links, SYMLINK_STAT_CONCURRENCY, async (entry) => {
       try {
-        const stats = await this.statRaw(sftp, entry.path);
+        const stats = await this.statRaw(sessionId, sftp, entry.path);
         entry.targetKind = kindFromMode(stats.mode) === "dir" ? "dir" : "file";
         entry.size = stats.size;
         entry.mtimeMs = stats.mtime * 1000;
@@ -118,8 +216,10 @@ export class SftpService {
     return { path: dirPath, entries, availBytes: null };
   }
 
-  private statRaw(sftp: SFTPWrapper, p: string): Promise<{ size: number; mtime: number; mode: number }> {
-    return new Promise((resolve, reject) => sftp.stat(p, (err, stats) => (err ? reject(err) : resolve(stats))));
+  private statRaw(sessionId: string, sftp: SFTPWrapper, p: string): Promise<{ size: number; mtime: number; mode: number }> {
+    return this.runOnSftp(sessionId, sftp, "stat", (ch, resolve, reject) =>
+      ch.stat(p, (err, stats) => (err ? reject(err) : resolve(stats))),
+    );
   }
 
   async stat(sessionId: string, p: string): Promise<Entry> {
@@ -135,7 +235,9 @@ export class SftpService {
       const slash = p.lastIndexOf("/");
       const parent = slash <= 0 ? "/" : p.slice(0, slash);
       const name = p.slice(slash + 1);
-      const found = await this.withFtp(sessionId, async (ftp) => (await ftp.list(parent)).find((entry) => entry.name === name));
+      const found = await this.withFtp(sessionId, "stat", async (ftp) =>
+        (await ftp.list(parent)).find((entry) => entry.name === name),
+      );
       if (!found) {
         const err: NodeJS.ErrnoException = new Error(`Remote path not found: ${p}`);
         err.code = "ENOENT";
@@ -143,16 +245,19 @@ export class SftpService {
       }
       return ftpEntry(parent, found);
     }
-    const sftp = this.sftp(sessionId);
-    const lstats = await new Promise<{ size: number; mtime: number; mode: number }>((resolve, reject) =>
-      sftp.lstat(p, (err, stats) => (err ? reject(err) : resolve(stats))),
+    const sftp = await this.getBrowseChannel(sessionId);
+    const lstats = await this.runOnSftp<{ size: number; mtime: number; mode: number }>(
+      sessionId,
+      sftp,
+      "lstat",
+      (ch, resolve, reject) => ch.lstat(p, (err, stats) => (err ? reject(err) : resolve(stats))),
     );
     const kind = kindFromMode(lstats.mode);
     let targetKind: Entry["targetKind"];
     let stats = lstats;
     if (kind === "symlink") {
       try {
-        stats = await this.statRaw(sftp, p);
+        stats = await this.statRaw(sessionId, sftp, p);
         targetKind = kindFromMode(stats.mode) === "dir" ? "dir" : "file";
       } catch {
         targetKind = "unknown";
@@ -178,13 +283,14 @@ export class SftpService {
     if (this.sessions.protocol(sessionId) === "scp") return this.scp.realpath(sessionId, p);
     if (this.sessions.protocol(sessionId) !== "sftp") {
       assertSafeFtpPath(p);
-      return this.withFtp(sessionId, async (ftp) => {
+      return this.withFtp(sessionId, "realpath", async (ftp) => {
         await ftp.cd(p);
         return ftp.pwd();
       });
     }
-    const sftp = this.sftp(sessionId);
-    return new Promise((resolve, reject) => sftp.realpath(p, (err, resolved) => (err ? reject(err) : resolve(resolved))));
+    return this.runSftp(sessionId, "realpath", (ch, resolve, reject) =>
+      ch.realpath(p, (err, resolved) => (err ? reject(err) : resolve(resolved))),
+    );
   }
 
   mkdir(sessionId: string, p: string): Promise<void> {
@@ -194,10 +300,9 @@ export class SftpService {
     if (this.sessions.protocol(sessionId) === "scp") return this.scp.mkdir(sessionId, p);
     if (this.sessions.protocol(sessionId) !== "sftp") {
       assertSafeFtpPath(p);
-      return this.withFtp(sessionId, (ftp) => ftp.ensureDir(p));
+      return this.withFtp(sessionId, "mkdir", (ftp) => ftp.ensureDir(p));
     }
-    const sftp = this.sftp(sessionId);
-    return new Promise((resolve, reject) => sftp.mkdir(p, (err) => (err ? reject(err) : resolve())));
+    return this.runSftp(sessionId, "mkdir", (ch, resolve, reject) => ch.mkdir(p, (err) => (err ? reject(err) : resolve())));
   }
 
   /** Create "untitled folder" (auto-numbered) inside dirPath; returns name. */
@@ -231,17 +336,21 @@ export class SftpService {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
       }
-      await this.withFtp(sessionId, (ftp) => ftp.rename(from, to));
+      await this.withFtp(sessionId, "rename", (ftp) => ftp.rename(from, to));
       return;
     }
-    const sftp = this.sftp(sessionId);
-    const exists = await new Promise<boolean>((resolve) => sftp.lstat(to, (err) => resolve(!err)));
+    const sftp = await this.getBrowseChannel(sessionId);
+    const exists = await this.runOnSftp<boolean>(sessionId, sftp, "lstat", (ch, resolve) =>
+      ch.lstat(to, (err) => resolve(!err)),
+    );
     if (exists) {
       const err: NodeJS.ErrnoException = new Error(`"${to.slice(to.lastIndexOf("/") + 1)}" already exists`);
       err.code = "EEXIST";
       throw err;
     }
-    await new Promise<void>((resolve, reject) => sftp.rename(from, to, (err) => (err ? reject(err) : resolve())));
+    await this.runOnSftp<void>(sessionId, sftp, "rename", (ch, resolve, reject) =>
+      ch.rename(from, to, (err) => (err ? reject(err) : resolve())),
+    );
   }
 
   /**
@@ -256,26 +365,30 @@ export class SftpService {
     if (this.sessions.protocol(sessionId) !== "sftp") {
       assertSafeFtpPath(p);
       const entry = await this.stat(sessionId, p);
-      await this.withFtp(sessionId, async (ftp) => {
+      await this.withFtp(sessionId, "remove", async (ftp) => {
         if (entry.kind === "dir") await ftp.removeDir(p);
         else await ftp.remove(p);
       });
       return;
     }
-    const sftp = this.sftp(sessionId);
-    const lstats = await new Promise<{ mode: number }>((resolve, reject) =>
-      sftp.lstat(p, (err, stats) => (err ? reject(err) : resolve(stats))),
+    const sftp = await this.getBrowseChannel(sessionId);
+    const lstats = await this.runOnSftp<{ mode: number }>(sessionId, sftp, "lstat", (ch, resolve, reject) =>
+      ch.lstat(p, (err, stats) => (err ? reject(err) : resolve(stats))),
     );
     if (isDirMode(lstats.mode)) {
-      const entries = await new Promise<{ filename: string }[]>((resolve, reject) =>
-        sftp.readdir(p, (err, list) => (err ? reject(err) : resolve(list))),
+      const entries = await this.runOnSftp<{ filename: string }[]>(sessionId, sftp, "readdir", (ch, resolve, reject) =>
+        ch.readdir(p, (err, list) => (err ? reject(err) : resolve(list))),
       );
       for (const entry of entries) {
         await this.removeRecursive(sessionId, joinRemote(p, entry.filename));
       }
-      await new Promise<void>((resolve, reject) => sftp.rmdir(p, (err) => (err ? reject(err) : resolve())));
+      await this.runOnSftp<void>(sessionId, sftp, "rmdir", (ch, resolve, reject) =>
+        ch.rmdir(p, (err) => (err ? reject(err) : resolve())),
+      );
     } else {
-      await new Promise<void>((resolve, reject) => sftp.unlink(p, (err) => (err ? reject(err) : resolve())));
+      await this.runOnSftp<void>(sessionId, sftp, "unlink", (ch, resolve, reject) =>
+        ch.unlink(p, (err) => (err ? reject(err) : resolve())),
+      );
     }
   }
 
@@ -290,12 +403,13 @@ export class SftpService {
     if (this.sessions.protocol(sessionId) === "scp") return this.scp.chmod(sessionId, p, mode);
     if (this.sessions.protocol(sessionId) !== "sftp") {
       assertSafeFtpPath(p);
-      return this.withFtp(sessionId, async (ftp) => {
+      return this.withFtp(sessionId, "chmod", async (ftp) => {
         await ftp.send(`SITE CHMOD ${(mode & 0o7777).toString(8)} ${p}`);
       });
     }
-    const sftp = this.sftp(sessionId);
-    return new Promise((resolve, reject) => sftp.chmod(p, mode & 0o7777, (err) => (err ? reject(err) : resolve())));
+    return this.runSftp(sessionId, "chmod", (ch, resolve, reject) =>
+      ch.chmod(p, mode & 0o7777, (err) => (err ? reject(err) : resolve())),
+    );
   }
 
   /** Read up to maxBytes; used for inspector previews. */
@@ -327,7 +441,11 @@ export class SftpService {
       });
       let broken = false;
       try {
-        await lease.client.downloadTo(output, p);
+        await withTimeout(lease.client.downloadTo(output, p), this.timeoutMs, "FTP preview read timed out", () => {
+          broken = true;
+          lease.client.close();
+          output.destroy();
+        });
       } catch (err) {
         if (!reachedLimit) {
           broken = true;
@@ -338,21 +456,42 @@ export class SftpService {
       }
       return Buffer.concat(chunks);
     }
-    const sftp = this.sftp(sessionId);
+    const sftp = await this.getBrowseChannel(sessionId);
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       let total = 0;
+      let settled = false;
       const stream = sftp.createReadStream(p, { autoClose: true });
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        stream.destroy();
+        this.sessions.invalidateBrowseChannel?.(sessionId, sftp);
+        reject(timeoutError("SFTP readBytes timed out"));
+      }, this.timeoutMs);
+      timer.unref?.();
+      const finishResolve = (buf: Buffer): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(buf);
+      };
+      const finishReject = (err: Error): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
       stream.on("data", (chunk: Buffer) => {
         chunks.push(chunk);
         total += chunk.length;
         if (total >= maxBytes) {
           stream.destroy();
-          resolve(Buffer.concat(chunks).subarray(0, maxBytes));
+          finishResolve(Buffer.concat(chunks).subarray(0, maxBytes));
         }
       });
-      stream.on("end", () => resolve(Buffer.concat(chunks)));
-      stream.on("error", (err: Error) => reject(err));
+      stream.on("end", () => finishResolve(Buffer.concat(chunks)));
+      stream.on("error", (err: Error) => finishReject(err));
     });
   }
 }

@@ -38,6 +38,7 @@ import { formatBytes } from "@/lib/format.utils";
 import { isSsh } from "@shared/sftp/sftp.utils";
 import { localPaneCount } from "@/lib/local-pane.utils";
 import { paneHostLabel } from "@/lib/pane-host.utils";
+import { resolveGoToPath } from "@/lib/goto.utils";
 import { toggleTerminal } from "@/store/terminal.store";
 import { useKeybindings } from "@/store/keybinding.store";
 import { visibleEntries } from "@/lib/entry.utils";
@@ -343,13 +344,17 @@ function PathRow({
               return;
             }
             setError(null);
-            void navigate(paneId, lib.normalize(target)).then((ok) => {
-              if (ok) {
-                setEditing(false);
-                return;
-              }
-              setError(getState().panes[paneId].error?.message ?? "Couldn’t open that path");
-            });
+            const knownHome = getState().knownFolders?.home;
+            const getHome = (): Promise<string> => (knownHome ? Promise.resolve(knownHome) : window.crane.fs.homeDir());
+            void resolveGoToPath(target, backend.kind, getHome)
+              .then((resolved) => navigate(paneId, resolved))
+              .then((ok) => {
+                if (ok) {
+                  setEditing(false);
+                  return;
+                }
+                setError(getState().panes[paneId].error?.message ?? "Couldn’t open that path");
+              });
           }}
         >
           <input
@@ -486,9 +491,12 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
 
   const counts = useMemo(() => {
     const items = `${visible.length} item${visible.length === 1 ? "" : "s"}`;
-    const sel = pane.selected.size;
+    let sel = 0;
+    for (const entry of visible) {
+      if (pane.selected.has(entry.name)) sel++;
+    }
     return sel > 0 ? `${sel} of ${visible.length} selected` : items;
-  }, [visible.length, pane.selected.size]);
+  }, [visible, pane.selected]);
 
   const statusLeft =
     pane.view === "terminal" && pane.backend.kind === "sftp"

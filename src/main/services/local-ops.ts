@@ -1,4 +1,4 @@
-import { basename, dirname, extname, join } from "path";
+import { basename, dirname, join } from "path";
 import { execFile } from "node:child_process";
 import { promises as fs } from "fs";
 import { rename } from "./local-rename";
@@ -34,53 +34,10 @@ export async function mkdirUnique(parentDir: string): Promise<string> {
   throw new Error("Could not find a free folder name");
 }
 
-export async function mkdir(p: string): Promise<void> {
-  await fs.mkdir(p);
-}
-
 export async function trash(paths: string[]): Promise<void> {
   for (const p of paths) {
     await shell.trashItem(p);
   }
-}
-
-async function copyOne(src: string, destDir: string): Promise<string> {
-  const dest = join(destDir, basename(src));
-  if (src === dest) {
-    const ext = extname(src);
-    const stem = basename(src, ext);
-    for (let i = 1; i < 1000; i++) {
-      const name = i === 1 ? `${stem} copy${ext}` : `${stem} copy ${i}${ext}`;
-      const candidate = join(destDir, name);
-      if (!(await exists(candidate))) {
-        await fs.cp(src, candidate, {
-          recursive: true,
-          errorOnExist: true,
-          force: false,
-          preserveTimestamps: true,
-        });
-        return candidate;
-      }
-    }
-    throw new Error("Could not find a free name for the copy");
-  }
-  if (await exists(dest)) throw eexist(dest);
-  await fs.cp(src, dest, {
-    recursive: true,
-    errorOnExist: true,
-    force: false,
-    preserveTimestamps: true,
-  });
-  return dest;
-}
-
-/** Copy each source into destDir. Returns created paths. Never overwrites. */
-export async function copyMany(sources: string[], destDir: string): Promise<string[]> {
-  const out: string[] = [];
-  for (const src of sources) {
-    out.push(await copyOne(src, destDir));
-  }
-  return out;
 }
 
 /** Move each source into destDir. Returns new paths. Never overwrites. */

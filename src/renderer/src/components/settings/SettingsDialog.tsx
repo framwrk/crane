@@ -75,8 +75,15 @@ import {
 import { activateUpdateButton, useUpdateState } from "@/store/update.store";
 import { commitGlassDraft, setGlassDraft } from "@/lib/theme.utils";
 import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
+import {
+  invokeOrToast,
+  pushToast,
+  setAddingFavorite,
+  setEditingFavorite,
+  setSettingsOpen,
+  useAppState,
+} from "@/store/pane.store";
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
-import { pushToast, setAddingFavorite, setEditingFavorite, setSettingsOpen, useAppState } from "@/store/pane.store";
 import { removeFavorite, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
 import {
   speedLimitBounds,
@@ -330,7 +337,7 @@ function LinkRow({
         "focus-visible:ring-ring/55 relative flex min-h-10 w-full items-center gap-4 px-3 py-2 text-left outline-none hover:bg-[var(--fill-hover)] focus-visible:ring-2 focus-visible:ring-inset",
         separated && "before:absolute before:inset-x-3 before:top-0 before:h-[0.5px] before:bg-[var(--hairline)]",
       )}
-      onClick={() => void window.crane.app.openExternal(href)}
+      onClick={() => void invokeOrToast(window.crane.app.openExternal(href), "Couldn't open link")}
     >
       <span className="min-w-0 flex-1">
         <span className="text-foreground block text-[13px] leading-[18px]">{label}</span>
@@ -1361,7 +1368,7 @@ function AppearancePanel({
   systemVersion,
 }: {
   prefs: Preferences;
-  save: (patch: Partial<Preferences>) => Promise<Preferences>;
+  save: (patch: Partial<Preferences>) => Promise<Preferences | null>;
   systemVersion: string | null;
 }): React.JSX.Element {
   const reducedTransparency = useReducedTransparency();
@@ -1413,19 +1420,19 @@ function AppearancePanel({
   function commitStrength(value: number): void {
     setDraftStrength(value);
     const revision = beginGlassSave(saves.current, "strength", value);
-    void save({ glassStrength: value })
-      .then(() => {
-        const result = settleGlassSave(saves.current, "strength", revision, value, "success");
-        if (!mounted.current || !result.clearDraft) return;
-        setDraftStrength(null);
-        commitGlassDraft({ strength: value });
-      })
-      .catch(() => {
+    void save({ glassStrength: value }).then((saved) => {
+      if (saved === null) {
         const result = settleGlassSave(saves.current, "strength", revision, value, "failure");
         if (!mounted.current || !result.clearDraft || result.rollback === null) return;
         setDraftStrength(null);
         commitGlassDraft({ strength: result.rollback });
-      });
+        return;
+      }
+      const result = settleGlassSave(saves.current, "strength", revision, value, "success");
+      if (!mounted.current || !result.clearDraft) return;
+      setDraftStrength(null);
+      commitGlassDraft({ strength: value });
+    });
   }
 
   function changeColor(value: number): void {
@@ -1437,19 +1444,19 @@ function AppearancePanel({
   function commitColor(value: number): void {
     setDraftColor(value);
     const revision = beginGlassSave(saves.current, "color", value);
-    void save({ glassColor: value })
-      .then(() => {
-        const result = settleGlassSave(saves.current, "color", revision, value, "success");
-        if (!mounted.current || !result.clearDraft) return;
-        setDraftColor(null);
-        commitGlassDraft({ color: value });
-      })
-      .catch(() => {
+    void save({ glassColor: value }).then((saved) => {
+      if (saved === null) {
         const result = settleGlassSave(saves.current, "color", revision, value, "failure");
         if (!mounted.current || !result.clearDraft || result.rollback === null) return;
         setDraftColor(null);
         commitGlassDraft({ color: result.rollback });
-      });
+        return;
+      }
+      const result = settleGlassSave(saves.current, "color", revision, value, "success");
+      if (!mounted.current || !result.clearDraft) return;
+      setDraftColor(null);
+      commitGlassDraft({ color: value });
+    });
   }
 
   return (
@@ -2471,7 +2478,7 @@ function AdvancedPanel({
             className="h-7 rounded-[8px] px-3"
             disabled={dbPath === null}
             onClick={() => {
-              if (dbPath !== null) void window.crane.fs.reveal(dbPath);
+              if (dbPath !== null) void invokeOrToast(window.crane.fs.reveal(dbPath), "Couldn't reveal database");
             }}
           >
             Reveal
@@ -2546,7 +2553,7 @@ function AboutPanel({
             variant="outline"
             className="h-7 rounded-[8px] px-3"
             aria-describedby="note-log-file-desc"
-            onClick={() => void window.crane.app.revealLog()}
+            onClick={() => void invokeOrToast(window.crane.app.revealLog(), "Couldn't open log folder")}
           >
             Reveal in Finder
           </Button>
@@ -2576,7 +2583,7 @@ function AboutPanel({
             size="xs"
             variant="outline"
             className="h-7 rounded-[8px] px-3"
-            onClick={() => void window.crane.app.openExternal(LICENSE_URL)}
+            onClick={() => void invokeOrToast(window.crane.app.openExternal(LICENSE_URL), "Couldn't open link")}
           >
             Apache 2.0
           </Button>
@@ -3331,7 +3338,9 @@ export function SettingsDialog(): React.JSX.Element {
     function adopt(next: Preferences): void {
       setPrefs(next);
     }
-    void window.crane.prefs.get().then(adopt);
+    void invokeOrToast(window.crane.prefs.get(), "Couldn't load settings").then((next) => {
+      if (next) adopt(next);
+    });
     void window.crane.app
       .databasePath()
       .then(setDbPath)
@@ -3419,11 +3428,10 @@ export function SettingsDialog(): React.JSX.Element {
     }
   }
 
-  function save(patch: Partial<Preferences>): Promise<Preferences> {
-    return window.crane.prefs.set(patch).then((next) => {
-      setPrefs(next);
-      return next;
-    });
+  async function save(patch: Partial<Preferences>): Promise<Preferences | null> {
+    const next = await invokeOrToast(window.crane.prefs.set(patch), "Couldn't save setting");
+    if (next) setPrefs(next);
+    return next;
   }
 
   function copyDbPath(): void {

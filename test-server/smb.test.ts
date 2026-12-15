@@ -272,7 +272,6 @@ describe("SmbEndpoint", () => {
     for await (const chunk of bounded) boundedChunks.push(chunk as Buffer);
     expect(Buffer.concat(boundedChunks).toString()).toBe("ne");
     expect(await endpoint.statOrNull("/nope")).toBeNull();
-    expect(await endpoint.listNames("/nope")).toEqual([]);
     await endpoint.removeFile("/nope");
     expect((await endpoint.listEntries("/dest")).map((entry) => [entry.name, entry.stat.isDir])).toEqual([
       ["sub", true],

@@ -178,7 +178,8 @@ test(
       assert.equal(result.state, "completed", JSON.stringify(result.errors));
       assert.equal(result.doneFiles, 2100);
       assert.equal(result.totalFiles, 2100);
-      assert.equal(result.skippedFiles, 1);
+      assert.equal(result.skippedFiles, 0);
+      assert.equal(result.skippedSymlinks, 1);
       assert.equal(
         result.doneBytes,
         files.reduce((sum, [, b]) => sum + b.length, 0),
@@ -2024,3 +2025,27 @@ test(
   },
   { timeout: 20000 },
 );
+
+test("skipped symlinks are counted separately from skippedFiles on job and item snapshots", async () => {
+  const f = await fixture();
+  try {
+    await fs.mkdir(`${f.source}/mix`, { recursive: true });
+    await fs.writeFile(`${f.source}/mix/real.txt`, "hello");
+    await fs.symlink(`${f.source}/mix/real.txt`, `${f.source}/mix/link.txt`);
+    const h = harness(f.local, f.local, "replace");
+    const result = await h.run(f.source, f.dest, ["mix"]);
+    assert.equal(result.state, "completed", JSON.stringify(result.errors));
+    assert.equal(result.totalFiles, 1);
+    assert.equal(result.doneFiles, 1);
+    assert.equal(result.skippedFiles, 0);
+    assert.equal(result.skippedSymlinks, 1);
+    assert(result.doneFiles + result.skippedFiles <= result.totalFiles);
+    assert.equal(result.items.length, 1);
+    assert.equal(result.items[0].totalFiles, 1);
+    assert.equal(result.items[0].doneFiles, 1);
+    assert.equal(result.items[0].skippedFiles, 0);
+    assert.equal(result.items[0].skippedSymlinks, 1);
+  } finally {
+    await f.cleanup();
+  }
+});

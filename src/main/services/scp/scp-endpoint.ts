@@ -26,7 +26,6 @@ function statFrom(stat: Pick<RawStat, "mode" | "size" | "mtimeMs">): EndpointSta
 
 /** SCP has no offsets: every transfer streams the whole file, so retries restart at byte 0. */
 export class ScpEndpoint implements TransferEndpoint {
-  kind = "sftp" as const;
   supportsRanges = false;
   writesMeta = true;
 
@@ -47,15 +46,6 @@ export class ScpEndpoint implements TransferEndpoint {
   async statOrNull(p: string): Promise<EndpointStat | null> {
     const stat = await statScpOrNull(this.connection, p, META_TIMEOUT_MS);
     return stat ? statFrom(stat) : null;
-  }
-
-  async listNames(dir: string): Promise<string[]> {
-    try {
-      return (await listScp(this.connection, dir, META_TIMEOUT_MS)).map((entry) => entry.name);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw err;
-    }
   }
 
   async listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]> {

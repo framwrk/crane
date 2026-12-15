@@ -40,7 +40,6 @@ function abortWith(stream: Readable | TransferWriteStream, signal: AbortSignal |
 }
 
 export class WebDavEndpoint implements TransferEndpoint {
-  kind = "sftp" as const;
   supportsRanges = false;
   writesMeta = false;
 
@@ -63,17 +62,6 @@ export class WebDavEndpoint implements TransferEndpoint {
     return this.run(async (connection) => {
       const entry = await statWebDavOrNull(connection, p);
       return entry ? statFrom(entry) : null;
-    });
-  }
-
-  listNames(dir: string): Promise<string[]> {
-    return this.run(async (connection) => {
-      try {
-        return (await listWebDav(connection, dir)).map((entry) => entry.name);
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
-        throw err;
-      }
     });
   }
 

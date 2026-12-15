@@ -171,8 +171,8 @@ export function setPreferences(patch: Partial<Preferences>): Preferences {
 }
 
 /**
- * Raw access for keys outside the typed `Preferences` set — the update
- * checker's last-check bookkeeping (`updates.lastCheck`).
+ * Raw access for keys outside the typed `Preferences` set (for example,
+ * persisted window bounds in `window-state.ts`).
  *
  * These store the string verbatim, where the typed accessors above store JSON.
  * The two happen to coincide for booleans and numbers, but not for strings, so

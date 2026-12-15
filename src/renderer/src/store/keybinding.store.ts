@@ -66,7 +66,10 @@ export function initKeybindings(): void {
   if (bound) return;
   bound = true;
   rebuildLookup(state.effective);
-  void window.crane.keybindings.get().then(adopt);
+  void window.crane.keybindings
+    .get()
+    .then(adopt)
+    .catch(() => {});
   window.crane.keybindings.onChange(adopt);
 }
 

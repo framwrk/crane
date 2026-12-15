@@ -24,11 +24,6 @@ export function parseVersion(input: string): ParsedVersion | null {
   return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
 }
 
-/** True when `input` is a well-formed MAJOR.MINOR.PATCH version. */
-export function isValidVersion(input: string): boolean {
-  return parseVersion(input) !== null;
-}
-
 /**
  * negative: a < b, 0: equal or incomparable, positive: a > b.
  *

@@ -3,7 +3,7 @@ import { getState, navigate, setGoToOpen, useAppState } from "@/store/pane.store
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { localPath } from "@shared/path/path.utils";
+import { resolveGoToPath } from "@/lib/goto.utils";
 
 /** ⌘⇧G "Go to Folder" dialog, navigating the active pane. */
 export function GoToDialog(): React.JSX.Element {
@@ -18,13 +18,18 @@ export function GoToDialog(): React.JSX.Element {
       return;
     }
     setError(null);
-    void navigate(app.active, localPath.normalize(target)).then((ok) => {
-      if (ok) {
-        setGoToOpen(false);
-        return;
-      }
-      setError(getState().panes[app.active].error?.message ?? "Couldn’t open that path");
-    });
+    const pane = app.panes[app.active];
+    const getHome = (): Promise<string> =>
+      app.knownFolders?.home ? Promise.resolve(app.knownFolders.home) : window.crane.fs.homeDir();
+    void resolveGoToPath(target, pane.backend.kind, getHome)
+      .then((resolved) => navigate(app.active, resolved))
+      .then((ok) => {
+        if (ok) {
+          setGoToOpen(false);
+          return;
+        }
+        setError(getState().panes[app.active].error?.message ?? "Couldn’t open that path");
+      });
   }
 
   return (

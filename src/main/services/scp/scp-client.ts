@@ -14,6 +14,7 @@ import { Readable, Writable } from "stream";
 import type { TransferWriteStream } from "../transfer/transfer-endpoint";
 
 const ACQUIRE_TIMEOUT_MS = 20_000;
+const DEFAULT_RUN_TIMEOUT_MS = 20_000;
 const MAX_LINE = 4096;
 const MAX_STDERR = 8192;
 /** Startup files (e.g. a chatty ~/.bashrc) may print before the script runs. */
@@ -233,7 +234,7 @@ export class ScpConnection {
   async run(
     script: string,
     what: string,
-    timeoutMs?: number,
+    timeoutMs: number = DEFAULT_RUN_TIMEOUT_MS,
     signal?: AbortSignal,
   ): Promise<{ stdout: Buffer; stderr: string }> {
     const exec = await this.exec(signal);
@@ -244,6 +245,7 @@ export class ScpConnection {
         exec.channel.close();
         reject(scpError("ETIMEDOUT", `${what}: the server did not respond`));
       }, timeoutMs);
+      timer.unref?.();
     });
     try {
       // The channel is the commit boundary: an abort while the lease or the

@@ -1,6 +1,6 @@
 import type { Preferences, RowDensity } from "./prefs.types";
 
-export const DEFAULT_CONCURRENCY = 3;
+export const DEFAULT_CONCURRENCY = 4;
 
 /**
  * OpenSSH's default MaxSessions is 10. Browsing holds one channel and the
@@ -53,7 +53,7 @@ export const MAX_GLASS_COLOR = 100;
 export const DEFAULT_PREFERENCES: Preferences = {
   showHidden: false,
   appearance: "system",
-  defaultConcurrency: 4,
+  defaultConcurrency: DEFAULT_CONCURRENCY,
   calculateFolderSizes: false,
   calculateRemoteFolderSizes: false,
   defaultSortKey: "name",

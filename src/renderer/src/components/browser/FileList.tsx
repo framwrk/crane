@@ -99,7 +99,8 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
 
   function onRowDragStart(e: React.DragEvent, entry: Entry): void {
     pendingCollapse.current = null;
-    const names = pane.selected.has(entry.name) ? [...pane.selected] : [entry.name];
+    const visibleNames = new Set(visible.map((v) => v.name));
+    const names = pane.selected.has(entry.name) ? [...pane.selected].filter((n) => visibleNames.has(n)) : [entry.name];
     if (!pane.selected.has(entry.name)) selectOnly(paneId, entry.name);
     activeDrag = { pane: paneId, names };
     e.dataTransfer.setData(DND_MIME, JSON.stringify({ pane: paneId, names } satisfies DragPayload));
@@ -124,7 +125,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
     return true;
   }
 
-  function onDrop(e: React.DragEvent, destDir?: string): void {
+  function onDrop(e: React.DragEvent, destDir?: string, destName?: string): void {
     e.preventDefault();
     e.stopPropagation();
     setDropTarget(null);
@@ -132,7 +133,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
     const payload = readDragPayload(e);
     if (payload) {
       if (payload.pane === paneId && destDir === undefined) return;
-      if (payload.pane === paneId && destDir !== undefined && payload.names.includes(destDir)) return;
+      if (payload.pane === paneId && destName !== undefined && payload.names.includes(destName)) return;
       void enqueuePaneCopy(payload.pane, paneId, payload.names, destDir);
       return;
     }
@@ -321,7 +322,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
                 if (dropTarget === entry.name) setDropTarget(null);
               }}
               onDrop={(e) => {
-                if (isDroppableDir(entry)) onDrop(e, entry.path);
+                if (isDroppableDir(entry)) onDrop(e, entry.path, entry.name);
               }}
               onMouseDown={(e) => onRowMouseDown(e, entry)}
               onClick={(e) => onRowClick(e, entry)}

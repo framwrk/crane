@@ -55,11 +55,9 @@ export interface TransferWriteStream extends Writable {
 export interface TransferEndpoint {
   /** Supports bounded reads and writing at a confirmed checkpoint. */
   supportsRanges?: boolean;
-  kind: "local" | "sftp";
   statOrNull(p: string): Promise<EndpointStat | null>;
   fileVersion?(p: string): Promise<{ size: number; mtimeMs: number; etag?: string }>;
   fileSize?(p: string): Promise<number>;
-  listNames(dir: string): Promise<string[]>;
   /** Names + kinds, for enumeration. */
   listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]>;
   mkdirp(p: string): Promise<void>;
@@ -82,7 +80,6 @@ export const joinPath = join;
 
 class LocalEndpoint implements TransferEndpoint {
   supportsRanges = true;
-  kind = "local" as const;
 
   async statOrNull(p: string): Promise<EndpointStat | null> {
     try {
@@ -96,15 +93,6 @@ class LocalEndpoint implements TransferEndpoint {
       };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw err;
-    }
-  }
-
-  async listNames(dir: string): Promise<string[]> {
-    try {
-      return await fs.readdir(dir);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
       throw err;
     }
   }
@@ -191,7 +179,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 class SftpEndpoint implements TransferEndpoint {
-  kind = "sftp" as const;
   supportsRanges = true;
   writesMeta = true;
 
@@ -228,18 +215,6 @@ class SftpEndpoint implements TransferEndpoint {
               isDir: isDirMode(stats.mode),
               isSymlink: isSymlinkMode(stats.mode),
             });
-          });
-        }),
-    );
-  }
-
-  listNames(dir: string): Promise<string[]> {
-    return this.withMeta(
-      (sftp) =>
-        new Promise((resolve, reject) => {
-          sftp.readdir(dir, (err, entries) => {
-            if (err) return (err as { code?: number }).code === 2 ? resolve([]) : reject(err);
-            resolve(entries.map((e) => e.filename));
           });
         }),
     );
@@ -290,7 +265,7 @@ class SftpEndpoint implements TransferEndpoint {
 
   async createReadStream(p: string, options: ReadOptions = {}): Promise<Readable> {
     options.signal?.throwIfAborted();
-    const lease = await this.sessions.acquireTransferChannel(this.sessionId);
+    const lease = await this.sessions.acquireTransferChannel(this.sessionId, options.signal);
     // Abort even while OPEN is pending; a dead channel may never call it back.
     const abortOpen = (): void => lease.release(true);
     options.signal?.addEventListener("abort", abortOpen, { once: true });
@@ -334,8 +309,12 @@ class SftpEndpoint implements TransferEndpoint {
 
   async createWriteStream(p: string, mode?: number, options: WriteOptions = {}): Promise<TransferWriteStream> {
     options.signal?.throwIfAborted();
-    const lease = await this.sessions.acquireTransferChannel(this.sessionId);
+    const lease = await this.sessions.acquireTransferChannel(this.sessionId, options.signal);
+    // Abort even while OPEN is pending; a dead channel may never call it back.
+    const abortOpen = (): void => lease.release(true);
+    options.signal?.addEventListener("abort", abortOpen, { once: true });
     try {
+      options.signal?.throwIfAborted();
       const stream = await createPipelinedWriteStream(lease.sftp, p, mode, { start: options.start, meta: options.meta });
       let released = false;
       const finish = (broken: boolean): void => {
@@ -357,6 +336,8 @@ class SftpEndpoint implements TransferEndpoint {
     } catch (err) {
       lease.release(true);
       throw err;
+    } finally {
+      options.signal?.removeEventListener("abort", abortOpen);
     }
   }
 
@@ -425,7 +406,6 @@ function checkFtpPath(path: string): void {
 }
 
 class FtpEndpoint implements TransferEndpoint {
-  kind = "sftp" as const;
   constructor(
     private sessions: SessionManager,
     private sessionId: string,
@@ -485,13 +465,6 @@ class FtpEndpoint implements TransferEndpoint {
         if (!info) throw new Error(`Staged file disappeared: ${p}`);
         return info.size;
       }
-    });
-  }
-
-  listNames(dir: string): Promise<string[]> {
-    checkFtpPath(dir);
-    return this.withMeta(async (ftp) => {
-      return (await ftp.list(dir)).map((entry) => entry.name);
     });
   }
 

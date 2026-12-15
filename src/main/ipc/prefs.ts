@@ -4,19 +4,9 @@ import { applyNativeTheme, applyWindowMaterial, getAccentColor } from "../servic
 import { getPreferences, setPreferences } from "../services/prefs-store";
 import type { IpcResult } from "@shared/ipc/ipc.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
+import { handle } from "./handle";
 import { syncSpeedLimit } from "../services/transfer/speed-limit-sync";
 import { transferRateLimiter } from "../services/transfer/transfer-rate-limiter";
-
-function handle<Args extends unknown[], T>(channel: string, fn: (...args: Args) => T | Promise<T>): void {
-  ipcMain.handle(channel, async (_event, ...args): Promise<IpcResult<T>> => {
-    try {
-      return { ok: true, value: await fn(...(args as Args)) };
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      return { ok: false, error: { code: e.code ?? "EUNKNOWN", message: e.message ?? String(err) } };
-    }
-  });
-}
 
 export function registerPrefHandlers(): void {
   handle(PrefChannels.get, () => getPreferences());

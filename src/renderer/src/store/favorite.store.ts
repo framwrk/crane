@@ -8,6 +8,7 @@ import {
   dismissConnectionToast,
   endConnection,
   getState,
+  invokeOrToast,
   isCurrentConnection,
   linkPaneFavorite,
   navigate,
@@ -242,12 +243,15 @@ export async function requestFavoriteConnection(favoriteId: string): Promise<voi
 }
 
 export async function favoriteContextMenu(favorite: Favorite): Promise<"edit" | null> {
-  const choice = await window.crane.ui.contextMenu([
-    { id: "connect", label: "Connect" },
-    { type: "separator" },
-    { id: "edit", label: "Edit…" },
-    { id: "remove", label: "Delete" },
-  ]);
+  const choice = await invokeOrToast(
+    window.crane.ui.contextMenu([
+      { id: "connect", label: "Connect" },
+      { type: "separator" },
+      { id: "edit", label: "Edit…" },
+      { id: "remove", label: "Delete" },
+    ]),
+    "Couldn't open menu",
+  );
   switch (choice) {
     case "connect":
       void requestFavoriteConnection(favorite.id);

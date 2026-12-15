@@ -21,7 +21,7 @@ import type { CommandId, KeybindingsState } from "@shared/keybindings/keybinding
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "@shared/transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "@shared/sftp/sftp.types";
 import type { ContextMenuItem, IpcResult } from "@shared/ipc/ipc.types";
-import type { DirListing, Entry, KnownFolders, PreviewData, SizeTarget, VolumeInfo } from "@shared/fs/fs.types";
+import type { DirListing, KnownFolders, PreviewData, SizeTarget, VolumeInfo } from "@shared/fs/fs.types";
 import type { EditEventPayload, RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/terminal.types";
@@ -66,16 +66,13 @@ function invokeResult<T>(channel: string, ...args: unknown[]): Promise<IpcResult
 const crane: CraneApi = {
   fs: {
     list: (dirPath: string): Promise<DirListing> => invoke(FsChannels.list, dirPath),
-    stat: (p: string): Promise<Entry> => invoke(FsChannels.stat, p),
     homeDir: (): Promise<string> => invoke(FsChannels.homeDir),
     knownFolders: (): Promise<KnownFolders> => invoke(FsChannels.knownFolders),
     volumes: (): Promise<VolumeInfo[]> => invoke(FsChannels.volumes),
     eject: (p: string): Promise<void> => invoke(FsChannels.eject, p),
     mkdirUnique: (parentDir: string): Promise<string> => invoke(FsChannels.mkdirUnique, parentDir),
-    mkdir: (p: string): Promise<void> => invoke(FsChannels.mkdir, p),
     rename: (from: string, to: string): Promise<void> => invoke(FsChannels.rename, from, to),
     trash: (paths: string[]): Promise<void> => invoke(FsChannels.trash, paths),
-    copy: (sources: string[], destDir: string): Promise<string[]> => invoke(FsChannels.copy, sources, destDir),
     move: (sources: string[], destDir: string): Promise<string[]> => invoke(FsChannels.move, sources, destDir),
     reveal: (p: string): Promise<void> => invoke(FsChannels.reveal, p),
     open: (p: string): Promise<void> => invoke(FsChannels.open, p),
@@ -90,9 +87,6 @@ const crane: CraneApi = {
     disconnect: (sessionId: string): Promise<void> => invoke(SftpChannels.disconnect, sessionId),
     reconnect: (sessionId: string): Promise<void> => invoke(SftpChannels.reconnect, sessionId),
     list: (sessionId: string, dirPath: string): Promise<DirListing> => invoke(SftpChannels.list, sessionId, dirPath),
-    stat: (sessionId: string, p: string): Promise<Entry> => invoke(SftpChannels.stat, sessionId, p),
-    realpath: (sessionId: string, p: string): Promise<string> => invoke(SftpChannels.realpath, sessionId, p),
-    mkdir: (sessionId: string, p: string): Promise<void> => invoke(SftpChannels.mkdir, sessionId, p),
     mkdirUnique: (sessionId: string, dirPath: string): Promise<string> => invoke(SftpChannels.mkdirUnique, sessionId, dirPath),
     rename: (sessionId: string, from: string, to: string): Promise<void> => invoke(SftpChannels.rename, sessionId, from, to),
     remove: (sessionId: string, paths: string[]): Promise<void> => invoke(SftpChannels.remove, sessionId, paths),
@@ -162,7 +156,6 @@ const crane: CraneApi = {
     respond: (requestId: string, trust: boolean): Promise<void> => invoke(HostKeyChannels.respond, requestId, trust),
   },
   app: {
-    version: (): Promise<string> => invoke(AppChannels.version),
     info: (): Promise<AppInfo> => invoke(AppChannels.info),
     checkForUpdate: (): Promise<UpdateInfo | null> => invoke(AppChannels.checkForUpdate),
     downloadUpdate: (info: UpdateInfo): Promise<IpcResult<string>> => invokeResult(AppChannels.downloadUpdate, info),
