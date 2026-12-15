@@ -40,7 +40,9 @@ import { locationFor, prefixForPath } from "../s3/s3-path";
 import { Client as FtpClient } from "basic-ftp";
 import { ScpConnection } from "../scp/scp-client";
 import { createHash } from "crypto";
+import { expandHome } from "@shared/path/path.utils";
 import { promises as fs } from "fs";
+import { homedir } from "os";
 import { realpathScript } from "../scp/scp-shell";
 
 export interface HostKeyDecisionInput {
@@ -284,7 +286,7 @@ export class SessionManager {
     if (profile.auth.method !== "key") {
       throw new Error("S3 sessions do not use SSH authentication");
     }
-    const privateKey = await fs.readFile(profile.auth.keyPath);
+    const privateKey = await fs.readFile(expandHome(profile.auth.keyPath.trim(), homedir()));
     return {
       ...base,
       privateKey,

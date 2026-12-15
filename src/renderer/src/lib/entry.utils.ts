@@ -7,6 +7,31 @@ export function isDirLike(e: Entry): boolean {
   return e.kind === "dir" || (e.kind === "symlink" && e.targetKind === "dir");
 }
 
+export interface SelectionSlice {
+  selected: ReadonlySet<string>;
+  focused: string | null;
+  anchor: string | null;
+  renaming: string | null;
+}
+
+/** Drop selection, focus, anchor, and rename targets that are no longer visible. */
+export function pruneSelectionToVisible(
+  slice: SelectionSlice,
+  visible: readonly Entry[],
+): { selected: Set<string>; focused: string | null; anchor: string | null; renaming: string | null } {
+  const names = new Set(visible.map((e) => e.name));
+  const selected = new Set<string>();
+  for (const name of slice.selected) {
+    if (names.has(name)) selected.add(name);
+  }
+  return {
+    selected,
+    focused: slice.focused !== null && names.has(slice.focused) ? slice.focused : null,
+    anchor: slice.anchor !== null && names.has(slice.anchor) ? slice.anchor : null,
+    renaming: slice.renaming !== null && names.has(slice.renaming) ? slice.renaming : null,
+  };
+}
+
 /** Filter + sort a listing for display, Finder-style by default. */
 export function visibleEntries(
   entries: readonly Entry[],

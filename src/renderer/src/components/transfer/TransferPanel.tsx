@@ -31,7 +31,9 @@ import { clearFinishedJobs, itemAction, jobAction, removeJob, setPanelExpanded, 
 import {
   collapsedProgressText,
   collapsedTransferProgress,
+  formatCompletedDetail,
   formatTransferDuration as formatDuration,
+  formatFileProgress,
   formatTransferSize as formatSize,
   formatTransferSizePair,
   transferPercentOf as percentOf,
@@ -237,12 +239,10 @@ function jobDetail(job: TransferJobSnapshot): { text: string; full: string; dest
         full: job.autoPaused ? "Waiting for the connection to return" : "Paused",
         destructive: false,
       };
-    case "completed":
-      return {
-        text: job.skippedFiles > 0 ? `Completed · ${job.skippedFiles} skipped` : "Completed",
-        full: job.skippedFiles > 0 ? `Completed with ${job.skippedFiles} skipped` : "Completed",
-        destructive: false,
-      };
+    case "completed": {
+      const done = formatCompletedDetail(job.skippedFiles, job.skippedSymlinks);
+      return { ...done, destructive: false };
+    }
     case "canceled":
       return { text: "Canceled before finishing", full: "Canceled before finishing", destructive: false };
     default:
@@ -340,12 +340,10 @@ function itemDetail(
         full: !item.paused && job.autoPaused ? "Waiting for the connection to return" : "Paused",
         destructive: false,
       };
-    case "completed":
-      return {
-        text: item.skippedFiles > 0 ? `Completed · ${item.skippedFiles} skipped` : "Completed",
-        full: item.skippedFiles > 0 ? `Completed with ${item.skippedFiles} skipped` : "Completed",
-        destructive: false,
-      };
+    case "completed": {
+      const done = formatCompletedDetail(item.skippedFiles, item.skippedSymlinks);
+      return { ...done, destructive: false };
+    }
     case "canceled":
       return {
         text: item.state === "skipped" ? "Skipped" : "Canceled before finishing",
@@ -442,6 +440,7 @@ interface AdvancedStatsProps {
   totalFiles: number;
   doneFiles: number;
   skippedFiles: number;
+  skippedSymlinks: number;
   verifying: boolean;
 }
 
@@ -457,6 +456,7 @@ function AdvancedStats({
   totalFiles,
   doneFiles,
   skippedFiles,
+  skippedSymlinks,
   verifying,
 }: AdvancedStatsProps): React.JSX.Element {
   const { speedStatsWindowSeconds, speedUnit } = useAppState();
@@ -484,9 +484,7 @@ function AdvancedStats({
                 : etaMs < 1000
                   ? "Almost done"
                   : `~${formatDuration(etaMs)}`;
-  const processedFiles = doneFiles + skippedFiles;
-  const files =
-    skippedFiles > 0 ? `${processedFiles} of ${totalFiles} · ${skippedFiles} skipped` : `${processedFiles} of ${totalFiles}`;
+  const files = formatFileProgress(doneFiles, totalFiles, skippedFiles, skippedSymlinks);
 
   return (
     <div
@@ -946,6 +944,7 @@ function JobRow({
               totalFiles={job.totalFiles}
               doneFiles={job.doneFiles}
               skippedFiles={job.skippedFiles}
+              skippedSymlinks={job.skippedSymlinks}
               verifying={!!job.verifyingFiles?.length}
             />
           )}

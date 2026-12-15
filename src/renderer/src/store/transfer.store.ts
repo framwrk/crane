@@ -9,9 +9,9 @@ import {
   setConflictPromptCount,
 } from "./pane.store";
 import { type TrackedItem, liveRefreshTargets } from "../lib/live-refresh.utils";
+import { isBlockedPaneDrop, planFinderDrop } from "@/lib/drop-paths.utils";
 import type { LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
-import { planFinderDrop } from "@/lib/drop-paths.utils";
 import { useSyncExternalStore } from "react";
 
 interface TransferUiState {
@@ -56,6 +56,11 @@ export function getTransferJobs(): TransferJobSnapshot[] {
   return state.jobs;
 }
 
+/** Pending conflict prompts, exposed for tests. */
+export function getConflictPrompts(): ConflictPrompt[] {
+  return state.prompts;
+}
+
 /** One job update from main: panel state plus per-item live refresh. */
 export function handleTransferUpdate(snapshot: TransferJobSnapshot): void {
   if (removedIds.has(snapshot.id)) return;
@@ -69,8 +74,12 @@ export function handleTransferUpdate(snapshot: TransferJobSnapshot): void {
   // accessibility tree, so writing to both would announce twice.
   const modalOpen = failed && isModalOpen();
   const failure = failed ? `Transfer failed: ${snapshot.errors[0]?.message ?? "unknown error"}` : "";
+  const isTerminal = TERMINAL_TRANSFER_STATES.includes(snapshot.state);
+  const prompts = isTerminal ? state.prompts.filter((p) => p.jobId !== snapshot.id) : state.prompts;
+  const promptsChanged = prompts.length !== state.prompts.length;
   set({
     jobs,
+    ...(promptsChanged && { prompts }),
     panelExpanded: state.panelExpanded || !existing,
     // Failures announce from one region only. A trailing zero-width space
     // alternates so a repeat still changes the live region.
@@ -79,6 +88,7 @@ export function handleTransferUpdate(snapshot: TransferJobSnapshot): void {
         announcement: nextAnnouncement(failed ? failure : `${snapshot.label} ${snapshot.state}`),
       }),
   });
+  if (promptsChanged) setConflictPromptCount(prompts.length);
   const panes = (["left", "right"] as const).map((id) => {
     const pane = getState().panes[id];
     return { id, backend: pane.backend, cwd: pane.cwd };
@@ -149,7 +159,10 @@ export function removeJob(id: string): void {
   removedIds.add(id);
   jobItems.delete(id);
   void window.crane.transfer.remove(id).catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
-  set({ jobs: state.jobs.filter((j) => j.id !== id), announcement: "" });
+  const prompts = state.prompts.filter((p) => p.jobId !== id);
+  const promptsChanged = prompts.length !== state.prompts.length;
+  set({ jobs: state.jobs.filter((j) => j.id !== id), ...(promptsChanged && { prompts }), announcement: "" });
+  if (promptsChanged) setConflictPromptCount(prompts.length);
 }
 
 export function clearFinishedJobs(): void {
@@ -182,13 +195,18 @@ export async function enqueuePaneCopy(
     pushToast("Connect to a server first", "info");
     return;
   }
+  const from = endpointFor(fromPane);
+  const to = endpointFor(toPane);
+  const sourceBase = panes[fromPane].cwd;
+  const destDir = destDirOverride ?? panes[toPane].cwd;
+  if (isBlockedPaneDrop({ from, to, sourceBase, names, destDir })) return;
   try {
     await window.crane.transfer.enqueue({
-      from: endpointFor(fromPane),
-      to: endpointFor(toPane),
-      sourceBase: panes[fromPane].cwd,
+      from,
+      to,
+      sourceBase,
       names,
-      destDir: destDirOverride ?? panes[toPane].cwd,
+      destDir,
     });
     set({ panelExpanded: true });
   } catch (err) {
