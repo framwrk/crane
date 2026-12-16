@@ -117,10 +117,11 @@ function runQueue(
 }
 
 test("shQuote survives a real POSIX shell for hostile values", async () => {
-  for (const value of [...ODD_NAMES, "", "'", "''", "a'b'c", "tab\there", "\\back", "😀"]) {
-    const { stdout } = await execFileAsync("/bin/sh", ["-c", `printf '%s' ${shQuote(value)}`]);
-    assert.equal(stdout, value);
-  }
+  // One shell for every value: spawning a shell per value took over 5 s on busy CI runners.
+  // printf reuses its format for each argument, so each quoted value must stay exactly one word.
+  const values = [...ODD_NAMES, "", "'", "''", "a'b'c", "tab\there", "\\back", "😀"];
+  const { stdout } = await execFileAsync("/bin/sh", ["-c", `printf '%s\\0' ${values.map(shQuote).join(" ")}`]);
+  assert.deepEqual(stdout.split("\0").slice(0, -1), values);
   assert.throws(() => shQuote("nul\0byte"), /NUL/);
 });
 
