@@ -1186,8 +1186,10 @@ export function integrationCases(root: string, s: Servers): Case[] {
     async (ui) => {
       await disconnect(ui, "left");
       await disconnect(ui);
-      await ui.button("Open New Local Pane");
-      await ui.wait(`!!${grid("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`, "right local");
+      // The previous case can already leave two Local panes, which hides Open New Local Pane.
+      const rightLocal = `!!${grid("right")} && ${grid("right")}.getAttribute('aria-label')==='Local files'`;
+      if (!(await ui.read(rightLocal))) await ui.button("Open New Local Pane");
+      await ui.wait(rightLocal, "right local");
       await ui.click(grid("left"));
       await ui.key("k", 4);
       await form(ui, s, "sftp");
