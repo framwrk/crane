@@ -535,12 +535,14 @@ async function fireAutoRefresh(id: PaneId): Promise<void> {
   }
 }
 
-let liveRefreshBound = false;
+// The preload bridge these listeners were bound to. The app has one bridge, so
+// this binds once; a test that installs a new fake window gets its own binding.
+let liveRefreshBridge: Window["crane"] | null = null;
 
 /** Bind local-folder notifications, window focus and tab visibility once. */
 export function initLiveRefresh(): void {
-  if (liveRefreshBound) return;
-  liveRefreshBound = true;
+  if (liveRefreshBridge === window.crane) return;
+  liveRefreshBridge = window.crane;
   window.crane.fs.onChanged(({ path, closed }) => {
     for (const id of ["left", "right"] as const) {
       const pane = state.panes[id];
