@@ -158,6 +158,16 @@ export const FavoriteChannels = {
   saveSession: "favorites:saveSession",
 } as const;
 
+export const BookmarkChannels = {
+  list: "bookmarks:list",
+  add: "bookmarks:add",
+  rename: "bookmarks:rename",
+  remove: "bookmarks:remove",
+  reorder: "bookmarks:reorder",
+  /** Point a remote bookmark at a favorite and refresh its identity snapshot. */
+  reassign: "bookmarks:reassign",
+} as const;
+
 export const TransferChannels = {
   enqueue: "transfer:enqueue",
   pause: "transfer:pause",

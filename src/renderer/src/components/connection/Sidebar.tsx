@@ -1,10 +1,12 @@
 import {
+  AlertTriangle,
   ArrowUpDown,
   CircleArrowDown,
   Database,
   Dock,
   File,
   Film,
+  Folder,
   FolderTree,
   Globe,
   HardDrive,
@@ -17,11 +19,31 @@ import {
   Usb,
   X,
 } from "lucide-react";
+import { bookmarkConnectionName, bookmarkProblem, dropBookmarkIds } from "@/lib/bookmark.utils";
+import {
+  bookmarkContextMenu,
+  bookmarkOpenHint,
+  isBookmarkCurrent,
+  moveBookmark,
+  openBookmark,
+  removeBookmark,
+  reorderBookmarks,
+  requestBookmarkPane,
+  requestEditBookmark,
+} from "@/store/bookmark.store";
 import { canOpenLocalPane, localPaneCount, sidebarHighlightPane } from "@/lib/local-pane.utils";
-import { ejectVolume, openQuickConnect, setAddingFavorite, setEditingFavorite, useAppState } from "@/store/pane.store";
+import {
+  ejectVolume,
+  getState,
+  openQuickConnect,
+  setAddingFavorite,
+  setEditingFavorite,
+  useAppState,
+} from "@/store/pane.store";
 import { favoriteContextMenu, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
 import { openNewLocalPane, openSidebarLocation } from "@/store/local-pane.store";
 import { useRef, useState } from "react";
+import type { Bookmark } from "@shared/bookmark/bookmark.types";
 import type { ConnectionProtocol } from "@shared/sftp/sftp.types";
 import type { ContextMenuItem } from "@shared/ipc/ipc.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
@@ -227,6 +249,107 @@ function FavoriteItem({
   );
 }
 
+async function runBookmarkMenu(bookmark: Bookmark): Promise<void> {
+  const action = await bookmarkContextMenu(bookmark);
+  if (action === "open") await openBookmark(bookmark);
+  else if (action === "edit") requestEditBookmark(bookmark);
+  else if (action === "up" || action === "down") await moveBookmark(bookmark.id, action === "up" ? -1 : 1);
+  else if (action === "remove") await removeBookmark(bookmark);
+}
+
+function focusBookmark(id: string): void {
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-bookmark-id="${CSS.escape(id)}"]`)?.focus());
+}
+
+function BookmarkItem({
+  bookmark,
+  connectionName,
+  hint,
+  current,
+  unavailable,
+  dragTarget,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+}: {
+  bookmark: Bookmark;
+  connectionName: string;
+  hint: string | null;
+  current: boolean;
+  unavailable: boolean;
+  dragTarget: boolean;
+  onDragStart: () => void;
+  onDragOver: (e: React.DragEvent) => void;
+  onDrop: () => void;
+  onDragEnd: () => void;
+}): React.JSX.Element {
+  const problem = bookmarkProblem(bookmark);
+  const dimmed = problem !== null || unavailable;
+  const title = [bookmark.label, bookmark.path, connectionName, problem ?? hint].filter(Boolean).join("\n");
+
+  return (
+    <button
+      type="button"
+      draggable
+      data-bookmark-id={bookmark.id}
+      aria-current={current ? "location" : undefined}
+      aria-disabled={unavailable || undefined}
+      aria-label={`${bookmark.label}, ${connectionName}`}
+      aria-description={[bookmark.path, problem ?? hint].filter(Boolean).join(". ")}
+      title={title}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+      className={cn(
+        ROW_CLASSES,
+        FOCUS_CLASSES,
+        "text-foreground hover:bg-accent relative cursor-default",
+        current && "bg-muted font-medium",
+        dragTarget && "crane-sidebar-drop-target",
+      )}
+      onClick={() => (problem ? requestEditBookmark(bookmark) : void openBookmark(bookmark))}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        void runBookmarkMenu(bookmark);
+      }}
+      onKeyDown={(e) => {
+        if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          e.stopPropagation();
+          void moveBookmark(bookmark.id, e.key === "ArrowUp" ? -1 : 1).then((moved) => {
+            if (moved) focusBookmark(bookmark.id);
+          });
+        } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault();
+          e.stopPropagation();
+          void runBookmarkMenu(bookmark);
+        }
+      }}
+    >
+      {problem ? (
+        <AlertTriangle
+          aria-hidden="true"
+          className="text-caution-text size-4 shrink-0"
+        />
+      ) : (
+        <Folder
+          aria-hidden="true"
+          className={cn("text-muted-foreground size-4 shrink-0", current && "text-primary", dimmed && "opacity-55")}
+        />
+      )}
+      <span className={cn("min-w-0 truncate", dimmed && "text-muted-foreground")}>{bookmark.label}</span>
+      <span
+        aria-hidden="true"
+        className="text-muted-foreground ml-auto max-w-[45%] shrink-0 truncate text-[11px] font-normal"
+      >
+        {connectionName}
+      </span>
+    </button>
+  );
+}
+
 export function Sidebar(): React.JSX.Element {
   const app = useAppState();
   const bindings = useKeybindings();
@@ -246,6 +369,21 @@ export function Sidebar(): React.JSX.Element {
   const kf = app.knownFolders;
   const dragIndex = useRef<number | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const bookmarkDragIndex = useRef<number | null>(null);
+  const [bookmarkDropIndex, setBookmarkDropIndex] = useState<number | null>(null);
+
+  function commitBookmarkDrop(target: number): void {
+    const from = bookmarkDragIndex.current;
+    bookmarkDragIndex.current = null;
+    setBookmarkDropIndex(null);
+    if (from == null) return;
+    const ids = dropBookmarkIds(
+      app.bookmarks.map((b) => b.id),
+      from,
+      target,
+    );
+    if (ids) void reorderBookmarks(ids);
+  }
 
   function isFavoriteConnected(favorite: Favorite): boolean {
     return (["left", "right"] as const).some((id) => {
@@ -462,6 +600,67 @@ export function Sidebar(): React.JSX.Element {
                   connecting={connecting?.favoriteId === favorite.id}
                   connected={isFavoriteConnected(favorite)}
                   disabled={connecting !== null}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+        <section
+          aria-labelledby="sidebar-bookmarks-title"
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node)) setBookmarkDropIndex(null);
+          }}
+        >
+          <div id="sidebar-bookmarks-title">
+            <SectionTitle
+              action={
+                <button
+                  type="button"
+                  aria-label="Bookmark This Folder…"
+                  title="Bookmark the active pane’s folder"
+                  onClick={() => requestBookmarkPane(getState().active)}
+                  className={cn(
+                    "text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring/55 grid size-[22px] place-items-center rounded-[5px] opacity-0 transition-opacity duration-[120ms] outline-none group-hover/section:opacity-100 focus-visible:opacity-100 focus-visible:ring-2",
+                  )}
+                >
+                  <Plus className="size-3.5" />
+                </button>
+              }
+            >
+              Bookmarks
+            </SectionTitle>
+          </div>
+          {app.bookmarks.length === 0 ? (
+            <p className="text-muted-foreground flex h-7 items-center px-2 text-[13px]">
+              <span className="truncate">No bookmarks yet</span>
+            </p>
+          ) : (
+            <div
+              role="group"
+              aria-label="Bookmarks. Option-Up or Option-Down moves a bookmark."
+              className="flex flex-col gap-px"
+            >
+              {app.bookmarks.map((bookmark, i) => (
+                <BookmarkItem
+                  key={bookmark.id}
+                  bookmark={bookmark}
+                  connectionName={bookmarkConnectionName(bookmark, app.favorites)}
+                  hint={bookmarkOpenHint(bookmark, app)}
+                  current={isBookmarkCurrent(bookmark, app)}
+                  unavailable={bookmark.location === "local" && bookmarkOpenHint(bookmark, app) !== null}
+                  dragTarget={bookmarkDropIndex === i}
+                  onDragStart={() => (bookmarkDragIndex.current = i)}
+                  onDragOver={(e) => {
+                    if (bookmarkDragIndex.current != null) {
+                      e.preventDefault();
+                      setBookmarkDropIndex(i);
+                    }
+                  }}
+                  onDrop={() => commitBookmarkDrop(i)}
+                  onDragEnd={() => {
+                    bookmarkDragIndex.current = null;
+                    setBookmarkDropIndex(null);
+                  }}
                 />
               ))}
             </div>

@@ -1,3 +1,4 @@
+import type { Bookmark, BookmarkAddResult, BookmarkInput } from "../bookmark/bookmark.types";
 import type { CommandId, KeybindingsState } from "../keybindings/keybinding.types";
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "../transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "../sftp/sftp.types";
@@ -144,6 +145,19 @@ export interface CraneApi {
     test(profile: ConnectProfile): Promise<void>;
     /** Save the live session's profile; the secret is read in main and never sent here. */
     saveSession(sessionId: string, localPath?: string): Promise<{ favorite: Favorite; created: boolean }>;
+  };
+  bookmarks: {
+    /** Saved folders in manual order, each with its current availability. */
+    list(): Promise<Bookmark[]>;
+    /** Returns the existing bookmark (created: false) when the target is already saved. */
+    add(input: BookmarkInput): Promise<BookmarkAddResult>;
+    rename(id: string, label: string): Promise<Bookmark>;
+    /** Deletes only the bookmark, never its favorite or files. */
+    remove(id: string): Promise<void>;
+    /** Listed ids move to the front in that order; the rest follow unchanged. */
+    reorder(ids: string[]): Promise<void>;
+    /** Point a remote bookmark at a favorite; rejects with EEXIST when that target is already saved. */
+    reassign(id: string, favoriteId: string): Promise<Bookmark>;
   };
   hostKeys: {
     /** Subscribe to TOFU verification prompts; returns unsubscribe. */

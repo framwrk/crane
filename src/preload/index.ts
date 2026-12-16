@@ -1,6 +1,7 @@
 import {
   AppChannels,
   AppearanceChannels,
+  BookmarkChannels,
   EditChannels,
   FavoriteChannels,
   FolderSizeChannels,
@@ -16,6 +17,7 @@ import {
   UiChannels,
   WindowChannels,
 } from "@shared/ipc/ipc.constants";
+import type { Bookmark, BookmarkAddResult, BookmarkInput } from "@shared/bookmark/bookmark.types";
 import type { ClosePromptRequest, CloseRequestPayload, CraneApi, LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import type { CommandId, KeybindingsState } from "@shared/keybindings/keybinding.types";
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "@shared/transfer/transfer.types";
@@ -150,6 +152,14 @@ const crane: CraneApi = {
     test: (profile: ConnectProfile): Promise<void> => invoke(FavoriteChannels.test, profile),
     saveSession: (sessionId: string, localPath?: string): Promise<{ favorite: Favorite; created: boolean }> =>
       invoke(FavoriteChannels.saveSession, sessionId, localPath),
+  },
+  bookmarks: {
+    list: (): Promise<Bookmark[]> => invoke(BookmarkChannels.list),
+    add: (input: BookmarkInput): Promise<BookmarkAddResult> => invoke(BookmarkChannels.add, input),
+    rename: (id: string, label: string): Promise<Bookmark> => invoke(BookmarkChannels.rename, id, label),
+    remove: (id: string): Promise<void> => invoke(BookmarkChannels.remove, id),
+    reorder: (ids: string[]): Promise<void> => invoke(BookmarkChannels.reorder, ids),
+    reassign: (id: string, favoriteId: string): Promise<Bookmark> => invoke(BookmarkChannels.reassign, id, favoriteId),
   },
   hostKeys: {
     onVerify: (cb: (prompt: HostKeyPrompt) => void): (() => void) => subscribe(HostKeyChannels.verify, cb),

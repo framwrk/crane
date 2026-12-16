@@ -1,9 +1,10 @@
 import type { ConnectionIdentity, ConnectionProtocol, HostKeyPrompt, SessionStatus } from "@shared/sftp/sftp.types";
-import type { Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
+import type { DirListing, Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
 import type { Preferences, RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
 import { focusPaneFiles, focusPaneTerminal } from "../lib/pane-focus.utils";
 import { localPath, remotePath } from "@shared/path/path.utils";
 import { pruneSelectionToVisible, visibleEntries } from "../lib/entry.utils";
+import type { Bookmark } from "@shared/bookmark/bookmark.types";
 import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { Favorite } from "@shared/favorite/favorite.types";
@@ -102,6 +103,25 @@ export interface ConnectionAttempt {
   favoriteId?: string;
 }
 
+/**
+ * The bookmark dialog. `create` bookmarks a pane's folder; a remote pane with
+ * no saved favorite has no `favoriteId`, so saving adds it to Favorites first.
+ * `edit` renames a bookmark and, for a remote one, can reassign its favorite.
+ */
+export type BookmarkDialogRequest =
+  | {
+      mode: "create";
+      paneId: PaneId;
+      location: "local" | "remote";
+      path: string;
+      /** Remote only: the live session the folder was read from. */
+      sessionId?: string;
+      /** Remote only: the favorite the bookmark connects through, when the pane has one. */
+      favoriteId?: string;
+      defaultLabel: string;
+    }
+  | { mode: "edit"; bookmarkId: string };
+
 /** A pending "replace this server with a Local pane" confirmation. */
 export interface ReplacePanePrompt {
   paneId: PaneId;
@@ -165,6 +185,10 @@ export interface AppState {
   /** Create-favorite form is open; the dialog switches to add mode. */
   addingFavorite: boolean;
   favorites: Favorite[];
+  /** Saved folder bookmarks in sidebar order, as main last listed them. */
+  bookmarks: Bookmark[];
+  /** Open bookmark dialog, if any. */
+  bookmarkDialog: BookmarkDialogRequest | null;
   /** Sessions with an Add-to-Favorites save in flight; the header star disables. */
   savingFavoriteSessions: ReadonlySet<string>;
   /**
@@ -240,6 +264,8 @@ let state: AppState = {
   editingFavorite: null,
   addingFavorite: false,
   favorites: [],
+  bookmarks: [],
+  bookmarkDialog: null,
   savingFavoriteSessions: new Set(),
   favoriteSavePanes: new Set(),
   hostKeyPrompts: [],
@@ -509,12 +535,14 @@ async function fireAutoRefresh(id: PaneId): Promise<void> {
   }
 }
 
-let liveRefreshBound = false;
+// The preload bridge these listeners were bound to. The app has one bridge, so
+// this binds once; a test that installs a new fake window gets its own binding.
+let liveRefreshBridge: Window["crane"] | null = null;
 
 /** Bind local-folder notifications, window focus and tab visibility once. */
 export function initLiveRefresh(): void {
-  if (liveRefreshBound) return;
-  liveRefreshBound = true;
+  if (liveRefreshBridge === window.crane) return;
+  liveRefreshBridge = window.crane;
   window.crane.fs.onChanged(({ path, closed }) => {
     for (const id of ["left", "right"] as const) {
       const pane = state.panes[id];
@@ -617,6 +645,7 @@ export function isModalOpen(): boolean {
     s.settingsOpen ||
     s.editingFavorite !== null ||
     s.addingFavorite ||
+    s.bookmarkDialog !== null ||
     s.hostKeyPrompts.length > 0 ||
     s.confirmDelete !== null ||
     s.closePrompt !== null ||
@@ -738,6 +767,26 @@ export function setFavorites(favorites: Favorite[]): void {
   setApp({ favorites });
 }
 
+export function setBookmarks(bookmarks: Bookmark[]): void {
+  setApp({ bookmarks });
+}
+
+export function setBookmarkDialog(request: BookmarkDialogRequest | null): void {
+  setApp({ bookmarkDialog: request });
+}
+
+/**
+ * Re-read bookmarks from main. Their status depends on favorites, so this
+ * follows every favorites reload as well as bookmark edits.
+ */
+export async function loadBookmarks(): Promise<void> {
+  try {
+    setBookmarks(await window.crane.bookmarks.list());
+  } catch (err) {
+    pushToast(`Couldn’t load bookmarks: ${ipcErrorMessage(err)}`);
+  }
+}
+
 export function setFavoriteSaving(sessionId: string, saving: boolean): void {
   const next = new Set(state.savingFavoriteSessions);
   if (saving) next.add(sessionId);
@@ -789,18 +838,23 @@ export function setConflictPromptCount(count: number): void {
   if (state.conflictPrompts !== count) setApp({ conflictPrompts: count });
 }
 
-/** Swap a pane's backend; the listing, history, and shell belong to the old one. */
-export function setBackend(id: PaneId, backend: PaneBackend): void {
+/**
+ * Swap a pane's backend; the listing, history, and shell belong to the old one.
+ * `listing`, already fetched through the new backend, becomes the first
+ * listing, so a caller can check a destination before replacing the pane.
+ */
+export function setBackend(id: PaneId, backend: PaneBackend, listing?: DirListing): void {
   generation[id]++;
   resetAutoRefresh(id);
+  if (listing) lastListedAt[id] = Date.now();
   setPane(id, {
     backend,
     loading: false,
-    cwd: "",
-    entries: [],
-    availBytes: null,
-    history: [],
-    historyIndex: -1,
+    cwd: listing?.path ?? "",
+    entries: listing?.entries ?? [],
+    availBytes: listing?.availBytes ?? null,
+    history: listing ? [listing.path] : [],
+    historyIndex: listing ? 0 : -1,
     selected: new Set(),
     focused: null,
     anchor: null,

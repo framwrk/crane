@@ -65,6 +65,8 @@ remote hosts.
 - **Favorites with encrypted secrets:** connections are saved in SQLite on your machine. Crane
   encrypts passwords, key passphrases, and S3 credentials through macOS Keychain and stores no secrets
   in the database. SSH agent favorites store neither a key nor a secret.
+- **Folder bookmarks:** bookmark a folder on your Mac or a server from the sidebar or a pane's menu.
+  Opening one reuses a pane already on that server or connects through its saved favorite.
 - **Built for large directories:** virtualized file lists render 10,000-entry folders without
   loading every row, and optional folder-size calculation walks only the rows on screen.
 - **Inspector:** a permissions matrix with octal and symbolic views (editable on remote files),

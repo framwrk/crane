@@ -60,6 +60,7 @@ let passed = 0;
 
 const NATIVE_INTEGRATION_NAMES = new Set([
   "Add the active connection to Favorites from the pane header",
+  "bookmarks: save an unsaved SFTP connection, reuse its pane, reconnect and survive a deleted favorite",
   "ftps: upload/download hashes, conflicts, empty/nested/Unicode and batch",
   "Go to Folder targets the pane that opened it",
   "Finder drop uploads to the SFTP pane and a folder row, and copies into the local pane",
@@ -127,9 +128,11 @@ try {
     const allNative1 = settingsCases(r1);
 
     const lane2LocalName = "two local panes: Shift+Cmd+K, independent state, copy, move, live refresh and same folder";
-    const localNative = allLocal0.filter(([name]) => name.startsWith("two local panes:") && name !== lane2LocalName);
+    // Cases that drive native menus run on the frontmost lane.
+    const usesNativeMenus = (name: string): boolean => name.startsWith("two local panes:") || name.startsWith("bookmarks:");
+    const localNative = allLocal0.filter(([name]) => usesNativeMenus(name) && name !== lane2LocalName);
     const localLane2 = allLocal2.filter(([name]) => name === lane2LocalName);
-    const localPure = allLocal1.filter(([name]) => !name.startsWith("two local panes:"));
+    const localPure = allLocal1.filter(([name]) => !usesNativeMenus(name));
     const settingsNative = allNative0.filter(([name]) => name.startsWith("native Settings"));
     const settingsPure = allNative1.filter(([name]) => name.startsWith("settings:"));
     const tailNative = allNative0.filter(([name]) => name.startsWith("close window:") || name.startsWith("quit:"));
@@ -214,7 +217,7 @@ try {
       settingsNative.length +
       settingsPure.length +
       tailNative.length +
-      21;
+      22;
     console.log(`all: ${passed}/${total} passed, 0 skipped`);
   } else {
     const needsServers = mode === "integration";
