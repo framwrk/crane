@@ -121,7 +121,7 @@ describe("Q32: Standardized bun:test, typechecked tests, and benchmark password 
   });
 });
 
-describe("Q34: Action SHA pinning, Dependabot, package metadata, SECURITY.md, and issue template", () => {
+describe("Q34: Action SHA pinning, no Dependabot, package metadata, SECURITY.md, and issue template", () => {
   test("all GitHub Actions in .github/workflows/*.yml are pinned to full 40-char commit SHAs with version comments", async () => {
     const workflowsDir = join(root, ".github/workflows");
     const workflowFiles = readdirSync(workflowsDir).filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"));
@@ -145,16 +145,9 @@ describe("Q34: Action SHA pinning, Dependabot, package metadata, SECURITY.md, an
     expect(unpinned).toEqual([]);
   });
 
-  test(".github/dependabot.yml configures Bun and GitHub Actions updates", async () => {
-    expect(existsSync(join(root, ".github/dependabot.yml"))).toBe(true);
-    const dependabot = await readYaml<{
-      version?: number;
-      updates?: Array<{ "package-ecosystem"?: string; directory?: string }>;
-    }>(".github/dependabot.yml");
-    expect(dependabot.version).toBe(2);
-    const ecosystems = (dependabot.updates ?? []).map((u) => u["package-ecosystem"]);
-    expect(ecosystems).toContain("github-actions");
-    expect(ecosystems).toContain("bun");
+  test("Dependabot is not configured (the project does not use it)", () => {
+    expect(existsSync(join(root, ".github/dependabot.yml"))).toBe(false);
+    expect(existsSync(join(root, ".github/dependabot.yaml"))).toBe(false);
   });
 
   test("package.json declares packageManager, engines.bun, and @electron/rebuild", async () => {
