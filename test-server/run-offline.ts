@@ -15,12 +15,13 @@ const weights: Record<string, number> = {
   "transfer-pacing.test.ts": 1.5,
 };
 
-const dir = "test-server";
-const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+// Unit tests may also sit beside the module they cover under src/.
+const dirs = ["test-server", "src"];
+const entries = (await Promise.all(dirs.map((dir) => readdir(dir, { recursive: true, withFileTypes: true })))).flat();
 const files = entries
   .filter((e) => e.isFile() && (e.name.endsWith(".test.ts") || e.name.endsWith(".test.tsx")))
   .map((e) => {
-    const parent = e.parentPath ?? dir;
+    const parent = e.parentPath;
     return { name: e.name, path: join(parent, e.name), weight: weights[e.name] ?? 0.1 };
   })
   .sort((a, b) => b.weight - a.weight || a.path.localeCompare(b.path));

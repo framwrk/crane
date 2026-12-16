@@ -1,5 +1,11 @@
 import type { Bookmark, BookmarkAddResult, BookmarkInput } from "../bookmark/bookmark.types";
 import type { CommandId, KeybindingsState } from "../keybindings/keybinding.types";
+import type {
+  ComparisonPage,
+  ComparisonRequest,
+  ComparisonStartResult,
+  ComparisonSummary,
+} from "../comparison/comparison.types";
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "../transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "../sftp/sftp.types";
 import type { ContextMenuItem, IpcResult } from "./ipc.types";
@@ -186,6 +192,22 @@ export interface CraneApi {
     onUpdateAvailable(cb: (info: UpdateInfo) => void): () => void;
     /** Subscribe to in-app DMG download progress; returns unsubscribe. */
     onUpdateDownloadState(cb: (state: UpdateDownloadState) => void): () => void;
+  };
+  comparison: {
+    /**
+     * Validate both folders and start a read-only scan. Refusals (unsupported
+     * protocol, same or nested folders, missing root) resolve with ok: false.
+     */
+    start(request: ComparisonRequest): Promise<ComparisonStartResult>;
+    /** Stop a scan; a canceled comparison never becomes executable. */
+    cancel(comparisonId: string): Promise<ComparisonSummary>;
+    summary(comparisonId: string): Promise<ComparisonSummary>;
+    /** Up to `limit` rows (at most 1000) from `offset`, in discovery order. */
+    page(comparisonId: string, offset: number, limit: number): Promise<ComparisonPage>;
+    /** Forget a comparison and its rows. */
+    release(comparisonId: string): Promise<void>;
+    /** Throttled progress and final statuses; returns unsubscribe. */
+    onProgress(cb: (summary: ComparisonSummary) => void): () => void;
   };
   folderSize: {
     /**
