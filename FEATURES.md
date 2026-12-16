@@ -17,6 +17,7 @@ to send it to the other pane. The rest of this document covers the details.
 - [WebDAV connections](#webdav-connections)
 - [Host key verification](#host-key-verification)
 - [Favorites](#favorites)
+- [Bookmarks](#bookmarks)
 - [Remote file management](#remote-file-management)
 - [Transferring files](#transferring-files)
 - [Conflicts](#conflicts)
@@ -37,13 +38,13 @@ combination: local and local, local and server, or two servers. The left pane st
 and the right pane starts empty; it appears when you connect a server or open a second Local pane
 with **⇧⌘K**, the **Open New Local Pane** toolbar button, or **File → Open New Local Pane**.
 
-| Region             | What it is                                                                                                                                                                                                                                                         |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Open New Local Pane (shown while fewer than two Local panes are open), Refresh, New Folder, Move to Trash (or Delete on remote panes), and Get Info. Acts on the **active pane**.                 |
-| **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one for Open in New Pane or Eject), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), Favorites, and a footer with Settings (left) and Update (right). |
-| **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                                                                                                |
-| **Transfer panel** | Floating transfer queue in the notification corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                                                                                              |
-| **Inspector**      | Right-hand info panel. Toggle with **⌘I**.                                                                                                                                                                                                                         |
+| Region             | What it is                                                                                                                                                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Toolbar**        | Back/Forward capsule, the active pane's title and location, then Open New Local Pane (shown while fewer than two Local panes are open), Refresh, New Folder, Move to Trash (or Delete on remote panes), and Get Info. Acts on the **active pane**.                            |
+| **Sidebar**        | A floating inset card with `Connect to Server`, Devices (mounted volumes; right-click one for Open in New Pane or Eject), Folders (Home, Desktop, Documents, Downloads, Movies, Music, Pictures), Favorites, Bookmarks, and a footer with Settings (left) and Update (right). |
+| **Panes**          | Either pane can show the local disk or a server, each with a two-row header (title and path) and a status line. The path row is mirrored on local and remote panes.                                                                                                           |
+| **Transfer panel** | Floating transfer queue in the notification corner, over the panes. Opens when you start a transfer; collapse it to a summary card and keep browsing.                                                                                                                         |
+| **Inspector**      | Right-hand info panel. Toggle with **⌘I**.                                                                                                                                                                                                                                    |
 
 **The active pane** is marked by a faint accent-tinted hairline under its header and full-strength
 labels; the other pane's labels are muted. Every toolbar button and keyboard shortcut applies to
@@ -489,6 +490,44 @@ and whether a secret exists. SSH agent favorites store neither a key nor a secre
 through whatever key is loaded in your agent.
 
 Favorites also record when you last used them.
+
+## Bookmarks
+
+Bookmarks save a folder, on your Mac or on a server, and list it in the sidebar's Bookmarks section
+below Favorites. Each row shows the bookmark's name and, at its trailing edge, where it lives: **This
+Mac** or the favorite it connects through. Hover a row for its full path and which pane it will open
+in.
+
+| Action  | How                                                                                                                                                                   |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add     | **Bookmark This Folder…** from the Bookmarks section's **+** button (bookmarks the active pane), a pane's More (⋯) menu, or right-clicking empty space in a file list |
+| Open    | Click it, or focus it and press Return                                                                                                                                |
+| Rename  | Right-click → **Edit Bookmark…**                                                                                                                                      |
+| Reorder | Drag it up or down the list, right-click → **Move Up** or **Move Down**, or focus it and press **⌥↑** or **⌥↓**                                                       |
+| Remove  | Right-click → **Remove Bookmark**. The folder and any favorite are left untouched.                                                                                    |
+
+Shift-F10 or the Menu key opens a focused bookmark's context menu. The dialog suggests the folder's
+name as the bookmark name and shows the full path and the connection, without any secret. Adding a
+folder that is already bookmarked keeps the existing bookmark and tells you its name.
+
+**Server bookmarks** always connect through a saved favorite. Bookmarking a folder on a connection
+that is not saved yet adds it to Favorites first, exactly like ★ **Add to Favorites**; **Cancel**
+saves nothing. Opening a server bookmark reuses a pane that is already connected through the same
+favorite and the same server, user and starting location, and navigates it to the folder. Otherwise
+Crane connects in the pane a new connection would take, which the row's tooltip names along with the
+server it would replace. The favorite's startup folders are not used, and the other pane is left
+alone. If the folder no longer exists or the connection fails, the pane keeps what it showed.
+
+**Mac bookmarks** open like a Devices or Folders item. When both panes show servers, they cannot
+open until you disconnect one, and the row says so.
+
+If a bookmark's favorite is deleted, or edited to point at a different server, user, port, SMB
+share, WebDAV root, S3 bucket or S3 starting prefix, the bookmark stays in the list with a caution
+icon and won't open. Click it or choose **Reassign…** to pick a favorite, or remove it. Renaming a
+favorite or changing its startup folders keeps its bookmarks working.
+
+Bookmarks are stored in the same SQLite database as favorites. They hold the folder path and the
+favorite's non-secret connection details, never a password or key.
 
 ---
 

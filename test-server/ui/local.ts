@@ -861,6 +861,114 @@ export function localCases(root: string): Case[] {
         await ui.wait(`!document.querySelector('[data-pane="right"]')`, "Cmd+W closes it again");
       },
     ],
+    [
+      "bookmarks: keyboard create, cancel, duplicate, reorder, relaunch, open, rename and remove",
+      async (ui) => {
+        const alpha = join(root, "bookmarks", "alpha");
+        const deep = join(
+          root,
+          "bookmarks",
+          "a-very-long-folder-name-for-truncation",
+          "nested-project-folder-with-a-long-name",
+        );
+        await mkdir(alpha, { recursive: true });
+        await mkdir(deep, { recursive: true });
+        await writeFile(join(alpha, "alpha-marker.txt"), "alpha");
+        await writeFile(join(deep, "deep-marker.txt"), "deep");
+        const add = `document.querySelector('aside [aria-label="Bookmark This Folder…"]')`;
+        const rows = `[...document.querySelectorAll('aside [data-bookmark-id]')]`;
+        const labels = `${rows}.map(e=>e.getAttribute('aria-label'))`;
+        const bookmarkRow = (label: string): string =>
+          `${rows}.find(e=>e.getAttribute('aria-label').startsWith(${JSON.stringify(`${label},`)}))`;
+        const dialogOpen = "!!document.querySelector('[role=dialog]')";
+        const toast = (text: string): string => `document.body.innerText.includes(${JSON.stringify(text)})`;
+
+        await ui.wait("document.body.innerText.includes('No bookmarks yet')", "empty bookmarks row");
+
+        // Keyboard create: the section's + button bookmarks the active pane's folder.
+        await ui.go(alpha);
+        await pressEnterOn(ui, add);
+        await ui.wait(`${dialogOpen} && document.body.innerText.includes('Bookmark This Folder')`, "bookmark dialog");
+        assert.equal(await ui.read(`document.activeElement===${dialogInput}`), true, "the name field has focus");
+        assert.equal(await ui.read(`${dialogInput}.value`), "alpha", "the label defaults to the folder name");
+        // The temp root may be reached through /private, so compare the tail.
+        const shownPath = await ui.read<string>(`document.querySelector('[data-testid=bookmark-dialog-path]').innerText`);
+        assert.ok(shownPath.startsWith("/") && shownPath.endsWith("/bookmarks/alpha"), "the dialog shows the full path");
+        assert.equal(await ui.read("document.querySelector('[role=dialog]').innerText.includes('This Mac')"), true);
+        await ui.fill(dialogInput, "Alpha work");
+        await pressEnterOn(ui, dialogInput);
+        await ui.wait(`!(${dialogOpen}) && !!(${bookmarkRow("Alpha work")})`, "bookmark created");
+        assert.equal(await ui.read(`${bookmarkRow("Alpha work")}.getAttribute('aria-current')`), "location");
+
+        // Cancel stores nothing.
+        await ui.go(deep);
+        await pressEnterOn(ui, add);
+        await ui.wait(dialogOpen, "bookmark dialog again");
+        await ui.key("Escape");
+        await ui.wait(`!(${dialogOpen})`, "dialog cancelled");
+        assert.equal(await ui.read(`${rows}.length`), 1, "Cancel creates no bookmark");
+
+        // A long folder name truncates in the row and keeps its full path in the accessible description.
+        await pressEnterOn(ui, add);
+        await ui.wait(dialogOpen, "bookmark dialog for the deep folder");
+        await pressEnterOn(ui, dialogInput);
+        const longLabel = "nested-project-folder-with-a-long-name";
+        await ui.wait(`!(${dialogOpen}) && !!(${bookmarkRow(longLabel)})`, "deep bookmark created");
+        const geometry = JSON.parse(
+          await ui.read<string>(
+            `(()=>{const b=${bookmarkRow(longLabel)};const label=b.querySelector('span');const r=b.getBoundingClientRect();return JSON.stringify({h:r.height,truncated:label.scrollWidth>label.clientWidth,description:b.getAttribute('aria-description'),title:b.title})})()`,
+          ),
+        ) as { h: number; truncated: boolean; description: string; title: string };
+        assert.equal(Math.round(geometry.h), 28, "bookmark rows are 28px");
+        assert.ok(geometry.truncated, "a long label truncates");
+        const deepTail = deep.slice(join(root, "bookmarks").length);
+        assert.ok(geometry.description.includes(deepTail), "the full path is in the accessible description");
+        assert.ok(geometry.title.includes(deepTail), "the full path is in the tooltip");
+
+        // The same folder again reports the existing bookmark instead of duplicating it.
+        await ui.go(alpha);
+        await pressEnterOn(ui, add);
+        await ui.wait(dialogOpen, "duplicate dialog");
+        await pressEnterOn(ui, dialogInput);
+        await ui.wait(toast("Already bookmarked as “Alpha work”"), "duplicate reported by its existing name");
+        assert.equal(await ui.read(`${rows}.length`), 2, "no duplicate bookmark");
+
+        // Option-Up moves the focused bookmark and keeps focus on it.
+        await ui.read(`(()=>{const b=${bookmarkRow(longLabel)};b.focus();return document.activeElement===b})()`);
+        await ui.key("ArrowUp", 1);
+        await ui.wait(`${labels}[0].startsWith(${JSON.stringify(longLabel)})`, "Option-Up reorders");
+        await ui.wait(`document.activeElement===${bookmarkRow(longLabel)}`, "focus follows the moved bookmark");
+
+        // The order survives a relaunch with the same profile.
+        await ui.close();
+        await ui.start();
+        await ui.wait(`${rows}.length===2`, "bookmarks after relaunch");
+        assert.deepEqual(
+          await ui.read<string[]>(`${labels}.map(l=>l.split(',')[0])`),
+          [longLabel, "Alpha work"],
+          "order persisted",
+        );
+
+        // Return opens a bookmark in the local pane.
+        await ui.go(join(root, "bookmarks"));
+        await pressEnterOn(ui, bookmarkRow("Alpha work"));
+        await ui.wait(`!!(${row("alpha-marker.txt")})`, "the bookmark opened its folder");
+
+        // Rename and remove through the row's native menu.
+        await chooseFromNativeMenu(ui, bookmarkRow("Alpha work"), "Edit Bookmark…", "right-click");
+        await ui.wait(`${dialogOpen} && document.body.innerText.includes('Edit Bookmark')`, "edit dialog");
+        await ui.fill(dialogInput, "Alpha renamed");
+        await pressEnterOn(ui, dialogInput);
+        await ui.wait(`!(${dialogOpen}) && !!(${bookmarkRow("Alpha renamed")})`, "bookmark renamed");
+        for (const label of ["Alpha renamed", longLabel]) {
+          await chooseFromNativeMenu(ui, bookmarkRow(label), "Remove Bookmark", "right-click");
+          await ui.wait(`!(${bookmarkRow(label)})`, `${label} removed`);
+        }
+        await ui.wait("document.body.innerText.includes('No bookmarks yet')", "empty again");
+        assert.equal(await readFile(join(alpha, "alpha-marker.txt"), "utf8"), "alpha", "removing kept the folder");
+        assert.equal(await readFile(join(deep, "deep-marker.txt"), "utf8"), "deep", "removing kept the folder");
+      },
+    ],
   ];
 }
 

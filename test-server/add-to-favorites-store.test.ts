@@ -75,6 +75,8 @@ function installWindow(options: {
           return options.list ? options.list() : Promise.resolve([]);
         },
       },
+      // Reloading favorites also reloads bookmarks, whose state depends on them.
+      bookmarks: { list: () => Promise.resolve([]) },
     },
   };
   return { saved, listed: () => listed };

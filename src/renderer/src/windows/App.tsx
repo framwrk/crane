@@ -32,6 +32,7 @@ import {
 import { disconnectPane, initSftpEvents } from "@/store/sftp.store";
 import { getKeybindingLookup, initKeybindings } from "@/store/keybinding.store";
 import { useEffect, useState } from "react";
+import { BookmarkDialog } from "@/components/connection/BookmarkDialog";
 import { COMMAND_BY_ID } from "@shared/keybindings/keybinding.constants";
 import { CloseWindowDialog } from "@/components/feedback/CloseWindowDialog";
 import { ConfirmDeleteDialog } from "@/components/browser/ConfirmDeleteDialog";
@@ -334,6 +335,7 @@ function App(): React.JSX.Element {
         {/* Rendered last so it stacks on top of the other dialogs; Base UI's
             topmost dialog owns the focus trap. Settings nests the Favorites
             add/edit form, which then never closes the tab behind it. */}
+        <BookmarkDialog />
         <SettingsDialog />
         <CloseWindowDialog />
         <Toasts />

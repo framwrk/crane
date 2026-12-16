@@ -1,7 +1,7 @@
+import type { Bookmark, BookmarkInput } from "../src/shared/bookmark/bookmark.types";
 import type { Favorite, FavoriteInput } from "../src/shared/favorite/favorite.types";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
-import type { Bookmark } from "../src/shared/bookmark/bookmark.types";
 import Database from "better-sqlite3";
 import type { DirListing } from "../src/shared/fs/fs.types";
 import { join } from "node:path";
@@ -485,6 +485,7 @@ describe("ordering", () => {
 type PaneStore = typeof import("../src/renderer/src/store/pane.store");
 type BookmarkStore = typeof import("../src/renderer/src/store/bookmark.store");
 type FavoriteUtils = typeof import("../src/shared/favorite/favorite.utils");
+type BookmarkDialogRequest = import("../src/renderer/src/store/pane.store").BookmarkDialogRequest;
 
 describe("bookmark navigation", () => {
   let pane: PaneStore;
@@ -497,6 +498,8 @@ describe("bookmark navigation", () => {
     lists: Array<[string, string]>;
     localLists: string[];
     disconnects: string[];
+    bookmarkCalls: Array<[string, ...unknown[]]>;
+    saveSessions: string[];
   }
 
   const HOST = "files.example.test";
@@ -551,13 +554,23 @@ describe("bookmark navigation", () => {
   interface Fake {
     connect?: (favoriteId: string) => Promise<{ sessionId: string; initialPath: string; favorite: Favorite }>;
     list?: (sessionId: string, path: string) => Promise<DirListing>;
+    saveSession?: (sessionId: string) => Promise<{ favorite: Favorite; created: boolean }>;
+    favorites?: () => Favorite[];
+    add?: (input: BookmarkInput) => Promise<{ bookmark: Bookmark; created: boolean }>;
+    rename?: (id: string, label: string) => Promise<Bookmark>;
+    stored?: () => Bookmark[];
   }
 
   let sessionSeq = 0;
 
   function install(fake: Fake = {}): Calls {
-    const calls: Calls = { connects: [], lists: [], localLists: [], disconnects: [] };
+    const calls: Calls = { connects: [], lists: [], localLists: [], disconnects: [], bookmarkCalls: [], saveSessions: [] };
     const known = [alice, bob];
+    const record =
+      (name: string) =>
+      async (...args: unknown[]): Promise<void> => {
+        calls.bookmarkCalls.push([name, ...args]);
+      };
     (globalThis as { window?: unknown }).window = {
       crane: {
         favorites: {
@@ -572,7 +585,26 @@ describe("bookmark navigation", () => {
               favorite: fav,
             });
           },
-          list: async () => known,
+          list: async () => (fake.favorites ? fake.favorites() : known),
+          saveSession: (sessionId: string) => {
+            calls.saveSessions.push(sessionId);
+            return fake.saveSession ? fake.saveSession(sessionId) : Promise.reject(new Error("not expected"));
+          },
+        },
+        bookmarks: {
+          list: async () => (fake.stored ? fake.stored() : []),
+          add: (input: BookmarkInput) => {
+            calls.bookmarkCalls.push(["add", input]);
+            if (fake.add) return fake.add(input);
+            return Promise.resolve({ bookmark: { ...localBookmark(input.path), ...input }, created: true });
+          },
+          rename: (id: string, label: string) => {
+            calls.bookmarkCalls.push(["rename", id, label]);
+            return fake.rename ? fake.rename(id, label) : Promise.resolve(localBookmark("/"));
+          },
+          remove: record("remove"),
+          reorder: record("reorder"),
+          reassign: record("reassign"),
         },
         sftp: {
           list: (sessionId: string, path: string) => {
@@ -834,5 +866,241 @@ describe("bookmark navigation", () => {
     expect(remoteSession("left")).toBe("bob-live");
     expect(remoteSession("right")).toBe("alice-live");
     expect(toasts().some((m) => m.includes("Disconnect"))).toBe(true);
+  });
+  // ── Bookmark interface (Step 3) ──────────────────────────────────────────
+
+  function createRequest(paneId: "left" | "right"): Extract<BookmarkDialogRequest, { mode: "create" }> {
+    const result = nav.bookmarkRequestForPane(paneId);
+    if (!("request" in result) || result.request.mode !== "create") throw new Error("expected a create request");
+    return result.request;
+  }
+
+  test("bookmarking a pane names its folder, connection and default label", async () => {
+    await seedLocal("left", "/Users/crane/Projects");
+    expect(createRequest("left")).toEqual({
+      mode: "create",
+      paneId: "left",
+      location: "local",
+      path: "/Users/crane/Projects",
+      defaultLabel: "Projects",
+    });
+    await seedRemote("right", bob, "bob-live", "/srv/www");
+    expect(createRequest("right")).toMatchObject({
+      location: "remote",
+      path: "/srv/www",
+      sessionId: "bob-live",
+      favoriteId: bob.id,
+      defaultLabel: "www",
+    });
+    await seedRemote("right", bob, "bob-live", "/");
+    expect(createRequest("right").defaultLabel).toBe(bob.name);
+  });
+
+  test("a pane without a folder or a live connection explains why it cannot be bookmarked", () => {
+    pane.setBackend("right", { kind: "none" });
+    expect(nav.bookmarkRequestForPane("right")).toEqual({ reason: "Connect to a server first" });
+    pane.setBackend(
+      "right",
+      {
+        kind: "sftp",
+        protocol: "sftp",
+        sessionId: "gone",
+        host: HOST,
+        username: "alice",
+        identity: favUtils.connectionIdentityFromFavorite(alice),
+        status: "disconnected",
+      },
+      { path: "/srv", entries: [], availBytes: null },
+    );
+    expect(nav.bookmarkRequestForPane("right")).toEqual({ reason: "Reconnect to bookmark this folder" });
+    nav.requestBookmarkPane("right");
+    expect(pane.getState().bookmarkDialog).toBeNull();
+    expect(toasts()).toContain("Reconnect to bookmark this folder");
+  });
+
+  test("an unsaved session's request carries no favorite; a stale link falls back to a matching favorite", async () => {
+    await seedRemote("right", alice, "alice-live", "/srv");
+    pane.setFavorites([bob]);
+    expect(createRequest("right").favoriteId).toBeUndefined();
+    const relinked = { ...alice, id: "4b0b1e1c-8a1e-4d55-9a54-6c1f4b2d9e01" };
+    pane.setFavorites([relinked, bob]);
+    expect(createRequest("right").favoriteId).toBe(relinked.id);
+  });
+
+  test("the dialog counts as a modal: bookmarks do not open behind it", async () => {
+    const calls = install();
+    await seedLocal("left", "/Users/crane");
+    nav.requestBookmarkPane("left");
+    expect(pane.getState().bookmarkDialog).toMatchObject({ mode: "create", location: "local" });
+    expect(pane.isModalOpen()).toBe(true);
+    expect(await nav.openBookmark(remoteBookmark(alice, "/srv"))).toBe(false);
+    expect(calls.connects).toEqual([]);
+    pane.setBookmarkDialog(null);
+    expect(pane.isModalOpen()).toBe(false);
+  });
+
+  test("saving a local bookmark adds it and reports a duplicate by its existing name", async () => {
+    let created = true;
+    const calls = install({
+      add: async (input) => ({ bookmark: { ...localBookmark(input.path), label: created ? input.label : "Old" }, created }),
+    });
+    await seedLocal("left", "/Users/crane/Projects");
+    expect(await nav.saveNewBookmark(createRequest("left"), "Work")).toBeNull();
+    expect(calls.bookmarkCalls).toEqual([["add", { label: "Work", location: "local", path: "/Users/crane/Projects" }]]);
+    expect(toasts()).toContain("Bookmarked “Work”");
+    created = false;
+    expect(await nav.saveNewBookmark(createRequest("left"), "Again")).toBeNull();
+    expect(toasts()).toContain("Already bookmarked as “Old”");
+  });
+
+  test("an unsaved connection is added to Favorites first, then bookmarked through that favorite", async () => {
+    const saved = { ...alice, id: "9d3c2b1a-0f4e-4c5d-8b6a-7e8f9a0b1c2d" };
+    let favs: Favorite[] = [bob];
+    const calls = install({
+      favorites: () => favs,
+      saveSession: async () => {
+        favs = [bob, saved];
+        return { favorite: saved, created: true };
+      },
+    });
+    pane.setFavorites(favs);
+    await seedRemote("right", alice, "alice-live", "/srv/www");
+    const request = createRequest("right");
+    expect(request.favoriteId).toBeUndefined();
+    expect(await nav.saveNewBookmark(request, "Site")).toBeNull();
+    expect(calls.saveSessions).toEqual(["alice-live"]);
+    expect(calls.bookmarkCalls).toEqual([
+      ["add", { label: "Site", location: "remote", path: "/srv/www", favoriteId: saved.id }],
+    ]);
+  });
+
+  test("a failed favorite save creates no bookmark", async () => {
+    const calls = install({ saveSession: async () => Promise.reject(new Error("keychain locked")) });
+    pane.setFavorites([bob]);
+    await seedRemote("right", alice, "alice-live", "/srv/www");
+    const error = await nav.saveNewBookmark(createRequest("right"), "Site");
+    expect(error).toBe("Couldn’t add this connection to Favorites.");
+    expect(calls.bookmarkCalls).toEqual([]);
+  });
+
+  test("a request whose session closed while the dialog was open saves nothing", async () => {
+    const calls = install();
+    await seedRemote("right", alice, "alice-live", "/srv/www");
+    const request = createRequest("right");
+    await seedRemote("right", alice, "alice-next", "/srv/www");
+    expect(await nav.saveNewBookmark(request, "Site")).toContain("has closed");
+    expect(calls.bookmarkCalls).toEqual([]);
+    expect(calls.saveSessions).toEqual([]);
+  });
+
+  test("editing renames only when the label changed and reassigns only when asked or needed", async () => {
+    const calls = install();
+    const mark = remoteBookmark(alice, "/srv", { label: "Srv" });
+    expect(await nav.saveBookmarkEdit(mark, "Srv", alice.id)).toBeNull();
+    expect(calls.bookmarkCalls).toEqual([]);
+    expect(await nav.saveBookmarkEdit(mark, "Server", alice.id)).toBeNull();
+    expect(calls.bookmarkCalls).toEqual([["rename", mark.id, "Server"]]);
+    calls.bookmarkCalls.length = 0;
+    expect(await nav.saveBookmarkEdit({ ...mark, status: "identityChanged" }, "Srv", alice.id)).toBeNull();
+    expect(calls.bookmarkCalls).toEqual([["reassign", mark.id, alice.id]]);
+    calls.bookmarkCalls.length = 0;
+    expect(await nav.saveBookmarkEdit(mark, "Srv", bob.id)).toBeNull();
+    expect(calls.bookmarkCalls).toEqual([["reassign", mark.id, bob.id]]);
+  });
+
+  test("an edit error comes back for the dialog instead of closing it", async () => {
+    install({ rename: async () => Promise.reject(new Error("Bookmark name must be 1–255 printable characters")) });
+    const mark = remoteBookmark(alice, "/srv", { label: "Srv" });
+    expect(await nav.saveBookmarkEdit(mark, "\u0007", alice.id)).toBe("Bookmark name must be 1–255 printable characters");
+  });
+
+  test("removing a bookmark removes only the bookmark", async () => {
+    const calls = install();
+    await nav.removeBookmark(remoteBookmark(alice, "/srv", { label: "Srv" }));
+    expect(calls.bookmarkCalls.map(([name]) => name)).toEqual(["remove"]);
+    expect(calls.disconnects).toEqual([]);
+    expect(toasts()).toContain("Removed bookmark “Srv”");
+  });
+
+  test("moving a bookmark saves the swapped order and stops at either end", async () => {
+    const marks = [localBookmark("/a"), localBookmark("/b"), localBookmark("/c")];
+    const calls = install({ stored: () => marks });
+    pane.setBookmarks(marks);
+    expect(await nav.moveBookmark(marks[0].id, -1)).toBe(false);
+    expect(await nav.moveBookmark(marks[2].id, 1)).toBe(false);
+    expect(calls.bookmarkCalls).toEqual([]);
+    expect(await nav.moveBookmark(marks[1].id, -1)).toBe(true);
+    expect(calls.bookmarkCalls).toEqual([["reorder", [marks[1].id, marks[0].id, marks[2].id]]]);
+    pane.setBookmarks([]);
+  });
+
+  test("a bookmark's hint names the pane it opens in and the server it would replace", async () => {
+    await seedLocal("left", "/Users/crane");
+    await seedRemote("right", alice, "alice-live", "/home/alice");
+    expect(nav.bookmarkOpenHint(remoteBookmark(alice, "/srv"))).toBe("Opens in the right pane");
+    pane.setActive("right");
+    expect(nav.bookmarkOpenHint(remoteBookmark(bob, "/srv"))).toBe(`Connects in the right pane, replacing ${HOST}`);
+    expect(nav.bookmarkOpenHint(localBookmark("/Users/crane"))).toBeNull();
+    expect(nav.isBookmarkCurrent(remoteBookmark(alice, "/home/alice"))).toBe(true);
+    expect(nav.isBookmarkCurrent(remoteBookmark(bob, "/home/alice"))).toBe(false);
+    await seedRemote("left", bob, "bob-live", "/home/bob");
+    expect(nav.bookmarkOpenHint(localBookmark("/Users/crane"))).toBe("Disconnect a server to open folders on this Mac");
+  });
+});
+
+describe("bookmark row helpers", () => {
+  let utils: typeof import("../src/renderer/src/lib/bookmark.utils");
+  beforeAll(async () => {
+    utils = await import("../src/renderer/src/lib/bookmark.utils");
+  });
+
+  const base: Bookmark = {
+    id: "a",
+    label: "Srv",
+    location: "remote",
+    path: "/srv",
+    favoriteId: "fav",
+    endpoint: { protocol: "sftp", host: "files.example.test", port: 2222, username: "alice" },
+    status: "available",
+    sortOrder: 1,
+    createdAt: 0,
+  };
+
+  test("default labels use the last folder name, or the root's name at /", () => {
+    expect(utils.defaultBookmarkLabel("/Users/me/Projects/", "Macintosh HD")).toBe("Projects");
+    expect(utils.defaultBookmarkLabel("/", "Macintosh HD")).toBe("Macintosh HD");
+  });
+
+  test("connection names prefer the favorite, then the saved endpoint, and never show secrets", () => {
+    const fav = { id: "fav", name: "Files" } as Favorite;
+    expect(utils.bookmarkConnectionName({ ...base, location: "local" }, [])).toBe("This Mac");
+    expect(utils.bookmarkConnectionName(base, [fav])).toBe("Files");
+    expect(utils.bookmarkConnectionName(base, [])).toBe("SFTP alice@files.example.test:2222");
+    expect(
+      utils.endpointText({
+        protocol: "s3",
+        host: "s3.test",
+        port: 443,
+        username: "",
+        s3: { region: "us-east-1", bucket: "photos" },
+      }),
+    ).toBe("S3 photos");
+    expect(utils.bookmarkConnectionName({ ...base, endpoint: undefined }, [])).toBe("Deleted favorite");
+  });
+
+  test("only unavailable bookmarks report a problem", () => {
+    expect(utils.bookmarkProblem(base)).toBeNull();
+    expect(utils.bookmarkProblem({ ...base, status: "favoriteMissing" })).toContain("deleted");
+    expect(utils.bookmarkProblem({ ...base, status: "identityChanged" })).toContain("Reassign");
+  });
+
+  test("keyboard moves and drops produce a new order or null when nothing changes", () => {
+    expect(utils.moveBookmarkIds(["a", "b", "c"], "c", -1)).toEqual(["a", "c", "b"]);
+    expect(utils.moveBookmarkIds(["a", "b", "c"], "a", -1)).toBeNull();
+    expect(utils.moveBookmarkIds(["a", "b", "c"], "x", 1)).toBeNull();
+    expect(utils.dropBookmarkIds(["a", "b", "c"], 2, 0)).toEqual(["c", "a", "b"]);
+    expect(utils.dropBookmarkIds(["a", "b", "c"], 0, 2)).toEqual(["b", "a", "c"]);
+    expect(utils.dropBookmarkIds(["a", "b", "c"], 0, 1)).toBeNull();
+    expect(utils.dropBookmarkIds(["a", "b", "c"], 1, 1)).toBeNull();
   });
 });

@@ -38,6 +38,7 @@ import { formatBytes } from "@/lib/format.utils";
 import { isSsh } from "@shared/sftp/sftp.utils";
 import { localPaneCount } from "@/lib/local-pane.utils";
 import { paneHostLabel } from "@/lib/pane-host.utils";
+import { requestBookmarkPane } from "@/store/bookmark.store";
 import { resolveGoToPath } from "@/lib/goto.utils";
 import { toggleTerminal } from "@/store/terminal.store";
 import { useKeybindings } from "@/store/keybinding.store";
@@ -568,9 +569,11 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                       { id: "refresh", label: "Refresh" },
                       { id: "goto", label: "Go to Folder…" },
                       { id: "copy", label: "Copy Path" },
+                      { id: "bookmark", label: "Bookmark This Folder…" },
                       { type: "separator" },
                       { id: "close", label: "Close Local Pane" },
                     ]);
+                    if (choice === "bookmark") requestBookmarkPane(paneId);
                     if (choice === "refresh") refresh(paneId);
                     if (choice === "goto") {
                       setActive(paneId);
@@ -636,9 +639,11 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                     { id: "refresh", label: "Refresh" },
                     { id: "goto", label: "Go to Folder…" },
                     { id: "copy", label: "Copy Path" },
+                    { id: "bookmark", label: "Bookmark This Folder…" },
                     { type: "separator" },
                     { id: "close", label: isLeft ? "Restore Local Pane" : "Disconnect" },
                   ]);
+                  if (choice === "bookmark") requestBookmarkPane(paneId);
                   if (choice === "refresh") refresh(paneId);
                   if (choice === "goto") {
                     setActive(paneId);

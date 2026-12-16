@@ -11,6 +11,7 @@ import {
   invokeOrToast,
   isCurrentConnection,
   linkPaneFavorite,
+  loadBookmarks,
   navigate,
   openQuickConnect,
   pushToast,
@@ -31,6 +32,8 @@ export async function loadFavorites(): Promise<void> {
   } catch (err) {
     pushToast((err as Error).message);
   }
+  // A favorite edit or delete changes which bookmarks can open.
+  await loadBookmarks();
 }
 
 export async function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | null): Promise<Favorite | null> {

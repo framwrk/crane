@@ -553,6 +553,87 @@ export function integrationCases(root: string, s: Servers): Case[] {
       },
     ],
     [
+      "bookmarks: save an unsaved SFTP connection, reuse its pane, reconnect and survive a deleted favorite",
+      async (ui) => {
+        const name = "crane@127.0.0.1";
+        const folder = "bookmarked";
+        await mkdir(join(s.path("sftp"), folder, "inner"), { recursive: true });
+        await writeFile(join(s.path("sftp"), folder, "bookmark-marker.txt"), "remote");
+        const add = `document.querySelector('aside [aria-label="Bookmark This Folder…"]')`;
+        const mark = `[...document.querySelectorAll('aside [data-bookmark-id]')].find(e=>e.getAttribute('aria-label').startsWith(${JSON.stringify(`${folder},`)}))`;
+        const dialogOpen = "!!document.querySelector('[role=dialog]')";
+        const dialogText = "document.querySelector('[role=dialog]')?.innerText ?? ''";
+        const marker = `!!(${row("bookmark-marker.txt", "right")})`;
+        const nativeBookmark = async (action: string): Promise<void> => {
+          await withDesktopFocus(async () => {
+            await ui.runNativeRaw("get name");
+            await ui.read(`(()=>{(${mark})?.scrollIntoView({block:'center'});return true})()`);
+            // native-menu.swift only knows file and favorite menus; pane-menu.swift presses any named item.
+            const point = await ui.read<{ x: number; y: number }>(
+              `(()=>{const r=(${mark}).getBoundingClientRect();return {x:window.screenX+r.x+r.width/2,y:window.screenY+r.y+r.height/2}})()`,
+            );
+            runSwift("test-server/ui/warp-pointer.swift", [String(point.x), String(point.y)], 60000);
+            await ui.click(mark, 1, 0, "right");
+            let lastError: unknown;
+            for (let attempt = 0; attempt < 8; attempt++) {
+              await delay(100);
+              try {
+                runSwift("test-server/ui/pane-menu.swift", [String(ui.child!.pid), action], 30000);
+                return;
+              } catch (error) {
+                lastError = error;
+              }
+            }
+            throw lastError;
+          });
+        };
+
+        assert.equal(await ui.read(`!!(${favorite(name)})`), false, "starts without a matching favorite");
+        await connect(ui, s, "sftp");
+        await ui.go(`${s.remote("sftp")}/${folder}`, "right");
+        await ui.wait(marker, "remote folder listed");
+        await ui.click(grid("right"));
+
+        // An unsaved session is added to Favorites first; the dialog says so and names the endpoint.
+        await pressFocused(ui, add);
+        await ui.wait(`${dialogOpen} && (${dialogText}).includes('Bookmark This Folder')`, "bookmark dialog");
+        const text = await ui.read<string>(dialogText);
+        assert.ok(text.includes(`SFTP crane@127.0.0.1:${s.ports.get("sftp")}`), "the dialog names the endpoint");
+        assert.ok(text.includes("added to Favorites first"), "the dialog explains the favorite save");
+        assert.ok(!text.includes(s.password), "the dialog shows no secret");
+        await clickControl(ui, "Add to Favorites and Bookmark");
+        await ui.wait(`!(${dialogOpen}) && !!(${mark}) && !!(${favorite(name)})`, "favorite and bookmark created", 15000);
+        assert.equal(await ui.read(`(${mark}).getAttribute('aria-label')`), `${folder}, ${name}`);
+        assert.equal(await ui.read(`(${mark}).getAttribute('aria-current')`), "location");
+
+        // Opening it while connected reuses the same session in the same pane.
+        await ui.go(s.remote("sftp"), "right");
+        await ui.wait(`!(${marker})`, "left the bookmarked folder");
+        await pressFocused(ui, mark);
+        await ui.wait(marker, "bookmark reopened the folder in the connected pane");
+        assert.equal(await ui.read(connected()), true, "the session stayed connected");
+
+        // After disconnecting, it connects through the favorite and lands in the folder.
+        await disconnect(ui);
+        await pressFocused(ui, mark);
+        await ui.wait(`${connected()} && ${marker}`, "bookmark reconnected into its folder", 25000);
+        activeConn(ui).set("right", "sftp:password");
+
+        // Deleting the favorite keeps the bookmark, marked unavailable with its saved endpoint.
+        await nativeFavorite(ui, name, "Delete");
+        await ui.wait(`!(${favorite(name)})`, "favorite deleted");
+        await ui.wait(
+          `(${mark}).getAttribute('aria-label')===${JSON.stringify(`${folder}, SFTP crane@127.0.0.1:${s.ports.get("sftp")}`)}`,
+          "bookmark names the saved endpoint",
+        );
+        assert.ok((await ui.read<string>(`(${mark}).title`)).includes("Reassign or remove"), "row explains the problem");
+
+        await nativeBookmark("Remove Bookmark");
+        await ui.wait(`!(${mark})`, "bookmark removed");
+        assert.equal(await readFile(join(s.path("sftp"), folder, "bookmark-marker.txt"), "utf8"), "remote");
+      },
+    ],
+    [
       "remote recursive sizes exclude directory metadata",
       async (ui) => {
         await connect(ui, s, "sftp");
