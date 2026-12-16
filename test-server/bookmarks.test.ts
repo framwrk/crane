@@ -1,0 +1,476 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import Database from "better-sqlite3";
+import type { FavoriteInput } from "../src/shared/favorite/favorite.types";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+
+let dir: string;
+let dbFile: string;
+let db: Database.Database;
+let initializeDatabase: typeof import("../src/main/services/database-schema").initializeDatabase;
+let favorites: typeof import("../src/main/services/favorite-store.service");
+let bookmarks: typeof import("../src/main/services/bookmark-store.service");
+const secrets = new Map<string, string>();
+
+function openDb(): Database.Database {
+  const opened = new Database(dbFile);
+  initializeDatabase(opened);
+  return opened;
+}
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "crane-bookmarks-"));
+  dbFile = join(dir, "crane.db");
+  ({ initializeDatabase } = await import("../src/main/services/database-schema"));
+  db = openDb();
+  mock.module("../src/main/services/database", () => ({ getDb: () => db }));
+  mock.module("../src/main/services/secrets", () => ({
+    storeSecret: (id: string, secret: string) => secrets.set(id, secret),
+    readSecret: (id: string) => secrets.get(id) ?? null,
+    deleteSecret: (id: string) => secrets.delete(id),
+  }));
+  favorites = await import("../src/main/services/favorite-store.service");
+  bookmarks = await import("../src/main/services/bookmark-store.service");
+});
+
+afterAll(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+  mock.restore();
+});
+
+beforeEach(() => {
+  db.exec("DELETE FROM location_bookmarks; DELETE FROM favorites;");
+  secrets.clear();
+});
+
+function favoriteInput(overrides: Partial<FavoriteInput> = {}): FavoriteInput {
+  return {
+    name: "Web",
+    protocol: "sftp",
+    host: "example.test",
+    port: 22,
+    username: "crane",
+    authMethod: "password",
+    colorLabel: "none",
+    ...overrides,
+  };
+}
+
+function code(fn: () => unknown): string | undefined {
+  try {
+    fn();
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code;
+  }
+  return undefined;
+}
+
+function bookmarkRows(): number {
+  return (db.prepare("SELECT COUNT(*) AS n FROM location_bookmarks").get() as { n: number }).n;
+}
+
+describe("schema", () => {
+  test("a fresh database gets the bookmark table next to favorites", () => {
+    const fresh = new Database(join(dir, "fresh.db"));
+    initializeDatabase(fresh);
+    const tables = (fresh.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
+      (t) => t.name,
+    );
+    expect(tables).toContain("favorites");
+    expect(tables).toContain("location_bookmarks");
+    fresh.close();
+  });
+
+  test("an existing database keeps its favorites and initializing again is idempotent", () => {
+    const legacy = new Database(join(dir, "legacy.db"));
+    legacy.exec(`
+      CREATE TABLE favorites (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, protocol TEXT NOT NULL DEFAULT 'sftp', host TEXT NOT NULL,
+        port INTEGER NOT NULL DEFAULT 22, username TEXT NOT NULL, auth_method TEXT NOT NULL,
+        secret_stored INTEGER NOT NULL DEFAULT 0, private_key_path TEXT, remote_path TEXT, local_path TEXT,
+        note TEXT, color_label TEXT, sort_order INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+        last_used_at INTEGER
+      );
+      INSERT INTO favorites (id, name, host, username, auth_method, created_at)
+        VALUES ('0f8fad5b-d9cb-469f-a165-70867728950e', 'Legacy', 'old.test', 'me', 'password', 1);
+    `);
+    initializeDatabase(legacy);
+    legacy
+      .prepare(
+        `INSERT INTO location_bookmarks (id, label, location, path, sort_order, created_at)
+         VALUES ('7c9e6679-7425-40de-944b-e07fc1f90ae7', 'Home', 'local', '/Users/me', 1, 1)`,
+      )
+      .run();
+    initializeDatabase(legacy);
+    const favs = legacy.prepare("SELECT id, name, host FROM favorites").all();
+    expect(favs).toEqual([{ id: "0f8fad5b-d9cb-469f-a165-70867728950e", name: "Legacy", host: "old.test" }]);
+    expect((legacy.prepare("SELECT COUNT(*) AS n FROM location_bookmarks").get() as { n: number }).n).toBe(1);
+    legacy.close();
+  });
+
+  test("the table itself refuses a remote row without a favorite or a local row with one", () => {
+    const insert = db.prepare(
+      `INSERT INTO location_bookmarks (id, label, location, path, favorite_id, endpoint, sort_order, created_at)
+       VALUES (?, 'x', ?, '/x', ?, ?, 1, 1)`,
+    );
+    expect(() => insert.run("a3bb189e-8bf9-3888-9912-ace4e6543002", "remote", null, null)).toThrow();
+    expect(() =>
+      insert.run("b3bb189e-8bf9-3888-9912-ace4e6543002", "local", "0f8fad5b-d9cb-469f-a165-70867728950e", "{}"),
+    ).toThrow();
+    expect(() => insert.run("c3bb189e-8bf9-3888-9912-ace4e6543002", "sideways", null, null)).toThrow();
+  });
+});
+
+describe("creating bookmarks", () => {
+  test("a local bookmark round-trips with a trimmed label and normalized path", () => {
+    const { bookmark, created } = bookmarks.addBookmark({
+      label: "  Projects ",
+      location: "local",
+      path: "/Users/me//Projects/",
+    });
+    expect(created).toBe(true);
+    expect(bookmark).toMatchObject({ label: "Projects", location: "local", path: "/Users/me/Projects", status: "available" });
+    expect(bookmark.favoriteId).toBeUndefined();
+    expect(bookmark.endpoint).toBeUndefined();
+    expect(bookmarks.listBookmarks()).toEqual([bookmark]);
+  });
+
+  test("path case and server spelling are preserved", () => {
+    const { bookmark } = bookmarks.addBookmark({ label: "Mixed", location: "local", path: "/Volumes/Data/MiXeD Case" });
+    expect(bookmark.path).toBe("/Volumes/Data/MiXeD Case");
+    const other = bookmarks.addBookmark({ label: "lower", location: "local", path: "/Volumes/Data/mixed case" });
+    expect(other.created).toBe(true);
+  });
+
+  test("a remote bookmark snapshots the favorite's non-secret identity", () => {
+    const fav = favorites.saveFavorite(favoriteInput({ remotePath: "/srv" }), "hunter2");
+    const { bookmark } = bookmarks.addBookmark({ label: "Logs", location: "remote", path: "/var/log", favoriteId: fav.id });
+    expect(bookmark).toMatchObject({
+      location: "remote",
+      path: "/var/log",
+      favoriteId: fav.id,
+      status: "available",
+      endpoint: { protocol: "sftp", host: "example.test", port: 22, username: "crane" },
+    });
+    const raw = JSON.stringify(db.prepare("SELECT * FROM location_bookmarks").all());
+    expect(raw).not.toContain("hunter2");
+    expect(raw).not.toContain("password");
+  });
+
+  const protocols: Array<[string, FavoriteInput]> = [
+    ["sftp", favoriteInput()],
+    ["scp", favoriteInput({ protocol: "scp" })],
+    ["ftp", favoriteInput({ protocol: "ftp", port: 21 })],
+    ["ftps", favoriteInput({ protocol: "ftps", port: 21 })],
+    ["ftps-implicit", favoriteInput({ protocol: "ftps-implicit", port: 990 })],
+    ["smb", favoriteInput({ protocol: "smb", port: 445, smbShare: "Public", smbDomain: "WORKGROUP" })],
+    ["webdav", favoriteInput({ protocol: "webdav", port: 80, webdavRoot: "/dav/files/crane" })],
+    ["webdavs", favoriteInput({ protocol: "webdavs", port: 443 })],
+    [
+      "s3",
+      favoriteInput({
+        protocol: "s3",
+        host: "s3.amazonaws.com",
+        port: 443,
+        username: "AKIAEXAMPLE",
+        authMethod: "s3",
+        s3Region: "us-east-1",
+        s3Bucket: "media",
+      }),
+    ],
+  ];
+  for (const [protocol, input] of protocols) {
+    test(`every remote protocol is accepted: ${protocol}`, () => {
+      const fav = favorites.saveFavorite(input);
+      const { bookmark } = bookmarks.addBookmark({ label: protocol, location: "remote", path: "/a/b", favoriteId: fav.id });
+      expect(bookmark.status).toBe("available");
+      expect(bookmark.endpoint?.protocol).toBe(protocol);
+    });
+  }
+
+  test("an S3 bookmark stores the bucket and the bucket-absolute key prefix", () => {
+    const fav = favorites.saveFavorite(
+      favoriteInput({
+        protocol: "s3",
+        host: "s3.amazonaws.com",
+        port: 443,
+        username: "AKIAEXAMPLE",
+        authMethod: "s3",
+        s3Region: "eu-west-1",
+        s3Bucket: "archive",
+        remotePath: "/logs/",
+      }),
+    );
+    const { bookmark } = bookmarks.addBookmark({ label: "2026", location: "remote", path: "/2026/12", favoriteId: fav.id });
+    expect(bookmark.endpoint?.s3?.bucket).toBe("archive");
+    expect(bookmark.s3KeyPrefix).toBe("logs/2026/12");
+
+    const root = bookmarks.addBookmark({ label: "Root", location: "remote", path: "/", favoriteId: fav.id }).bookmark;
+    expect(root.s3KeyPrefix).toBe("logs");
+  });
+
+  test("non-S3 bookmarks carry no key prefix", () => {
+    const fav = favorites.saveFavorite(favoriteInput());
+    const { bookmark } = bookmarks.addBookmark({ label: "x", location: "remote", path: "/x", favoriteId: fav.id });
+    expect(bookmark.s3KeyPrefix).toBeUndefined();
+  });
+});
+
+describe("duplicates", () => {
+  test("the same normalized target resolves to the first bookmark and keeps its label", () => {
+    const fav = favorites.saveFavorite(favoriteInput());
+    const first = bookmarks.addBookmark({ label: "Logs", location: "remote", path: "/var/log", favoriteId: fav.id });
+    const again = bookmarks.addBookmark({ label: "Other", location: "remote", path: "/var//log/", favoriteId: fav.id });
+    expect(again.created).toBe(false);
+    expect(again.bookmark).toEqual(first.bookmark);
+    expect(bookmarkRows()).toBe(1);
+  });
+
+  test("the same path on a different favorite or on the Mac is a separate bookmark", () => {
+    const a = favorites.saveFavorite(favoriteInput({ username: "alice" }));
+    const b = favorites.saveFavorite(favoriteInput({ username: "bob" }));
+    expect(bookmarks.addBookmark({ label: "a", location: "remote", path: "/srv", favoriteId: a.id }).created).toBe(true);
+    expect(bookmarks.addBookmark({ label: "b", location: "remote", path: "/srv", favoriteId: b.id }).created).toBe(true);
+    expect(bookmarks.addBookmark({ label: "l", location: "local", path: "/srv" }).created).toBe(true);
+    expect(bookmarkRows()).toBe(3);
+  });
+});
+
+describe("validation", () => {
+  const invalidInputs: Array<[string, unknown]> = [
+    ["relative path", { label: "x", location: "local", path: "Users/me" }],
+    ["empty path", { label: "x", location: "local", path: "" }],
+    ["tilde path", { label: "x", location: "local", path: "~/Documents" }],
+    ["dot segment", { label: "x", location: "local", path: "/Users/./me" }],
+    ["dot-dot segment", { label: "x", location: "local", path: "/Users/me/../root" }],
+    ["control character", { label: "x", location: "local", path: "/Users/me\nevil" }],
+    ["NUL", { label: "x", location: "local", path: "/Users/me\u0000" }],
+    ["non-string path", { label: "x", location: "local", path: 42 }],
+    ["empty label", { label: "   ", location: "local", path: "/Users/me" }],
+    ["label with control character", { label: "a\u0007b", location: "local", path: "/Users/me" }],
+    ["overlong label", { label: "x".repeat(256), location: "local", path: "/Users/me" }],
+    ["unknown location", { label: "x", location: "cloud", path: "/Users/me" }],
+    [
+      "local with a favorite",
+      { label: "x", location: "local", path: "/x", favoriteId: "0f8fad5b-d9cb-469f-a165-70867728950e" },
+    ],
+    ["remote without a favorite", { label: "x", location: "remote", path: "/x" }],
+    ["malformed favorite id", { label: "x", location: "remote", path: "/x", favoriteId: "'; DROP TABLE favorites; --" }],
+    ["not an object", "/Users/me"],
+    ["null", null],
+  ];
+  for (const [name, input] of invalidInputs) {
+    test(`rejects ${name} with EINVAL and stores nothing`, () => {
+      expect(code(() => bookmarks.addBookmark(input))).toBe("EINVAL");
+      expect(bookmarkRows()).toBe(0);
+    });
+  }
+
+  test("a missing favorite cannot be bookmarked", () => {
+    const input = { label: "x", location: "remote", path: "/x", favoriteId: "0f8fad5b-d9cb-469f-a165-70867728950e" };
+    expect(code(() => bookmarks.addBookmark(input))).toBe("ENOENT");
+    expect(bookmarkRows()).toBe(0);
+  });
+
+  test("an S3 favorite whose stored prefix is unusable cannot be bookmarked", () => {
+    const fav = favorites.saveFavorite(
+      favoriteInput({
+        protocol: "s3",
+        host: "s3.amazonaws.com",
+        port: 443,
+        username: "AKIAEXAMPLE",
+        authMethod: "s3",
+        s3Region: "us-east-1",
+        s3Bucket: "media",
+        remotePath: "/a/../b",
+      }),
+    );
+    expect(code(() => bookmarks.addBookmark({ label: "x", location: "remote", path: "/x", favoriteId: fav.id }))).toBe(
+      "EINVAL",
+    );
+  });
+
+  test("rename, remove, reorder and reassign reject malformed ids", () => {
+    expect(code(() => bookmarks.renameBookmark("nope", "x"))).toBe("EINVAL");
+    expect(code(() => bookmarks.removeBookmark(7))).toBe("EINVAL");
+    expect(code(() => bookmarks.reorderBookmarks(["nope"]))).toBe("EINVAL");
+    expect(code(() => bookmarks.reorderBookmarks("nope"))).toBe("EINVAL");
+    expect(code(() => bookmarks.reassignBookmark("nope", "0f8fad5b-d9cb-469f-a165-70867728950e"))).toBe("EINVAL");
+  });
+});
+
+describe("rename and remove", () => {
+  test("rename changes only the label and validates it", () => {
+    const { bookmark } = bookmarks.addBookmark({ label: "Old", location: "local", path: "/Users/me" });
+    const renamed = bookmarks.renameBookmark(bookmark.id, " New ");
+    expect(renamed).toEqual({ ...bookmark, label: "New" });
+    expect(code(() => bookmarks.renameBookmark(bookmark.id, ""))).toBe("EINVAL");
+    expect(bookmarks.listBookmarks()[0].label).toBe("New");
+  });
+
+  test("renaming an unknown bookmark is ENOENT", () => {
+    expect(code(() => bookmarks.renameBookmark("0f8fad5b-d9cb-469f-a165-70867728950e", "x"))).toBe("ENOENT");
+  });
+
+  test("removing a bookmark keeps its favorite and secret", () => {
+    const fav = favorites.saveFavorite(favoriteInput(), "hunter2");
+    const { bookmark } = bookmarks.addBookmark({ label: "x", location: "remote", path: "/x", favoriteId: fav.id });
+    bookmarks.removeBookmark(bookmark.id);
+    expect(bookmarks.listBookmarks()).toEqual([]);
+    expect(favorites.getFavorite(fav.id)).not.toBeNull();
+    expect(secrets.get(fav.id)).toBe("hunter2");
+  });
+});
+
+describe("favorite changes", () => {
+  test("deleting the favorite leaves the bookmark, marked unavailable", () => {
+    const fav = favorites.saveFavorite(favoriteInput());
+    bookmarks.addBookmark({ label: "x", location: "remote", path: "/x", favoriteId: fav.id });
+    favorites.removeFavorite(fav.id);
+    const [bookmark] = bookmarks.listBookmarks();
+    expect(bookmark.status).toBe("favoriteMissing");
+    expect(bookmark.favoriteId).toBe(fav.id);
+  });
+
+  test("renaming the favorite or changing its startup paths keeps the bookmark available", () => {
+    const fav = favorites.saveFavorite(favoriteInput());
+    bookmarks.addBookmark({ label: "x", location: "remote", path: "/x", favoriteId: fav.id });
+    favorites.saveFavorite(favoriteInput({ id: fav.id, name: "Renamed", remotePath: "/home", localPath: "/tmp" }));
+    expect(bookmarks.listBookmarks()[0].status).toBe("available");
+  });
+
+  const identityChanges: Array<[string, Partial<FavoriteInput>]> = [
+    ["protocol", { protocol: "scp" }],
+    ["host", { host: "other.test" }],
+    ["port", { port: 2222 }],
+    ["username", { username: "root" }],
+  ];
+  for (const [field, change] of identityChanges) {
+    test(`changing the favorite's ${field} requires reassignment`, () => {
+      const fav = favorites.saveFavorite(favoriteInput());
+      bookmarks.addBookmark({ label: "x", location: "remote", path: "/x", favoriteId: fav.id });
+      favorites.saveFavorite(favoriteInput({ id: fav.id, ...change }));
+      expect(bookmarks.listBookmarks()[0].status).toBe("identityChanged");
+    });
+  }
+
+  test("changing an SMB share or WebDAV root requires reassignment", () => {
+    const smb = favorites.saveFavorite(favoriteInput({ protocol: "smb", port: 445, smbShare: "Public" }));
+    const dav = favorites.saveFavorite(favoriteInput({ protocol: "webdav", port: 80, webdavRoot: "/dav" }));
+    bookmarks.addBookmark({ label: "smb", location: "remote", path: "/x", favoriteId: smb.id });
+    bookmarks.addBookmark({ label: "dav", location: "remote", path: "/x", favoriteId: dav.id });
+    favorites.saveFavorite(favoriteInput({ id: smb.id, protocol: "smb", port: 445, smbShare: "Media" }));
+    favorites.saveFavorite(favoriteInput({ id: dav.id, protocol: "webdav", port: 80, webdavRoot: "/other" }));
+    expect(bookmarks.listBookmarks().map((b) => b.status)).toEqual(["identityChanged", "identityChanged"]);
+  });
+
+  test("changing an S3 bucket or starting prefix requires reassignment", () => {
+    const s3 = (overrides: Partial<FavoriteInput> = {}): FavoriteInput =>
+      favoriteInput({
+        protocol: "s3",
+        host: "s3.amazonaws.com",
+        port: 443,
+        username: "AKIAEXAMPLE",
+        authMethod: "s3",
+        s3Region: "us-east-1",
+        s3Bucket: "media",
+        remotePath: "/photos",
+        ...overrides,
+      });
+    const byBucket = favorites.saveFavorite(s3());
+    const byPrefix = favorites.saveFavorite(s3({ name: "Prefix" }));
+    bookmarks.addBookmark({ label: "bucket", location: "remote", path: "/2026", favoriteId: byBucket.id });
+    bookmarks.addBookmark({ label: "prefix", location: "remote", path: "/2026", favoriteId: byPrefix.id });
+    favorites.saveFavorite(s3({ id: byBucket.id, s3Bucket: "other" }));
+    favorites.saveFavorite(s3({ id: byPrefix.id, name: "Prefix", remotePath: "/videos" }));
+    expect(bookmarks.listBookmarks().map((b) => b.status)).toEqual(["identityChanged", "identityChanged"]);
+  });
+
+  test("an S3 prefix written differently but canonically equal keeps the bookmark available", () => {
+    const input = favoriteInput({
+      protocol: "s3",
+      host: "s3.amazonaws.com",
+      port: 443,
+      username: "AKIAEXAMPLE",
+      authMethod: "s3",
+      s3Region: "us-east-1",
+      s3Bucket: "media",
+      remotePath: "photos",
+    });
+    const fav = favorites.saveFavorite(input);
+    bookmarks.addBookmark({ label: "x", location: "remote", path: "/2026", favoriteId: fav.id });
+    favorites.saveFavorite({ ...input, id: fav.id, remotePath: "/photos/" });
+    expect(bookmarks.listBookmarks()[0].status).toBe("available");
+  });
+
+  test("two favorites on the same host with different users never share a bookmark", () => {
+    const alice = favorites.saveFavorite(favoriteInput({ username: "alice" }));
+    const bob = favorites.saveFavorite(favoriteInput({ username: "bob" }));
+    const { bookmark } = bookmarks.addBookmark({ label: "x", location: "remote", path: "/srv", favoriteId: alice.id });
+    expect(bookmark.endpoint?.username).toBe("alice");
+    // Pointing Alice's favorite at Bob's account makes the bookmark stale, not Bob's.
+    favorites.saveFavorite(favoriteInput({ id: alice.id, username: "bob" }));
+    expect(bookmarks.listBookmarks()[0]).toMatchObject({ favoriteId: alice.id, status: "identityChanged" });
+    expect(bob.id).not.toBe(alice.id);
+  });
+
+  test("reassigning refreshes the snapshot, and refuses a missing favorite or a duplicate target", () => {
+    const fav = favorites.saveFavorite(favoriteInput());
+    const { bookmark } = bookmarks.addBookmark({ label: "x", location: "remote", path: "/x", favoriteId: fav.id });
+    favorites.saveFavorite(favoriteInput({ id: fav.id, host: "moved.test" }));
+    expect(bookmarks.listBookmarks()[0].status).toBe("identityChanged");
+
+    const refreshed = bookmarks.reassignBookmark(bookmark.id, fav.id);
+    expect(refreshed).toMatchObject({ id: bookmark.id, status: "available", endpoint: { host: "moved.test" } });
+
+    expect(code(() => bookmarks.reassignBookmark(bookmark.id, "0f8fad5b-d9cb-469f-a165-70867728950e"))).toBe("ENOENT");
+
+    const other = favorites.saveFavorite(favoriteInput({ username: "other" }));
+    bookmarks.addBookmark({ label: "y", location: "remote", path: "/x", favoriteId: other.id });
+    expect(code(() => bookmarks.reassignBookmark(bookmark.id, other.id))).toBe("EEXIST");
+    expect(bookmarks.listBookmarks().find((b) => b.id === bookmark.id)?.favoriteId).toBe(fav.id);
+  });
+
+  test("a local bookmark cannot be reassigned to a favorite", () => {
+    const fav = favorites.saveFavorite(favoriteInput());
+    const { bookmark } = bookmarks.addBookmark({ label: "x", location: "local", path: "/x" });
+    expect(code(() => bookmarks.reassignBookmark(bookmark.id, fav.id))).toBe("EINVAL");
+  });
+
+  test("a stored row with a corrupt snapshot reads as identityChanged instead of failing the list", () => {
+    const fav = favorites.saveFavorite(favoriteInput());
+    const { bookmark } = bookmarks.addBookmark({ label: "x", location: "remote", path: "/x", favoriteId: fav.id });
+    db.prepare("UPDATE location_bookmarks SET endpoint = 'not json' WHERE id = ?").run(bookmark.id);
+    expect(bookmarks.listBookmarks()[0]).toMatchObject({ id: bookmark.id, status: "identityChanged" });
+  });
+});
+
+describe("ordering", () => {
+  test("new bookmarks append, reorder persists, and a reopened database returns the same order", () => {
+    const ids = ["A", "B", "C", "D"].map(
+      (label) => bookmarks.addBookmark({ label, location: "local", path: `/${label}` }).bookmark.id,
+    );
+    expect(bookmarks.listBookmarks().map((b) => b.label)).toEqual(["A", "B", "C", "D"]);
+
+    bookmarks.reorderBookmarks([ids[2], ids[0]]);
+    const expected = ["C", "A", "B", "D"];
+    expect(bookmarks.listBookmarks().map((b) => b.label)).toEqual(expected);
+
+    db.close();
+    db = openDb();
+    expect(bookmarks.listBookmarks().map((b) => b.label)).toEqual(expected);
+
+    bookmarks.addBookmark({ label: "E", location: "local", path: "/E" });
+    expect(bookmarks.listBookmarks().map((b) => b.label)).toEqual([...expected, "E"]);
+  });
+
+  test("reorder rejects duplicates and unknown ids without changing the order", () => {
+    const a = bookmarks.addBookmark({ label: "A", location: "local", path: "/A" }).bookmark.id;
+    const b = bookmarks.addBookmark({ label: "B", location: "local", path: "/B" }).bookmark.id;
+    expect(code(() => bookmarks.reorderBookmarks([b, b]))).toBe("EINVAL");
+    expect(code(() => bookmarks.reorderBookmarks([b, "0f8fad5b-d9cb-469f-a165-70867728950e"]))).toBe("ENOENT");
+    expect(bookmarks.listBookmarks().map((x) => x.id)).toEqual([a, b]);
+  });
+});

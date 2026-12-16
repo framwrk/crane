@@ -54,6 +54,26 @@ CREATE TABLE IF NOT EXISTS preferences (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+-- favorite_id is deliberately not a foreign key: deleting a favorite leaves
+-- its bookmarks in place, shown as unavailable until removed or reassigned.
+-- endpoint is a JSON ConnectionIdentity snapshot and never holds a secret.
+CREATE TABLE IF NOT EXISTS location_bookmarks (
+  id TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  location TEXT NOT NULL,
+  path TEXT NOT NULL,
+  favorite_id TEXT,
+  endpoint TEXT,
+  s3_key_prefix TEXT,
+  sort_order INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  CHECK (
+    (location = 'local' AND favorite_id IS NULL AND endpoint IS NULL AND s3_key_prefix IS NULL)
+    OR (location = 'remote' AND favorite_id IS NOT NULL AND endpoint IS NOT NULL)
+  )
+);
+CREATE UNIQUE INDEX IF NOT EXISTS location_bookmarks_target
+  ON location_bookmarks (location, IFNULL(favorite_id, ''), path);
 `;
 
 /** Apply the schema and migrations to an open database. */
