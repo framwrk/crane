@@ -33,3 +33,18 @@ export function normalizeBookmarkLabel(label: unknown): string | null {
   if (!trimmed || trimmed.length > BOOKMARK_LABEL_MAX || hasControlChars(trimmed)) return null;
   return trimmed;
 }
+
+/**
+ * Whether two S3 starting prefixes name the same key prefix, ignoring
+ * surrounding and repeated slashes. A bookmark's S3 pane path is relative to
+ * this prefix, so a session started under another one shows other keys.
+ */
+export function sameS3StartPrefix(a: string | null | undefined, b: string | null | undefined): boolean {
+  const canonical = (prefix: string | null | undefined): string =>
+    (prefix ?? "")
+      .trim()
+      .split("/")
+      .filter((part) => part !== "")
+      .join("/");
+  return canonical(a) === canonical(b);
+}

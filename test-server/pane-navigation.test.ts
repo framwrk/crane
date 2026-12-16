@@ -1,6 +1,8 @@
 import type { DirListing, Entry } from "../src/shared/fs/fs.types";
 import { afterEach, expect, test } from "bun:test";
 import {
+  dismissToast,
+  endConnection,
   getState,
   initLiveRefresh,
   navigate,
@@ -8,10 +10,16 @@ import {
   requestAutoRefresh,
   selectAll,
   setBackend,
+  setFavorites,
   setPaneTerminal,
   setRenaming,
   toggleSelect,
 } from "../src/renderer/src/store/pane.store";
+import type { Bookmark } from "../src/shared/bookmark/bookmark.types";
+import type { Favorite } from "../src/shared/favorite/favorite.types";
+import { cancelConnection } from "../src/renderer/src/store/sftp.store";
+import { connectionIdentityFromFavorite } from "../src/shared/favorite/favorite.utils";
+import { openBookmark } from "../src/renderer/src/store/bookmark.store";
 
 const originalWindow = globalThis.window;
 
@@ -509,4 +517,169 @@ test("a request during a quiet listing gets one follow-up refresh", async () => 
   while (Date.now() < end && !getState().panes.left.entries.some((e) => e.name === "new.txt")) await wait(50);
   expect(getState().panes.left.entries.map((e) => e.name)).toEqual(["a.txt", "new.txt"]);
   expect(calls).toBe(2);
+});
+
+// --- Bookmark navigation: stale results (folder bookmarks, Step 2) ---------
+
+const bookmarkFavorite: Favorite = {
+  id: "0f8fad5b-d9cb-469f-a165-70867728950e",
+  name: "Files",
+  protocol: "sftp",
+  host: "files.example.test",
+  port: 22,
+  username: "crane",
+  authMethod: "password",
+  secretStored: true,
+  colorLabel: "none",
+  sortOrder: 0,
+  createdAt: 0,
+};
+
+function bookmarkAt(path: string): Bookmark {
+  return {
+    id: crypto.randomUUID(),
+    label: path,
+    location: "remote",
+    path,
+    favoriteId: bookmarkFavorite.id,
+    endpoint: connectionIdentityFromFavorite(bookmarkFavorite),
+    status: "available",
+    sortOrder: 0,
+    createdAt: 0,
+  };
+}
+
+/** A remote window whose listings resolve when the test says so. */
+function installGatedRemote(): {
+  release: (path: string, outcome?: Error) => void;
+  disconnects: string[];
+  connects: number;
+} {
+  const gates = new Map<string, { resolve: (l: DirListing) => void; reject: (e: Error) => void }>();
+  const handle = {
+    disconnects: [] as string[],
+    connects: 0,
+    release: (path: string, outcome?: Error) => {
+      const gate = gates.get(path);
+      if (!gate) throw new Error(`no listing pending for ${path}`);
+      gates.delete(path);
+      if (outcome) gate.reject(outcome);
+      else gate.resolve({ path, entries: [], availBytes: null });
+    },
+  };
+  globalThis.window = {
+    crane: {
+      sftp: {
+        list: (_sessionId: string, path: string) =>
+          new Promise<DirListing>((resolve, reject) => gates.set(path, { resolve, reject })),
+        disconnect: async (sessionId: string) => {
+          handle.disconnects.push(sessionId);
+        },
+        cancelConnect: async () => {},
+      },
+      favorites: {
+        connect: async () => {
+          handle.connects++;
+          return { sessionId: `new-${handle.connects}`, initialPath: "/home/crane", favorite: bookmarkFavorite };
+        },
+        list: async () => [bookmarkFavorite],
+      },
+      fs: { list: async (path: string) => ({ path, entries: [], availBytes: null }), homeDir: async () => "/Users/crane" },
+      folderSize: { invalidate: async () => {} },
+    },
+  } as unknown as Window & typeof globalThis;
+  return handle;
+}
+
+async function seedBookmarkSession(gated: ReturnType<typeof installGatedRemote>): Promise<void> {
+  setFavorites([bookmarkFavorite]);
+  setBackend("left", { kind: "local" });
+  setBackend("right", {
+    kind: "sftp",
+    protocol: "sftp",
+    sessionId: "live",
+    host: bookmarkFavorite.host,
+    username: bookmarkFavorite.username,
+    favoriteId: bookmarkFavorite.id,
+    identity: connectionIdentityFromFavorite(bookmarkFavorite),
+    status: "connected",
+  });
+  const first = navigate("right", "/home/crane", "replace");
+  gated.release("/home/crane");
+  expect(await first).toBe(true);
+}
+
+function clearBookmarkState(): void {
+  for (const toast of getState().toasts) dismissToast(toast.id);
+  const attempt = getState().connecting;
+  if (attempt) endConnection(attempt.id);
+  setFavorites([]);
+}
+
+test("bookmark: a late listing cannot replace a newer bookmark open on the same session", async () => {
+  const gated = installGatedRemote();
+  await seedBookmarkSession(gated);
+
+  const slow = openBookmark(bookmarkAt("/srv/slow"));
+  const fast = openBookmark(bookmarkAt("/srv/fast"));
+  gated.release("/srv/fast");
+  expect(await fast).toBe(true);
+  gated.release("/srv/slow");
+  expect(await slow).toBe(false);
+
+  const right = getState().panes.right;
+  expect(right.cwd).toBe("/srv/fast");
+  expect(right.history).toEqual(["/home/crane", "/srv/fast"]);
+  expect(gated.connects).toBe(0);
+  clearBookmarkState();
+});
+
+test("bookmark: a manual navigation made while the bookmark lists wins", async () => {
+  const gated = installGatedRemote();
+  await seedBookmarkSession(gated);
+
+  const opening = openBookmark(bookmarkAt("/srv/bookmarked"));
+  const manual = navigate("right", "/home/crane/manual");
+  gated.release("/home/crane/manual");
+  expect(await manual).toBe(true);
+  gated.release("/srv/bookmarked");
+  expect(await opening).toBe(false);
+  expect(getState().panes.right.cwd).toBe("/home/crane/manual");
+  clearBookmarkState();
+});
+
+test("bookmark: a failed listing on a reused session keeps the listing and reports the path", async () => {
+  const gated = installGatedRemote();
+  await seedBookmarkSession(gated);
+
+  const opening = openBookmark(bookmarkAt("/srv/missing"));
+  gated.release("/srv/missing", new Error("No such file"));
+  expect(await opening).toBe(false);
+  const right = getState().panes.right;
+  expect(right.cwd).toBe("/home/crane");
+  expect(right.history).toEqual(["/home/crane"]);
+  expect(right.error).toEqual({ path: "/srv/missing", message: "No such file" });
+  clearBookmarkState();
+});
+
+test("bookmark: a connection cancelled while its first listing loads leaves the previous pane", async () => {
+  const gated = installGatedRemote();
+  setFavorites([bookmarkFavorite]);
+  setBackend("left", { kind: "local" });
+  const seeded = navigate("left", "/Users/crane/work", "replace");
+  expect(await seeded).toBe(true);
+  const left = getState().panes.left;
+
+  const opening = openBookmark(bookmarkAt("/srv/project"));
+  while (getState().connecting && gated.connects === 0) await wait(5);
+  await wait(5);
+  cancelConnection();
+  gated.release("/srv/project");
+  expect(await opening).toBe(false);
+
+  expect(getState().panes.right.backend.kind).toBe("none");
+  expect(getState().panes.left).toBe(left);
+  expect(gated.disconnects).toEqual(["new-1"]);
+  expect(getState().toasts.filter((t) => t.kind === "error")).toEqual([]);
+  clearBookmarkState();
 });

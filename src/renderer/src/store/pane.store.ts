@@ -1,5 +1,5 @@
 import type { ConnectionIdentity, ConnectionProtocol, HostKeyPrompt, SessionStatus } from "@shared/sftp/sftp.types";
-import type { Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
+import type { DirListing, Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
 import type { Preferences, RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
 import { focusPaneFiles, focusPaneTerminal } from "../lib/pane-focus.utils";
 import { localPath, remotePath } from "@shared/path/path.utils";
@@ -789,18 +789,23 @@ export function setConflictPromptCount(count: number): void {
   if (state.conflictPrompts !== count) setApp({ conflictPrompts: count });
 }
 
-/** Swap a pane's backend; the listing, history, and shell belong to the old one. */
-export function setBackend(id: PaneId, backend: PaneBackend): void {
+/**
+ * Swap a pane's backend; the listing, history, and shell belong to the old one.
+ * `listing`, already fetched through the new backend, becomes the first
+ * listing, so a caller can check a destination before replacing the pane.
+ */
+export function setBackend(id: PaneId, backend: PaneBackend, listing?: DirListing): void {
   generation[id]++;
   resetAutoRefresh(id);
+  if (listing) lastListedAt[id] = Date.now();
   setPane(id, {
     backend,
     loading: false,
-    cwd: "",
-    entries: [],
-    availBytes: null,
-    history: [],
-    historyIndex: -1,
+    cwd: listing?.path ?? "",
+    entries: listing?.entries ?? [],
+    availBytes: listing?.availBytes ?? null,
+    history: listing ? [listing.path] : [],
+    historyIndex: listing ? 0 : -1,
     selected: new Set(),
     focused: null,
     anchor: null,

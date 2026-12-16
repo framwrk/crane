@@ -148,6 +148,44 @@ export async function reorderFavorites(ids: string[]): Promise<void> {
   await loadFavorites();
 }
 
+/** Pane chip host for a favorite, matching the connected pane's chip. */
+export function favoriteHostLabel(favorite: Favorite): string {
+  return paneHostLabel(
+    favorite.host,
+    favorite.protocol === "s3"
+      ? { bucket: favorite.s3Bucket }
+      : favorite.protocol === "smb"
+        ? { share: favorite.smbShare }
+        : {},
+  );
+}
+
+/** The connected pane backend for a session opened from `favorite` (as main returned it). */
+export function favoriteBackend(favorite: Favorite, sessionId: string): PaneBackend {
+  return {
+    kind: "sftp",
+    protocol: favorite.protocol,
+    sessionId,
+    host: favorite.host,
+    username: favorite.username,
+    favoriteId: favorite.id,
+    identity: connectionIdentityFromFavorite(favorite),
+    ...(favorite.localPath ? { startLocalPath: favorite.localPath } : {}),
+    status: "connected",
+    ...(favorite.protocol === "s3"
+      ? {
+          s3: {
+            bucket: favorite.s3Bucket ?? favorite.host,
+            ...(favorite.s3Endpoint ? { endpoint: favorite.s3Endpoint } : {}),
+            region: favorite.s3Region ?? "",
+            ...(favorite.remotePath ? { prefix: favorite.remotePath } : {}),
+          },
+        }
+      : {}),
+    ...(favorite.protocol === "smb" && favorite.smbShare ? { smbShare: favorite.smbShare } : {}),
+  };
+}
+
 /** Connect a pane using the favorite's stored secret (main-side). */
 export async function connectFavorite(favoriteId: string, paneId: PaneId = "right"): Promise<void> {
   const favorite = getState().favorites.find((f) => f.id === favoriteId);
@@ -155,14 +193,7 @@ export async function connectFavorite(favoriteId: string, paneId: PaneId = "righ
   const attemptId = beginConnection({
     paneId,
     label: favorite.name,
-    host: paneHostLabel(
-      favorite.host,
-      favorite.protocol === "s3"
-        ? { bucket: favorite.s3Bucket }
-        : favorite.protocol === "smb"
-          ? { share: favorite.smbShare }
-          : {},
-    ),
+    host: favoriteHostLabel(favorite),
     protocol: favorite.protocol,
     favoriteId,
   });
@@ -184,28 +215,7 @@ export async function connectFavorite(favoriteId: string, paneId: PaneId = "righ
         // The favorite connected successfully, so stale cleanup must not block it.
       }
     }
-    setBackend(paneId, {
-      kind: "sftp",
-      protocol: result.favorite.protocol,
-      sessionId: result.sessionId,
-      host: result.favorite.host,
-      username: result.favorite.username,
-      favoriteId: favorite.id,
-      identity: connectionIdentityFromFavorite(result.favorite),
-      ...(result.favorite.localPath ? { startLocalPath: result.favorite.localPath } : {}),
-      status: "connected",
-      ...(result.favorite.protocol === "s3"
-        ? {
-            s3: {
-              bucket: result.favorite.s3Bucket ?? result.favorite.host,
-              ...(result.favorite.s3Endpoint ? { endpoint: result.favorite.s3Endpoint } : {}),
-              region: result.favorite.s3Region ?? "",
-              ...(result.favorite.remotePath ? { prefix: result.favorite.remotePath } : {}),
-            },
-          }
-        : {}),
-      ...(result.favorite.protocol === "smb" && result.favorite.smbShare ? { smbShare: result.favorite.smbShare } : {}),
-    });
+    setBackend(paneId, favoriteBackend(result.favorite, result.sessionId));
     setActive(paneId);
     dismissConnectionToast();
     await navigate(paneId, result.initialPath, "replace");

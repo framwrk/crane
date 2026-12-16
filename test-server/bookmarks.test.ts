@@ -1,7 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import type { Favorite, FavoriteInput } from "../src/shared/favorite/favorite.types";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import type { Bookmark } from "../src/shared/bookmark/bookmark.types";
 import Database from "better-sqlite3";
-import type { FavoriteInput } from "../src/shared/favorite/favorite.types";
+import type { DirListing } from "../src/shared/fs/fs.types";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
@@ -472,5 +474,365 @@ describe("ordering", () => {
     expect(code(() => bookmarks.reorderBookmarks([b, b]))).toBe("EINVAL");
     expect(code(() => bookmarks.reorderBookmarks([b, "0f8fad5b-d9cb-469f-a165-70867728950e"]))).toBe("ENOENT");
     expect(bookmarks.listBookmarks().map((x) => x.id)).toEqual([a, b]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Step 2: opening bookmarks from the renderer. These drive the real pane store
+// against a fake preload API, so only the main-process calls are stubbed.
+// ---------------------------------------------------------------------------
+
+type PaneStore = typeof import("../src/renderer/src/store/pane.store");
+type BookmarkStore = typeof import("../src/renderer/src/store/bookmark.store");
+type FavoriteUtils = typeof import("../src/shared/favorite/favorite.utils");
+
+describe("bookmark navigation", () => {
+  let pane: PaneStore;
+  let nav: BookmarkStore;
+  let favUtils: FavoriteUtils;
+  const originalWindow = globalThis.window;
+
+  interface Calls {
+    connects: string[];
+    lists: Array<[string, string]>;
+    localLists: string[];
+    disconnects: string[];
+  }
+
+  const HOST = "files.example.test";
+
+  function favorite(id: string, username: string, overrides: Partial<Favorite> = {}): Favorite {
+    return {
+      id,
+      name: `${username}@${HOST}`,
+      protocol: "sftp",
+      host: HOST,
+      port: 22,
+      username,
+      authMethod: "password",
+      secretStored: true,
+      colorLabel: "none",
+      sortOrder: 0,
+      createdAt: 0,
+      ...overrides,
+    };
+  }
+
+  const alice = favorite("0f8fad5b-d9cb-469f-a165-70867728950e", "alice", { localPath: "~/Downloads" });
+  const bob = favorite("7c9e6679-7425-40de-944b-e07fc1f90ae7", "bob", { localPath: "~/Desktop" });
+
+  function remoteBookmark(fav: Favorite, path: string, patch: Partial<Bookmark> = {}): Bookmark {
+    return {
+      id: crypto.randomUUID(),
+      label: path.split("/").pop() || "/",
+      location: "remote",
+      path,
+      favoriteId: fav.id,
+      endpoint: favUtils.connectionIdentityFromFavorite(fav),
+      status: "available",
+      sortOrder: 0,
+      createdAt: 0,
+      ...patch,
+    };
+  }
+
+  function localBookmark(path: string): Bookmark {
+    return {
+      id: crypto.randomUUID(),
+      label: "Local",
+      location: "local",
+      path,
+      status: "available",
+      sortOrder: 0,
+      createdAt: 0,
+    };
+  }
+
+  interface Fake {
+    connect?: (favoriteId: string) => Promise<{ sessionId: string; initialPath: string; favorite: Favorite }>;
+    list?: (sessionId: string, path: string) => Promise<DirListing>;
+  }
+
+  let sessionSeq = 0;
+
+  function install(fake: Fake = {}): Calls {
+    const calls: Calls = { connects: [], lists: [], localLists: [], disconnects: [] };
+    const known = [alice, bob];
+    (globalThis as { window?: unknown }).window = {
+      crane: {
+        favorites: {
+          connect: (favoriteId: string) => {
+            calls.connects.push(favoriteId);
+            if (fake.connect) return fake.connect(favoriteId);
+            const fav = known.find((f) => f.id === favoriteId);
+            if (!fav) return Promise.reject(new Error("Favorite not found"));
+            return Promise.resolve({
+              sessionId: `${fav.username}-${++sessionSeq}`,
+              initialPath: `/home/${fav.username}`,
+              favorite: fav,
+            });
+          },
+          list: async () => known,
+        },
+        sftp: {
+          list: (sessionId: string, path: string) => {
+            calls.lists.push([sessionId, path]);
+            return fake.list ? fake.list(sessionId, path) : Promise.resolve({ path, entries: [], availBytes: null });
+          },
+          disconnect: async (sessionId: string) => {
+            calls.disconnects.push(sessionId);
+          },
+          cancelConnect: async () => {},
+        },
+        fs: {
+          list: async (path: string) => {
+            calls.localLists.push(path);
+            return { path, entries: [], availBytes: null };
+          },
+          homeDir: async () => "/Users/crane",
+        },
+        folderSize: { invalidate: async () => {} },
+      },
+    };
+    return calls;
+  }
+
+  /** Put a connected session for `fav` in a pane, showing `cwd`. */
+  async function seedRemote(id: "left" | "right", fav: Favorite, sessionId: string, cwd: string): Promise<void> {
+    pane.setBackend(id, {
+      kind: "sftp",
+      protocol: fav.protocol,
+      sessionId,
+      host: fav.host,
+      username: fav.username,
+      favoriteId: fav.id,
+      identity: favUtils.connectionIdentityFromFavorite(fav),
+      status: "connected",
+    });
+    expect(await pane.navigate(id, cwd, "replace")).toBe(true);
+  }
+
+  async function seedLocal(id: "left" | "right", cwd: string): Promise<void> {
+    pane.setBackend(id, { kind: "local" });
+    expect(await pane.navigate(id, cwd, "replace")).toBe(true);
+  }
+
+  function remoteSession(id: "left" | "right"): string | null {
+    const backend = pane.getState().panes[id].backend;
+    return backend.kind === "sftp" ? backend.sessionId : null;
+  }
+
+  function toasts(): string[] {
+    return pane.getState().toasts.map((t) => t.message);
+  }
+
+  beforeAll(async () => {
+    pane = await import("../src/renderer/src/store/pane.store");
+    nav = await import("../src/renderer/src/store/bookmark.store");
+    favUtils = await import("../src/shared/favorite/favorite.utils");
+  });
+
+  beforeEach(() => {
+    install();
+    pane.setFavorites([alice, bob]);
+    pane.setActive("left");
+  });
+
+  afterEach(() => {
+    for (const toast of pane.getState().toasts) pane.dismissToast(toast.id);
+    pane.closeQuickConnect();
+    pane.setReplacePanePrompt(null);
+    const attempt = pane.getState().connecting;
+    if (attempt) pane.endConnection(attempt.id);
+    pane.setBackend("right", { kind: "none" });
+    pane.setBackend("left", { kind: "local" });
+    pane.setFavorites([]);
+    globalThis.window = originalWindow;
+  });
+
+  test("two favorites on the same host with different users never cross-route", async () => {
+    const calls = install();
+    await seedRemote("left", alice, "alice-live", "/home/alice");
+    await seedRemote("right", bob, "bob-live", "/home/bob");
+    pane.setActive("right");
+    calls.lists.length = 0;
+
+    // Alice's bookmark opens in her pane even though Bob's pane is active.
+    expect(await nav.openBookmark(remoteBookmark(alice, "/srv/alice-share"))).toBe(true);
+    expect(calls.lists).toEqual([["alice-live", "/srv/alice-share"]]);
+    expect(pane.getState().panes.left.cwd).toBe("/srv/alice-share");
+    expect(pane.getState().panes.right.cwd).toBe("/home/bob");
+
+    expect(await nav.openBookmark(remoteBookmark(bob, "/srv/bob-share"))).toBe(true);
+    expect(calls.lists).toEqual([
+      ["alice-live", "/srv/alice-share"],
+      ["bob-live", "/srv/bob-share"],
+    ]);
+    expect(pane.getState().panes.right.cwd).toBe("/srv/bob-share");
+    expect(pane.getState().panes.left.cwd).toBe("/srv/alice-share");
+    expect(calls.connects).toEqual([]);
+    expect(calls.disconnects).toEqual([]);
+  });
+
+  test("a same-host session for another user is never reused, even when its favorite id is stale", async () => {
+    install();
+    await seedLocal("left", "/Users/crane");
+    await seedRemote("right", alice, "alice-live", "/home/alice");
+    const state = pane.getState();
+    expect(nav.bookmarkReusePane(remoteBookmark(bob, "/home/bob"), state)).toBeNull();
+    expect(nav.bookmarkReusePane(remoteBookmark(alice, "/home/alice/x"), state)).toBe("right");
+
+    // A pane still tagged with Bob's favorite id but connected as Alice must not take Bob's bookmark.
+    const backend = state.panes.right.backend;
+    if (backend.kind !== "sftp") throw new Error("expected a remote pane");
+    pane.setBackend("right", { ...backend, favoriteId: bob.id });
+    expect(nav.bookmarkReusePane(remoteBookmark(bob, "/home/bob"), pane.getState())).toBeNull();
+  });
+
+  test("opening Bob's bookmark while Alice is connected opens Bob's favorite, not Alice's session", async () => {
+    const calls = install();
+    await seedLocal("left", "/Users/crane/work");
+    await seedRemote("right", alice, "alice-live", "/home/alice");
+    pane.setActive("right");
+    calls.lists.length = 0;
+
+    expect(await nav.openBookmark(remoteBookmark(bob, "/srv/bob-share"))).toBe(true);
+    expect(calls.connects).toEqual([bob.id]);
+    expect(calls.lists.every(([sessionId]) => sessionId.startsWith("bob-"))).toBe(true);
+    const backend = pane.getState().panes.right.backend;
+    expect(backend.kind === "sftp" && backend.username).toBe("bob");
+    expect(backend.kind === "sftp" && backend.favoriteId).toBe(bob.id);
+    expect(pane.getState().panes.right.cwd).toBe("/srv/bob-share");
+    expect(calls.disconnects).toEqual(["alice-live"]);
+  });
+
+  test("repeated opens reuse the intended session without reconnecting", async () => {
+    const calls = install();
+    await seedLocal("left", "/Users/crane");
+    expect(await nav.openBookmark(remoteBookmark(alice, "/srv/a"))).toBe(true);
+    const session = remoteSession("right");
+    expect(calls.connects).toEqual([alice.id]);
+
+    expect(await nav.openBookmark(remoteBookmark(alice, "/srv/b"))).toBe(true);
+    expect(await nav.openBookmark(remoteBookmark(alice, "/srv/a"))).toBe(true);
+    expect(calls.connects).toEqual([alice.id]);
+    expect(remoteSession("right")).toBe(session);
+    expect(pane.getState().panes.right.history).toEqual(["/srv/a", "/srv/b", "/srv/a"]);
+  });
+
+  test("a failed connect keeps the previous pane", async () => {
+    install({ connect: () => Promise.reject(new Error("Connection refused")) });
+    await seedLocal("left", "/Users/crane/work");
+    await seedRemote("right", alice, "alice-live", "/home/alice");
+    pane.setActive("right");
+    const before = pane.getState().panes.right;
+
+    expect(await nav.openBookmark(remoteBookmark(bob, "/srv/bob-share"))).toBe(false);
+    const after = pane.getState().panes.right;
+    expect(remoteSession("right")).toBe("alice-live");
+    expect(after.cwd).toBe(before.cwd);
+    expect(after.history).toEqual(before.history);
+    expect(after.error).toBeNull();
+    expect(pane.getState().connecting).toBeNull();
+    expect(toasts().some((m) => m.includes("Connection refused"))).toBe(true);
+  });
+
+  test("ENOSECRET keeps the previous pane and asks for the password", async () => {
+    const calls = install({ connect: () => Promise.reject(new Error(favUtils.MISSING_SECRET_MESSAGES.password)) });
+    await seedLocal("left", "/Users/crane/work");
+    await seedRemote("right", alice, "alice-live", "/home/alice");
+    pane.setActive("right");
+
+    expect(await nav.openBookmark(remoteBookmark(bob, "/srv/bob-share"))).toBe(false);
+    expect(remoteSession("right")).toBe("alice-live");
+    expect(pane.getState().panes.right.cwd).toBe("/home/alice");
+    expect(calls.disconnects).toEqual([]);
+    expect(pane.getState().quickConnectOpen).toBe(true);
+    expect(pane.getState().quickConnectPrefill?.id).toBe(bob.id);
+    expect(pane.getState().quickConnectPane).toBe("right");
+  });
+
+  test("a missing folder on a new connection keeps the previous pane and closes the new session", async () => {
+    const calls = install({
+      list: (sessionId, path) =>
+        sessionId.startsWith("bob-")
+          ? Promise.reject(new Error("No such file"))
+          : Promise.resolve({ path, entries: [], availBytes: null }),
+    });
+    await seedLocal("left", "/Users/crane/work");
+    await seedRemote("right", alice, "alice-live", "/home/alice");
+    pane.setActive("right");
+
+    expect(await nav.openBookmark(remoteBookmark(bob, "/srv/gone"))).toBe(false);
+    expect(remoteSession("right")).toBe("alice-live");
+    expect(pane.getState().panes.right.cwd).toBe("/home/alice");
+    expect(calls.disconnects).toHaveLength(1);
+    expect(calls.disconnects[0]).toStartWith("bob-");
+    expect(toasts().some((m) => m.includes("/srv/gone") && m.includes("No such file"))).toBe(true);
+  });
+
+  test("a favorite whose identity changed during connect is dropped before it replaces the pane", async () => {
+    const changed = { ...bob, username: "mallory" };
+    const calls = install({
+      connect: async () => ({ sessionId: "mallory-1", initialPath: "/home/mallory", favorite: changed }),
+    });
+    await seedLocal("left", "/Users/crane/work");
+    await seedRemote("right", alice, "alice-live", "/home/alice");
+    pane.setActive("right");
+
+    expect(await nav.openBookmark(remoteBookmark(bob, "/srv/bob-share"))).toBe(false);
+    expect(remoteSession("right")).toBe("alice-live");
+    expect(calls.disconnects).toEqual(["mallory-1"]);
+    expect(calls.lists.some(([sessionId]) => sessionId === "mallory-1")).toBe(false);
+  });
+
+  test("the other pane stays unchanged: no favorite startup local path, no relisting", async () => {
+    const calls = install();
+    await seedLocal("left", "/Users/crane/work");
+    pane.toggleSelect("left", "keep.txt");
+    const left = pane.getState().panes.left;
+    calls.localLists.length = 0;
+
+    expect(await nav.openBookmark(remoteBookmark(alice, "/srv/project"))).toBe(true);
+    expect(pane.getState().panes.left).toBe(left);
+    expect(calls.localLists).toEqual([]);
+    const right = pane.getState().panes.right;
+    expect(right.cwd).toBe("/srv/project");
+    expect(right.history).toEqual(["/srv/project"]);
+    // The favorite's startup directory is never listed.
+    expect(calls.lists.map(([, path]) => path)).toEqual(["/srv/project"]);
+    expect(pane.getState().active).toBe("right");
+  });
+
+  test("a bookmark that is not available never connects", async () => {
+    const calls = install();
+    await seedLocal("left", "/Users/crane");
+    expect(await nav.openBookmark(remoteBookmark(alice, "/srv", { status: "identityChanged" }))).toBe(false);
+    expect(await nav.openBookmark(remoteBookmark(alice, "/srv", { status: "favoriteMissing" }))).toBe(false);
+    pane.setFavorites([bob]);
+    expect(await nav.openBookmark(remoteBookmark(alice, "/srv"))).toBe(false);
+    expect(calls.connects).toEqual([]);
+    expect(pane.getState().panes.right.backend.kind).toBe("none");
+    expect(toasts().length).toBeGreaterThan(0);
+  });
+
+  test("a local bookmark follows local routing and is blocked, without disconnecting, when both panes are remote", async () => {
+    const calls = install();
+    await seedLocal("left", "/Users/crane");
+    await seedRemote("right", alice, "alice-live", "/home/alice");
+    pane.setActive("right");
+    expect(nav.canOpenLocalBookmark()).toBe(true);
+    expect(await nav.openBookmark(localBookmark("/Users/crane/Documents"))).toBe(true);
+    expect(pane.getState().panes.left.cwd).toBe("/Users/crane/Documents");
+    expect(pane.getState().panes.right.cwd).toBe("/home/alice");
+
+    await seedRemote("left", bob, "bob-live", "/home/bob");
+    expect(nav.canOpenLocalBookmark()).toBe(false);
+    expect(await nav.openBookmark(localBookmark("/Users/crane/Documents"))).toBe(false);
+    expect(pane.getState().replacePanePrompt).toBeNull();
+    expect(calls.disconnects).toEqual([]);
+    expect(remoteSession("left")).toBe("bob-live");
+    expect(remoteSession("right")).toBe("alice-live");
+    expect(toasts().some((m) => m.includes("Disconnect"))).toBe(true);
   });
 });
