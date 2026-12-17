@@ -1009,8 +1009,15 @@ export function localCases(root: string): Case[] {
         await ui.wait(toast("Already bookmarked as “Alpha work”"), "duplicate reported by its existing name");
         assert.equal(await ui.read(`${rows}.length`), 2, "no duplicate bookmark");
 
-        // Option-Up moves the focused bookmark and keeps focus on it.
-        await ui.read(`(()=>{const b=${bookmarkRow(longLabel)};b.focus();return document.activeElement===b})()`);
+        // Option-Up moves the focused bookmark and keeps focus on it. The closing dialog
+        // hands focus back to its trigger, so focus the row only once that has happened.
+        await ui.wait(`!(${dialogOpen})`, "duplicate dialog closed");
+        await until(async () => {
+          const row = bookmarkRow(longLabel);
+          if (!(await ui.read<boolean>(`(()=>{const b=${row};b.focus();return document.activeElement===b})()`))) return false;
+          await delay(100);
+          return ui.read<boolean>(`document.activeElement===${row}`);
+        }, "bookmark row focused");
         await ui.key("ArrowUp", 1);
         await ui.wait(`${labels}[0].startsWith(${JSON.stringify(longLabel)})`, "Option-Up reorders");
         await ui.wait(`document.activeElement===${bookmarkRow(longLabel)}`, "focus follows the moved bookmark");
