@@ -37,6 +37,7 @@
     "test:s3": "bun run test-s3/run.ts",
     "test:smb": "bun run test-smb/run.ts",
     "test:scp": "bun run test-server/verify-scp.ts",
+    "test:comparison": "CRANE_TEST_SERVERS=1 bun test test-server/directory-comparison.test.ts",
     "test:transfers": "bun test test-server/transfer.test.ts test-server/session-pool.test.ts test-server/transfer-speed.test.ts test-server/broadcast.test.ts test-server/sftp-stall.test.ts",
     "test:ui:local": "bun run test-server/ui/run.ts local",
     "test:ui:integration": "bun run test-server/ui/run.ts integration",

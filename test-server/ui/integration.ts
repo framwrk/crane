@@ -1,9 +1,9 @@
+import { type Case, comparison, comparisonRow, copyComparison, openComparison } from "./local";
 import { type ElectronUI, button, delay, field, grid, pane, row, runSwift, until, withDesktopFocus } from "./electron";
 import { type Protocol, type Servers, protocols } from "./servers";
-import { appendFile, chmod, mkdir, open, readFile, readdir, stat, truncate, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, open, readFile, readdir, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, mkdirSync } from "node:fs";
-import type { Case } from "./local";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -18,6 +18,9 @@ export async function hash(path: string): Promise<string> {
   const digest = createHash("sha256");
   for await (const chunk of createReadStream(path)) digest.update(chunk);
   return digest.digest("hex");
+}
+function hashText(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
 }
 async function tree(path: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
@@ -993,6 +996,127 @@ export function integrationCases(root: string, s: Servers): Case[] {
       await disconnect(ui, "left");
       await ui.wait(`!(${connected("left")}) && ${connected()}`);
       await ui.wait(`${grid()}.getAttribute('aria-label')==='Local files'`);
+    },
+  ]);
+  cases.push([
+    "compare folders: local to SFTP, FTP and FTPS copies only the reviewed rows",
+    async (ui) => {
+      // Old source times make the result deterministic: SFTP keeps them, while
+      // the fixture FTP server has no MFMT, so its copies keep the upload time.
+      const old = new Date("2024-06-02T08:30:00Z");
+      for (const p of protocols) {
+        const src = join(root, `compare-${p}`);
+        const dest = join(s.path(p), `compare-${p}`);
+        await mkdir(join(src, "nested"), { recursive: true });
+        await mkdir(join(src, "empty"), { recursive: true });
+        await mkdir(dest, { recursive: true });
+        await chmod(dest, 0o777);
+        const files: Record<string, string> = {
+          "new.txt": `new for ${p}`,
+          "changed.txt": `source side for ${p}`,
+          "nested/deep.txt": `deep for ${p}`,
+          "skip.txt": "left out",
+        };
+        for (const [path, body] of Object.entries(files)) {
+          await writeFile(join(src, path), body);
+          await utimes(join(src, path), old, old);
+        }
+        await writeFile(join(dest, "changed.txt"), "old");
+        await writeFile(join(dest, "dest-only.txt"), "keep me");
+        await chmod(join(dest, "changed.txt"), 0o666);
+
+        await connect(ui, s, p);
+        await ui.go(`${s.remote(p)}/compare-${p}`.replace("//", "/"), "right");
+        await ui.go(src);
+        await clear(ui);
+        await openComparison(ui);
+        assert.deepEqual(await comparisonRow(ui, "changed.txt"), { action: "replace", selected: false }, p);
+        assert.deepEqual(await comparisonRow(ui, "dest-only.txt"), { action: "none", selected: false }, p);
+        // Opt into the changed file and out of skip.txt.
+        await ui.click(comparison.checkbox("changed.txt"));
+        await ui.wait(`${comparison.row("changed.txt")}.getAttribute('aria-selected')==='true'`, "changed row selected");
+        await ui.click(comparison.checkbox("skip.txt"));
+        await ui.wait(`${comparison.row("skip.txt")}.getAttribute('aria-selected')==='false'`, "skip.txt deselected");
+        assert.deepEqual(await tree(dest), { "changed.txt": hashText("old"), "dest-only.txt": hashText("keep me") });
+        await copyComparison(ui);
+        await terminal(ui);
+
+        // Checked on the server's own disk, not through Crane.
+        const expected = await tree(src);
+        delete expected["skip.txt"];
+        expected["dest-only.txt"] = hashText("keep me");
+        assert.deepEqual(await tree(dest), expected, `${p}: destination tree`);
+        await noStages(dest);
+
+        // Comparing again: skip.txt is still to copy; the copies match on SFTP and read as changed on FTP.
+        await openComparison(ui);
+        assert.deepEqual(await comparisonRow(ui, "skip.txt"), { action: "copy", selected: true }, p);
+        const copied = p === "sftp" ? "none" : "replace";
+        for (const path of ["new.txt", "changed.txt", "nested/deep.txt"])
+          assert.equal((await comparisonRow(ui, path))?.action, copied, `${p}: ${path}`);
+        assert.equal((await comparisonRow(ui, "empty"))?.action, "none", p);
+        await ui.click(button("Close", comparison.dialog));
+        await ui.wait(`!${comparison.dialog}`, "comparison closed");
+      }
+    },
+  ]);
+  cases.push([
+    "compare folders: SFTP to FTP copies the reviewed rows, then Compare Again after a permission failure",
+    async (ui) => {
+      const srcDir = join(s.path("sftp"), "compare-r2r-src");
+      const dest = join(s.path("ftp"), "compare-r2r-dest");
+      const locked = join(dest, "locked");
+      await mkdir(join(srcDir, "locked"), { recursive: true });
+      await mkdir(join(srcDir, "only", "empty"), { recursive: true });
+      await writeFile(join(srcDir, "copy.txt"), "server to server");
+      await writeFile(join(srcDir, "locked", "inner.txt"), "blocked at first");
+      await mkdir(locked, { recursive: true });
+      await chmod(dest, 0o777);
+      await chmod(locked, 0o555);
+      try {
+        await connect(ui, s, "ftp");
+        await ui.go("/compare-r2r-dest", "right");
+        await connect(ui, s, "sftp", "left");
+        await ui.go(`${s.remote("sftp")}/compare-r2r-src`, "left");
+        await clear(ui);
+        await openComparison(ui);
+        for (const path of ["copy.txt", "locked/inner.txt", "only", "only/empty"])
+          assert.deepEqual(await comparisonRow(ui, path), { action: "copy", selected: true }, path);
+        await copyComparison(ui);
+
+        // The read-only folder on the FTP server stops one file; the rest land.
+        await ui.wait(`!!(${comparison.outcome})?.innerText.includes("locked/inner.txt")`, "partial copy reported", 60000);
+        const report = await ui.read<string>(`(${comparison.outcome}).innerText`);
+        assert.ok(report.includes("locked/inner.txt") && report.includes("1 file not copied"), report);
+        assert.deepEqual(await tree(dest), {
+          "copy.txt": hashText("server to server"),
+          locked: "directory",
+          only: "directory",
+          "only/empty": "directory",
+        });
+
+        // Fix the folder; Compare Again offers the missing file and copying it finishes the job.
+        await chmod(locked, 0o777);
+        await ui.click(button("Compare Again", comparison.outcome));
+        await ui.wait(`!!${comparison.dialog}`, "comparison reopened");
+        await ui.wait(
+          `(${comparison.inDialog("[data-testid=comparison-status]")})?.innerText.startsWith('Comparison complete')`,
+          "comparison complete again",
+          60000,
+        );
+        assert.deepEqual(await comparisonRow(ui, "locked/inner.txt"), { action: "copy", selected: true });
+        assert.equal((await comparisonRow(ui, "only/empty"))?.action, "none");
+        const jobs = await jobCount(ui);
+        await copyComparison(ui);
+        await ui.wait(`document.querySelectorAll('#transfer-panel-jobs > [role=listitem]').length > ${jobs}`, "second copy");
+        await terminal(ui);
+        assert.equal(await hash(join(locked, "inner.txt")), await hash(join(srcDir, "locked", "inner.txt")));
+        await noStages(dest);
+      } finally {
+        await chmod(locked, 0o777);
+      }
+      await disconnect(ui, "left");
+      await ui.wait(`!(${connected("left")}) && ${connected()}`);
     },
   ]);
   cases.push([

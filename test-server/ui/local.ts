@@ -1,5 +1,5 @@
 import { type ElectronUI, button, delay, dialogInput, grid, pane, row, runSwift, until, withDesktopFocus } from "./electron";
-import { cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -48,7 +48,7 @@ async function warpTo(ui: ElectronUI, expression: string): Promise<void> {
 }
 
 /** Open a control's native menu (keyboard or right-click) and press one item, or only report its state. */
-async function chooseFromNativeMenu(
+export async function chooseFromNativeMenu(
   ui: ElectronUI,
   expression: string,
   item: string,
@@ -77,6 +77,50 @@ async function chooseFromNativeMenu(
     const report = (lastError as { stdout?: string } | undefined)?.stdout?.trim();
     throw report ? new Error(`${String(lastError)}\n${report}`) : lastError;
   });
+}
+
+/** Selectors and steps for the Compare Folders dialog, shared with the integration suite. */
+export const comparison = {
+  dialog: "document.querySelector('[data-testid=comparison-dialog]')",
+  /** The newest comparison copy's outcome in the Transfers panel. */
+  outcome: "[...document.querySelectorAll('[data-testid=comparison-job-outcome]')].at(-1)",
+  inDialog(sel: string): string {
+    return `${this.dialog}?.querySelector(${JSON.stringify(sel)})`;
+  },
+  row(path: string): string {
+    return `[...${this.dialog}.querySelectorAll('[data-testid=comparison-rows] [role=row]')].find(r=>r.querySelector('[title]')?.title===${JSON.stringify(path)})`;
+  },
+  checkbox(path: string): string {
+    return `${this.row(path)}.querySelector('[role=checkbox]')`;
+  },
+};
+
+/** Open Compare Folders from a pane's context menu and wait for the scan to finish. */
+export async function openComparison(ui: ElectronUI, from: "left" | "right" = "left"): Promise<void> {
+  await chooseFromNativeMenu(ui, grid(from), "Compare Folders…", "right-click");
+  await ui.wait(`!!${comparison.dialog}`, "comparison dialog");
+  await ui.wait(
+    `(${comparison.inDialog("[data-testid=comparison-status]")})?.innerText.startsWith('Comparison complete')`,
+    "comparison complete",
+    60000,
+  );
+}
+
+/** Copy Selected, confirm, and wait for the dialog to hand the copy to the Transfers panel. */
+export async function copyComparison(ui: ElectronUI): Promise<void> {
+  await ui.click(comparison.inDialog("[data-testid=comparison-execute]"));
+  await ui.wait(`!!${comparison.inDialog("[data-testid=comparison-confirm]")}`, "confirmation");
+  await ui.click(comparison.inDialog("[data-testid=comparison-confirm-copy]"));
+  await ui.wait(`!${comparison.dialog}`, "dialog closes after confirming");
+}
+
+/** A row's action and whether it is selected, or null when the row is not listed. */
+export async function comparisonRow(ui: ElectronUI, path: string): Promise<{ action: string; selected: boolean } | null> {
+  return JSON.parse(
+    await ui.read<string>(
+      `(()=>{const r=${comparison.row(path)};return JSON.stringify(r?{action:r.getAttribute('data-action'),selected:r.getAttribute('aria-selected')==='true'}:null)})()`,
+    ),
+  ) as { action: string; selected: boolean } | null;
 }
 
 async function openSecondLocalPane(ui: ElectronUI): Promise<void> {
@@ -1313,6 +1357,62 @@ export function localCases(root: string): Case[] {
         await ui.click(button("Close", dialog));
         await ui.ensureVisible();
         await ui.wait(`!${dialog}`, "closed");
+      },
+    ],
+    [
+      "compare folders: an empty source-only folder, a permission failure, then Compare Again finishes the copy",
+      async (ui) => {
+        const base = join(root, "compare-partial");
+        const src = join(base, "src");
+        const dest = join(base, "dest");
+        const locked = join(dest, "locked");
+        await mkdir(join(src, "locked"), { recursive: true });
+        await mkdir(join(src, "only", "empty"), { recursive: true });
+        await mkdir(locked, { recursive: true });
+        await writeFile(join(src, "ok.txt"), "copied first time");
+        await writeFile(join(src, "locked", "inner.txt"), "blocked at first");
+        await chmod(locked, 0o555);
+        try {
+          await openSecondLocalPane(ui);
+          await ui.go(dest, "right");
+          await ui.go(src);
+          await openComparison(ui);
+
+          // Every source-only row is selected by default, the empty folders included.
+          for (const path of ["ok.txt", "locked/inner.txt", "only", "only/empty"])
+            assert.deepEqual(await comparisonRow(ui, path), { action: "copy", selected: true }, path);
+          await copyComparison(ui);
+
+          // The read-only folder stops one file; everything else lands.
+          await ui.wait(`!!(${comparison.outcome})?.innerText.includes("locked/inner.txt")`, "partial copy reported", 20000);
+          const report = await ui.read<string>(`(${comparison.outcome}).innerText`);
+          assert.ok(report.includes("locked/inner.txt") && report.includes("1 file not copied"), report);
+          assert.deepEqual((await readdir(dest, { recursive: true })).map(String).sort(), [
+            "locked",
+            "ok.txt",
+            "only",
+            join("only", "empty"),
+          ]);
+          assert.equal(await readFile(join(dest, "ok.txt"), "utf8"), "copied first time");
+
+          // Fix the folder; Compare Again shows only the file that is still missing.
+          await chmod(locked, 0o755);
+          await ui.click(button("Compare Again", comparison.outcome));
+          await ui.wait(`!!${comparison.dialog}`, "comparison reopened");
+          await ui.wait(
+            `(${comparison.inDialog("[data-testid=comparison-status]")})?.innerText.startsWith('Comparison complete')`,
+            "comparison complete again",
+            30000,
+          );
+          assert.deepEqual(await comparisonRow(ui, "locked/inner.txt"), { action: "copy", selected: true });
+          for (const path of ["ok.txt", "only/empty"])
+            assert.equal((await comparisonRow(ui, path))?.action, "none", `${path} matches now`);
+          await copyComparison(ui);
+          await until(async () => (await readdir(locked)).includes("inner.txt"), "the second copy finishes", 15000);
+          assert.equal(await readFile(join(locked, "inner.txt"), "utf8"), "blocked at first");
+        } finally {
+          await chmod(locked, 0o755);
+        }
       },
     ],
   ];
