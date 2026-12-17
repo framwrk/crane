@@ -139,7 +139,8 @@ function HeaderRow({ sort, onSort }: { sort: ReviewSort; onSort: (key: ReviewSor
       role="row"
       aria-rowindex={1}
       className={cn(
-        "border-border/60 text-muted-foreground grid h-7 shrink-0 items-center gap-2 border-b-[0.5px] px-2 text-[11px] font-medium",
+        // The gutter matches the rows' scrollbar when scroll bars are always shown.
+        "border-border/60 text-muted-foreground grid h-7 shrink-0 [scrollbar-gutter:stable] items-center gap-2 overflow-y-hidden border-b-[0.5px] px-2 text-[11px] font-medium",
         GRID_COLS,
       )}
     >
@@ -274,7 +275,7 @@ function ReviewGrid({
       <div
         ref={scrollRef}
         data-testid="comparison-rows"
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="min-h-0 flex-1 [scrollbar-gutter:stable] overflow-y-auto"
       >
         <div
           className="relative w-full"
