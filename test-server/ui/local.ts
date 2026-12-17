@@ -1091,17 +1091,20 @@ export function localCases(root: string): Case[] {
 
         // One pane: the pane context menu shows the item disabled with its reason.
         await ui.go(dest);
+        // The reason is the item's second line and its tooltip. Newer macOS folds the
+        // second line into the accessibility title; older macOS reports only the tooltip.
+        const showsReason = (item: { help: string; title: string }, reason: string): void =>
+          assert.ok(item.title === `${label}, ${reason}` || item.help === reason, JSON.stringify(item));
         const single = await inspect(grid(), "right-click");
         assert.equal(single.enabled, false, "Compare Folders is disabled with one pane");
-        // The reason is the item's second line (macOS reports it in the title).
-        assert.equal(single.title, `${label}, Open a folder in both panes to compare them.`);
+        showsReason(single, "Open a folder in both panes to compare them.");
 
         // Two panes on the same folder: the More menu shows it disabled with that reason.
         await openSecondLocalPane(ui);
         await ui.go(dest, "right");
         const same = await inspect(more("left"), "keyboard");
         assert.equal(same.enabled, false, "the same folder cannot be compared");
-        assert.equal(same.title, `${label}, Both panes show the same folder.`);
+        showsReason(same, "Both panes show the same folder.");
 
         // Left src, right dest: open from the left More menu with the keyboard.
         await ui.go(src);
