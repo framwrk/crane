@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  FolderSearch,
   Gauge,
   Pause,
   Play,
@@ -44,6 +45,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SpeedUnit } from "@shared/prefs/prefs.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { cn } from "@/lib/utils";
+import { compareAgainForJob } from "@/store/comparison.store";
 import { useAppState } from "@/store/pane.store";
 
 const LIST_ID = "transfer-panel-jobs";
@@ -794,6 +796,49 @@ function ItemRow({
   );
 }
 
+/**
+ * Every path a comparison copy could not write, and a way back to the review.
+ * A partial copy leaves the folders different, so it never reads as in sync.
+ */
+function ComparisonOutcome({ job }: { job: TransferJobSnapshot }): React.JSX.Element {
+  const notCopied = job.totalFiles - job.doneFiles;
+  return (
+    <div
+      className="mt-1.5 text-[11px] leading-[15px]"
+      data-testid="comparison-job-outcome"
+    >
+      {job.errors.length > 0 && (
+        <ul
+          aria-label="Files not copied"
+          className="max-h-24 overflow-y-auto"
+        >
+          {job.errors.map((error, index) => (
+            <li
+              key={`${error.relPath}-${index}`}
+              className="text-danger-text [overflow-wrap:anywhere]"
+            >
+              {error.relPath && <span className="font-mono">{error.relPath}: </span>}
+              {error.message}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-text-secondary mt-0.5">
+        {notCopied > 0
+          ? `${notCopied === 1 ? "1 file" : `${notCopied} files`} not copied, so the folders still differ.`
+          : "Some changes were not made, so the folders may still differ."}{" "}
+        <button
+          type="button"
+          className="text-text hover:text-text focus-visible:ring-ring/55 rounded-[3px] underline underline-offset-2 outline-none focus-visible:ring-2"
+          onClick={() => compareAgainForJob(job.id)}
+        >
+          Compare Again
+        </button>
+      </p>
+    </div>
+  );
+}
+
 function JobRow({
   job,
   index,
@@ -931,6 +976,7 @@ function JobRow({
               </Tooltip>
             )}
           </div>
+          {job.fromComparison && (job.state === "failed" || job.state === "canceled") && <ComparisonOutcome job={job} />}
           {detailsOpen && showDetails && (
             <AdvancedStats
               id={detailsId}
@@ -968,6 +1014,14 @@ function JobRow({
               ) : (
                 <Pause className="size-3.5 fill-current" />
               )}
+            </RowAction>
+          )}
+          {job.fromComparison && (job.state === "failed" || job.state === "canceled") && (
+            <RowAction
+              label="Compare folders again"
+              onClick={() => compareAgainForJob(job.id)}
+            >
+              <FolderSearch className="size-3.5" />
             </RowAction>
           )}
           {(job.state === "failed" || job.state === "canceled") && (

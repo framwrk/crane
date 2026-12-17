@@ -4,14 +4,17 @@ import type {
   ComparisonObservation,
   ComparisonSummary,
 } from "../src/shared/comparison/comparison.types";
+import { ComparisonConfirm, ComparisonDialogBody } from "../src/renderer/src/components/comparison/ComparisonDialog";
 import type { ComparisonDialogRequest, PaneBackend, PaneState } from "../src/renderer/src/store/pane.store";
 import {
   type ReviewFilter,
   type ReviewModel,
   appendRows,
   compareFoldersMenuItem,
+  comparisonPanesMatch,
   comparisonRequestForPane,
   comparisonStartRequest,
+  confirmationLines,
   emptyReview,
   isSelectable,
   rowAction,
@@ -26,7 +29,7 @@ import {
   scanStatusText,
 } from "../src/renderer/src/components/comparison/comparison-scan";
 import { describe, expect, test } from "bun:test";
-import { ComparisonDialogBody } from "../src/renderer/src/components/comparison/ComparisonDialog";
+import { planComparisonCopy } from "../src/shared/comparison/comparison-plan";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const { getState, isModalOpen, setBackend, setComparisonDialog, setGoToOpen } =
@@ -387,6 +390,7 @@ function render(scan: ScanView, source: "left" | "right" = "left"): string {
       onCancel={noop}
       onRetry={noop}
       onClose={noop}
+      onExecute={async () => ({ ok: false, message: "not in this test" })}
       rowDensity="compact"
     />,
   );
@@ -473,5 +477,91 @@ describe("dialog body", () => {
     expect(markup).toContain('role="alert"');
     expect(markup).toContain("Both folders are the same folder.");
     expect(isDisabled(executeButton(markup))).toBe(true);
+  });
+});
+
+// ── Copy plan and confirmation (workflow step 5) ────────────────────────
+
+describe("copy plan", () => {
+  const plan = (...paths: string[]): ReturnType<typeof planComparisonCopy> => planComparisonCopy(MIXED, paths.map(id));
+
+  test("a selected folder is created without its unselected children", () => {
+    const result = plan("newdir/sub");
+    if (!result.ok) throw new Error(result.message);
+    expect(result.plan.dirs).toEqual([
+      { relPath: "newdir", create: true },
+      { relPath: "newdir/sub", create: true },
+    ]);
+    expect(result.plan.files).toEqual([]);
+    expect(result.plan).toMatchObject({ filesCreated: 0, filesReplaced: 0, foldersCreated: 2, totalBytes: 0 });
+  });
+
+  test("files bring the folders they need; replacements keep the recorded destination", () => {
+    const result = plan("newdir/sub/b.txt", "changed.txt", "new.txt");
+    if (!result.ok) throw new Error(result.message);
+    expect(result.plan.dirs.map((d) => d.relPath)).toEqual(["newdir", "newdir/sub"]);
+    expect(result.plan.files.map((f) => [f.relPath, f.action])).toEqual([
+      ["changed.txt", "replace"],
+      ["new.txt", "create"],
+      ["newdir/sub/b.txt", "create"],
+    ]);
+    expect(result.plan.files[0].destination).toEqual(file(10));
+    expect(result.plan).toMatchObject({ filesCreated: 2, filesReplaced: 1, totalBytes: 40 });
+  });
+
+  test("rows with nothing to copy, unknown ids and blocked parents refuse the whole selection", () => {
+    for (const path of ["same.txt", "both", "old.txt", "clash", "link", "locked"]) {
+      expect(plan("new.txt", path).ok).toBe(false);
+    }
+    expect(planComparisonCopy(MIXED, [MIXED.length]).ok).toBe(false);
+    expect(planComparisonCopy(MIXED, [-1]).ok).toBe(false);
+    const underConflict = rows([
+      ["clash", "type-conflict", dir(), file()],
+      ["clash/inner.txt", "source-only", file(), null],
+    ]);
+    expect(planComparisonCopy(underConflict, [1])).toMatchObject({ ok: false });
+    const underMatched = rows([
+      ["both", "matched-directory", dir(), dir()],
+      ["both/inner.txt", "source-only", file(), null],
+    ]);
+    expect(planComparisonCopy(underMatched, [1])).toMatchObject({
+      ok: true,
+      plan: { dirs: [{ relPath: "both", create: false }] },
+    });
+  });
+
+  test("the confirmation counts created and replaced files and total bytes", () => {
+    const result = plan("newdir/a.txt", "changed.txt");
+    if (!result.ok) throw new Error(result.message);
+    expect(confirmationLines(result.plan)).toEqual([
+      "1 file created",
+      "1 file replaced",
+      "1 folder created",
+      "30 bytes in total",
+    ]);
+    const markup = renderToStaticMarkup(
+      <ComparisonConfirm
+        plan={result.plan}
+        destination={REQUEST.right}
+        pending={false}
+        onBack={() => {}}
+        onConfirm={() => {}}
+      />,
+    );
+    expect(markup).toContain("Copy to Web Server?");
+    expect(markup).toContain("Copy 2 Files");
+    expect(markup).toContain("Nothing on the destination is deleted.");
+  });
+
+  test("a comparison goes stale when either pane moves or its connection drops", () => {
+    const left = { backend: { kind: "local" } as PaneBackend, cwd: "/Users/crane/site" };
+    const right = { backend: remote(), cwd: "/srv/site" };
+    expect(comparisonPanesMatch(REQUEST, withPanes(left, right))).toBe(true);
+    expect(comparisonPanesMatch(REQUEST, withPanes({ ...left, cwd: "/Users/crane" }, right))).toBe(false);
+    expect(comparisonPanesMatch(REQUEST, withPanes(left, { ...right, backend: remote({ status: "reconnecting" }) }))).toBe(
+      false,
+    );
+    expect(comparisonPanesMatch(REQUEST, withPanes(left, { ...right, backend: remote({ sessionId: "s2" }) }))).toBe(false);
+    expect(comparisonPanesMatch(REQUEST, withPanes(left, { ...right, backend: { kind: "local" } }))).toBe(false);
   });
 });

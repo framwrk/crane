@@ -1,6 +1,7 @@
 import type {
   ConflictAction,
   ConflictPrompt,
+  EndpointRef,
   TransferError,
   TransferItemSnapshot,
   TransferItemState,
@@ -25,10 +26,12 @@ import {
   SPEED_STATS_WINDOW_MS,
   TERMINAL_TRANSFER_STATES,
 } from "@shared/transfer/transfer.constants";
+import type { PlannedDirectory, PlannedFile } from "@shared/comparison/comparison-plan";
 import { type Readable, Transform } from "stream";
 import { type SpeedSample, ZERO_SPEED_STATS, downsampleSpeedHistory, speedStatsFromSamples } from "./transfer-speed";
 import { TransferIntegrityError, digestEndpoint } from "./transfer-verification";
 import { type TransferRateLimiter, createThrottle, transferRateLimiter } from "./transfer-rate-limiter";
+import type { ComparisonObservation } from "@shared/comparison/comparison.types";
 import type { SessionManager } from "../sftp/session-manager";
 import type { SessionStatusEvent } from "@shared/sftp/sftp.types";
 import { keepBothName } from "@shared/transfer/transfer.utils";
@@ -102,6 +105,31 @@ interface PlanFile {
   canceled?: boolean;
   excluded?: boolean;
   failed?: boolean;
+  /** Set for a prepared copy: what the comparison recorded for this file. */
+  planned?: PlannedFile;
+}
+
+/**
+ * An exact copy list worked out by the main process from a finished
+ * comparison. The queue copies these files and folders and nothing else: it
+ * never lists a folder, so files that appear later are not picked up.
+ */
+export interface PreparedCopy {
+  from: EndpointRef;
+  to: EndpointRef;
+  sourceRoot: string;
+  destRoot: string;
+  /** Folders the files need, parent first, plus selected empty folders. */
+  dirs: readonly PlannedDirectory[];
+  files: readonly PlannedFile[];
+}
+
+/** Thrown when a prepared file no longer looks the way the comparison recorded it. */
+class ComparisonChangedError extends Error {
+  constructor(relPath: string, side: "source" | "destination") {
+    super(`The ${side} of ${relPath} has changed since the comparison. Compare the folders again to decide.`);
+    this.name = "ComparisonChangedError";
+  }
 }
 
 interface SpeedTracked {
@@ -195,12 +223,69 @@ class Job {
   constructor(
     public id: string,
     public request: TransferRequest,
+    /** Fixed copy list from a comparison; retry reuses it and never rescans. */
+    public prepared?: PreparedCopy,
   ) {}
 
   get label(): string {
+    if (this.prepared) {
+      const n = this.prepared.files.length;
+      return `${n} compared file${n === 1 ? "" : "s"} → ${this.request.destDir}`;
+    }
     const n = this.request.names.length;
     return `${n} item${n === 1 ? "" : "s"} → ${this.request.destDir}`;
   }
+}
+
+const SAFE_SEGMENT = /^[^/\0\r\n]+$/;
+
+function validRelPath(relPath: string): boolean {
+  return relPath.split("/").every((seg) => SAFE_SEGMENT.test(seg) && seg !== "." && seg !== "..");
+}
+
+function topSegment(relPath: string): string {
+  const slash = relPath.indexOf("/");
+  return slash === -1 ? relPath : relPath.slice(0, slash);
+}
+
+interface CurrentVersion {
+  kind: "file" | "dir" | "symlink" | "special";
+  size: number;
+  mtimeMs: number;
+  mode: number;
+  precisionMs: number;
+}
+
+/**
+ * Read a path the way the comparison read it: the listing stat, or the
+ * protocol's precise file version when the comparison used one.
+ */
+async function currentVersion(
+  endpoint: TransferEndpoint,
+  path: string,
+  observed: ComparisonObservation | null,
+): Promise<CurrentVersion | null> {
+  const stat = await endpoint.statOrNull(path);
+  if (!stat) return null;
+  const typeBits = stat.mode & 0o170000;
+  const kind = stat.isSymlink ? "symlink" : stat.isDir ? "dir" : typeBits !== 0 && typeBits !== 0o100000 ? "special" : "file";
+  const current: CurrentVersion = { kind, size: stat.size, mtimeMs: stat.mtimeMs, mode: stat.mode, precisionMs: 1 };
+  if (kind === "file" && endpoint.fileVersion && observed && observed.timePrecisionMs <= 1000) {
+    const version = await endpoint.fileVersion(path);
+    current.size = version.size;
+    current.mtimeMs = version.mtimeMs;
+    current.precisionMs = 1000;
+  }
+  return current;
+}
+
+/** True when a regular file still matches what the comparison recorded, at the precision it was recorded. */
+function matchesObservation(current: CurrentVersion | null, observed: ComparisonObservation): boolean {
+  if (!current || current.kind !== "file" || current.size !== observed.size) return false;
+  if (observed.mtimeMs === null) return true;
+  if (!Number.isFinite(current.mtimeMs) || current.mtimeMs <= 0) return false;
+  const precision = Math.max(observed.timePrecisionMs, current.precisionMs, 1);
+  return Math.floor(current.mtimeMs / precision) === Math.floor(observed.mtimeMs / precision);
 }
 
 export class TransferQueue {
@@ -355,6 +440,7 @@ export class TransferQueue {
       verifyingFiles: [...job.inFlight.values()].flatMap((flight) => (flight.verification ? [{ ...flight.verification }] : [])),
       errors: job.errors.slice(0, 20),
       items: job.items.map((item) => this.itemSnapshot(job, item)),
+      ...(job.prepared ? { fromComparison: true as const } : {}),
     };
   }
 
@@ -475,6 +561,48 @@ export class TransferQueue {
     return job.id;
   }
 
+  /**
+   * Queue an exact copy list from a comparison. Only the main process builds
+   * one; the renderer never supplies paths. Nothing is deleted, no folder is
+   * listed, and every file is checked against the comparison before it starts
+   * and again right before it replaces or creates the destination.
+   */
+  enqueuePrepared(copy: PreparedCopy): string {
+    if (this.shuttingDown) throw new Error("Crane is closing; new transfers are not accepted");
+    if (copy.files.length === 0 && !copy.dirs.some((dir) => dir.create)) throw new Error("Nothing was selected to copy.");
+    const paths = [...copy.dirs.map((d) => d.relPath), ...copy.files.map((f) => f.relPath)];
+    if (!paths.every(validRelPath)) throw new Error("The copy list has an invalid path.");
+    if (new Set(copy.files.map((f) => f.relPath)).size !== copy.files.length) throw new Error("The copy list repeats a file.");
+    const names = [
+      ...new Set([
+        ...copy.dirs.filter((d) => d.create).map((d) => topSegment(d.relPath)),
+        ...copy.files.map((f) => topSegment(f.relPath)),
+      ]),
+    ];
+    const prepared: PreparedCopy = {
+      ...copy,
+      dirs: copy.dirs.map((dir) => ({ ...dir })),
+      files: copy.files.map((file) => ({ ...file })),
+    };
+    const job = new Job(
+      `t${++this.seq}`,
+      {
+        from: copy.from,
+        to: copy.to,
+        sourceBase: copy.sourceRoot,
+        destDir: copy.destRoot,
+        names,
+        verification: this.getOptions().verification ?? "metadata",
+      },
+      prepared,
+    );
+    this.jobs.set(job.id, job);
+    this.order.push(job.id);
+    job.settled = this.run(job);
+    this.track(job.settled);
+    return job.id;
+  }
+
   private track(settled: Promise<void>): void {
     this.unsettled.add(settled);
     const done = (): void => void this.unsettled.delete(settled);
@@ -503,9 +631,11 @@ export class TransferQueue {
       job.to = this.endpointFactory(this.sessions, job.request.to);
       job.state = "enumerating";
       this.emit(job, true);
-      await this.enumerate(job);
+      if (job.prepared) this.planPrepared(job, job.prepared);
+      else await this.enumerate(job);
       if (job.canceled) return;
-      await this.detectConflicts(job);
+      if (job.prepared) await this.checkPreviouslyCopied(job);
+      else await this.detectConflicts(job);
       if (job.canceled) return;
       if ([...job.conflicts.values()].some((c) => c.action === null)) {
         job.state = "waiting";
@@ -620,6 +750,68 @@ export class TransferQueue {
     }
   }
 
+  /** Build the plan straight from the approved list: no folder is listed. */
+  private planPrepared(job: Job, prepared: PreparedCopy): void {
+    job.planDirs = prepared.dirs.map((dir) => dir.relPath);
+    const items = new Map<string, PlanItem>();
+    for (const name of job.request.names) {
+      const item = this.makeItem(name);
+      items.set(name, item);
+      job.items.push(item);
+    }
+    for (const planned of prepared.files) {
+      const item = items.get(topSegment(planned.relPath))!;
+      job.planFiles.push({
+        relPath: planned.relPath,
+        item,
+        size: planned.source.size,
+        mtimeMs: planned.source.mtimeMs ?? 0,
+        scanMtimeMs: planned.source.mtimeMs ?? 0,
+        mode: 0o644,
+        checkpoint: 0,
+        planned,
+      });
+      job.totalBytes += planned.source.size;
+      item.totalFiles++;
+      item.totalBytes += planned.source.size;
+    }
+    this.emit(job);
+  }
+
+  /** On retry, keep files the earlier attempt already committed instead of copying them again. */
+  private async checkPreviouslyCopied(job: Job): Promise<void> {
+    for (const file of job.planFiles) {
+      if (job.canceled) return;
+      const previous = job.previousCompleted.get(file.relPath);
+      if (!previous || previous.size !== file.size) continue;
+      const finalPath = joinPath(job.request.destDir, file.relPath);
+      const st = await this.operation(job, () => job.to.statOrNull(finalPath));
+      if (!st || st.isDir || st.isSymlink || st.size !== file.size) continue;
+      job.alreadyDone.add(file.relPath);
+      file.completed = true;
+      job.doneFiles++;
+      job.doneBytes += file.size;
+      file.item.doneFiles++;
+      file.item.doneBytes += file.size;
+      this.settleItem(file.item);
+    }
+  }
+
+  /** Stop a prepared file whose source or destination no longer matches the comparison. */
+  private async checkPrepared(job: Job, file: PlanFile, finalPath: string, phase: "start" | "commit"): Promise<void> {
+    const planned = file.planned!;
+    if (phase === "start") {
+      const source = await currentVersion(job.from, joinPath(job.request.sourceBase, file.relPath), planned.source);
+      if (!matchesObservation(source, planned.source)) throw new ComparisonChangedError(file.relPath, "source");
+      // Later checks in transferFile compare exactly against this reading.
+      file.mode = source!.mode;
+      if (!job.from.fileVersion) file.mtimeMs = source!.mtimeMs;
+    }
+    const destination = await currentVersion(job.to, finalPath, planned.destination);
+    const unchanged = planned.destination ? matchesObservation(destination, planned.destination) : destination === null;
+    if (!unchanged) throw new ComparisonChangedError(file.relPath, "destination");
+  }
+
   private async detectConflicts(job: Job): Promise<void> {
     await this.operation(job, () => job.to.mkdirp(job.request.destDir));
     const listings = new Map<string, Map<string, EndpointStat>>();
@@ -725,7 +917,17 @@ export class TransferQueue {
     await this.operation(job, () => job.to.mkdirp(job.request.destDir));
     for (const dir of dirs) {
       if (job.canceled) return;
-      await this.operation(job, () => job.to.mkdirp(joinPath(job.request.destDir, dir)));
+      const path = joinPath(job.request.destDir, dir);
+      await this.operation(job, () => job.to.mkdirp(path));
+      if (job.prepared) {
+        // A folder replaced by a link since the comparison would send writes elsewhere.
+        const st = await this.operation(job, () => job.to.statOrNull(path));
+        if (!st || !st.isDir || st.isSymlink) {
+          throw new Error(
+            `The destination folder ${dir} has changed since the comparison. Compare the folders again to decide.`,
+          );
+        }
+      }
     }
     if (job.canceled) return;
 
@@ -957,6 +1159,7 @@ export class TransferQueue {
       });
     try {
       armStall();
+      if (file.planned) await Promise.race([this.checkPrepared(job, file, finalPath, "start"), aborted]);
       await Promise.race([checkSource(), aborted]);
       if (file.checkpoint > 0) {
         const part = await Promise.race([job.to.statOrNull(partPath), aborted]);
@@ -1086,6 +1289,10 @@ export class TransferQueue {
         await Promise.race([job.to.setMeta(partPath, { mtimeMs: file.mtimeMs, mode: file.mode }), aborted]);
         controller.signal.throwIfAborted();
       }
+      if (file.planned) {
+        await Promise.race([this.checkPrepared(job, file, finalPath, "commit"), aborted]);
+        controller.signal.throwIfAborted();
+      }
       committing = true;
       await job.to.renameReplacing(partPath, finalPath);
       job.doneFiles++;
@@ -1101,7 +1308,13 @@ export class TransferQueue {
       if (checkpointed) confirm(flight.dst?.confirmedBytes?.() ?? file.checkpoint);
       this.keepRateThrough(job, item, rollback);
       let retry = false;
-      if (!job.canceled && !item.canceled && !committing && !(err instanceof TransferIntegrityError)) {
+      if (
+        !job.canceled &&
+        !item.canceled &&
+        !committing &&
+        !(err instanceof TransferIntegrityError) &&
+        !(err instanceof ComparisonChangedError)
+      ) {
         if (this.sessionDown(job)) {
           this.setAutoPaused(job, true);
           retry = true;
@@ -1347,7 +1560,8 @@ export class TransferQueue {
     if (this.shuttingDown) throw new Error("Crane is closing; transfers cannot be retried");
     const old = this.jobs.get(jobId);
     if (!old || !["failed", "canceled"].includes(old.state)) return;
-    const job = new Job(jobId, old.request);
+    // A prepared copy keeps its approved list: retry never rescans or widens it.
+    const job = new Job(jobId, old.request, old.prepared);
     this.jobs.set(jobId, job);
     this.emit(job, true);
     job.settled = old.settled.then(() => {

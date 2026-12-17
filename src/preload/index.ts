@@ -22,6 +22,8 @@ import type { Bookmark, BookmarkAddResult, BookmarkInput } from "@shared/bookmar
 import type { ClosePromptRequest, CloseRequestPayload, CraneApi, LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import type { CommandId, KeybindingsState } from "@shared/keybindings/keybinding.types";
 import type {
+  ComparisonExecuteRequest,
+  ComparisonExecuteResult,
   ComparisonPage,
   ComparisonRequest,
   ComparisonStartResult,
@@ -191,6 +193,8 @@ const crane: CraneApi = {
     page: (comparisonId: string, offset: number, limit: number): Promise<ComparisonPage> =>
       invoke(ComparisonChannels.page, comparisonId, offset, limit),
     release: (comparisonId: string): Promise<void> => invoke(ComparisonChannels.release, comparisonId),
+    execute: (request: ComparisonExecuteRequest): Promise<ComparisonExecuteResult> =>
+      invoke(ComparisonChannels.execute, request),
     onProgress: (cb: (summary: ComparisonSummary) => void): (() => void) => subscribe(ComparisonChannels.progress, cb),
   },
   folderSize: {

@@ -1,6 +1,8 @@
 import type { Bookmark, BookmarkAddResult, BookmarkInput } from "../bookmark/bookmark.types";
 import type { CommandId, KeybindingsState } from "../keybindings/keybinding.types";
 import type {
+  ComparisonExecuteRequest,
+  ComparisonExecuteResult,
   ComparisonPage,
   ComparisonRequest,
   ComparisonStartResult,
@@ -206,6 +208,11 @@ export interface CraneApi {
     page(comparisonId: string, offset: number, limit: number): Promise<ComparisonPage>;
     /** Forget a comparison and its rows. */
     release(comparisonId: string): Promise<void>;
+    /**
+     * Queue the selected rows of a complete comparison for copying. Uses the
+     * comparison up whether or not the copy is accepted.
+     */
+    execute(request: ComparisonExecuteRequest): Promise<ComparisonExecuteResult>;
     /** Throttled progress and final statuses; returns unsubscribe. */
     onProgress(cb: (summary: ComparisonSummary) => void): () => void;
   };

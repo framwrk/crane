@@ -193,6 +193,7 @@ export const ComparisonChannels = {
   summary: "comparison:summary",
   page: "comparison:page",
   release: "comparison:release",
+  execute: "comparison:execute",
   /** main → renderer: throttled scan progress and each final status. */
   progress: "comparison:progress",
 } as const;

@@ -1,4 +1,4 @@
-import type { ComparisonRequest, ComparisonSummary } from "@shared/comparison/comparison.types";
+import type { ComparisonExecuteResult, ComparisonRequest, ComparisonSummary } from "@shared/comparison/comparison.types";
 import { type ReviewModel, appendRows, emptyReview, toggleRow } from "@/lib/comparison-review.utils";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -78,6 +78,8 @@ export function useComparisonScan(request: ComparisonRequest): {
   scan: ScanView;
   toggle: (id: number) => void;
   cancel: () => void;
+  execute: (rowIds: number[]) => Promise<ComparisonExecuteResult>;
+  release: () => void;
 } {
   const [scan, setScan] = useState<ScanView>(initialScan);
   const idRef = useRef<string | null>(null);
@@ -176,5 +178,29 @@ export function useComparisonScan(request: ComparisonRequest): {
     if (id !== null) void window.crane.comparison.cancel(id).catch(() => undefined);
   }, []);
 
-  return { scan, toggle, cancel };
+  /** Copy the selected rows. The comparison is used up either way, so the id is dropped first. */
+  const execute = useCallback(
+    async (rowIds: number[]): Promise<ComparisonExecuteResult> => {
+      const id = idRef.current;
+      idRef.current = null;
+      if (id === null) {
+        return { ok: false, message: "This comparison has already been used or no longer exists. Compare the folders again." };
+      }
+      try {
+        return await window.crane.comparison.execute({ comparisonId: id, direction: request, rowIds });
+      } catch (err) {
+        return { ok: false, message: err instanceof Error ? err.message : String(err) };
+      }
+    },
+    [request],
+  );
+
+  /** Give up a comparison that no longer matches the panes. */
+  const release = useCallback(() => {
+    const id = idRef.current;
+    idRef.current = null;
+    if (id !== null) void window.crane.comparison.release(id).catch(() => undefined);
+  }, []);
+
+  return { scan, toggle, cancel, execute, release };
 }

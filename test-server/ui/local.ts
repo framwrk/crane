@@ -1224,6 +1224,97 @@ export function localCases(root: string): Case[] {
         assert.equal(await ui.read<string>(`JSON.stringify({names:${names},selected:${selected}})`), before);
       },
     ],
+    [
+      "compare folders: copy selected rows, confirm, and report a partial copy",
+      async (ui) => {
+        const base = join(root, "compare-copy");
+        const src = join(base, "src");
+        const dest = join(base, "dest");
+        await mkdir(join(src, "sub"), { recursive: true });
+        await mkdir(join(src, "empty"), { recursive: true });
+        await mkdir(dest, { recursive: true });
+        await writeFile(join(src, "new.txt"), "new");
+        await writeFile(join(src, "sub", "inner.txt"), "left out");
+        await writeFile(join(src, "changed.txt"), "source side");
+        await writeFile(join(dest, "changed.txt"), "old");
+        await writeFile(join(dest, "dest-only.txt"), "keep me");
+        await writeFile(join(src, "raced.txt"), "from the source");
+        const dialog = "document.querySelector('[data-testid=comparison-dialog]')";
+        const inDialog = (sel: string): string => `${dialog}?.querySelector(${JSON.stringify(sel)})`;
+        const status = inDialog("[data-testid=comparison-status]");
+        const cmpRow = (path: string): string =>
+          `[...${dialog}.querySelectorAll('[data-testid=comparison-rows] [role=row]')].find(r=>r.querySelector('[title]')?.title===${JSON.stringify(path)})`;
+        const checkbox = (path: string): string => `${cmpRow(path)}.querySelector('[role=checkbox]')`;
+        const outcome = "document.querySelector('[data-testid=comparison-job-outcome]')";
+        const open = async (): Promise<void> => {
+          await chooseFromNativeMenu(ui, grid(), "Compare Folders…", "right-click");
+          await ui.wait(`!!${dialog}`, "comparison dialog");
+          await ui.wait(`(${status})?.innerText.startsWith('Comparison complete')`, "comparison complete", 30000);
+        };
+
+        await openSecondLocalPane(ui);
+        await ui.go(dest, "right");
+        await ui.go(src);
+        await open();
+
+        // Opt into the changed file and out of one file inside a new folder; leave raced.txt for later.
+        await ui.click(checkbox("changed.txt"));
+        await ui.wait(`${cmpRow("changed.txt")}.getAttribute('aria-selected')==='true'`, "changed row selected");
+        await ui.click(checkbox("sub/inner.txt"));
+        await ui.wait(`${cmpRow("sub/inner.txt")}.getAttribute('aria-selected')==='false'`, "inner file deselected");
+        await ui.click(checkbox("raced.txt"));
+        await ui.wait(`${cmpRow("raced.txt")}.getAttribute('aria-selected')==='false'`, "raced file deselected");
+
+        // Copy Selected shows the summary before anything is written.
+        await ui.click(inDialog("[data-testid=comparison-execute]"));
+        await ui.wait(`!!${inDialog("[data-testid=comparison-confirm]")}`, "confirmation");
+        const summary = await ui.read<string>(`${inDialog("[data-testid=comparison-confirm-summary]")}.innerText`);
+        for (const line of ["1 file created", "1 file replaced", "2 folders created", "14 bytes in total"]) {
+          assert.ok(summary.includes(line), `${line} in ${summary}`);
+        }
+        assert.deepEqual((await readdir(dest)).sort(), ["changed.txt", "dest-only.txt"], "nothing written before confirming");
+
+        // Confirming hands the copy to the Transfers panel and closes the dialog.
+        await ui.click(inDialog("[data-testid=comparison-confirm-copy]"));
+        await ui.wait(`!${dialog}`, "dialog closes after confirming");
+        await until(
+          async () => (await readdir(dest)).includes("new.txt") && (await readdir(dest)).includes("empty"),
+          "copy finished",
+          15000,
+        );
+        await until(async () => (await readFile(join(dest, "changed.txt"), "utf8")) === "source side", "replaced", 15000);
+        assert.deepEqual((await readdir(dest, { recursive: true })).map(String).sort(), [
+          "changed.txt",
+          "dest-only.txt",
+          "empty",
+          "new.txt",
+          "sub",
+        ]);
+        assert.equal(await readFile(join(dest, "dest-only.txt"), "utf8"), "keep me");
+
+        // A destination file that appears after the preview stops that file and says the folders still differ.
+        await open();
+        await ui.wait(`${cmpRow("raced.txt")}.getAttribute('aria-selected')==='true'`, "raced file selected");
+        await ui.click(inDialog("[data-testid=comparison-execute]"));
+        await ui.wait(`!!${inDialog("[data-testid=comparison-confirm]")}`, "confirmation");
+        await writeFile(join(dest, "raced.txt"), "someone else's");
+        await ui.click(inDialog("[data-testid=comparison-confirm-copy]"));
+        await ui.wait(`!${dialog}`, "dialog closes after confirming");
+        await ui.wait(`!!${outcome}`, "partial copy reported", 15000);
+        const report = await ui.read<string>(`${outcome}.innerText`);
+        assert.ok(report.includes("raced.txt") && report.includes("has changed since the comparison"), report);
+        assert.ok(report.includes("still differ") && !/in sync/i.test(report), report);
+        assert.equal(await readFile(join(dest, "raced.txt"), "utf8"), "someone else's", "the new file is kept");
+
+        // Compare Again reopens the review for the same folders.
+        await ui.click(button("Compare Again", outcome));
+        await ui.wait(`!!${dialog}`, "comparison reopened");
+        await ui.wait(`(${status})?.innerText.startsWith('Comparison complete')`, "comparison complete again", 30000);
+        await ui.click(button("Close", dialog));
+        await ui.ensureVisible();
+        await ui.wait(`!${dialog}`, "closed");
+      },
+    ],
   ];
 }
 

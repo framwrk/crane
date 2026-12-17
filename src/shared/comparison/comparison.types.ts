@@ -136,3 +136,25 @@ export interface ComparisonRefusal {
 }
 
 export type ComparisonStartResult = { ok: true; summary: ComparisonSummary } | ComparisonRefusal;
+
+/**
+ * Copy the selected rows of a finished comparison. The renderer names rows by
+ * id only; the main process works out every path from its own records.
+ */
+export interface ComparisonExecuteRequest {
+  comparisonId: string;
+  /** The direction the user reviewed. Refused unless it matches the comparison. */
+  direction: ComparisonRequest;
+  rowIds: number[];
+}
+
+export type ComparisonExecuteResult =
+  | {
+      ok: true;
+      jobId: string;
+      filesCreated: number;
+      filesReplaced: number;
+      foldersCreated: number;
+      totalBytes: number;
+    }
+  | { ok: false; message: string };

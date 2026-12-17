@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowRight, ArrowUp, Ban } from "lucide-react";
+import { type ComparisonCopyPlan, planComparisonCopy } from "@shared/comparison/comparison-plan";
 import { type ComparisonDialogRequest, type ComparisonDialogSide, type PaneId, useAppState } from "@/store/pane.store";
-import type { ComparisonEntry, ComparisonObservation } from "@shared/comparison/comparison.types";
+import type { ComparisonEntry, ComparisonExecuteResult, ComparisonObservation } from "@shared/comparison/comparison.types";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   REVIEW_FILTERS,
@@ -9,8 +10,10 @@ import {
   type ReviewSort,
   type ReviewSortKey,
   classificationLabel,
+  comparisonPanesMatch,
   comparisonSides,
   comparisonStartRequest,
+  confirmationLines,
   isSelectable,
   rowAction,
   rowFilter,
@@ -18,8 +21,9 @@ import {
   visibleRows,
 } from "@/lib/comparison-review.utils";
 import { type ScanView, executeEnabled, scanStatusText, useComparisonScan } from "./comparison-scan";
+import { closeComparisonDialog, rememberComparisonJob } from "@/store/comparison.store";
 import { formatBytes, formatModified } from "@/lib/format.utils";
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
@@ -27,8 +31,8 @@ import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import type { RowDensity } from "@shared/prefs/prefs.types";
-import { closeComparisonDialog } from "@/store/comparison.store";
 import { cn } from "@/lib/utils";
+import { setPanelExpanded } from "@/store/transfer.store";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
 // Fixed-maximum tracks fill first, then the path takes the rest; the minimums
@@ -379,6 +383,71 @@ function precisionNote(ms: number): string | null {
   return `Some modification times are only known to the ${unit}, so a change inside that window can look the same.`;
 }
 
+/** Review of the selection before anything is queued. */
+export function ComparisonConfirm({
+  plan,
+  destination,
+  pending,
+  onBack,
+  onConfirm,
+}: {
+  plan: ComparisonCopyPlan;
+  destination: ComparisonDialogSide;
+  pending: boolean;
+  onBack: () => void;
+  onConfirm: () => void;
+}): React.JSX.Element {
+  const headingId = useId();
+  const files = plan.filesCreated + plan.filesReplaced;
+  const fileCount = files === 1 ? "1 File" : `${NUMBER.format(files)} Files`;
+  return (
+    <section
+      aria-labelledby={headingId}
+      data-testid="comparison-confirm"
+      className="border-border/60 bg-fill/40 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-[10px] border-[0.5px] px-3 py-2.5"
+    >
+      <div className="min-w-0 flex-1">
+        <p
+          id={headingId}
+          className="text-[13px] leading-[18px] font-semibold"
+        >
+          Copy to {destination.name}?
+        </p>
+        <ul
+          className="mt-0.5 flex flex-wrap gap-x-3 text-[12px] leading-4"
+          data-testid="comparison-confirm-summary"
+        >
+          {confirmationLines(plan).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+        <p className="text-muted-foreground mt-1 text-[11px] leading-[14px]">
+          Nothing on the destination is deleted. Each file is checked again before it is written; a file that changed since the
+          comparison is left alone for you to review.
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onBack}
+          disabled={pending}
+        >
+          Back
+        </Button>
+        <Button
+          size="sm"
+          data-testid="comparison-confirm-copy"
+          disabled={pending}
+          onClick={onConfirm}
+        >
+          {files === 0 ? "Create Folders" : `Copy ${fileCount}`}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 export interface ComparisonDialogBodyProps {
   request: ComparisonDialogRequest;
   source: PaneId;
@@ -391,6 +460,12 @@ export interface ComparisonDialogBodyProps {
   rowDensity: RowDensity;
   /** The dialog title and description; omitted where there is no dialog around the body. */
   heading?: React.ReactNode;
+  /** Queue the selected rows; the comparison is used up whatever the result. */
+  onExecute?: (rowIds: number[]) => Promise<ComparisonExecuteResult>;
+  /** Called once the copy is queued. */
+  onExecuted?: (result: Extract<ComparisonExecuteResult, { ok: true }>) => void;
+  /** Set when a pane no longer shows the compared folder. */
+  staleReason?: string | null;
 }
 
 /** Everything inside the dialog; rendered statically by the offline tests. */
@@ -405,6 +480,9 @@ export function ComparisonDialogBody({
   onClose,
   rowDensity,
   heading,
+  onExecute,
+  onExecuted,
+  staleReason = null,
 }: ComparisonDialogBodyProps): React.JSX.Element {
   const sides = comparisonSides(request, source);
   const [hidden, setHidden] = useState<ReadonlySet<ReviewFilter>>(() => new Set());
@@ -420,7 +498,28 @@ export function ComparisonDialogBody({
   const scanning = scan.phase === "starting" || scan.phase === "scanning";
   const staging = summary ? summary.excludedStaging.source + summary.excludedStaging.destination : 0;
   const precision = summary ? precisionNote(summary.timePrecisionMs) : null;
-  const canExecute = executeEnabled(scan) && counts.selected > 0;
+  const [plan, setPlan] = useState<ComparisonCopyPlan | null>(null);
+  const [pending, setPending] = useState(false);
+  /** Set once the comparison was used by a copy the service refused. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const blocked = staleReason ?? refused;
+  const canExecute = executeEnabled(scan) && counts.selected > 0 && !blocked && !!onExecute;
+
+  function review(): void {
+    const result = planComparisonCopy(scan.model.rows, [...scan.model.selected]);
+    if (result.ok) setPlan(result.plan);
+    else setRefused(result.message);
+  }
+
+  async function confirm(): Promise<void> {
+    if (!onExecute || pending) return;
+    setPending(true);
+    const result = await onExecute([...scan.model.selected]);
+    setPending(false);
+    setPlan(null);
+    if (result.ok) onExecuted?.(result);
+    else setRefused(result.message);
+  }
 
   return (
     <>
@@ -546,36 +645,63 @@ export function ComparisonDialogBody({
         </>
       )}
 
-      <div className="flex items-center gap-2">
-        <span
-          className="text-muted-foreground text-[12px]"
-          data-testid="comparison-selection"
-          aria-live="polite"
+      {blocked && (
+        <div
+          role="alert"
+          data-testid="comparison-execute-error"
+          className="bg-caution/10 text-caution-text flex items-center gap-3 rounded-[8px] px-3 py-2 text-[12px] leading-4"
         >
-          {NUMBER.format(counts.selected)} selected
-          {counts.replace > 0 && ` (${NUMBER.format(counts.replace)} replacing)`}
-          {counts.selectedHidden > 0 && `, ${NUMBER.format(counts.selectedHidden)} hidden by filters`}
-        </span>
-        <div className="flex-1" />
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onClose}
-        >
-          Close
-        </Button>
-        <Button
-          size="sm"
-          disabled={!canExecute}
-          data-testid="comparison-execute"
-          title={executeEnabled(scan) ? undefined : "Available once the comparison is complete"}
-          onClick={() => {
-            // Copying the selection arrives with the sync step.
-          }}
-        >
-          Copy Selected
-        </Button>
-      </div>
+          <span className="min-w-0 flex-1">{blocked}</span>
+          {refused && !staleReason && (
+            <Button
+              variant="outline"
+              size="xs"
+              onClick={onRetry}
+            >
+              Compare Again
+            </Button>
+          )}
+        </div>
+      )}
+
+      {plan && !blocked ? (
+        <ComparisonConfirm
+          plan={plan}
+          destination={sides.destination}
+          pending={pending}
+          onBack={() => setPlan(null)}
+          onConfirm={() => void confirm()}
+        />
+      ) : (
+        <div className="flex items-center gap-2">
+          <span
+            className="text-muted-foreground text-[12px]"
+            data-testid="comparison-selection"
+            aria-live="polite"
+          >
+            {NUMBER.format(counts.selected)} selected
+            {counts.replace > 0 && ` (${NUMBER.format(counts.replace)} replacing)`}
+            {counts.selectedHidden > 0 && `, ${NUMBER.format(counts.selectedHidden)} hidden by filters`}
+          </span>
+          <div className="flex-1" />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onClose}
+          >
+            Close
+          </Button>
+          <Button
+            size="sm"
+            disabled={!canExecute}
+            data-testid="comparison-execute"
+            title={executeEnabled(scan) ? undefined : "Available once the comparison is complete"}
+            onClick={review}
+          >
+            Copy Selected…
+          </Button>
+        </div>
+      )}
     </>
   );
 }
@@ -594,8 +720,13 @@ function ComparisonReview({
 }): React.JSX.Element {
   const app = useAppState();
   const start = useMemo(() => comparisonStartRequest(request, source), [request, source]);
-  const { scan, toggle, cancel } = useComparisonScan(start);
+  const { scan, toggle, cancel, execute, release } = useComparisonScan(start);
   const sides = comparisonSides(request, source);
+  const current = comparisonPanesMatch(request, app);
+  // A pane that connects elsewhere, drops, or moves makes this comparison unusable.
+  useEffect(() => {
+    if (!current) release();
+  }, [current, release]);
   return (
     <ComparisonDialogBody
       request={request}
@@ -607,6 +738,17 @@ function ComparisonReview({
       onRetry={onRetry}
       onClose={closeComparisonDialog}
       rowDensity={app.rowDensity}
+      onExecute={execute}
+      onExecuted={(result) => {
+        rememberComparisonJob(result.jobId, request, source);
+        closeComparisonDialog();
+        setPanelExpanded(true);
+      }}
+      staleReason={
+        current
+          ? null
+          : "A pane no longer shows these folders, so this comparison can no longer be used. Close and compare again from the panes."
+      }
       heading={
         <DialogHeader className="gap-0.5 pr-8">
           <DialogTitle className="text-[15px] leading-5 font-semibold tracking-[-0.01em]">Compare Folders</DialogTitle>

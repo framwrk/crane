@@ -1,6 +1,8 @@
 import type {
   ComparisonClassification,
   ComparisonEntry,
+  ComparisonExecuteRequest,
+  ComparisonExecuteResult,
   ComparisonObservation,
   ComparisonPage,
   ComparisonRefusal,
@@ -23,8 +25,10 @@ import {
   normalizeComparisonRoot,
   rootOverlap,
 } from "@shared/comparison/comparison.utils";
+import type { PreparedCopy } from "./transfer/transfer-queue";
 import type { SessionManager } from "./sftp/session-manager";
 import { promises as fs } from "fs";
+import { planComparisonCopy } from "@shared/comparison/comparison-plan";
 import { randomUUID } from "crypto";
 
 /**
@@ -122,6 +126,8 @@ interface ScanSide {
 
 interface Comparison {
   id: string;
+  /** The sides as the renderer asked for them; execute must name the same ones. */
+  request: ComparisonRequest;
   status: ComparisonStatus;
   controller: AbortController;
   source: ScanSide;
@@ -226,6 +232,7 @@ export class DirectoryComparisons {
 
     const comparison: Comparison = {
       id: randomUUID(),
+      request: { source: { ...request.source }, destination: { ...request.destination } },
       status: "scanning",
       controller: new AbortController(),
       source: { resolved: source, limiter: this.limiter(source) },
@@ -549,6 +556,77 @@ export class DirectoryComparisons {
     return this.summarize(comparison);
   }
 
+  /**
+   * Copy the selected rows of a finished comparison, once. The id is used up
+   * before anything else happens, so a second click or a stale dialog cannot
+   * start a second copy. Paths come only from this comparison's own rows, and
+   * both roots are resolved and checked for overlap again before queueing.
+   */
+  async execute(request: ComparisonExecuteRequest, enqueue: (copy: PreparedCopy) => string): Promise<ComparisonExecuteResult> {
+    const comparison = typeof request?.comparisonId === "string" ? this.comparisons.get(request.comparisonId) : undefined;
+    if (!comparison) {
+      return { ok: false, message: "This comparison has already been used or no longer exists. Compare the folders again." };
+    }
+    this.comparisons.delete(comparison.id);
+    if (comparison.status !== "complete") {
+      this.finish(comparison, "canceled");
+      return { ok: false, message: comparison.error ?? "This comparison did not finish, so nothing can be copied from it." };
+    }
+    const refuse = (message: string): ComparisonExecuteResult => ({ ok: false, message });
+    const direction = request.direction as Partial<ComparisonRequest> | undefined;
+    if (
+      !sameSide(comparison.request.source, direction?.source) ||
+      !sameSide(comparison.request.destination, direction?.destination)
+    ) {
+      return refuse("The copy direction does not match this comparison. Compare the folders again.");
+    }
+    if (!Array.isArray(request.rowIds) || !request.rowIds.every((id) => Number.isInteger(id))) {
+      return refuse("The selection does not match this comparison. Compare the folders again.");
+    }
+    const planned = planComparisonCopy(comparison.entries, request.rowIds);
+    if (!planned.ok) return refuse(planned.message);
+    const { plan } = planned;
+    if (plan.files.length === 0 && plan.foldersCreated === 0) return refuse("Nothing was selected to copy.");
+
+    const source = await this.resolveSide(comparison.request.source, "source");
+    if ("ok" in source) return refuse(source.message);
+    const destination = await this.resolveSide(comparison.request.destination, "destination");
+    if ("ok" in destination) return refuse(destination.message);
+    const recorded = [comparison.source.resolved, comparison.destination.resolved];
+    if (
+      source.root !== recorded[0].root ||
+      destination.root !== recorded[1].root ||
+      source.identity !== recorded[0].identity ||
+      destination.identity !== recorded[1].identity
+    ) {
+      return refuse("A folder now resolves to a different place than when it was compared. Compare the folders again.");
+    }
+    if (source.identity === destination.identity && rootOverlap(source.root, destination.root)) {
+      return refuse("Source and destination are the same folder or contain each other, so nothing was copied.");
+    }
+
+    try {
+      const jobId = enqueue({
+        from: comparison.request.source.ref,
+        to: comparison.request.destination.ref,
+        sourceRoot: source.root,
+        destRoot: destination.root,
+        dirs: plan.dirs,
+        files: plan.files,
+      });
+      return {
+        ok: true,
+        jobId,
+        filesCreated: plan.filesCreated,
+        filesReplaced: plan.filesReplaced,
+        foldersCreated: plan.foldersCreated,
+        totalBytes: plan.totalBytes,
+      };
+    } catch (err) {
+      return refuse(errorMessage(err));
+    }
+  }
+
   /** Forget a comparison and its rows. */
   release(comparisonId: string): void {
     const comparison = this.comparisons.get(comparisonId);
@@ -574,6 +652,11 @@ export class DirectoryComparisons {
     }
     if (event.status === "disconnected") this.limiters.delete(`session:${event.sessionId}`);
   }
+}
+
+function sameSide(a: ComparisonSide, b: ComparisonSide | undefined): boolean {
+  if (!b || typeof b.path !== "string" || a.path !== b.path || a.ref.kind !== b.ref?.kind) return false;
+  return a.ref.kind === "local" || (b.ref.kind === "sftp" && a.ref.sessionId === b.ref.sessionId);
 }
 
 function checkRequestShape(request: ComparisonRequest): ComparisonRefusal | null {

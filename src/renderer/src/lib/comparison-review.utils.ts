@@ -7,8 +7,10 @@ import type {
   ComparisonUnknownReason,
 } from "@shared/comparison/comparison.types";
 import { comparisonUnsupportedReason, rootOverlap } from "@shared/comparison/comparison.utils";
+import type { ComparisonCopyPlan } from "@shared/comparison/comparison-plan";
 import type { ContextMenuItem } from "@shared/ipc/ipc.types";
 import { endpointText } from "./bookmark.utils";
+import { formatBytes } from "./format.utils";
 import { paneHostLabel } from "./pane-host.utils";
 
 export const COMPARE_FOLDERS_LABEL = "Compare Folders…";
@@ -94,6 +96,22 @@ export function compareFoldersMenuItem(paneId: PaneId, state: AppState): Context
   return { id: "compare", label: COMPARE_FOLDERS_LABEL, enabled: false, sublabel: result.reason, toolTip: result.reason };
 }
 
+/**
+ * True while both panes still show the endpoints and folders a comparison was
+ * opened for. Once a pane connects elsewhere, disconnects, or moves, the
+ * comparison describes folders that are no longer on screen.
+ */
+export function comparisonPanesMatch(request: ComparisonDialogRequest, state: AppState): boolean {
+  return (["left", "right"] as const).every((id) => {
+    const side = request[id];
+    const pane = state.panes[id];
+    if (pane.cwd !== side.path) return false;
+    const backend = pane.backend;
+    if (side.ref.kind === "local") return backend.kind === "local";
+    return backend.kind === "sftp" && backend.sessionId === side.ref.sessionId && backend.status === "connected";
+  });
+}
+
 /** Source and destination for a direction; the service compares one way only. */
 export function comparisonSides(
   request: ComparisonDialogRequest,
@@ -110,6 +128,23 @@ export function comparisonStartRequest(request: ComparisonDialogRequest, source:
     source: { ref: sides.source.ref, path: sides.source.path },
     destination: { ref: sides.destination.ref, path: sides.destination.path },
   };
+}
+
+const NUMBER = new Intl.NumberFormat();
+
+function countText(n: number, one: string, many: string): string {
+  return `${NUMBER.format(n)} ${n === 1 ? one : many}`;
+}
+
+/** The confirmation summary: what the copy creates and replaces. It never removes anything. */
+export function confirmationLines(plan: ComparisonCopyPlan): string[] {
+  const lines = [
+    `${countText(plan.filesCreated, "file", "files")} created`,
+    `${countText(plan.filesReplaced, "file", "files")} replaced`,
+  ];
+  if (plan.foldersCreated > 0) lines.push(`${countText(plan.foldersCreated, "folder", "folders")} created`);
+  lines.push(`${formatBytes(plan.totalBytes)} in total`);
+  return lines;
 }
 
 // ── Review model ───────────────────────────────────────────────────────────

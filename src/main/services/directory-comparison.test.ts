@@ -16,6 +16,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/
 import { describe, expect, test } from "bun:test";
 import type { ConnectionProtocol } from "@shared/sftp/sftp.types";
 import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
+import type { PreparedCopy } from "./transfer/transfer-queue";
 import type { SessionManager } from "./sftp/session-manager";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -727,5 +728,144 @@ describe("real local folders", () => {
       await chmod(join(base, "src", "locked"), 0o755).catch(() => {});
       await rm(base, { recursive: true, force: true });
     }
+  });
+});
+
+describe("executing a comparison", () => {
+  const tree = (): { src: FakeEndpoint; dst: FakeEndpoint } => ({
+    src: new FakeEndpoint(
+      "/src",
+      dir({ a: dir({ keep: file(3), skip: file(4), sub: dir({ deep: file(5) }) }), empty: dir(), changed: file(9, T + 5000) }),
+    ),
+    dst: new FakeEndpoint("/dst", dir({ changed: file(2), extra: file(1) })),
+  });
+
+  async function ready(
+    resolve?: ComparisonSideResolver,
+  ): Promise<{ service: DirectoryComparisons; id: string; ids: (...paths: string[]) => number[] }> {
+    const { src, dst } = tree();
+    const service = new DirectoryComparisons(resolve ?? resolver(side(src, "/src"), side(dst, "/dst")));
+    const id = started(await service.start(REQUEST)).comparisonId;
+    expect((await settle(service, id)).executable).toBe(true);
+    const byPath = rows(service, id);
+    return { service, id, ids: (...paths) => paths.map((p) => byPath.get(p)!.id) };
+  }
+
+  const never = (): string => {
+    throw new Error("must not enqueue");
+  };
+
+  test("enqueues exactly the selected files and the folders they need, then forgets the comparison", async () => {
+    const { service, id, ids } = await ready();
+    const copies: PreparedCopy[] = [];
+    const result = await service.execute(
+      { comparisonId: id, direction: REQUEST, rowIds: ids("a/keep", "empty", "changed") },
+      (copy) => {
+        copies.push(copy);
+        return "t1";
+      },
+    );
+    expect(result).toEqual({ ok: true, jobId: "t1", filesCreated: 1, filesReplaced: 1, foldersCreated: 2, totalBytes: 12 });
+    expect(copies).toHaveLength(1);
+    const [copy] = copies;
+    expect(copy).toMatchObject({ sourceRoot: "/src", destRoot: "/dst", from: { kind: "local" }, to: { kind: "local" } });
+    expect(copy.dirs).toEqual([
+      { relPath: "a", create: true },
+      { relPath: "empty", create: true },
+    ]);
+    expect(copy.files.map((f) => [f.relPath, f.action, f.destination?.size ?? null])).toEqual([
+      ["a/keep", "create", null],
+      ["changed", "replace", 2],
+    ]);
+    expect(() => service.summary(id)).toThrow("no longer exists");
+    expect(await service.execute({ comparisonId: id, direction: REQUEST, rowIds: ids("a/keep") }, never)).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/already been used/),
+    });
+  });
+
+  test("bad selections are refused whole and still use up the comparison", async () => {
+    const cases: [string, (ids: (...p: string[]) => number[]) => unknown][] = [
+      ["destination-only row", (ids) => ids("extra")],
+      ["unknown id", () => [999]],
+      ["non-integer id", () => [0.5]],
+      ["not an array", () => "0"],
+      ["empty selection", () => []],
+    ];
+    for (const [label, pick] of cases) {
+      const { service, id, ids } = await ready();
+      const result = await service.execute({ comparisonId: id, direction: REQUEST, rowIds: pick(ids) as number[] }, never);
+      expect({ label, ok: result.ok }).toEqual({ label, ok: false });
+      expect(() => service.summary(id)).toThrow("no longer exists");
+    }
+  });
+
+  test("a different direction is refused", async () => {
+    const { service, id, ids } = await ready();
+    const swapped: ComparisonRequest = { source: REQUEST.destination, destination: REQUEST.source };
+    expect(await service.execute({ comparisonId: id, direction: swapped, rowIds: ids("a/keep") }, never)).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(/direction/),
+    });
+  });
+
+  test("a disconnected or still-scanning comparison is refused", async () => {
+    const { src, dst } = tree();
+    const remote = { identity: "host:r", limiterKey: "session:r", concurrency: 1, sessionId: "r" };
+    const service = new DirectoryComparisons(resolver(side(src, "/src"), side(dst, "/dst", remote)));
+    const id = started(await service.start(REQUEST)).comparisonId;
+    await settle(service, id);
+    service.handleSessionStatus({ sessionId: "r", status: "disconnected" });
+    expect(await service.execute({ comparisonId: id, direction: REQUEST, rowIds: [0] }, never)).toMatchObject({ ok: false });
+
+    let open!: () => void;
+    src.gate = new Promise((resolve) => (open = resolve));
+    const starting = service.start(REQUEST);
+    await Bun.sleep(1);
+    open();
+    src.gate = new Promise(() => {});
+    const scanning = started(await starting).comparisonId;
+    expect(service.summary(scanning).status).toBe("scanning");
+    expect(await service.execute({ comparisonId: scanning, direction: REQUEST, rowIds: [0] }, never)).toMatchObject({
+      ok: false,
+    });
+    expect(() => service.summary(scanning)).toThrow("no longer exists");
+  });
+
+  test("roots are resolved and checked again: moved or overlapping folders are refused", async () => {
+    const { src, dst } = tree();
+    const variants: [string, ResolvedComparisonSide][] = [
+      ["destination now resolves inside the source", side(dst, "/src/a")],
+      ["destination now resolves to the source", side(dst, "/src")],
+      ["destination now on another host", side(dst, "/dst", { identity: "host:other" })],
+    ];
+    for (const [label, later] of variants) {
+      let calls = 0;
+      const changing: ComparisonSideResolver = async (_s, role) =>
+        role === "source" ? side(src, "/src") : calls++ === 0 ? side(dst, "/dst") : later;
+      const { service, id, ids } = await ready(changing);
+      const result = await service.execute({ comparisonId: id, direction: REQUEST, rowIds: ids("a/keep") }, never);
+      expect({ label, ok: result.ok }).toEqual({ label, ok: false });
+    }
+
+    let resolved = 0;
+    const refusing: ComparisonSideResolver = async (_s, role) => {
+      if (role === "source") return side(src, "/src");
+      if (resolved++ === 0) return side(dst, "/dst");
+      return { ok: false, reason: "not-connected", side: role, message: "The destination disconnected." };
+    };
+    const { service, id, ids } = await ready(refusing);
+    expect(await service.execute({ comparisonId: id, direction: REQUEST, rowIds: ids("a/keep") }, never)).toEqual({
+      ok: false,
+      message: "The destination disconnected.",
+    });
+  });
+
+  test("an enqueue failure is reported, not thrown", async () => {
+    const { service, id, ids } = await ready();
+    const result = await service.execute({ comparisonId: id, direction: REQUEST, rowIds: ids("a/keep") }, () => {
+      throw new Error("Crane is closing; new transfers are not accepted");
+    });
+    expect(result).toEqual({ ok: false, message: "Crane is closing; new transfers are not accepted" });
   });
 });
