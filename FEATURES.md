@@ -20,6 +20,7 @@ to send it to the other pane. The rest of this document covers the details.
 - [Bookmarks](#bookmarks)
 - [Remote file management](#remote-file-management)
 - [Transferring files](#transferring-files)
+- [Comparing folders](#comparing-folders)
 - [Conflicts](#conflicts)
 - [The inspector](#the-inspector)
 - [Editing remote files](#editing-remote-files)
@@ -685,6 +686,35 @@ modification times; enable SHA-256 for full-file read-back before replacement.
 
 ---
 
+## Comparing folders
+
+**Compare Folders…** in a pane's **More** menu or background context menu compares the folders open
+in both panes. It works between the local disk, SFTP, SCP, FTP, and FTPS in any combination,
+including server to server. S3, SMB, and WebDAV panes show it disabled with the reason, as do two
+panes on the same folder or on nested folders.
+
+- The pane you open it from is the source. Switch between **Left to Right** and **Right to Left** in
+  the dialog; each change starts a new scan.
+- The scan reads both trees without writing anything, counts entries as it goes, and can be
+  canceled. Each server connection serves one comparison request at a time, so browsing and
+  transfers on it keep working.
+- Hidden files are always included. Crane's `.crane-part` staging files are excluded and counted.
+  Symbolic links are not followed.
+- Rows show each side's size and modification time and a status: only in source, changed, same size
+  and time, folder in both, only in destination, or blocked (file vs. folder, symbolic link,
+  unreadable). "Same size and time" is a metadata match, not a checksum.
+- Missing files and folders, empty folders included, are selected by default. Changed files must be
+  selected by hand. Filters and sorting never change the selection.
+- **Copy Selected…** shows the files created and replaced, folders created, and bytes, then sends
+  the exact selection to the Transfers panel. Nothing is deleted, and files added after the scan are
+  not copied.
+- A file whose source or destination changed after the scan is stopped and left alone. A job that
+  stops partway lists each file it did not copy and offers **Compare Again**.
+- Files copied onto an FTP server without `MFMT` keep the upload time, so they show as changed the
+  next time you compare.
+
+Details are in [docs/directory-comparison.md](docs/directory-comparison.md).
+
 ## Conflicts
 
 When a destination file already exists, the transfer pauses and asks:
@@ -1018,7 +1048,8 @@ Deliberate omissions in the beta, not bugs:
   modification times.
 - **SCP without a shell**: SCP browsing runs `sh` commands, so `scp`-only restricted accounts are
   not supported.
-- **Folder sync and mirroring**
+- **Mirroring and two-way sync**: Compare Folders copies one way and never deletes; there is no
+  scheduled or saved sync.
 - **Archive preview**
 - **Custom themes**: light and dark, following the system or pinned in Settings.
 - **Automatic updates**: they require code signing first.
