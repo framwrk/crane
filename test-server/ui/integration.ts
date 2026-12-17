@@ -491,7 +491,9 @@ export function integrationCases(root: string, s: Servers): Case[] {
         // missing pane means no star; a mounted pane must not show one early.
         const starIn = (id = "right"): string => `${pane(id)}?.querySelector('[aria-label="Add to Favorites"]')`;
         const rows = "document.querySelectorAll('aside[aria-label=\"Locations and connections\"] button[draggable=true]')";
-        const connectedMarker = `[...((${favorite(name)})?.querySelectorAll('span[aria-hidden="true"]') ?? [])].some(s=>getComputedStyle(s).backgroundColor==='rgb(48, 209, 88)')`;
+        // The dot is the theme's --success colour, which differs between light and dark mode.
+        const successColor = `(()=>{const p=document.createElement('span');p.style.backgroundColor='var(--success)';document.body.append(p);const c=getComputedStyle(p).backgroundColor;p.remove();return c})()`;
+        const connectedMarker = `[...((${favorite(name)})?.querySelectorAll('span[aria-hidden="true"]') ?? [])].some(s=>getComputedStyle(s).backgroundColor===${successColor})`;
         const secretsDir = join(ui.profile, "secrets");
         const secretCount = async (): Promise<number> => {
           try {
