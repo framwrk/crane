@@ -1237,12 +1237,13 @@ export function localCases(root: string): Case[] {
         assert.ok((await selection()).startsWith("10,004 selected (1 replacing)"));
 
         // Scrolling to the end reaches the last rows while still rendering a window.
-        await ui.read(`(()=>{const s=${inDialog("[data-testid=comparison-rows]")};s.scrollTop=s.scrollHeight;return true})()`);
-        await rafSettle(ui);
-        assert.ok(
-          (await ui.read<number>(`${inDialog("[data-testid=comparison-rows]")}.scrollTop`)) > 100000,
-          "scrolled far down",
-        );
+        // The re-sorted list may still settle, so scroll again until the end holds.
+        const scroller = inDialog("[data-testid=comparison-rows]");
+        await until(async () => {
+          await ui.read(`(()=>{const s=${scroller};s.scrollTop=s.scrollHeight;return true})()`);
+          await rafSettle(ui);
+          return ui.read<boolean>(`${scroller}.scrollTop>100000`);
+        }, "scrolled far down");
         assert.ok((await ui.read<number>(renderedRows)) < 200, "still a window of rows at the end");
 
         // Ascending path order starts with the hidden file, selected like any other.
