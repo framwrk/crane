@@ -46,8 +46,6 @@ const FILE_STATES: readonly JournalFileState[] = [
   "failed",
   "canceled",
 ];
-/** States in which a staging file may exist and belongs to this job. */
-const STAGING_STATES: readonly JournalFileState[] = ["copying", "commitIntent"];
 const VERIFICATION_MODES = ["metadata", "sha256"] as const;
 const SAFE_SEGMENT = /^[^/\0\r\n]+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -257,6 +255,16 @@ function parseFile(row: FileRow, names: ReadonlySet<string>): JournalFile | null
   };
 }
 
+function validateUpdate(update: JournalFileUpdate): void {
+  if (!isOneOf(FILE_STATES, update.state)) throw new TransferJournalError("Invalid file state for the journal");
+  if (update.finalPath !== undefined && !optionalPath(update.finalPath)) throw new TransferJournalError("Invalid final path");
+  if (update.stagingPath !== undefined && !optionalPath(update.stagingPath))
+    throw new TransferJournalError("Invalid staging path");
+  if (update.expectedDigest !== undefined && update.expectedDigest !== null && typeof update.expectedDigest !== "string") {
+    throw new TransferJournalError("Invalid digest");
+  }
+}
+
 function progressOf(files: readonly JournalFile[]): RecordedProgress {
   const progress: RecordedProgress = { totalFiles: 0, completedFiles: 0, totalBytes: 0, completedBytes: 0 };
   for (const file of files) {
@@ -464,31 +472,85 @@ export class TransferJournal {
 
   /** Move one manifest entry to a new lifecycle state. Throws when the entry is not recorded. */
   updateFile(jobId: string, relPath: string, update: JournalFileUpdate): void {
-    if (!isOneOf(FILE_STATES, update.state)) throw new TransferJournalError("Invalid file state for the journal");
-    if (update.finalPath !== undefined && !optionalPath(update.finalPath)) throw new TransferJournalError("Invalid final path");
-    if (update.stagingPath !== undefined && !optionalPath(update.stagingPath))
-      throw new TransferJournalError("Invalid staging path");
-    if (update.expectedDigest !== undefined && update.expectedDigest !== null && typeof update.expectedDigest !== "string") {
-      throw new TransferJournalError("Invalid digest");
-    }
+    this.updateFiles(jobId, [{ relPath, update }]);
+  }
+
+  /**
+   * Move several manifest entries in one transaction: all of them change or
+   * none do. Used for decisions made together, so a large job does not pay
+   * one transaction per file.
+   */
+  updateFiles(jobId: string, updates: readonly { relPath: string; update: JournalFileUpdate }[]): void {
+    for (const { update } of updates) validateUpdate(update);
+    if (updates.length === 0) return;
     this.write("update file", () => {
-      const sets = ["state = ?", "updated_at = ?"];
-      const values: unknown[] = [update.state, this.now()];
-      const optional: [string, string | null | undefined][] = [
-        ["final_path", update.finalPath],
-        ["staging_path", update.stagingPath],
-        ["expected_digest", update.expectedDigest],
-      ];
-      for (const [column, value] of optional) {
-        if (value === undefined) continue;
-        sets.push(`${column} = ?`);
-        values.push(value);
-      }
-      const result = this.db
-        .prepare(`UPDATE transfer_job_files SET ${sets.join(", ")} WHERE job_id = ? AND rel_path = ?`)
-        .run(...values, jobId, relPath);
-      if (result.changes !== 1) throw new TransferJournalError("Transfer manifest entry not found");
+      for (const { relPath, update } of updates) this.applyUpdate(jobId, relPath, update);
       this.touch(jobId);
+    });
+  }
+
+  private applyUpdate(jobId: string, relPath: string, update: JournalFileUpdate): void {
+    const sets = ["state = ?", "updated_at = ?"];
+    const values: unknown[] = [update.state, this.now()];
+    const optional: [string, string | null | undefined][] = [
+      ["final_path", update.finalPath],
+      ["staging_path", update.stagingPath],
+      ["expected_digest", update.expectedDigest],
+    ];
+    for (const [column, value] of optional) {
+      if (value === undefined) continue;
+      sets.push(`${column} = ?`);
+      values.push(value);
+    }
+    const result = this.db
+      .prepare(`UPDATE transfer_job_files SET ${sets.join(", ")} WHERE job_id = ? AND rel_path = ?`)
+      .run(...values, jobId, relPath);
+    if (result.changes !== 1) throw new TransferJournalError("Transfer manifest entry not found");
+  }
+
+  /**
+   * Forget staging paths whose files were removed. An entry changes only while
+   * it still records exactly that path, so a newer staging path is never lost.
+   */
+  clearStaging(jobId: string, removed: readonly { relPath: string; stagingPath: string }[]): void {
+    if (removed.length === 0) return;
+    this.write("clear staging", () => {
+      const clear = this.db.prepare(
+        "UPDATE transfer_job_files SET staging_path = NULL, updated_at = ? WHERE job_id = ? AND rel_path = ? AND staging_path = ?",
+      );
+      for (const { relPath, stagingPath } of removed) clear.run(this.now(), jobId, relPath, stagingPath);
+      this.touch(jobId);
+    });
+  }
+
+  /** True when this job records exactly this staging path for this entry. */
+  ownsStaging(jobId: string, relPath: string, stagingPath: string): boolean {
+    const row = this.db
+      .prepare("SELECT staging_path FROM transfer_job_files WHERE job_id = ? AND rel_path = ?")
+      .get(jobId, relPath) as { staging_path: unknown } | undefined;
+    return row !== undefined && row.staging_path === stagingPath;
+  }
+
+  /**
+   * Claim a reviewed job for execution. Fails unless the record is still
+   * exactly as reviewed (same updated_at) and not terminal or being cleaned
+   * up, so a stale review or a second resume cannot run it.
+   */
+  beginRecovery(jobId: string, reviewedUpdatedAt: number): void {
+    this.write("resume job", () => {
+      const row = this.db.prepare("SELECT state, updated_at FROM transfer_jobs WHERE id = ?").get(jobId) as
+        { state: unknown; updated_at: unknown } | undefined;
+      if (!row) throw new TransferJournalError("Transfer recovery record not found");
+      if (row.state !== "active" && row.state !== "suspended") {
+        throw new TransferJournalError("This transfer can no longer be resumed");
+      }
+      if (row.updated_at !== reviewedUpdatedAt) {
+        throw new TransferJournalError("This transfer changed since it was reviewed. Review it again.");
+      }
+      // Strictly later than the reviewed value, so the same review never claims it twice.
+      this.db
+        .prepare("UPDATE transfer_jobs SET state = 'active', updated_at = ? WHERE id = ?")
+        .run(Math.max(this.now(), reviewedUpdatedAt + 1), jobId);
     });
   }
 
@@ -544,8 +606,9 @@ export class TransferJournal {
       const row = this.jobRow(jobId);
       if (!row) return { removed: true };
       const parsed = parseJob(row, this.fileRows(jobId));
-      const ownsStaging =
-        parsed.ok && parsed.value.files.some((file) => file.stagingPath !== null && STAGING_STATES.includes(file.state));
+      // Any recorded staging path counts: a canceled or failed entry keeps its
+      // path when removing the file failed, and that file still needs cleanup.
+      const ownsStaging = parsed.ok && parsed.value.files.some((file) => file.stagingPath !== null);
       if (ownsStaging) {
         this.touch(jobId, "cleanupPending");
         return { removed: false };

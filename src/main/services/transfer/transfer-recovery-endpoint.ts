@@ -1,4 +1,4 @@
-import type { ConnectProfile, ConnectionIdentity } from "@shared/sftp/sftp.types";
+import type { ConnectProfile, ConnectionIdentity, SessionStatus } from "@shared/sftp/sftp.types";
 import {
   type EndpointSecurityPolicy,
   type JournalEndpoint,
@@ -128,6 +128,53 @@ export function endpointBlock(
   if (!favoriteMatchesProfile(favorite, identityOf(endpoint))) return "identityChanged";
   if (!sameSecurityPolicy(endpoint.security, securityPolicyFor(endpoint.protocol, favorite.tlsRejectUnauthorized))) {
     return "securityChanged";
+  }
+  return null;
+}
+
+/** The part of SessionManager that rebinding a recovered job needs. */
+export interface RecoverySessions extends SessionProfiles {
+  status(sessionId: string): SessionStatus;
+}
+
+/**
+ * Why a new session cannot stand in for one side of a saved job.
+ * - kindMismatch: a local side offered a session, or a remote side offered local.
+ * - notConnected: the session is unknown or not authenticated and connected.
+ * - wrongServer: the session's protocol, host, port, user or security policy differs from the record.
+ */
+export type RebindProblem = "kindMismatch" | "notConnected" | "wrongServer";
+
+/**
+ * Check that a new, authenticated session is the endpoint a saved job
+ * recorded. Run only after endpointBlock found the favorite unchanged; the
+ * session must match both the record and that favorite, so neither a stale
+ * session id nor a displayed hostname can redirect a recovered write.
+ */
+export function rebindProblem(
+  endpoint: JournalEndpoint,
+  ref: EndpointRef,
+  sessions: RecoverySessions,
+  favoritesById: ReadonlyMap<string, Favorite>,
+): RebindProblem | null {
+  if (endpoint.kind === "local") return ref.kind === "local" ? null : "kindMismatch";
+  if (ref.kind !== "sftp") return "kindMismatch";
+  let profile: ConnectProfile;
+  try {
+    if (sessions.status(ref.sessionId) !== "connected") return "notConnected";
+    profile = sessions.profileOf(ref.sessionId);
+  } catch {
+    return "notConnected";
+  }
+  const protocol = profile.protocol ?? "sftp";
+  if (protocol !== endpoint.protocol) return "wrongServer";
+  if (profile.host !== endpoint.host || profile.port !== endpoint.port || profile.username !== endpoint.username) {
+    return "wrongServer";
+  }
+  const favorite = favoritesById.get(endpoint.favoriteId);
+  if (!favorite || !favoriteMatchesProfile(favorite, profile)) return "wrongServer";
+  if (!sameSecurityPolicy(endpoint.security, securityPolicyFor(endpoint.protocol, profile.tlsRejectUnauthorized))) {
+    return "wrongServer";
   }
   return null;
 }
