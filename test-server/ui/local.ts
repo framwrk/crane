@@ -47,12 +47,13 @@ async function warpTo(ui: ElectronUI, expression: string): Promise<void> {
   runSwift("test-server/ui/warp-pointer.swift", [String(point.x), String(point.y)], 60000);
 }
 
-/** Open a control's native menu (keyboard or right-click) and press one item. */
+/** Open a control's native menu (keyboard or right-click) and press one item, or only report its state. */
 async function chooseFromNativeMenu(
   ui: ElectronUI,
   expression: string,
   item: string,
   via: "keyboard" | "right-click" = "keyboard",
+  mode: "press" | "inspect" = "press",
 ): Promise<string> {
   return withDesktopFocus(async () => {
     await ui.runNativeRaw("get name");
@@ -63,12 +64,18 @@ async function chooseFromNativeMenu(
     for (let attempt = 0; attempt < 8; attempt++) {
       await delay(100);
       try {
-        return runSwift("test-server/ui/pane-menu.swift", [String(ui.child!.pid), item], 30000);
+        return runSwift(
+          "test-server/ui/pane-menu.swift",
+          [String(ui.child!.pid), item, ...(mode === "inspect" ? ["inspect"] : [])],
+          30000,
+        );
       } catch (error) {
         lastError = error;
       }
     }
-    throw lastError;
+    // Include the helper's report (the menus it saw) in the failure.
+    const report = (lastError as { stdout?: string } | undefined)?.stdout?.trim();
+    throw report ? new Error(`${String(lastError)}\n${report}`) : lastError;
   });
 }
 
@@ -97,6 +104,28 @@ function processExists(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** Dispatch a key `ui.key` has no code mapping for (Space, Home, End, arrows). */
+async function pressKey(ui: ElectronUI, key: string): Promise<void> {
+  const codes: Record<string, [string, number]> = {
+    " ": ["Space", 32],
+    Home: ["Home", 36],
+    End: ["End", 35],
+    ArrowLeft: ["ArrowLeft", 37],
+    ArrowRight: ["ArrowRight", 39],
+    ArrowDown: ["ArrowDown", 40],
+  };
+  const [code, vk] = codes[key];
+  for (const type of ["keyDown", "keyUp"] as const)
+    await ui.call("Input.dispatchKeyEvent", {
+      type,
+      key,
+      code,
+      windowsVirtualKeyCode: vk,
+      nativeVirtualKeyCode: vk,
+      ...(type === "keyDown" && key === " " ? { text: " ", unmodifiedText: " " } : {}),
+    });
 }
 
 const settingsRow = (label: string): string =>
@@ -967,6 +996,232 @@ export function localCases(root: string): Case[] {
         await ui.wait("document.body.innerText.includes('No bookmarks yet')", "empty again");
         assert.equal(await readFile(join(alpha, "alpha-marker.txt"), "utf8"), "alpha", "removing kept the folder");
         assert.equal(await readFile(join(deep, "deep-marker.txt"), "utf8"), "deep", "removing kept the folder");
+      },
+    ],
+    [
+      "compare folders: availability, scan, defaults, keyboard, filters, 10,000 rows, direction and close",
+      async (ui) => {
+        const base = join(root, "compare");
+        const src = join(base, "src");
+        const dest = join(base, "dest");
+        await mkdir(join(src, "bulk"), { recursive: true });
+        await mkdir(join(dest, "clash"), { recursive: true });
+        await writeFile(join(src, "new-only.txt"), "new");
+        await writeFile(join(src, "changed.txt"), "changed on the source side");
+        await writeFile(join(dest, "changed.txt"), "old");
+        await writeFile(join(src, "same.txt"), "same");
+        await writeFile(join(dest, "same.txt"), "same");
+        const stamp = new Date("2026-01-02T03:04:05Z");
+        await utimes(join(src, "same.txt"), stamp, stamp);
+        await utimes(join(dest, "same.txt"), stamp, stamp);
+        await writeFile(join(src, "clash"), "a file where the destination has a folder");
+        await writeFile(join(src, ".hidden.txt"), "hidden");
+        await writeFile(join(dest, "old.txt"), "only in the destination");
+        await writeFile(join(dest, "x.crane-part"), "staging");
+        for (let start = 0; start < 10000; start += 500)
+          await Promise.all(
+            Array.from({ length: 500 }, (_, i) =>
+              writeFile(join(src, "bulk", `f-${String(start + i).padStart(5, "0")}.txt`), ""),
+            ),
+          );
+        const label = "Compare Folders…";
+        const more = (id: string): string => `${pane(id)}.querySelector('[aria-label="More"]')`;
+        const dialog = "document.querySelector('[data-testid=comparison-dialog]')";
+        const inDialog = (sel: string): string => `${dialog}?.querySelector(${JSON.stringify(sel)})`;
+        const text = (sel: string): Promise<string> => ui.read<string>(`${inDialog(sel)}?.innerText ?? ''`);
+        const status = inDialog("[data-testid=comparison-status]");
+        const execute = inDialog("[data-testid=comparison-execute]");
+        const cmpRow = (path: string): string =>
+          `[...${dialog}.querySelectorAll('[data-testid=comparison-rows] [role=row]')].find(r=>r.querySelector('[title]')?.title===${JSON.stringify(path)})`;
+        const renderedRows = `${dialog}.querySelectorAll('[data-testid=comparison-rows] [role=row]').length`;
+        const selection = (): Promise<string> => text("[data-testid=comparison-selection]");
+        const inspect = async (
+          expression: string,
+          via: "keyboard" | "right-click",
+        ): Promise<{ enabled: boolean; help: string; title: string }> =>
+          JSON.parse(await chooseFromNativeMenu(ui, expression, label, via, "inspect")) as {
+            enabled: boolean;
+            help: string;
+            title: string;
+          };
+
+        // One pane: the pane context menu shows the item disabled with its reason.
+        await ui.go(dest);
+        const single = await inspect(grid(), "right-click");
+        assert.equal(single.enabled, false, "Compare Folders is disabled with one pane");
+        // The reason is the item's second line (macOS reports it in the title).
+        assert.equal(single.title, `${label}, Open a folder in both panes to compare them.`);
+
+        // Two panes on the same folder: the More menu shows it disabled with that reason.
+        await openSecondLocalPane(ui);
+        await ui.go(dest, "right");
+        const same = await inspect(more("left"), "keyboard");
+        assert.equal(same.enabled, false, "the same folder cannot be compared");
+        assert.equal(same.title, `${label}, Both panes show the same folder.`);
+
+        // Left src, right dest: open from the left More menu with the keyboard.
+        await ui.go(src);
+        await ui.select("new-only.txt");
+        const before = await ui.read<string>(`JSON.stringify({names:${names},selected:${selected}})`);
+        await chooseFromNativeMenu(ui, more("left"), label, "keyboard");
+        await ui.wait(`!!${dialog}`, "comparison dialog");
+        const srcText = await text("[data-testid=comparison-source]");
+        const destText = await text("[data-testid=comparison-destination]");
+        assert.ok(srcText.includes("Source · Left pane") && srcText.includes("This Mac"), srcText);
+        assert.ok(destText.includes("Destination · Right pane") && destText.includes("This Mac"), destText);
+        assert.ok((await text("[data-testid=comparison-source] [data-testid=comparison-path]")).endsWith("/compare/src"));
+        assert.ok((await text("[data-testid=comparison-destination] [data-testid=comparison-path]")).endsWith("/compare/dest"));
+
+        // While scanning: a running count, Cancel, no percentage, and Copy Selected disabled.
+        let sawScanning = false;
+        await until(
+          async () => {
+            const snapshot = JSON.parse(
+              await ui.read<string>(
+                `JSON.stringify({s:${status}?.innerText??'',d:!!${execute}?.disabled,c:!!${button("Cancel", dialog)}})`,
+              ),
+            ) as { s: string; d: boolean; c: boolean };
+            if (snapshot.s.startsWith("Scanning")) {
+              sawScanning = true;
+              assert.ok(snapshot.d, "Copy Selected stays disabled while scanning");
+              assert.ok(snapshot.c, "Cancel is offered while scanning");
+              assert.ok(/entries examined/.test(snapshot.s) && !snapshot.s.includes("%"), snapshot.s);
+            }
+            return snapshot.s.startsWith("Comparison complete");
+          },
+          "comparison complete",
+          60000,
+        );
+        assert.ok(sawScanning, "the scan reported progress before completing");
+        assert.equal(await ui.read(`!!${execute}?.disabled`), false, "Copy Selected is enabled once complete");
+        assert.equal(await ui.read(`!!${button("Cancel", dialog)}`), false, "Cancel goes away once complete");
+
+        // 10,000+ rows are listed but only a window of them is rendered.
+        const total = await ui.read<number>(
+          `Number(${inDialog("[data-testid=comparison-grid]")}.getAttribute('aria-rowcount'))`,
+        );
+        assert.ok(total > 10000, `all rows are listed (${total})`);
+        assert.ok((await ui.read<number>(renderedRows)) < 200, "only visible rows are rendered");
+
+        // Every column header lines up with its cells, and the last column fits inside the grid.
+        const columns = JSON.parse(
+          await ui.read<string>(
+            `(()=>{const g=${inDialog("[data-testid=comparison-grid]")};const left=s=>[...s].map(e=>Math.round(e.getBoundingClientRect().left));const cells=g.querySelector('[data-testid=comparison-rows] [role=row]').querySelectorAll('[role=gridcell]');const last=cells[cells.length-1].getBoundingClientRect();return JSON.stringify({heads:left(g.querySelectorAll('[role=columnheader]')),cells:left(cells),fits:last.right<=g.getBoundingClientRect().right})})()`,
+          ),
+        ) as { heads: number[]; cells: number[]; fits: boolean };
+        assert.deepEqual(columns.heads, columns.cells, "headers align with their cells");
+        assert.ok(columns.fits, "the Status column fits inside the grid");
+
+        // Path order puts bulk/ ahead of the other top-level rows; reverse it to bring them into view.
+        const header = (name: string): string =>
+          `[...${dialog}.querySelectorAll('[role=columnheader] button')].find(b=>b.innerText.trim().startsWith(${JSON.stringify(name)}))`;
+        await ui.click(header("Path"));
+        await ui.wait(`!!${cmpRow("new-only.txt")}`, "top-level rows in view");
+
+        // Defaults from the workflow: source-only selected, changed not, conflicts blocked.
+        assert.equal(await ui.read(`${cmpRow("new-only.txt")}.getAttribute('aria-selected')`), "true");
+        assert.equal(await ui.read(`${cmpRow("changed.txt")}.getAttribute('data-action')`), "replace");
+        assert.equal(await ui.read(`${cmpRow("changed.txt")}.getAttribute('aria-selected')`), "false");
+        assert.equal(await ui.read(`${cmpRow("clash")}.getAttribute('data-action')`), "blocked");
+        assert.equal(await ui.read(`!!${cmpRow("x.crane-part")}`), false, "staging files are excluded");
+        const notes = await text("[data-testid=comparison-notes]");
+        assert.ok(
+          notes.includes("Hidden files are included.") && notes.includes("1 staging file (.crane-part) excluded."),
+          notes,
+        );
+        const defaults = await selection();
+        assert.ok(defaults === "10,003 selected", defaults);
+
+        // Keyboard: Home moves to the first row; Space leaves an unselectable row alone.
+        const gridEl = inDialog("[data-testid=comparison-grid]");
+        const cursorRow = `document.getElementById(${gridEl}.getAttribute('aria-activedescendant'))`;
+        await ui.read(`(()=>{const g=${gridEl};g.focus();return document.activeElement===g})()`);
+        await pressKey(ui, "Home");
+        await ui.wait(`${cursorRow}?.querySelector('[title]')?.title==='same.txt'`, "Home moves to the first row");
+        await pressKey(ui, " ");
+        await rafSettle(ui);
+        assert.equal(await selection(), defaults, "Space does nothing on a row with nothing to copy");
+        // End moves to the last row, the hidden file; Space deselects and reselects it.
+        await pressKey(ui, "End");
+        await ui.wait(`${cursorRow}?.querySelector('[title]')?.title==='.hidden.txt'`, "End moves to the last row");
+        await pressKey(ui, " ");
+        await ui.wait(`${cursorRow}.getAttribute('aria-selected')==='false'`, "Space deselects the cursor row");
+        assert.equal(await selection(), "10,002 selected");
+        await pressKey(ui, " ");
+        await ui.wait(`${cursorRow}.getAttribute('aria-selected')==='true'`, "Space selects it again");
+        assert.equal(await selection(), defaults);
+
+        // Changed rows can be opted into.
+        await pressKey(ui, "Home");
+        await ui.wait(`!!${cmpRow("changed.txt")}`, "back at the top");
+        await ui.click(`${cmpRow("changed.txt")}.querySelector('[role=checkbox]')`);
+        await ui.wait(`${cmpRow("changed.txt")}.getAttribute('aria-selected')==='true'`, "changed row selected");
+        assert.ok((await selection()).startsWith("10,004 selected (1 replacing)"));
+
+        // Filters hide rows without changing the selection.
+        await ui.click(inDialog('[data-filter="copy"]'));
+        await ui.wait(`!${cmpRow("new-only.txt")}`, "source-only rows hidden");
+        const filtered = await selection();
+        assert.ok(filtered.startsWith("10,004 selected (1 replacing), 10,003 hidden by filters"), filtered);
+        await ui.click(inDialog('[data-filter="copy"]'));
+        await ui.wait(`!!${cmpRow("new-only.txt")}`, "source-only rows shown again");
+        assert.equal(await ui.read(`${cmpRow("new-only.txt")}.getAttribute('aria-selected')`), "true");
+
+        // Sorting by status keeps the selection too.
+        await ui.click(
+          `[...${dialog}.querySelectorAll('[role=columnheader] button')].find(b=>b.innerText.trim().startsWith('Status'))`,
+        );
+        assert.ok((await selection()).startsWith("10,004 selected (1 replacing)"));
+
+        // Scrolling to the end reaches the last rows while still rendering a window.
+        await ui.read(`(()=>{const s=${inDialog("[data-testid=comparison-rows]")};s.scrollTop=s.scrollHeight;return true})()`);
+        await rafSettle(ui);
+        assert.ok(
+          (await ui.read<number>(`${inDialog("[data-testid=comparison-rows]")}.scrollTop`)) > 100000,
+          "scrolled far down",
+        );
+        assert.ok((await ui.read<number>(renderedRows)) < 200, "still a window of rows at the end");
+
+        // Ascending path order starts with the hidden file, selected like any other.
+        await ui.click(header("Path"));
+        await ui.read(`(()=>{const s=${inDialog("[data-testid=comparison-rows]")};s.scrollTop=0;return true})()`);
+        await ui.wait(`!!${cmpRow(".hidden.txt")}`, "hidden file row in view");
+        assert.equal(await ui.read(`${cmpRow(".hidden.txt")}.getAttribute('aria-selected')`), "true");
+
+        // Reversing with the keyboard restarts the scan the other way.
+        await ui.read(
+          `(()=>{const r=${inDialog("[data-testid=comparison-direction] [aria-checked=true]")};r.focus();return document.activeElement===r})()`,
+        );
+        await pressKey(ui, "ArrowRight");
+        await ui.wait(
+          `(${inDialog("[data-testid=comparison-source]")}).innerText.includes('Source · Right pane')`,
+          "direction reversed",
+        );
+        await ui.wait(`(${status}).innerText.startsWith('Comparison complete')`, "reverse comparison complete", 60000);
+        // The rescan starts in path order again; reverse it to bring the top-level rows into view.
+        await ui.click(header("Path"));
+        await ui.wait(`!!${cmpRow("old.txt")}`, "top-level rows in view after reversing");
+        assert.ok((await text("[data-testid=comparison-source] [data-testid=comparison-path]")).endsWith("/compare/dest"));
+        assert.equal(await ui.read(`${cmpRow("old.txt")}.getAttribute('aria-selected')`), "true", "old.txt now copies");
+        assert.equal(await ui.read(`${cmpRow("clash")}.getAttribute('data-action')`), "blocked");
+
+        // Escape closes; focus returns to More and the panes are untouched.
+        await ui.key("Escape");
+        await ui.ensureVisible();
+        await ui.wait(`!${dialog}`, "comparison dialog closed");
+        await ui.wait(`document.activeElement===${more("left")}`, "focus returns to the More button");
+        assert.equal(await ui.read<string>(`JSON.stringify({names:${names},selected:${selected}})`), before);
+
+        // The right pane's context menu opens it with the right pane as the source; Close returns focus to its grid.
+        await ui.click(grid("right"));
+        await chooseFromNativeMenu(ui, grid("right"), label, "right-click");
+        await ui.wait(`!!${dialog}`, "comparison dialog from the right pane");
+        assert.ok((await text("[data-testid=comparison-source]")).includes("Source · Right pane"));
+        await ui.click(button("Close", dialog));
+        await ui.ensureVisible();
+        await ui.wait(`!${dialog}`, "closed with the Close button");
+        await ui.wait(`${grid("right")}.contains(document.activeElement)`, "focus returns to the right pane");
+        assert.equal(await ui.read<string>(`JSON.stringify({names:${names},selected:${selected}})`), before);
       },
     ],
   ];

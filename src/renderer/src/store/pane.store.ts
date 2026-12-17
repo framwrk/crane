@@ -7,6 +7,7 @@ import { pruneSelectionToVisible, visibleEntries } from "../lib/entry.utils";
 import type { Bookmark } from "@shared/bookmark/bookmark.types";
 import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
+import type { EndpointRef } from "@shared/transfer/transfer.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
 import { closeLocalPaneTarget } from "../lib/local-pane.utils";
@@ -122,6 +123,28 @@ export type BookmarkDialogRequest =
     }
   | { mode: "edit"; bookmarkId: string };
 
+/** One pane's folder as the Compare Folders dialog shows it. */
+export interface ComparisonDialogSide {
+  paneId: PaneId;
+  path: string;
+  ref: EndpointRef;
+  /** "This Mac", the pane's favorite name, or its host. */
+  name: string;
+  /** Endpoint text for a remote pane, e.g. "SFTP alice@example.com:22". */
+  detail?: string;
+}
+
+/**
+ * The Compare Folders dialog. Both folders are captured when it opens, so the
+ * panes can keep browsing without changing what is being compared.
+ */
+export interface ComparisonDialogRequest {
+  left: ComparisonDialogSide;
+  right: ComparisonDialogSide;
+  /** The pane it was opened from is the initial source. */
+  initialSource: PaneId;
+}
+
 /** A pending "replace this server with a Local pane" confirmation. */
 export interface ReplacePanePrompt {
   paneId: PaneId;
@@ -189,6 +212,8 @@ export interface AppState {
   bookmarks: Bookmark[];
   /** Open bookmark dialog, if any. */
   bookmarkDialog: BookmarkDialogRequest | null;
+  /** Open Compare Folders dialog, if any. */
+  comparisonDialog: ComparisonDialogRequest | null;
   /** Sessions with an Add-to-Favorites save in flight; the header star disables. */
   savingFavoriteSessions: ReadonlySet<string>;
   /**
@@ -266,6 +291,7 @@ let state: AppState = {
   favorites: [],
   bookmarks: [],
   bookmarkDialog: null,
+  comparisonDialog: null,
   savingFavoriteSessions: new Set(),
   favoriteSavePanes: new Set(),
   hostKeyPrompts: [],
@@ -646,6 +672,7 @@ export function isModalOpen(): boolean {
     s.editingFavorite !== null ||
     s.addingFavorite ||
     s.bookmarkDialog !== null ||
+    s.comparisonDialog !== null ||
     s.hostKeyPrompts.length > 0 ||
     s.confirmDelete !== null ||
     s.closePrompt !== null ||
@@ -773,6 +800,10 @@ export function setBookmarks(bookmarks: Bookmark[]): void {
 
 export function setBookmarkDialog(request: BookmarkDialogRequest | null): void {
   setApp({ bookmarkDialog: request });
+}
+
+export function setComparisonDialog(request: ComparisonDialogRequest | null): void {
+  setApp({ comparisonDialog: request });
 }
 
 /**

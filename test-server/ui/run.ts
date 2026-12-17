@@ -129,7 +129,8 @@ try {
 
     const lane2LocalName = "two local panes: Shift+Cmd+K, independent state, copy, move, live refresh and same folder";
     // Cases that drive native menus run on the frontmost lane.
-    const usesNativeMenus = (name: string): boolean => name.startsWith("two local panes:") || name.startsWith("bookmarks:");
+    const usesNativeMenus = (name: string): boolean =>
+      name.startsWith("two local panes:") || name.startsWith("bookmarks:") || name.startsWith("compare folders:");
     const localNative = allLocal0.filter(([name]) => usesNativeMenus(name) && name !== lane2LocalName);
     const localLane2 = allLocal2.filter(([name]) => name === lane2LocalName);
     const localPure = allLocal1.filter(([name]) => !usesNativeMenus(name));

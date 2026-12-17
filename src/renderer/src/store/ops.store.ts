@@ -14,9 +14,11 @@ import { isDirLike, visibleEntries } from "@/lib/entry.utils";
 import type { ContextMenuItem } from "@shared/ipc/ipc.types";
 import type { EndpointRef } from "@shared/transfer/transfer.types";
 import type { Entry } from "@shared/fs/fs.types";
+import { compareFoldersMenuItem } from "../lib/comparison-review.utils";
 import { enqueuePaneCopy } from "./transfer.store";
 import { localPath } from "@shared/path/path.utils";
 import { requestBookmarkPane } from "./bookmark.store";
+import { requestComparePane } from "./comparison.store";
 
 interface Clipboard {
   endpoint: EndpointRef;
@@ -380,9 +382,11 @@ export async function showBackgroundContextMenu(id: PaneId): Promise<void> {
       { id: "paste", label: "Paste", enabled: usable && hasClipboard() },
       { type: "separator" },
       { id: "bookmark", label: "Bookmark This Folder…" },
+      compareFoldersMenuItem(id, getState()),
       { id: "refresh", label: "Refresh" },
     ]);
     if (remoteChoice === "bookmark") requestBookmarkPane(id);
+    else if (remoteChoice === "compare") requestComparePane(id);
     else if (remoteChoice === "newFolder") void newFolder(id);
     else if (remoteChoice === "paste") void paste(id);
     else if (remoteChoice === "refresh") refresh(id);
@@ -394,11 +398,15 @@ export async function showBackgroundContextMenu(id: PaneId): Promise<void> {
     { id: "paste", label: "Paste", enabled: usable && hasClipboard() },
     { type: "separator" },
     { id: "bookmark", label: "Bookmark This Folder…" },
+    compareFoldersMenuItem(id, getState()),
     { id: "refresh", label: "Refresh" },
   ]);
   switch (choice) {
     case "bookmark":
       requestBookmarkPane(id);
+      break;
+    case "compare":
+      requestComparePane(id);
       break;
     case "newFolder":
       void newFolder(id);
