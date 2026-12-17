@@ -61,6 +61,14 @@ export function favoriteMatchesProfile(favorite: Favorite, profile: ConnectionId
 }
 
 /**
+ * The saved favorite a live connection belongs to, by the same rule Save as
+ * Favorite and transfer recovery use. The first match in list order wins.
+ */
+export function findFavoriteForProfile(favorites: readonly Favorite[], profile: ConnectionIdentity): Favorite | undefined {
+  return favorites.find((favorite) => favoriteMatchesProfile(favorite, profile));
+}
+
+/**
  * Non-secret identity for a live connection. Both connect paths build their
  * pane identity here, so the star's same-connection rule sees every protocol
  * field (S3 bucket/endpoint/region, SMB share/domain, WebDAV root).

@@ -1,7 +1,7 @@
 import * as store from "./favorite-store.service";
 import type { AuthSpec, ConnectProfile } from "@shared/sftp/sftp.types";
 import type { Favorite, FavoriteSecret } from "@shared/favorite/favorite.types";
-import { favoriteInputFromProfile, favoriteMatchesProfile } from "@shared/favorite/favorite.utils";
+import { favoriteInputFromProfile, findFavoriteForProfile } from "@shared/favorite/favorite.utils";
 
 /**
  * The secret Save as Favorite would have stored for this auth method.
@@ -26,7 +26,7 @@ export function favoriteSecretFromAuth(auth: AuthSpec): FavoriteSecret | undefin
  * interleave between the match check and the insert.
  */
 export function saveSessionAsFavorite(profile: ConnectProfile, localPath: unknown): { favorite: Favorite; created: boolean } {
-  const existing = store.listFavorites().find((favorite) => favoriteMatchesProfile(favorite, profile));
+  const existing = findFavoriteForProfile(store.listFavorites(), profile);
   if (existing) return { favorite: existing, created: false };
 
   const startLocalPath = typeof localPath === "string" ? localPath : undefined;

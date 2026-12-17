@@ -74,6 +74,39 @@ CREATE TABLE IF NOT EXISTS location_bookmarks (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS location_bookmarks_target
   ON location_bookmarks (location, IFNULL(favorite_id, ''), path);
+-- Transfer recovery journal. Each job row carries record_version so a build
+-- can refuse records written by a newer one. Endpoints are JSON
+-- JournalEndpoint values (local, or a favorite id plus a non-secret identity
+-- snapshot) and never hold a secret, auth data, or a live session id.
+-- Files are deleted with their job by the journal service, not by a foreign
+-- key, since foreign key enforcement is off for this connection.
+CREATE TABLE IF NOT EXISTS transfer_jobs (
+  id TEXT PRIMARY KEY,
+  record_version INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  source_endpoint TEXT NOT NULL,
+  dest_endpoint TEXT NOT NULL,
+  source_base TEXT NOT NULL,
+  dest_dir TEXT NOT NULL,
+  names TEXT NOT NULL,
+  options TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS transfer_job_files (
+  job_id TEXT NOT NULL,
+  rel_path TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  state TEXT NOT NULL,
+  size INTEGER,
+  mtime_ms INTEGER,
+  final_path TEXT,
+  staging_path TEXT,
+  expected_digest TEXT,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (job_id, rel_path)
+);
 `;
 
 /** Apply the schema and migrations to an open database. */

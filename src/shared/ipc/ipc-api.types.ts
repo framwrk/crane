@@ -14,6 +14,7 @@ import type { ContextMenuItem, IpcResult } from "./ipc.types";
 import type { DirListing, KnownFolders, PreviewData, VolumeInfo } from "../fs/fs.types";
 import type { EditEventPayload, RecoveredEditsNotice } from "../edit/edit.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "../favorite/favorite.types";
+import type { InterruptedTransfer, InterruptedTransferDiscardResult } from "../transfer/transfer-recovery.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "../terminal/terminal.types";
 import type { UpdateDownloadState, UpdateInfo } from "../update/update.types";
 import type { AppInfo } from "../app/app.types";
@@ -140,6 +141,12 @@ export interface CraneApi {
     onConflict(cb: (prompt: ConflictPrompt) => void): () => void;
     /** Absolute path of a Finder-dragged file, or "" when it has none. */
     pathForFile(file: File): string;
+  };
+  transferRecovery: {
+    /** Unfinished jobs from an earlier run, oldest first. Never connects or writes files. */
+    list(): Promise<InterruptedTransfer[]>;
+    /** Forget a job; one that still owns staging files is kept as cleanupPending (removed: false). */
+    discard(id: string): Promise<InterruptedTransferDiscardResult>;
   };
   favorites: {
     list(): Promise<Favorite[]>;

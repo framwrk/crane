@@ -22,6 +22,7 @@ import { registerPrefHandlers } from "./prefs";
 import { registerSftpHandlers } from "./sftp";
 import { registerTerminalHandlers } from "./terminal";
 import { registerTransferHandlers } from "./transfer";
+import { registerTransferRecoveryHandlers } from "./transfer-recovery";
 
 export function registerIpcHandlers(): void {
   handle(FsChannels.list, localFs.listDir);
@@ -58,6 +59,7 @@ export function registerIpcHandlers(): void {
   registerFavoriteHandlers();
   registerBookmarkHandlers();
   registerTransferHandlers();
+  registerTransferRecoveryHandlers();
   registerComparisonHandlers();
   registerPrefHandlers();
   registerKeybindingHandlers();
