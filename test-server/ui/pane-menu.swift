@@ -9,6 +9,8 @@ func text(_ e: AXUIElement, _ key: String) -> String { attribute(e,key) as? Stri
 func children(_ e: AXUIElement) -> [AXUIElement] { attribute(e,kAXChildrenAttribute) as? [AXUIElement] ?? [] }
 let pid = pid_t(CommandLine.arguments[1])!
 let target = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : "Go to Folder…"
+// "inspect" reports the item's enabled state and help text instead of pressing it.
+let inspect = CommandLine.arguments.count > 3 && CommandLine.arguments[3] == "inspect"
 let app = AXUIElementCreateApplication(pid)
 let windows = attribute(app,kAXWindowsAttribute) as? [AXUIElement] ?? []
 var menus = windows.flatMap { children($0) }.filter { text($0,kAXRoleAttribute) == kAXMenuRole }
@@ -46,8 +48,19 @@ if AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFS
 for menu in menus {
     let items = children(menu)
     let names = items.map { text($0,kAXTitleAttribute) }
-    if names.contains(target) {
-        guard let item=items.first(where:{text($0,kAXTitleAttribute)==target}) else { continue }
+    // macOS folds an item's sublabel into its title as "Label, sublabel".
+    let matches = { (title: String) in title == target || (inspect && title.hasPrefix(target + ", ")) }
+    if names.contains(where: matches) {
+        guard let item=items.first(where:{matches(text($0,kAXTitleAttribute))}) else { continue }
+        if inspect {
+            // Report the item's state and dismiss the menu without choosing anything.
+            let enabled = attribute(item,kAXEnabledAttribute) as? Bool ?? true
+            let help = text(item,kAXHelpAttribute)
+            let title = text(item,kAXTitleAttribute)
+            AXUIElementPerformAction(menu,kAXCancelAction as CFString)
+            print(String(data:try! JSONSerialization.data(withJSONObject:["enabled":enabled,"help":help,"title":title]),encoding:.utf8)!)
+            exit(0)
+        }
         guard AXUIElementPerformAction(item,kAXPressAction as CFString) == .success else { exit(2) }
         print(String(data:try! JSONSerialization.data(withJSONObject:names),encoding:.utf8)!)
         exit(0)

@@ -6,7 +6,7 @@
     "./src/preload/**/*",
     "./src/shared/**/*"
   ],
-  "exclude": ["test"],
+  "exclude": ["test", "src/**/*.test.ts"],
   "compilerOptions": {
     "composite": true,
     "types": ["electron-vite/node"],

@@ -1,3 +1,4 @@
+import * as transferEndpoint from "../src/main/services/transfer/transfer-endpoint";
 import type { EditEvent, EditSessions as EditSessionsClass } from "../src/main/services/edit-sessions";
 import {
   type EndpointStat,
@@ -153,8 +154,14 @@ mock.module("electron", () => ({
     },
   },
 }));
+// Bun's mock.restore() does not undo mock.module, and test files share one process,
+// so keep the real exports and hand out the fake endpoint only while this file runs.
+const realTransferEndpoint = { ...transferEndpoint };
+let fakeEndpoints = true;
 mock.module("../src/main/services/transfer/transfer-endpoint", () => ({
-  makeEndpoint: () => endpoint,
+  ...realTransferEndpoint,
+  makeEndpoint: (...args: Parameters<typeof realTransferEndpoint.makeEndpoint>) =>
+    fakeEndpoints ? endpoint : realTransferEndpoint.makeEndpoint(...args),
 }));
 
 function delay(ms: number): Promise<void> {
@@ -276,6 +283,7 @@ afterEach(async () => {
 
 afterAll(() => {
   rmSync(tempRoot, { recursive: true, force: true });
+  fakeEndpoints = false;
   mock.restore();
 });
 

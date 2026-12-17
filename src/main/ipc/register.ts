@@ -15,6 +15,7 @@ import { isAllowedExternalUrl } from "../utils/navigation-policy";
 import { logFilePath } from "../services/logger";
 import { popupContextMenu } from "../services/context-menu";
 import { registerBookmarkHandlers } from "./bookmark";
+import { registerComparisonHandlers } from "./comparison";
 import { registerFavoriteHandlers } from "./favorite";
 import { registerKeybindingHandlers } from "./keybindings";
 import { registerPrefHandlers } from "./prefs";
@@ -57,6 +58,7 @@ export function registerIpcHandlers(): void {
   registerFavoriteHandlers();
   registerBookmarkHandlers();
   registerTransferHandlers();
+  registerComparisonHandlers();
   registerPrefHandlers();
   registerKeybindingHandlers();
   registerTerminalHandlers();

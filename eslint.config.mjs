@@ -73,6 +73,7 @@ export default defineConfig(
   },
   {
     files: [
+      "src/main/services/directory-comparison.ts",
       "src/main/services/s3/s3-secret.ts",
       "src/main/services/sftp/session-manager.ts",
       "src/main/services/sftp/sftp.service.ts",

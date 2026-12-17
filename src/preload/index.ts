@@ -2,6 +2,7 @@ import {
   AppChannels,
   AppearanceChannels,
   BookmarkChannels,
+  ComparisonChannels,
   EditChannels,
   FavoriteChannels,
   FolderSizeChannels,
@@ -20,6 +21,14 @@ import {
 import type { Bookmark, BookmarkAddResult, BookmarkInput } from "@shared/bookmark/bookmark.types";
 import type { ClosePromptRequest, CloseRequestPayload, CraneApi, LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import type { CommandId, KeybindingsState } from "@shared/keybindings/keybinding.types";
+import type {
+  ComparisonExecuteRequest,
+  ComparisonExecuteResult,
+  ComparisonPage,
+  ComparisonRequest,
+  ComparisonStartResult,
+  ComparisonSummary,
+} from "@shared/comparison/comparison.types";
 import type { ConflictAction, ConflictPrompt, TransferJobSnapshot, TransferRequest } from "@shared/transfer/transfer.types";
 import type { ConnectProfile, ConnectResult, HostKeyPrompt, SessionStatusEvent } from "@shared/sftp/sftp.types";
 import type { ContextMenuItem, IpcResult } from "@shared/ipc/ipc.types";
@@ -176,6 +185,17 @@ const crane: CraneApi = {
     onUpdateAvailable: (cb: (info: UpdateInfo) => void): (() => void) => subscribe(AppChannels.updateAvailable, cb),
     onUpdateDownloadState: (cb: (state: UpdateDownloadState) => void): (() => void) =>
       subscribe(AppChannels.updateDownloadState, cb),
+  },
+  comparison: {
+    start: (request: ComparisonRequest): Promise<ComparisonStartResult> => invoke(ComparisonChannels.start, request),
+    cancel: (comparisonId: string): Promise<ComparisonSummary> => invoke(ComparisonChannels.cancel, comparisonId),
+    summary: (comparisonId: string): Promise<ComparisonSummary> => invoke(ComparisonChannels.summary, comparisonId),
+    page: (comparisonId: string, offset: number, limit: number): Promise<ComparisonPage> =>
+      invoke(ComparisonChannels.page, comparisonId, offset, limit),
+    release: (comparisonId: string): Promise<void> => invoke(ComparisonChannels.release, comparisonId),
+    execute: (request: ComparisonExecuteRequest): Promise<ComparisonExecuteResult> =>
+      invoke(ComparisonChannels.execute, request),
+    onProgress: (cb: (summary: ComparisonSummary) => void): (() => void) => subscribe(ComparisonChannels.progress, cb),
   },
   folderSize: {
     get: (target: SizeTarget, path: string): Promise<number | null> => invoke(FolderSizeChannels.get, target, path),

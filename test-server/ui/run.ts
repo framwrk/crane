@@ -65,6 +65,8 @@ const NATIVE_INTEGRATION_NAMES = new Set([
   "Go to Folder targets the pane that opened it",
   "Finder drop uploads to the SFTP pane and a folder row, and copies into the local pane",
   "two local panes: confirm replaces server, rule 8, sidebar clicks and two-server confirm",
+  "compare folders: local to SFTP, FTP and FTPS copies only the reviewed rows",
+  "compare folders: SFTP to FTP copies the reviewed rows, then Compare Again after a permission failure",
 ]);
 
 const LANE2_FTP_NAME = "ftp: upload/download hashes, conflicts, empty/nested/Unicode and batch";
@@ -129,7 +131,8 @@ try {
 
     const lane2LocalName = "two local panes: Shift+Cmd+K, independent state, copy, move, live refresh and same folder";
     // Cases that drive native menus run on the frontmost lane.
-    const usesNativeMenus = (name: string): boolean => name.startsWith("two local panes:") || name.startsWith("bookmarks:");
+    const usesNativeMenus = (name: string): boolean =>
+      name.startsWith("two local panes:") || name.startsWith("bookmarks:") || name.startsWith("compare folders:");
     const localNative = allLocal0.filter(([name]) => usesNativeMenus(name) && name !== lane2LocalName);
     const localLane2 = allLocal2.filter(([name]) => name === lane2LocalName);
     const localPure = allLocal1.filter(([name]) => !usesNativeMenus(name));
@@ -217,7 +220,7 @@ try {
       settingsNative.length +
       settingsPure.length +
       tailNative.length +
-      22;
+      24;
     console.log(`all: ${passed}/${total} passed, 0 skipped`);
   } else {
     const needsServers = mode === "integration";

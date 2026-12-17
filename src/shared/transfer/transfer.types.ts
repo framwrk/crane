@@ -108,6 +108,11 @@ export interface TransferJobSnapshot {
   errors: TransferError[];
   /** One entry per selected item, in selection order. */
   items: TransferItemSnapshot[];
+  /**
+   * Set when the job copies rows chosen in Compare Folders. Such a job copies
+   * exactly the approved files, so a failure is fixed by comparing again.
+   */
+  fromComparison?: true;
 }
 
 export type ConflictAction = "replace" | "skip" | "keepBoth";

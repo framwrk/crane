@@ -18,6 +18,8 @@ export function popupContextMenu(event: IpcMainInvokeEvent, items: ContextMenuIt
           : {
               label: it.label ?? "",
               enabled: it.enabled !== false,
+              ...(it.sublabel ? { sublabel: it.sublabel } : {}),
+              ...(it.toolTip ? { toolTip: it.toolTip } : {}),
               click: () => done(it.id ?? null),
             },
       ),

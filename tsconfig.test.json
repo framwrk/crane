@@ -5,7 +5,8 @@
     "src/renderer/src/env.d.ts",
     "test-server/bun-ambient.d.ts",
     "test-server/**/*.ts",
-    "test-server/**/*.tsx"
+    "test-server/**/*.tsx",
+    "src/**/*.test.ts"
   ],
   "exclude": ["test-server/ui/**"],
   "compilerOptions": {

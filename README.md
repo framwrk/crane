@@ -65,6 +65,10 @@ remote hosts.
 - **Favorites with encrypted secrets:** connections are saved in SQLite on your machine. Crane
   encrypts passwords, key passphrases, and S3 credentials through macOS Keychain and stores no secrets
   in the database. SSH agent favorites store neither a key nor a secret.
+- **Compare Folders:** compare the folders in both panes (local, SFTP, SCP, FTP, or FTPS), review
+  what is missing or changed, and copy the rows you pick in one direction. Comparing writes nothing,
+  the copy never deletes, and files that changed after the scan are stopped rather than overwritten.
+  See [Directory comparison](docs/directory-comparison.md).
 - **Folder bookmarks:** bookmark a folder on your Mac or a server from the sidebar or a pane's menu.
   Opening one reuses a pane already on that server or connects through its saved favorite.
 - **Built for large directories:** virtualized file lists render 10,000-entry folders without
@@ -255,6 +259,10 @@ Connect from Crane with these test-only credentials:
 
 The SCP-only server (sshd without an SFTP subsystem) is opt-in: start it with
 `docker compose --profile scp up -d --build --wait scp`, then run `bun run test:scp`.
+
+With all four servers running, `bun run test:comparison` compares and copies folders between the
+local disk, SFTP, SCP, FTP, and FTPS in every direction. See
+[Directory comparison](docs/directory-comparison.md#tests).
 
 The SSH host keys persist across container rebuilds, so Crane's trusted-host entry remains valid.
 FTPS generates a self-signed certificate for `localhost` on first start and persists it in a Docker

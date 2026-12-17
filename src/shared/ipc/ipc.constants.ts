@@ -187,6 +187,17 @@ export const TransferChannels = {
   conflict: "transfer:conflict",
 } as const;
 
+export const ComparisonChannels = {
+  start: "comparison:start",
+  cancel: "comparison:cancel",
+  summary: "comparison:summary",
+  page: "comparison:page",
+  release: "comparison:release",
+  execute: "comparison:execute",
+  /** main → renderer: throttled scan progress and each final status. */
+  progress: "comparison:progress",
+} as const;
+
 export const HostKeyChannels = {
   /** main → renderer verification prompts. */
   verify: "hostkeys:verify",

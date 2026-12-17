@@ -1,8 +1,9 @@
 import { type ElectronUI, button, delay, dialogInput, grid, pane, row, runSwift, until, withDesktopFocus } from "./electron";
-import { cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
+import { release } from "node:os";
 
 export type Case = [string, (ui: ElectronUI) => Promise<void>];
 const names = `[...document.querySelectorAll('[data-pane="left"] [role="row"]')].map(e=>e.querySelector('[role="gridcell"]').textContent.trim())`;
@@ -47,12 +48,13 @@ async function warpTo(ui: ElectronUI, expression: string): Promise<void> {
   runSwift("test-server/ui/warp-pointer.swift", [String(point.x), String(point.y)], 60000);
 }
 
-/** Open a control's native menu (keyboard or right-click) and press one item. */
-async function chooseFromNativeMenu(
+/** Open a control's native menu (keyboard or right-click) and press one item, or only report its state. */
+export async function chooseFromNativeMenu(
   ui: ElectronUI,
   expression: string,
   item: string,
   via: "keyboard" | "right-click" = "keyboard",
+  mode: "press" | "inspect" = "press",
 ): Promise<string> {
   return withDesktopFocus(async () => {
     await ui.runNativeRaw("get name");
@@ -63,13 +65,63 @@ async function chooseFromNativeMenu(
     for (let attempt = 0; attempt < 8; attempt++) {
       await delay(100);
       try {
-        return runSwift("test-server/ui/pane-menu.swift", [String(ui.child!.pid), item], 30000);
+        return runSwift(
+          "test-server/ui/pane-menu.swift",
+          [String(ui.child!.pid), item, ...(mode === "inspect" ? ["inspect"] : [])],
+          30000,
+        );
       } catch (error) {
         lastError = error;
       }
     }
-    throw lastError;
+    // Include the helper's report (the menus it saw) in the failure.
+    const report = (lastError as { stdout?: string } | undefined)?.stdout?.trim();
+    throw report ? new Error(`${String(lastError)}\n${report}`) : lastError;
   });
+}
+
+/** Selectors and steps for the Compare Folders dialog, shared with the integration suite. */
+export const comparison = {
+  dialog: "document.querySelector('[data-testid=comparison-dialog]')",
+  /** The newest comparison copy's outcome in the Transfers panel. */
+  outcome: "[...document.querySelectorAll('[data-testid=comparison-job-outcome]')].at(-1)",
+  inDialog(sel: string): string {
+    return `${this.dialog}?.querySelector(${JSON.stringify(sel)})`;
+  },
+  row(path: string): string {
+    return `[...${this.dialog}.querySelectorAll('[data-testid=comparison-rows] [role=row]')].find(r=>r.querySelector('[title]')?.title===${JSON.stringify(path)})`;
+  },
+  checkbox(path: string): string {
+    return `${this.row(path)}.querySelector('[role=checkbox]')`;
+  },
+};
+
+/** Open Compare Folders from a pane's context menu and wait for the scan to finish. */
+export async function openComparison(ui: ElectronUI, from: "left" | "right" = "left"): Promise<void> {
+  await chooseFromNativeMenu(ui, grid(from), "Compare Folders…", "right-click");
+  await ui.wait(`!!${comparison.dialog}`, "comparison dialog");
+  await ui.wait(
+    `(${comparison.inDialog("[data-testid=comparison-status]")})?.innerText.startsWith('Comparison complete')`,
+    "comparison complete",
+    60000,
+  );
+}
+
+/** Copy Selected, confirm, and wait for the dialog to hand the copy to the Transfers panel. */
+export async function copyComparison(ui: ElectronUI): Promise<void> {
+  await ui.click(comparison.inDialog("[data-testid=comparison-execute]"));
+  await ui.wait(`!!${comparison.inDialog("[data-testid=comparison-confirm]")}`, "confirmation");
+  await ui.click(comparison.inDialog("[data-testid=comparison-confirm-copy]"));
+  await ui.wait(`!${comparison.dialog}`, "dialog closes after confirming");
+}
+
+/** A row's action and whether it is selected, or null when the row is not listed. */
+export async function comparisonRow(ui: ElectronUI, path: string): Promise<{ action: string; selected: boolean } | null> {
+  return JSON.parse(
+    await ui.read<string>(
+      `(()=>{const r=${comparison.row(path)};return JSON.stringify(r?{action:r.getAttribute('data-action'),selected:r.getAttribute('aria-selected')==='true'}:null)})()`,
+    ),
+  ) as { action: string; selected: boolean } | null;
 }
 
 async function openSecondLocalPane(ui: ElectronUI): Promise<void> {
@@ -97,6 +149,28 @@ function processExists(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** Dispatch a key `ui.key` has no code mapping for (Space, Home, End, arrows). */
+async function pressKey(ui: ElectronUI, key: string): Promise<void> {
+  const codes: Record<string, [string, number]> = {
+    " ": ["Space", 32],
+    Home: ["Home", 36],
+    End: ["End", 35],
+    ArrowLeft: ["ArrowLeft", 37],
+    ArrowRight: ["ArrowRight", 39],
+    ArrowDown: ["ArrowDown", 40],
+  };
+  const [code, vk] = codes[key];
+  for (const type of ["keyDown", "keyUp"] as const)
+    await ui.call("Input.dispatchKeyEvent", {
+      type,
+      key,
+      code,
+      windowsVirtualKeyCode: vk,
+      nativeVirtualKeyCode: vk,
+      ...(type === "keyDown" && key === " " ? { text: " ", unmodifiedText: " " } : {}),
+    });
 }
 
 const settingsRow = (label: string): string =>
@@ -174,13 +248,15 @@ export function localCases(root: string): Case[] {
           }
         }
         await ui.click(`${pane()}.querySelector('[aria-label^="Sort by Name"]')`);
+        // Selection updates after the click returns, so wait for each count as below.
         await ui.select("file1.txt");
-        assert.equal(await ui.read<number>(selected), 1);
+        await ui.wait(`${selected}===1`);
         await ui.select("file10.txt", "left", 4);
-        assert.equal(await ui.read<number>(selected), 2);
+        await ui.wait(`${selected}===2`);
         await ui.select("file1.txt");
+        await ui.wait(`${selected}===1`);
         await ui.select("file10.txt", "left", 8);
-        assert.equal(await ui.read<number>(selected), 3);
+        await ui.wait(`${selected}===3`);
         await ui.key("a", 4);
         await ui.wait(`${selected}===5`);
         await ui.key("Escape");
@@ -933,8 +1009,15 @@ export function localCases(root: string): Case[] {
         await ui.wait(toast("Already bookmarked as “Alpha work”"), "duplicate reported by its existing name");
         assert.equal(await ui.read(`${rows}.length`), 2, "no duplicate bookmark");
 
-        // Option-Up moves the focused bookmark and keeps focus on it.
-        await ui.read(`(()=>{const b=${bookmarkRow(longLabel)};b.focus();return document.activeElement===b})()`);
+        // Option-Up moves the focused bookmark and keeps focus on it. The closing dialog
+        // hands focus back to its trigger, so focus the row only once that has happened.
+        await ui.wait(`!(${dialogOpen})`, "duplicate dialog closed");
+        await until(async () => {
+          const row = bookmarkRow(longLabel);
+          if (!(await ui.read<boolean>(`(()=>{const b=${row};b.focus();return document.activeElement===b})()`))) return false;
+          await delay(100);
+          return ui.read<boolean>(`document.activeElement===${row}`);
+        }, "bookmark row focused");
         await ui.key("ArrowUp", 1);
         await ui.wait(`${labels}[0].startsWith(${JSON.stringify(longLabel)})`, "Option-Up reorders");
         await ui.wait(`document.activeElement===${bookmarkRow(longLabel)}`, "focus follows the moved bookmark");
@@ -967,6 +1050,389 @@ export function localCases(root: string): Case[] {
         await ui.wait("document.body.innerText.includes('No bookmarks yet')", "empty again");
         assert.equal(await readFile(join(alpha, "alpha-marker.txt"), "utf8"), "alpha", "removing kept the folder");
         assert.equal(await readFile(join(deep, "deep-marker.txt"), "utf8"), "deep", "removing kept the folder");
+      },
+    ],
+    [
+      "compare folders: availability, scan, defaults, keyboard, filters, 10,000 rows, direction and close",
+      async (ui) => {
+        const base = join(root, "compare");
+        const src = join(base, "src");
+        const dest = join(base, "dest");
+        await mkdir(join(src, "bulk"), { recursive: true });
+        await mkdir(join(dest, "clash"), { recursive: true });
+        await writeFile(join(src, "new-only.txt"), "new");
+        await writeFile(join(src, "changed.txt"), "changed on the source side");
+        await writeFile(join(dest, "changed.txt"), "old");
+        await writeFile(join(src, "same.txt"), "same");
+        await writeFile(join(dest, "same.txt"), "same");
+        const stamp = new Date("2026-01-02T03:04:05Z");
+        await utimes(join(src, "same.txt"), stamp, stamp);
+        await utimes(join(dest, "same.txt"), stamp, stamp);
+        await writeFile(join(src, "clash"), "a file where the destination has a folder");
+        await writeFile(join(src, ".hidden.txt"), "hidden");
+        await writeFile(join(dest, "old.txt"), "only in the destination");
+        await writeFile(join(dest, "x.crane-part"), "staging");
+        for (let start = 0; start < 10000; start += 500)
+          await Promise.all(
+            Array.from({ length: 500 }, (_, i) =>
+              writeFile(join(src, "bulk", `f-${String(start + i).padStart(5, "0")}.txt`), ""),
+            ),
+          );
+        const label = "Compare Folders…";
+        const more = (id: string): string => `${pane(id)}.querySelector('[aria-label="More"]')`;
+        const dialog = "document.querySelector('[data-testid=comparison-dialog]')";
+        const inDialog = (sel: string): string => `${dialog}?.querySelector(${JSON.stringify(sel)})`;
+        const text = (sel: string): Promise<string> => ui.read<string>(`${inDialog(sel)}?.innerText ?? ''`);
+        const status = inDialog("[data-testid=comparison-status]");
+        const execute = inDialog("[data-testid=comparison-execute]");
+        const cmpRow = (path: string): string =>
+          `[...${dialog}.querySelectorAll('[data-testid=comparison-rows] [role=row]')].find(r=>r.querySelector('[title]')?.title===${JSON.stringify(path)})`;
+        const renderedRows = `${dialog}.querySelectorAll('[data-testid=comparison-rows] [role=row]').length`;
+        const selection = (): Promise<string> => text("[data-testid=comparison-selection]");
+        const inspect = async (
+          expression: string,
+          via: "keyboard" | "right-click",
+        ): Promise<{ enabled: boolean; help: string; title: string }> =>
+          JSON.parse(await chooseFromNativeMenu(ui, expression, label, via, "inspect")) as {
+            enabled: boolean;
+            help: string;
+            title: string;
+          };
+
+        // One pane: the pane context menu shows the item disabled with its reason.
+        await ui.go(dest);
+        // The reason is the item's second line and its tooltip. macOS 27 folds the second
+        // line into the accessibility title. macOS 15 exposes neither, so there only the
+        // bare label can be checked; the unit tests in comparison-review.test.tsx cover
+        // the reason text on every system.
+        const reasonVisible = Number(release().split(".")[0]) >= 27;
+        const showsReason = (item: { help: string; title: string }, reason: string): void => {
+          const shown = item.title === `${label}, ${reason}` || item.help === reason;
+          const hidden = item.title === label && item.help === "";
+          assert.ok(shown || (!reasonVisible && hidden), JSON.stringify(item));
+        };
+        const single = await inspect(grid(), "right-click");
+        assert.equal(single.enabled, false, "Compare Folders is disabled with one pane");
+        showsReason(single, "Open a folder in both panes to compare them.");
+
+        // Two panes on the same folder: the More menu shows it disabled with that reason.
+        await openSecondLocalPane(ui);
+        await ui.go(dest, "right");
+        const same = await inspect(more("left"), "keyboard");
+        assert.equal(same.enabled, false, "the same folder cannot be compared");
+        showsReason(same, "Both panes show the same folder.");
+
+        // Left src, right dest: open from the left More menu with the keyboard.
+        await ui.go(src);
+        await ui.select("new-only.txt");
+        const before = await ui.read<string>(`JSON.stringify({names:${names},selected:${selected}})`);
+        await chooseFromNativeMenu(ui, more("left"), label, "keyboard");
+        await ui.wait(`!!${dialog}`, "comparison dialog");
+        const srcText = await text("[data-testid=comparison-source]");
+        const destText = await text("[data-testid=comparison-destination]");
+        assert.ok(srcText.includes("Source · Left pane") && srcText.includes("This Mac"), srcText);
+        assert.ok(destText.includes("Destination · Right pane") && destText.includes("This Mac"), destText);
+        assert.ok((await text("[data-testid=comparison-source] [data-testid=comparison-path]")).endsWith("/compare/src"));
+        assert.ok((await text("[data-testid=comparison-destination] [data-testid=comparison-path]")).endsWith("/compare/dest"));
+
+        // While scanning: a running count, Cancel, no percentage, and Copy Selected disabled.
+        let sawScanning = false;
+        await until(
+          async () => {
+            const snapshot = JSON.parse(
+              await ui.read<string>(
+                `JSON.stringify({s:${status}?.innerText??'',d:!!${execute}?.disabled,c:!!${button("Cancel", dialog)}})`,
+              ),
+            ) as { s: string; d: boolean; c: boolean };
+            if (snapshot.s.startsWith("Scanning")) {
+              sawScanning = true;
+              assert.ok(snapshot.d, "Copy Selected stays disabled while scanning");
+              assert.ok(snapshot.c, "Cancel is offered while scanning");
+              assert.ok(/entries examined/.test(snapshot.s) && !snapshot.s.includes("%"), snapshot.s);
+            }
+            return snapshot.s.startsWith("Comparison complete");
+          },
+          "comparison complete",
+          60000,
+        );
+        assert.ok(sawScanning, "the scan reported progress before completing");
+        assert.equal(await ui.read(`!!${execute}?.disabled`), false, "Copy Selected is enabled once complete");
+        assert.equal(await ui.read(`!!${button("Cancel", dialog)}`), false, "Cancel goes away once complete");
+
+        // 10,000+ rows are listed but only a window of them is rendered.
+        const total = await ui.read<number>(
+          `Number(${inDialog("[data-testid=comparison-grid]")}.getAttribute('aria-rowcount'))`,
+        );
+        assert.ok(total > 10000, `all rows are listed (${total})`);
+        assert.ok((await ui.read<number>(renderedRows)) < 200, "only visible rows are rendered");
+
+        // Every column header lines up with its cells, and the last column fits inside the grid.
+        const columns = JSON.parse(
+          await ui.read<string>(
+            `(()=>{const g=${inDialog("[data-testid=comparison-grid]")};const left=s=>[...s].map(e=>Math.round(e.getBoundingClientRect().left));const cells=g.querySelector('[data-testid=comparison-rows] [role=row]').querySelectorAll('[role=gridcell]');const last=cells[cells.length-1].getBoundingClientRect();return JSON.stringify({heads:left(g.querySelectorAll('[role=columnheader]')),cells:left(cells),fits:last.right<=g.getBoundingClientRect().right})})()`,
+          ),
+        ) as { heads: number[]; cells: number[]; fits: boolean };
+        assert.deepEqual(columns.heads, columns.cells, "headers align with their cells");
+        assert.ok(columns.fits, "the Status column fits inside the grid");
+
+        // Path order puts bulk/ ahead of the other top-level rows; reverse it to bring them into view.
+        const header = (name: string): string =>
+          `[...${dialog}.querySelectorAll('[role=columnheader] button')].find(b=>b.innerText.trim().startsWith(${JSON.stringify(name)}))`;
+        await ui.click(header("Path"));
+        await ui.wait(`!!${cmpRow("new-only.txt")}`, "top-level rows in view");
+
+        // Defaults from the workflow: source-only selected, changed not, conflicts blocked.
+        assert.equal(await ui.read(`${cmpRow("new-only.txt")}.getAttribute('aria-selected')`), "true");
+        assert.equal(await ui.read(`${cmpRow("changed.txt")}.getAttribute('data-action')`), "replace");
+        assert.equal(await ui.read(`${cmpRow("changed.txt")}.getAttribute('aria-selected')`), "false");
+        assert.equal(await ui.read(`${cmpRow("clash")}.getAttribute('data-action')`), "blocked");
+        assert.equal(await ui.read(`!!${cmpRow("x.crane-part")}`), false, "staging files are excluded");
+        const notes = await text("[data-testid=comparison-notes]");
+        assert.ok(
+          notes.includes("Hidden files are included.") && notes.includes("1 staging file (.crane-part) excluded."),
+          notes,
+        );
+        const defaults = await selection();
+        assert.ok(defaults === "10,003 selected", defaults);
+
+        // Keyboard: Home moves to the first row; Space leaves an unselectable row alone.
+        const gridEl = inDialog("[data-testid=comparison-grid]");
+        const cursorRow = `document.getElementById(${gridEl}.getAttribute('aria-activedescendant'))`;
+        await ui.read(`(()=>{const g=${gridEl};g.focus();return document.activeElement===g})()`);
+        await pressKey(ui, "Home");
+        await ui.wait(`${cursorRow}?.querySelector('[title]')?.title==='same.txt'`, "Home moves to the first row");
+        await pressKey(ui, " ");
+        await rafSettle(ui);
+        assert.equal(await selection(), defaults, "Space does nothing on a row with nothing to copy");
+        // End moves to the last row, the hidden file; Space deselects and reselects it.
+        await pressKey(ui, "End");
+        await ui.wait(`${cursorRow}?.querySelector('[title]')?.title==='.hidden.txt'`, "End moves to the last row");
+        await pressKey(ui, " ");
+        await ui.wait(`${cursorRow}.getAttribute('aria-selected')==='false'`, "Space deselects the cursor row");
+        assert.equal(await selection(), "10,002 selected");
+        await pressKey(ui, " ");
+        await ui.wait(`${cursorRow}.getAttribute('aria-selected')==='true'`, "Space selects it again");
+        assert.equal(await selection(), defaults);
+
+        // Changed rows can be opted into.
+        await pressKey(ui, "Home");
+        await ui.wait(`!!${cmpRow("changed.txt")}`, "back at the top");
+        await ui.click(`${cmpRow("changed.txt")}.querySelector('[role=checkbox]')`);
+        await ui.wait(`${cmpRow("changed.txt")}.getAttribute('aria-selected')==='true'`, "changed row selected");
+        assert.ok((await selection()).startsWith("10,004 selected (1 replacing)"));
+
+        // Filters hide rows without changing the selection.
+        await ui.click(inDialog('[data-filter="copy"]'));
+        await ui.wait(`!${cmpRow("new-only.txt")}`, "source-only rows hidden");
+        const filtered = await selection();
+        assert.ok(filtered.startsWith("10,004 selected (1 replacing), 10,003 hidden by filters"), filtered);
+        await ui.click(inDialog('[data-filter="copy"]'));
+        await ui.wait(`!!${cmpRow("new-only.txt")}`, "source-only rows shown again");
+        assert.equal(await ui.read(`${cmpRow("new-only.txt")}.getAttribute('aria-selected')`), "true");
+
+        // Sorting by status keeps the selection too.
+        await ui.click(
+          `[...${dialog}.querySelectorAll('[role=columnheader] button')].find(b=>b.innerText.trim().startsWith('Status'))`,
+        );
+        assert.ok((await selection()).startsWith("10,004 selected (1 replacing)"));
+
+        // Scrolling to the end reaches the last rows while still rendering a window.
+        // The re-sorted list may still settle, so scroll again until the end holds.
+        const scroller = inDialog("[data-testid=comparison-rows]");
+        await until(async () => {
+          await ui.read(`(()=>{const s=${scroller};s.scrollTop=s.scrollHeight;return true})()`);
+          await rafSettle(ui);
+          return ui.read<boolean>(`${scroller}.scrollTop>100000`);
+        }, "scrolled far down");
+        assert.ok((await ui.read<number>(renderedRows)) < 200, "still a window of rows at the end");
+
+        // Ascending path order starts with the hidden file, selected like any other.
+        await ui.click(header("Path"));
+        await ui.read(`(()=>{const s=${inDialog("[data-testid=comparison-rows]")};s.scrollTop=0;return true})()`);
+        await ui.wait(`!!${cmpRow(".hidden.txt")}`, "hidden file row in view");
+        assert.equal(await ui.read(`${cmpRow(".hidden.txt")}.getAttribute('aria-selected')`), "true");
+
+        // Reversing with the keyboard restarts the scan the other way.
+        await ui.read(
+          `(()=>{const r=${inDialog("[data-testid=comparison-direction] [aria-checked=true]")};r.focus();return document.activeElement===r})()`,
+        );
+        await pressKey(ui, "ArrowRight");
+        await ui.wait(
+          `(${inDialog("[data-testid=comparison-source]")}).innerText.includes('Source · Right pane')`,
+          "direction reversed",
+        );
+        await ui.wait(`(${status}).innerText.startsWith('Comparison complete')`, "reverse comparison complete", 60000);
+        // The rescan starts in path order again; reverse it to bring the top-level rows into view.
+        await ui.click(header("Path"));
+        await ui.wait(`!!${cmpRow("old.txt")}`, "top-level rows in view after reversing");
+        assert.ok((await text("[data-testid=comparison-source] [data-testid=comparison-path]")).endsWith("/compare/dest"));
+        assert.equal(await ui.read(`${cmpRow("old.txt")}.getAttribute('aria-selected')`), "true", "old.txt now copies");
+        assert.equal(await ui.read(`${cmpRow("clash")}.getAttribute('data-action')`), "blocked");
+
+        // Escape closes; focus returns to More and the panes are untouched.
+        await ui.key("Escape");
+        await ui.ensureVisible();
+        await ui.wait(`!${dialog}`, "comparison dialog closed");
+        await ui.wait(`document.activeElement===${more("left")}`, "focus returns to the More button");
+        assert.equal(await ui.read<string>(`JSON.stringify({names:${names},selected:${selected}})`), before);
+
+        // The right pane's context menu opens it with the right pane as the source; Close returns focus to its grid.
+        await ui.click(grid("right"));
+        await chooseFromNativeMenu(ui, grid("right"), label, "right-click");
+        await ui.wait(`!!${dialog}`, "comparison dialog from the right pane");
+        assert.ok((await text("[data-testid=comparison-source]")).includes("Source · Right pane"));
+        await ui.click(button("Close", dialog));
+        await ui.ensureVisible();
+        await ui.wait(`!${dialog}`, "closed with the Close button");
+        await ui.wait(`${grid("right")}.contains(document.activeElement)`, "focus returns to the right pane");
+        assert.equal(await ui.read<string>(`JSON.stringify({names:${names},selected:${selected}})`), before);
+      },
+    ],
+    [
+      "compare folders: copy selected rows, confirm, and report a partial copy",
+      async (ui) => {
+        const base = join(root, "compare-copy");
+        const src = join(base, "src");
+        const dest = join(base, "dest");
+        await mkdir(join(src, "sub"), { recursive: true });
+        await mkdir(join(src, "empty"), { recursive: true });
+        await mkdir(dest, { recursive: true });
+        await writeFile(join(src, "new.txt"), "new");
+        await writeFile(join(src, "sub", "inner.txt"), "left out");
+        await writeFile(join(src, "changed.txt"), "source side");
+        await writeFile(join(dest, "changed.txt"), "old");
+        await writeFile(join(dest, "dest-only.txt"), "keep me");
+        await writeFile(join(src, "raced.txt"), "from the source");
+        const dialog = "document.querySelector('[data-testid=comparison-dialog]')";
+        const inDialog = (sel: string): string => `${dialog}?.querySelector(${JSON.stringify(sel)})`;
+        const status = inDialog("[data-testid=comparison-status]");
+        const cmpRow = (path: string): string =>
+          `[...${dialog}.querySelectorAll('[data-testid=comparison-rows] [role=row]')].find(r=>r.querySelector('[title]')?.title===${JSON.stringify(path)})`;
+        const checkbox = (path: string): string => `${cmpRow(path)}.querySelector('[role=checkbox]')`;
+        const outcome = "document.querySelector('[data-testid=comparison-job-outcome]')";
+        const open = async (): Promise<void> => {
+          await chooseFromNativeMenu(ui, grid(), "Compare Folders…", "right-click");
+          await ui.wait(`!!${dialog}`, "comparison dialog");
+          await ui.wait(`(${status})?.innerText.startsWith('Comparison complete')`, "comparison complete", 30000);
+        };
+
+        await openSecondLocalPane(ui);
+        await ui.go(dest, "right");
+        await ui.go(src);
+        await open();
+
+        // Opt into the changed file and out of one file inside a new folder; leave raced.txt for later.
+        await ui.click(checkbox("changed.txt"));
+        await ui.wait(`${cmpRow("changed.txt")}.getAttribute('aria-selected')==='true'`, "changed row selected");
+        await ui.click(checkbox("sub/inner.txt"));
+        await ui.wait(`${cmpRow("sub/inner.txt")}.getAttribute('aria-selected')==='false'`, "inner file deselected");
+        await ui.click(checkbox("raced.txt"));
+        await ui.wait(`${cmpRow("raced.txt")}.getAttribute('aria-selected')==='false'`, "raced file deselected");
+
+        // Copy Selected shows the summary before anything is written.
+        await ui.click(inDialog("[data-testid=comparison-execute]"));
+        await ui.wait(`!!${inDialog("[data-testid=comparison-confirm]")}`, "confirmation");
+        const summary = await ui.read<string>(`${inDialog("[data-testid=comparison-confirm-summary]")}.innerText`);
+        for (const line of ["1 file created", "1 file replaced", "2 folders created", "14 bytes in total"]) {
+          assert.ok(summary.includes(line), `${line} in ${summary}`);
+        }
+        assert.deepEqual((await readdir(dest)).sort(), ["changed.txt", "dest-only.txt"], "nothing written before confirming");
+
+        // Confirming hands the copy to the Transfers panel and closes the dialog.
+        await ui.click(inDialog("[data-testid=comparison-confirm-copy]"));
+        await ui.wait(`!${dialog}`, "dialog closes after confirming");
+        await until(
+          async () => (await readdir(dest)).includes("new.txt") && (await readdir(dest)).includes("empty"),
+          "copy finished",
+          15000,
+        );
+        await until(async () => (await readFile(join(dest, "changed.txt"), "utf8")) === "source side", "replaced", 15000);
+        assert.deepEqual((await readdir(dest, { recursive: true })).map(String).sort(), [
+          "changed.txt",
+          "dest-only.txt",
+          "empty",
+          "new.txt",
+          "sub",
+        ]);
+        assert.equal(await readFile(join(dest, "dest-only.txt"), "utf8"), "keep me");
+
+        // A destination file that appears after the preview stops that file and says the folders still differ.
+        await open();
+        await ui.wait(`${cmpRow("raced.txt")}.getAttribute('aria-selected')==='true'`, "raced file selected");
+        await ui.click(inDialog("[data-testid=comparison-execute]"));
+        await ui.wait(`!!${inDialog("[data-testid=comparison-confirm]")}`, "confirmation");
+        await writeFile(join(dest, "raced.txt"), "someone else's");
+        await ui.click(inDialog("[data-testid=comparison-confirm-copy]"));
+        await ui.wait(`!${dialog}`, "dialog closes after confirming");
+        await ui.wait(`!!${outcome}`, "partial copy reported", 15000);
+        const report = await ui.read<string>(`${outcome}.innerText`);
+        assert.ok(report.includes("raced.txt") && report.includes("has changed since the comparison"), report);
+        assert.ok(report.includes("still differ") && !/in sync/i.test(report), report);
+        assert.equal(await readFile(join(dest, "raced.txt"), "utf8"), "someone else's", "the new file is kept");
+
+        // Compare Again reopens the review for the same folders.
+        await ui.click(button("Compare Again", outcome));
+        await ui.wait(`!!${dialog}`, "comparison reopened");
+        await ui.wait(`(${status})?.innerText.startsWith('Comparison complete')`, "comparison complete again", 30000);
+        await ui.click(button("Close", dialog));
+        await ui.ensureVisible();
+        await ui.wait(`!${dialog}`, "closed");
+      },
+    ],
+    [
+      "compare folders: an empty source-only folder, a permission failure, then Compare Again finishes the copy",
+      async (ui) => {
+        const base = join(root, "compare-partial");
+        const src = join(base, "src");
+        const dest = join(base, "dest");
+        const locked = join(dest, "locked");
+        await mkdir(join(src, "locked"), { recursive: true });
+        await mkdir(join(src, "only", "empty"), { recursive: true });
+        await mkdir(locked, { recursive: true });
+        await writeFile(join(src, "ok.txt"), "copied first time");
+        await writeFile(join(src, "locked", "inner.txt"), "blocked at first");
+        await chmod(locked, 0o555);
+        try {
+          await openSecondLocalPane(ui);
+          await ui.go(dest, "right");
+          await ui.go(src);
+          await openComparison(ui);
+
+          // Every source-only row is selected by default, the empty folders included.
+          for (const path of ["ok.txt", "locked/inner.txt", "only", "only/empty"])
+            assert.deepEqual(await comparisonRow(ui, path), { action: "copy", selected: true }, path);
+          await copyComparison(ui);
+
+          // The read-only folder stops one file; everything else lands.
+          await ui.wait(`!!(${comparison.outcome})?.innerText.includes("locked/inner.txt")`, "partial copy reported", 20000);
+          const report = await ui.read<string>(`(${comparison.outcome}).innerText`);
+          assert.ok(report.includes("locked/inner.txt") && report.includes("1 file not copied"), report);
+          assert.deepEqual((await readdir(dest, { recursive: true })).map(String).sort(), [
+            "locked",
+            "ok.txt",
+            "only",
+            join("only", "empty"),
+          ]);
+          assert.equal(await readFile(join(dest, "ok.txt"), "utf8"), "copied first time");
+
+          // Fix the folder; Compare Again shows only the file that is still missing.
+          await chmod(locked, 0o755);
+          await ui.click(button("Compare Again", comparison.outcome));
+          await ui.wait(`!!${comparison.dialog}`, "comparison reopened");
+          await ui.wait(
+            `(${comparison.inDialog("[data-testid=comparison-status]")})?.innerText.startsWith('Comparison complete')`,
+            "comparison complete again",
+            30000,
+          );
+          assert.deepEqual(await comparisonRow(ui, "locked/inner.txt"), { action: "copy", selected: true });
+          for (const path of ["ok.txt", "only/empty"])
+            assert.equal((await comparisonRow(ui, path))?.action, "none", `${path} matches now`);
+          await copyComparison(ui);
+          await until(async () => (await readdir(locked)).includes("inner.txt"), "the second copy finishes", 15000);
+          assert.equal(await readFile(join(locked, "inner.txt"), "utf8"), "blocked at first");
+        } finally {
+          await chmod(locked, 0o755);
+        }
       },
     ],
   ];
