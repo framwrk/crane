@@ -248,13 +248,15 @@ export function localCases(root: string): Case[] {
           }
         }
         await ui.click(`${pane()}.querySelector('[aria-label^="Sort by Name"]')`);
+        // Selection updates after the click returns, so wait for each count as below.
         await ui.select("file1.txt");
-        assert.equal(await ui.read<number>(selected), 1);
+        await ui.wait(`${selected}===1`);
         await ui.select("file10.txt", "left", 4);
-        assert.equal(await ui.read<number>(selected), 2);
+        await ui.wait(`${selected}===2`);
         await ui.select("file1.txt");
+        await ui.wait(`${selected}===1`);
         await ui.select("file10.txt", "left", 8);
-        assert.equal(await ui.read<number>(selected), 3);
+        await ui.wait(`${selected}===3`);
         await ui.key("a", 4);
         await ui.wait(`${selected}===5`);
         await ui.key("Escape");
