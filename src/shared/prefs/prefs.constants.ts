@@ -69,6 +69,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   autoReconnect: true,
   transferTimeoutSeconds: 60,
   verifyCopiedFiles: false,
+  keepUnfinishedTransfers: true,
   transferMaxRetries: 5,
   speedUnit: "bits",
   speedStatsWindowSeconds: 30,

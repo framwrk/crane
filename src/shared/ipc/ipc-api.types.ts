@@ -14,7 +14,14 @@ import type { ContextMenuItem, IpcResult } from "./ipc.types";
 import type { DirListing, KnownFolders, PreviewData, VolumeInfo } from "../fs/fs.types";
 import type { EditEventPayload, RecoveredEditsNotice } from "../edit/edit.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "../favorite/favorite.types";
-import type { InterruptedTransfer, InterruptedTransferDiscardResult } from "../transfer/transfer-recovery.types";
+import type {
+  InterruptedTransfer,
+  RecoveryCleanupResult,
+  RecoveryDecision,
+  RecoveryResumeResult,
+  RecoveryReviewResult,
+  RecoverySecrets,
+} from "../transfer/transfer-recovery.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "../terminal/terminal.types";
 import type { UpdateDownloadState, UpdateInfo } from "../update/update.types";
 import type { AppInfo } from "../app/app.types";
@@ -34,6 +41,11 @@ export interface ClosePromptCounts {
   remote: number;
   transfers: number;
   editedFiles: number;
+  /**
+   * How many of `transfers` Quit saves for the next launch instead of
+   * cancelling. Closing the window never keeps them, so it is ignored there.
+   */
+  keptTransfers?: number;
 }
 
 /** A close or quit confirmation sent to the renderer, with its acknowledgement id. */
@@ -145,8 +157,22 @@ export interface CraneApi {
   transferRecovery: {
     /** Unfinished jobs from an earlier run, oldest first. Never connects or writes files. */
     list(): Promise<InterruptedTransfer[]>;
-    /** Forget a job; one that still owns staging files is kept as cleanupPending (removed: false). */
-    discard(id: string): Promise<InterruptedTransferDiscardResult>;
+    /**
+     * Reconnect both sides through the normal sign-in and host-key/TLS checks,
+     * then check the saved file list without writing anything. `secrets` are
+     * one-time and never stored.
+     */
+    review(id: string, secrets?: RecoverySecrets): Promise<RecoveryReviewResult>;
+    /** Stop or close a review and disconnect its sessions. */
+    cancelReview(id: string): Promise<void>;
+    /** Resume the reviewed job; every conflict needs a decision. */
+    resume(id: string, decisions: Record<string, RecoveryDecision>): Promise<RecoveryResumeResult>;
+    /** Remove the record after removing its known partial files; kept as cleanup-pending when that fails. */
+    discard(id: string, secrets?: RecoverySecrets): Promise<RecoveryCleanupResult>;
+    /** Try a cleanup-pending job's partial files again. */
+    retryCleanup(id: string, secrets?: RecoverySecrets): Promise<RecoveryCleanupResult>;
+    /** Remove the record without touching any file. */
+    forget(id: string): Promise<void>;
   };
   favorites: {
     list(): Promise<Favorite[]>;

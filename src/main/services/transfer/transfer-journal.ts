@@ -596,6 +596,32 @@ export class TransferJournal {
   }
 
   /**
+   * A readable record whose staging files may be cleaned up, terminal or not.
+   * Its destination favorite is checked separately by the caller, which must
+   * never follow a changed favorite to another server.
+   */
+  loadForCleanup(
+    jobId: string,
+  ): { ok: true; job: JournalJob } | { ok: false; reason: "notFound" | "malformed" | "newerVersion" } {
+    const row = this.jobRow(jobId);
+    if (!row) return { ok: false, reason: "notFound" };
+    const parsed = parseJob(row, this.fileRows(jobId));
+    if (!parsed.ok) return { ok: false, reason: parsed.reason };
+    return { ok: true, job: parsed.value };
+  }
+
+  /**
+   * Remove a record without cleaning anything up. Only for an explicit
+   * Forget: any partial files it still lists are left where they are.
+   */
+  forget(jobId: string): void {
+    this.write("forget job", () => {
+      this.db.prepare("DELETE FROM transfer_job_files WHERE job_id = ?").run(jobId);
+      this.db.prepare("DELETE FROM transfer_jobs WHERE id = ?").run(jobId);
+    });
+  }
+
+  /**
    * Forget an interrupted job. A readable job that still owns staging files
    * is kept as cleanupPending so those files can be removed first; an
    * unreadable record is removed outright and its paths are never trusted

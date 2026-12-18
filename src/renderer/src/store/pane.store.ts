@@ -237,6 +237,8 @@ export interface AppState {
    * must idle. Mirrored from transfer.store so one guard covers every dialog.
    */
   conflictPrompts: number;
+  /** The interrupted-transfer review or cleanup dialog is open. */
+  recoveryDialogOpen: boolean;
 }
 
 function initialPane(backend: PaneBackend, sort?: { sortKey: SortKey; sortDir: SortDir }): PaneState {
@@ -302,6 +304,7 @@ let state: AppState = {
   replacePanePrompt: null,
   recoveredEditsNotice: null,
   conflictPrompts: 0,
+  recoveryDialogOpen: false,
 };
 
 const listeners = new Set<() => void>();
@@ -677,7 +680,8 @@ export function isModalOpen(): boolean {
     s.confirmDelete !== null ||
     s.closePrompt !== null ||
     s.replacePanePrompt !== null ||
-    s.conflictPrompts > 0
+    s.conflictPrompts > 0 ||
+    s.recoveryDialogOpen
   );
 }
 
@@ -865,6 +869,10 @@ export function setRecoveredEditsNotice(notice: RecoveredEditsNotice | null): vo
 }
 
 /** transfer.store mirrors its live conflict-prompt count here. */
+export function setRecoveryDialogOpen(open: boolean): void {
+  if (state.recoveryDialogOpen !== open) setApp({ recoveryDialogOpen: open });
+}
+
 export function setConflictPromptCount(count: number): void {
   if (state.conflictPrompts !== count) setApp({ conflictPrompts: count });
 }

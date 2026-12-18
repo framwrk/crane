@@ -58,6 +58,11 @@ export interface Preferences {
   transferTimeoutSeconds: number;
   /** Reread source and staged destination with SHA-256 before replacement. */
   verifyCopiedFiles: boolean;
+  /**
+   * Save eligible copies so quitting keeps them for review on the next
+   * launch. Read when a transfer is queued.
+   */
+  keepUnfinishedTransfers: boolean;
   /** Per-file retries after a dead channel before the file is reported failed. */
   transferMaxRetries: number;
   /** Display transfer speeds and the speed limit in bits/s or bytes/s. */

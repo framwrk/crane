@@ -124,3 +124,104 @@ export interface InterruptedTransferDiscardResult {
   /** False when owned staging files must be cleaned first; the record stays as cleanupPending. */
   removed: boolean;
 }
+
+/** Whether a live job will be kept for the next launch if Crane quits now. */
+export type TransferRecoveryStatus = { kept: true } | { kept: false; reason: TransferNotRecoverableReason };
+
+export type RecoverySide = "source" | "destination";
+
+/**
+ * One-time secrets for a recovery action, by side. Used for that connection
+ * only: never saved to the keychain, the journal, or logs.
+ */
+export type RecoverySecrets = Partial<Record<RecoverySide, string>>;
+
+/**
+ * Why a file needs a decision before a recovered job may resume.
+ * - destinationExists: an unfinished file's destination path is taken.
+ * - destinationMissing: a completed file's destination is gone.
+ * - destinationMismatch: the destination's content differs from the source.
+ * - destinationNotFile / sourceNotFile: a folder, link or special file is there now.
+ * - sourceMissing: the source is gone; only skipping is possible.
+ * - sourceChanged: the source differs from what the job recorded.
+ * - sourceUnreadable / destinationUnreadable: reading for the check failed.
+ * - changedDuringCheck: a side changed while it was being read.
+ */
+export type RecoveryFileReason =
+  | "destinationExists"
+  | "destinationMissing"
+  | "destinationMismatch"
+  | "destinationNotFile"
+  | "sourceMissing"
+  | "sourceNotFile"
+  | "sourceChanged"
+  | "sourceUnreadable"
+  | "destinationUnreadable"
+  | "changedDuringCheck";
+
+export type RecoveryDecision = "recopy" | "skip";
+
+/**
+ * Why a recovery action could not connect to one side.
+ * - hostKeyRejected: the SSH host key was not trusted (new or changed key declined).
+ * - certificateRejected: the FTPS certificate failed its check.
+ * - authFailed: the server refused the credentials.
+ * - offline: the server could not be reached.
+ * - failed: anything else; the message says what.
+ */
+export type RecoveryConnectReason = "hostKeyRejected" | "certificateRejected" | "authFailed" | "offline" | "failed";
+
+/**
+ * Why a recovery action stopped. Every message is app-owned text.
+ * - needsSecret: the side's favorite has no stored password or passphrase, or it was refused.
+ * - connectFailed: connecting to that side failed.
+ * - unavailable: the record or an endpoint cannot be used as recorded.
+ * - timedOut: removing partial files took too long; the record is kept.
+ */
+export type RecoveryProblem =
+  | {
+      code: "needsSecret";
+      side: RecoverySide;
+      kind: "password" | "passphrase";
+      host: string;
+      username: string;
+      /** True when a secret was given and the server refused it. */
+      rejected: boolean;
+    }
+  | { code: "connectFailed"; side: RecoverySide; reason: RecoveryConnectReason; message: string }
+  | { code: "unavailable"; message: string }
+  | { code: "timedOut"; message: string };
+
+export interface RecoveryReviewFile {
+  relPath: string;
+  /** retain: verified and kept. copy: copied again from byte zero. decide: a conflict. */
+  status: "retain" | "copy" | "decide";
+  reason?: RecoveryFileReason;
+  allowed: RecoveryDecision[];
+  /** Source size when it could be read. */
+  size: number | null;
+}
+
+/** What a finished review found, after reconnecting and checking every recorded file. */
+export interface RecoveryReviewSummary {
+  jobId: string;
+  from: JournalEndpoint;
+  to: JournalEndpoint;
+  sourceBase: string;
+  destDir: string;
+  names: string[];
+  files: RecoveryReviewFile[];
+  totals: { retainFiles: number; retainBytes: number; copyFiles: number; copyBytes: number; decideFiles: number };
+  /** Partial files from the interrupted run that resuming removes first. */
+  staleStagingFiles: number;
+}
+
+export type RecoveryReviewResult = { ok: true; review: RecoveryReviewSummary } | { ok: false; problem: RecoveryProblem };
+
+export type RecoveryResumeResult = { ok: true; queueJobId: string } | { ok: false; message: string };
+
+/**
+ * - removed: the record is gone; every known partial file was removed or already absent.
+ * - cleanupPending: the record is kept so cleanup can be retried or forgotten.
+ */
+export type RecoveryCleanupResult = { status: "removed" } | { status: "cleanupPending"; problem: RecoveryProblem };

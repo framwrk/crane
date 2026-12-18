@@ -1,6 +1,11 @@
 import type { EndpointRef, TransferVerificationMode } from "@shared/transfer/transfer.types";
 import { type FavoriteDirectory, type RebindProblem, type RecoverySessions, rebindProblem } from "./transfer-recovery-endpoint";
-import type { JournalEndpoint, RecoveryBlock } from "@shared/transfer/transfer-recovery.types";
+import type {
+  JournalEndpoint,
+  RecoveryBlock,
+  RecoveryDecision,
+  RecoveryFileReason,
+} from "@shared/transfer/transfer-recovery.types";
 import type { JournalFile, JournalJob, TransferJournal } from "./transfer-journal";
 import {
   type JournaledEndpoints,
@@ -31,30 +36,7 @@ export interface RecoveryDeps {
   openEndpoint: (ref: EndpointRef) => TransferEndpoint;
 }
 
-/**
- * Why a file needs a decision.
- * - destinationExists: an unfinished file's destination path is taken.
- * - destinationMissing: a completed file's destination is gone.
- * - destinationMismatch: the destination's content differs from the source.
- * - destinationNotFile / sourceNotFile: a folder, link or special file is there now.
- * - sourceMissing: the source is gone; only skipping is possible.
- * - sourceChanged: the source differs from what the job recorded.
- * - sourceUnreadable / destinationUnreadable: reading for the check failed.
- * - changedDuringCheck: a side changed while it was being read.
- */
-export type RecoveryFileReason =
-  | "destinationExists"
-  | "destinationMissing"
-  | "destinationMismatch"
-  | "destinationNotFile"
-  | "sourceMissing"
-  | "sourceNotFile"
-  | "sourceChanged"
-  | "sourceUnreadable"
-  | "destinationUnreadable"
-  | "changedDuringCheck";
-
-export type RecoveryDecision = "recopy" | "skip";
+export type { RecoveryDecision, RecoveryFileReason } from "@shared/transfer/transfer-recovery.types";
 
 /**
  * - retain: content verified equal; kept without copying.

@@ -20,6 +20,7 @@ import {
   joinPath,
   makeEndpoint,
 } from "./transfer-endpoint";
+import type { JournalEndpoint, TransferNotRecoverableReason } from "@shared/transfer/transfer-recovery.types";
 import {
   type JournalFileUpdate,
   type JournalManifestEntry,
@@ -38,7 +39,6 @@ import { type SpeedSample, ZERO_SPEED_STATS, downsampleSpeedHistory, speedStatsF
 import { TransferIntegrityError, digestEndpoint } from "./transfer-verification";
 import { type TransferRateLimiter, createThrottle, transferRateLimiter } from "./transfer-rate-limiter";
 import type { ComparisonObservation } from "@shared/comparison/comparison.types";
-import type { JournalEndpoint } from "@shared/transfer/transfer-recovery.types";
 import type { SessionManager } from "../sftp/session-manager";
 import type { SessionStatusEvent } from "@shared/sftp/sftp.types";
 import { keepBothName } from "@shared/transfer/transfer.utils";
@@ -261,6 +261,8 @@ export interface QueueHooks {
   onUpdate(snapshot: TransferJobSnapshot): void;
   onConflict(prompt: ConflictPrompt): void;
   record?(job: TransferJobSnapshot, request: TransferRequest): void;
+  /** A run ended and its cleanup finished; a retry of the same id may already be queued. */
+  onSettled?(jobId: string): void;
 }
 
 export interface TransferQueueOptions {
@@ -329,6 +331,10 @@ class Job {
   keepStaging = false;
   /** Approved recovery of a journal job; never rescanned. */
   recovered?: RecoveredCopy;
+  /** Why this job is not kept for the next launch, when recovery was wanted. */
+  notRecoverable?: TransferNotRecoverableReason;
+  /** Stopped by quit and saved for the next launch; not canceled by the user. */
+  suspended = false;
 
   constructor(
     public id: string,
@@ -559,6 +565,12 @@ export class TransferQueue {
       errors: job.errors.slice(0, 20),
       items: job.items.map((item) => this.itemSnapshot(job, item)),
       ...(job.prepared ? { fromComparison: true as const } : {}),
+      ...(job.journalEndpoints
+        ? { recovery: { kept: true as const } }
+        : job.notRecoverable
+          ? { recovery: { kept: false as const, reason: job.notRecoverable } }
+          : {}),
+      ...(job.suspended ? { suspended: true as const } : {}),
     };
   }
 
@@ -671,7 +683,10 @@ export class TransferQueue {
    * restart, and every journal write it needs is required: a failed write
    * stops the job before its next copy or commit.
    */
-  enqueue(request: TransferRequest, options: { journal?: JournaledEndpoints } = {}): string {
+  enqueue(
+    request: TransferRequest,
+    options: { journal?: JournaledEndpoints; notRecoverable?: TransferNotRecoverableReason } = {},
+  ): string {
     if (this.shuttingDown) throw new Error("Crane is closing; new transfers are not accepted");
     if (options.journal && !this.journal) throw new Error("Transfer recovery is not available");
     const job = new Job(`t${++this.seq}`, {
@@ -679,6 +694,7 @@ export class TransferQueue {
       verification: request.verification ?? this.getOptions().verification ?? "metadata",
     });
     if (options.journal) job.journalEndpoints = { ...options.journal };
+    else if (options.notRecoverable) job.notRecoverable = options.notRecoverable;
     this.jobs.set(job.id, job);
     this.order.push(job.id);
     job.settled = this.run(job);
@@ -865,6 +881,11 @@ export class TransferQueue {
       }
     } finally {
       const removed: { relPath: string; stagingPath: string }[] = [];
+      // A suspended job's streams have settled by now. Its record is saved as
+      // suspended before any partial file is touched, so a quit that times out
+      // during cleanup still leaves a job to review; the staging paths it
+      // keeps are removed by review or by Discard.
+      if (job.suspended) this.saveSuspended(job);
       // A cancel whose record failed keeps its staging files: without the
       // record a crash could resume the job, and the paths are its cleanup list.
       if (job.to && !job.keepStaging) {
@@ -885,7 +906,19 @@ export class TransferQueue {
       this.flushSpeedSample(job, job.doneBytes);
       this.flushItemSpeeds(job, false);
       this.emit(job, true);
-      if (TERMINAL_TRANSFER_STATES.includes(job.state)) this.hooks.record?.(this.snapshot(job), job.request);
+      // A suspended job is not over; its recovered run records the outcome.
+      if (TERMINAL_TRANSFER_STATES.includes(job.state) && !job.suspended) this.hooks.record?.(this.snapshot(job), job.request);
+      this.hooks.onSettled?.(job.id);
+    }
+  }
+
+  /** Best effort: the record is already resumable as active if this fails. */
+  private saveSuspended(job: Job): void {
+    if (!job.journalId || !this.journal) return;
+    try {
+      this.journal.setJobState(job.journalId, "suspended");
+    } catch {
+      // An active record is listed after a restart just the same.
     }
   }
 
@@ -1099,6 +1132,7 @@ export class TransferQueue {
     };
     if (job.keepStaging) return;
     attempt(() => journal.clearStaging(journalId, removed));
+    if (job.suspended) return;
     if (job.state === "completed") {
       if (attempt(() => journal.setJobState(journalId, "completed"))) attempt(() => journal.discard(journalId));
     } else if (job.state === "canceled") {
@@ -2027,9 +2061,36 @@ export class TransferQueue {
     if (!silent) this.emit(job, true);
   }
 
+  /**
+   * Whether quitting now would save this job for the next launch: its record
+   * and full file list are saved and no journal write has failed. A job
+   * still waiting to start or still listing has no list yet, so quit cancels it.
+   */
+  private isSuspendable(job: Job): boolean {
+    return (
+      !TERMINAL_TRANSFER_STATES.includes(job.state) &&
+      !job.canceled &&
+      !!job.journalId &&
+      job.manifestRecorded &&
+      !job.journalFailed &&
+      !job.keepStaging
+    );
+  }
+
+  /** Unfinished jobs that quitting now would keep for the next launch. */
+  suspendableCount(): number {
+    return [...this.jobs.values()].filter((job) => this.isSuspendable(job)).length;
+  }
+
   /** Unfinished jobs (queued, running, paused, waiting on a conflict, cleaning up). */
   activeCount(): number {
     return this.unsettled.size;
+  }
+
+  /** True while the job with this id is queued or running (a retry counts). */
+  isUnfinished(jobId: string): boolean {
+    const job = this.jobs.get(jobId);
+    return !!job && !TERMINAL_TRANSFER_STATES.includes(job.state);
   }
 
   /** True while a job is still running or cleaning up its staging files. */
@@ -2050,6 +2111,48 @@ export class TransferQueue {
     for (const job of this.jobs.values()) {
       if (!TERMINAL_TRANSFER_STATES.includes(job.state)) this.cancel(job.id);
     }
+    return this.waitForUnsettled(timeoutMs);
+  }
+
+  /**
+   * Quit: keep what can be recovered, cancel the rest. A recoverable job stops
+   * its streams without a cancel record, and once they settle saves itself as
+   * suspended, then removes its partial files (partial bytes are never reused
+   * after a restart). Any other job is canceled and cleaned up as before.
+   * Sessions must stay connected until this settles. Bounded like shutdown;
+   * a second call only waits again.
+   */
+  async suspend(timeoutMs = SHUTDOWN_TIMEOUT_MS): Promise<{ timedOut: boolean; remaining: number; suspended: number }> {
+    this.beginShutdown();
+    let suspended = 0;
+    for (const job of this.jobs.values()) {
+      if (TERMINAL_TRANSFER_STATES.includes(job.state)) continue;
+      if (!this.isSuspendable(job)) {
+        this.cancel(job.id);
+        continue;
+      }
+      suspended++;
+      this.stopForSuspend(job);
+    }
+    const result = await this.waitForUnsettled(timeoutMs);
+    return { ...result, suspended };
+  }
+
+  /** Stop a job like cancel does, but without a cancel record: the job stays resumable. */
+  private stopForSuspend(job: Job): void {
+    job.suspended = true;
+    job.canceled = true;
+    job.state = "canceled";
+    job.finishedAt ??= Date.now();
+    this.abortInFlight(job);
+    job.conflictWaiter?.();
+    for (const wake of this.slotWaiters.splice(0)) wake();
+    for (const wake of job.resumeWaiters.splice(0)) wake();
+    this.wakeItemWaiters(job);
+    this.emit(job, true);
+  }
+
+  private async waitForUnsettled(timeoutMs: number): Promise<{ timedOut: boolean; remaining: number }> {
     const pending = [...this.unsettled];
     if (pending.length === 0) return { timedOut: false, remaining: 0 };
     let timer: NodeJS.Timeout | undefined;
@@ -2071,7 +2174,7 @@ export class TransferQueue {
   retry(jobId: string): void {
     if (this.shuttingDown) throw new Error("Crane is closing; transfers cannot be retried");
     const old = this.jobs.get(jobId);
-    if (!old || !["failed", "canceled"].includes(old.state)) return;
+    if (!old || old.suspended || !["failed", "canceled"].includes(old.state)) return;
     // A prepared copy keeps its approved list: retry never rescans or widens it.
     const job = new Job(jobId, old.request, old.prepared);
     job.journalEndpoints = old.journalEndpoints;
@@ -2098,7 +2201,8 @@ export class TransferQueue {
 
   /** Best effort: a record that still owns staging files stays as cleanup-pending. */
   private forgetJournal(job: Job): void {
-    if (!job.journalId || !this.journal || job.keepStaging) return;
+    // A suspended job is kept for the next launch even if its row is cleared.
+    if (!job.journalId || !this.journal || job.keepStaging || job.suspended) return;
     try {
       this.journal.discard(job.journalId);
     } catch {

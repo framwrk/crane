@@ -42,11 +42,14 @@ import {
 import { formatBytes, formatSpeed } from "@/lib/format.utils";
 import { showsHalfSpeedNote, speedLimitTooltip } from "@/lib/transfer-speed-limit.utils";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { InterruptedTransfersSection } from "./InterruptedTransfers";
 import type { SpeedUnit } from "@shared/prefs/prefs.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { cn } from "@/lib/utils";
 import { compareAgainForJob } from "@/store/comparison.store";
+import { notRecoverableMessage } from "@shared/transfer/transfer-recovery.utils";
 import { useAppState } from "@/store/pane.store";
+import { useTransferRecovery } from "@/store/transfer-recovery.store";
 
 const LIST_ID = "transfer-panel-jobs";
 
@@ -867,7 +870,9 @@ function JobRow({
       : job.state === "failed"
         ? detail.text
         : job.state === "canceled"
-          ? `Canceled · ${formatSize(job.doneBytes)}`
+          ? job.suspended
+            ? "Saved for next launch"
+            : `Canceled · ${formatSize(job.doneBytes)}`
           : job.state === "running"
             ? (verificationText(job.verifyingFiles) ?? "")
             : detail.text;
@@ -977,6 +982,14 @@ function JobRow({
             )}
           </div>
           {job.fromComparison && (job.state === "failed" || job.state === "canceled") && <ComparisonOutcome job={job} />}
+          {!terminal && job.recovery?.kept === false && (
+            <p
+              data-not-recoverable=""
+              className="text-text-secondary mt-1 text-[11px] leading-4 text-pretty"
+            >
+              {notRecoverableMessage(job.recovery.reason)}
+            </p>
+          )}
           {detailsOpen && showDetails && (
             <AdvancedStats
               id={detailsId}
@@ -1093,9 +1106,10 @@ function useToastClearance(ref: React.RefObject<HTMLElement | null>, active: boo
  */
 export function TransferPanel(): React.JSX.Element {
   const { jobs, panelExpanded, announcement } = useTransfers();
+  const { interrupted } = useTransferRecovery();
   const { transferPanelSide, speedLimitEnabled, speedLimitMBps, speedUnit } = useAppState();
   const panelRef = useRef<HTMLElement>(null);
-  useToastClearance(panelRef, toastsClearTransferPanel(jobs.length));
+  useToastClearance(panelRef, toastsClearTransferPanel(jobs.length + interrupted.length));
   // Keep this mounted even before the queue has jobs: a failure can be the
   // first transfer event, and a live region must exist when its text arrives.
   const liveRegion = (
@@ -1108,7 +1122,25 @@ export function TransferPanel(): React.JSX.Element {
       {announcement}
     </p>
   );
-  if (jobs.length === 0) return <>{liveRegion}</>;
+  if (jobs.length === 0) {
+    if (interrupted.length === 0) return <>{liveRegion}</>;
+    return (
+      <>
+        {liveRegion}
+        <section
+          ref={panelRef}
+          aria-label="Interrupted transfers"
+          className={cn(
+            "crane-popover animate-in fade-in slide-in-from-bottom-2 ease-entrance absolute bottom-11 z-40 flex flex-col overflow-hidden rounded-[14px]",
+            "max-h-[calc(100%-3.5rem)] w-[min(26.25rem,calc(100%-1.5rem))] motion-reduce:animate-none motion-reduce:transition-none",
+            transferPanelSide === "left" ? "left-3" : "right-5",
+          )}
+        >
+          <InterruptedTransfersSection interrupted={interrupted} />
+        </section>
+      </>
+    );
+  }
 
   const active = jobs.filter((job) => !TERMINAL_TRANSFER_STATES.includes(job.state));
   const failed = jobs.filter((job) => job.state === "failed");
@@ -1295,6 +1327,11 @@ export function TransferPanel(): React.JSX.Element {
             aria-hidden={!panelExpanded || undefined}
             inert={!panelExpanded}
           >
+            {interrupted.length > 0 && (
+              <div role="listitem">
+                <InterruptedTransfersSection interrupted={interrupted} />
+              </div>
+            )}
             {orderedJobs.map((job, index) => (
               <JobRow
                 key={job.id}

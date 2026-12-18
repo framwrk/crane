@@ -44,6 +44,7 @@ import { HostKeyDialog } from "@/components/connection/HostKeyDialog";
 import { Inspector } from "@/components/browser/Inspector";
 import { Pane } from "@/components/browser/Pane";
 import { PendingPane } from "@/components/browser/PendingPane";
+import { RecoveryDialog } from "@/components/transfer/InterruptedTransfers";
 import { ReplacePaneDialog } from "@/components/browser/ReplacePaneDialog";
 import { SettingsDialog } from "@/components/settings/SettingsDialog";
 import { Sidebar } from "@/components/connection/Sidebar";
@@ -55,6 +56,7 @@ import { eventToKey } from "@shared/keybindings/keybinding.utils";
 import { initTerminalEvents } from "@/store/terminal.store";
 import { initTransferEvents } from "@/store/transfer.store";
 import { loadFavorites } from "@/store/favorite.store";
+import { loadInterruptedTransfers } from "@/store/transfer-recovery.store";
 import { openNewLocalPane } from "@/store/local-pane.store";
 import { rememberSettingsOpener } from "@/lib/settings-focus.utils";
 import { visibleEntries } from "@/lib/entry.utils";
@@ -226,6 +228,8 @@ function App(): React.JSX.Element {
     initKeybindings();
     void initApp();
     void loadFavorites();
+    // Read-only: lists what an earlier run left unfinished, never connects.
+    void loadInterruptedTransfers();
   }, []);
 
   useEffect(() => {
@@ -329,6 +333,8 @@ function App(): React.JSX.Element {
         <TransferPanel />
         <ConnectDialog />
         <GoToDialog />
+        {/* Before HostKeyDialog: a review's host-key prompt must stack on top. */}
+        <RecoveryDialog />
         <HostKeyDialog />
         <ConflictDialog />
         <ConfirmDeleteDialog />

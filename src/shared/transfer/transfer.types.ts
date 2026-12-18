@@ -1,3 +1,4 @@
+import type { TransferRecoveryStatus } from "./transfer-recovery.types";
 export type EndpointRef = { kind: "local" } | { kind: "sftp"; sessionId: string };
 
 export type TransferVerificationMode = "metadata" | "sha256";
@@ -113,6 +114,13 @@ export interface TransferJobSnapshot {
    * exactly the approved files, so a failure is fixed by comparing again.
    */
   fromComparison?: true;
+  /**
+   * Whether quitting keeps this job for the next launch. Absent when the
+   * "Keep unfinished transfers for next launch" setting was off at enqueue.
+   */
+  recovery?: TransferRecoveryStatus;
+  /** Stopped by quit and saved for the next launch rather than canceled. */
+  suspended?: true;
 }
 
 export type ConflictAction = "replace" | "skip" | "keepBoth";
