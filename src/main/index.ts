@@ -89,6 +89,7 @@ function liveCounts(): ClosePromptCounts {
     remote: sessionManager.sessionCount(),
     transfers: transferQueue.activeCount(),
     editedFiles: editSessions.pendingCount(),
+    keptTransfers: transferQueue.suspendableCount(),
   };
 }
 
@@ -263,7 +264,7 @@ function createWindow(): void {
     closeConfirmed = false;
     clearClosePrompt();
     clearQuitPrompt();
-    if (!quitting) void cleanupWork();
+    if (!quitting) void cleanupWork("close");
   });
 
   guardWindowNavigation(win, entryFile);
@@ -409,13 +410,26 @@ function buildMenu(): void {
 
 let cleanupRun: Promise<{ timedOut: boolean; remaining: number; editsTimedOut: boolean }> | null = null;
 
-/** Cancel transfers, recover edits, close terminals and disconnect every server. */
-function cleanupWork(): Promise<{ timedOut: boolean; remaining: number; editsTimedOut: boolean }> {
+/**
+ * Stop transfers, recover edits, close terminals and disconnect every server.
+ * Closing the window cancels transfers as it always has. Quit instead suspends
+ * the ones recorded for recovery: their streams stop and settle before any
+ * session disconnects, their record is saved as suspended, and only then is
+ * their staging removed (bounded by the queue's shutdown timeout). Transfers
+ * that cannot be recovered are cancelled and cleaned up as before. A quit that
+ * arrives while a window-close pass runs shares that pass.
+ */
+function cleanupWork(mode: "close" | "quit"): Promise<{ timedOut: boolean; remaining: number; editsTimedOut: boolean }> {
   // Seal both queues before any cleanup await: a save debounce or transfer
   // enqueue racing the confirmation must not start work during the pass.
   beginShutdown();
   cleanupRun ??= runCleanup({
-    shutdownTransfers: () => transferQueue.shutdown(),
+    shutdownTransfers: async () => {
+      if (mode === "close") return transferQueue.shutdown();
+      const result = await transferQueue.suspend();
+      if (result.suspended > 0) log("quit", `${result.suspended} transfer(s) kept for the next launch`);
+      return result;
+    },
     closeTerminals: () => closeAllTerminals(),
     pendingEdits: () => editSessions.pendingCount(),
     closeEdits: () => editSessions.closeAll(),
@@ -582,7 +596,7 @@ app.on("will-quit", () => {
   stopWatchingAccent?.();
 });
 
-setQuitCleanup(cleanupWork);
+setQuitCleanup(() => cleanupWork("quit"));
 // The update auto-quit has already shown its own countdown; a second dialog
 // here would deadlock a headless quit.
 setQuitBypass(() => {

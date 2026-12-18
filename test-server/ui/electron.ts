@@ -445,6 +445,14 @@ export class ElectronUI {
     this.socket?.close();
     await stop(this.child);
   }
+  /** Force-kills this harness's own Electron process (never any other Crane), as a crash would. */
+  async kill(): Promise<void> {
+    const child = this.child;
+    this.socket?.close();
+    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+    child.kill("SIGKILL");
+    await until(async () => child.exitCode !== null || child.signalCode !== null, "killed process exit", 5000, false);
+  }
   async diagnostics(name: string, secrets: string[] = []): Promise<void> {
     const dest = resolve(".agents/artifacts/ui", `${Date.now()}-${name.replace(/[^a-z0-9-]/gi, "-")}`);
     await mkdir(dest, { recursive: true });

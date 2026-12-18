@@ -15,6 +15,7 @@ import {
   SftpChannels,
   TerminalChannels,
   TransferChannels,
+  TransferRecoveryChannels,
   UiChannels,
   WindowChannels,
 } from "@shared/ipc/ipc.constants";
@@ -35,6 +36,14 @@ import type { ContextMenuItem, IpcResult } from "@shared/ipc/ipc.types";
 import type { DirListing, KnownFolders, PreviewData, SizeTarget, VolumeInfo } from "@shared/fs/fs.types";
 import type { EditEventPayload, RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
+import type {
+  InterruptedTransfer,
+  RecoveryCleanupResult,
+  RecoveryDecision,
+  RecoveryResumeResult,
+  RecoveryReviewResult,
+  RecoverySecrets,
+} from "@shared/transfer/transfer-recovery.types";
 import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/terminal.types";
 import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.types";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
@@ -161,6 +170,19 @@ const crane: CraneApi = {
     test: (profile: ConnectProfile): Promise<void> => invoke(FavoriteChannels.test, profile),
     saveSession: (sessionId: string, localPath?: string): Promise<{ favorite: Favorite; created: boolean }> =>
       invoke(FavoriteChannels.saveSession, sessionId, localPath),
+  },
+  transferRecovery: {
+    list: (): Promise<InterruptedTransfer[]> => invoke(TransferRecoveryChannels.list),
+    review: (id: string, secrets?: RecoverySecrets): Promise<RecoveryReviewResult> =>
+      invoke(TransferRecoveryChannels.review, id, secrets),
+    cancelReview: (id: string): Promise<void> => invoke(TransferRecoveryChannels.cancelReview, id),
+    resume: (id: string, decisions: Record<string, RecoveryDecision>): Promise<RecoveryResumeResult> =>
+      invoke(TransferRecoveryChannels.resume, id, decisions),
+    discard: (id: string, secrets?: RecoverySecrets): Promise<RecoveryCleanupResult> =>
+      invoke(TransferRecoveryChannels.discard, id, secrets),
+    retryCleanup: (id: string, secrets?: RecoverySecrets): Promise<RecoveryCleanupResult> =>
+      invoke(TransferRecoveryChannels.retryCleanup, id, secrets),
+    forget: (id: string): Promise<void> => invoke(TransferRecoveryChannels.forget, id),
   },
   bookmarks: {
     list: (): Promise<Bookmark[]> => invoke(BookmarkChannels.list),

@@ -51,6 +51,7 @@ function coerce(stored: Record<string, unknown>): Preferences {
     autoReconnect,
     transferTimeoutSeconds,
     verifyCopiedFiles,
+    keepUnfinishedTransfers,
     transferMaxRetries,
     speedUnit,
     speedStatsWindowSeconds,
@@ -93,6 +94,7 @@ function coerce(stored: Record<string, unknown>): Preferences {
     ),
     autoReconnect: bool(autoReconnect, DEFAULT_PREFERENCES.autoReconnect),
     verifyCopiedFiles: bool(verifyCopiedFiles, DEFAULT_PREFERENCES.verifyCopiedFiles),
+    keepUnfinishedTransfers: bool(keepUnfinishedTransfers, DEFAULT_PREFERENCES.keepUnfinishedTransfers),
     transferTimeoutSeconds: bounded(
       transferTimeoutSeconds,
       DEFAULT_PREFERENCES.transferTimeoutSeconds,

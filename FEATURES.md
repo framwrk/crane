@@ -262,7 +262,9 @@ Closing the window with ⌘W, **Window → Close Window**, or the red button ask
 a server is connected or an edited file has not finished uploading. Closing never uploads an editor
 save: it aborts the upload, keeps the edited file, cancels unfinished transfers, removes their
 partial files and disconnects. **⌘Q** asks **Quit Crane?** for the same work; Quit keeps the same
-edited files, cancels transfers, removes partial files and disconnects. A notice after a
+edited files, saves recoverable transfers for the next launch (see
+[Transfers after a quit or crash](#transfers-after-a-quit-or-crash)), cancels the rest, removes
+partial files and disconnects. A notice after a
 disconnect, and on the next launch, offers **Reveal in Finder** and **Dismiss**, with no close
 button; Dismiss marks those edits as seen. An edit that has not been uploaded stays where the editor
 saved it, under `~/Library/Application Support/Crane/Edited Files` in a folder named for the file
@@ -680,9 +682,30 @@ fail without repeated attempts. Network loss pauses the job during scanning, dir
 copying until the session reconnects.
 
 Cancellation cleans up the job's temporary files when the destination is reachable. A crash or an
-unreachable server can leave identifiable partial files behind. Crane keeps checkpoints in memory,
-so resuming across app restarts is not supported. Default verification uses sizes and source
-modification times; enable SHA-256 for full-file read-back before replacement.
+unreachable server can leave identifiable partial files behind. Default verification uses sizes and
+source modification times; enable SHA-256 for full-file read-back before replacement.
+
+### Transfers after a quit or crash
+
+Quitting Crane, or a crash or forced kill, doesn't lose a copy between local folders and SFTP, SCP,
+FTP, or FTPS servers opened from a favorite, in any direction, including server to server. The quit
+prompt says which transfers are kept for the next launch and which are canceled. Closing the last
+window still cancels transfers.
+
+On the next launch the transfer panel lists them under **Interrupted transfers**. Crane doesn't
+connect until you choose **Review**. Review reconnects to each favorite (asking for a password or
+passphrase once if none is saved, without storing it), checks that it is the same server and
+account, and compares the checksums of the files already copied. The dialog shows the files kept,
+the files to copy again, the files that need a decision because the destination changed, and the
+bytes left. **Resume** removes the partial files the interrupted run left behind and copies the
+interrupted files again from byte zero. **Discard** removes the record and the partial files it
+recorded; if the destination can't be reached it stays listed with **Retry** and **Forget**.
+Partial files Crane didn't record for that transfer are never removed.
+
+S3, SMB, and WebDAV, unsaved connections, moves, deletes, editor uploads, and **Compare Folders…**
+copies aren't kept; the panel says why when the transfer is queued. Turn this off with **Keep
+unfinished transfers for next launch**. See [Transfer recovery](docs/transfer-recovery.md) for the
+journal, cleanup rules, and limits.
 
 ---
 
@@ -834,17 +857,18 @@ Favorites** in a connected pane's header; the tab adds them without connecting a
 
 ### Transfers
 
-| Setting                              | Default        | What it does                                                                                                                                                                                                                        |
-| ------------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Default concurrency**              | 4              | 1-7. Seeds the concurrency field in Quick Connect; existing connections are unchanged.                                                                                                                                              |
-| **Speed limit**                      | Off (100 Mbps) | 0.8-8,000 Mbps (0.1-1,000 MB/s), decimals allowed. One budget for all network transfers and network SHA-256 reads; server-to-server copies run at about half; local copies unlimited; limit waits never count toward Stall timeout. |
-| **Default keepalive**                | 15 s           | 0-300. Seeds the keepalive field; 0 disables keepalive.                                                                                                                                                                             |
-| **Reconnect automatically**          | On             | Reconnect dropped sessions with backoff instead of disconnecting.                                                                                                                                                                   |
-| **Verify copied files with SHA-256** | Off            | Reread full source and staged destination before replacement; adds traffic and requires read permission.                                                                                                                            |
-| **Stall timeout**                    | 60 s           | Abandon a file after this long without progress.                                                                                                                                                                                    |
-| **Retries per file**                 | 5              | Per-file retries after a dead channel before reporting failure.                                                                                                                                                                     |
-| **Speed units**                      | Bits (Mbps)    | Display transfer speeds and the speed limit in bits per second (bps–Tbps) or bytes per second (B/s–TB/s); file sizes stay in bytes.                                                                                                 |
-| **Speed window**                     | 30 s           | Trailing window for the transfer panel's average and median speeds.                                                                                                                                                                 |
+| Setting                                       | Default        | What it does                                                                                                                                                                                                                        |
+| --------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Default concurrency**                       | 4              | 1-7. Seeds the concurrency field in Quick Connect; existing connections are unchanged.                                                                                                                                              |
+| **Speed limit**                               | Off (100 Mbps) | 0.8-8,000 Mbps (0.1-1,000 MB/s), decimals allowed. One budget for all network transfers and network SHA-256 reads; server-to-server copies run at about half; local copies unlimited; limit waits never count toward Stall timeout. |
+| **Default keepalive**                         | 15 s           | 0-300. Seeds the keepalive field; 0 disables keepalive.                                                                                                                                                                             |
+| **Reconnect automatically**                   | On             | Reconnect dropped sessions with backoff instead of disconnecting.                                                                                                                                                                   |
+| **Verify copied files with SHA-256**          | Off            | Reread full source and staged destination before replacement; adds traffic and requires read permission.                                                                                                                            |
+| **Stall timeout**                             | 60 s           | Abandon a file after this long without progress.                                                                                                                                                                                    |
+| **Retries per file**                          | 5              | Per-file retries after a dead channel before reporting failure.                                                                                                                                                                     |
+| **Speed units**                               | Bits (Mbps)    | Display transfer speeds and the speed limit in bits per second (bps–Tbps) or bytes per second (B/s–TB/s); file sizes stay in bytes.                                                                                                 |
+| **Speed window**                              | 30 s           | Trailing window for the transfer panel's average and median speeds.                                                                                                                                                                 |
+| **Keep unfinished transfers for next launch** | On             | Quitting saves copies between local folders and saved SFTP, SCP, FTP, or FTPS servers for review and resume on the next launch. Applies to transfers queued after the change.                                                       |
 
 ### Keybindings
 
@@ -1032,8 +1056,10 @@ Deliberate omissions in the beta, not bugs:
 
 - **Moves involving remote panes**: copy, verify, then delete.
 - **Symlink transfers**: links are skipped, not copied or followed.
-- **Resume across app restarts or SCP, FTP, FTPS, S3, SMB, and WebDAV checkpoints**: checkpoint resume covers only
-  large local and SFTP files within a running job.
+- **Byte-level resume across app restarts, and SCP, FTP, FTPS, S3, SMB, and WebDAV checkpoints**:
+  checkpoint resume covers only large local and SFTP files within a running job. After a restart,
+  interrupted files are copied again from byte zero, and only local, SFTP, SCP, FTP, and FTPS
+  copies between favorites are recovered.
 - **Undo for transfers or deletes**: undo covers local rename and move only.
 - **Search**: a good remote search needs server-side `find` with cancellation; a weak one is worse
   than none.

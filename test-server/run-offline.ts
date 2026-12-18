@@ -13,6 +13,7 @@ const weights: Record<string, number> = {
   "local-pane-store.test.ts": 4,
   "add-to-favorites-store.test.ts": 3,
   "transfer-pacing.test.ts": 1.5,
+  "transfer-recovery.test.ts": 4,
 };
 
 // Unit tests may also sit beside the module they cover under src/.

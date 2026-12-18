@@ -132,13 +132,18 @@ try {
     const lane2LocalName = "two local panes: Shift+Cmd+K, independent state, copy, move, live refresh and same folder";
     // Cases that drive native menus run on the frontmost lane.
     const usesNativeMenus = (name: string): boolean =>
-      name.startsWith("two local panes:") || name.startsWith("bookmarks:") || name.startsWith("compare folders:");
+      name.startsWith("two local panes:") ||
+      name.startsWith("bookmarks:") ||
+      name.startsWith("compare folders:") ||
+      name.startsWith("transfer recovery:");
     const localNative = allLocal0.filter(([name]) => usesNativeMenus(name) && name !== lane2LocalName);
     const localLane2 = allLocal2.filter(([name]) => name === lane2LocalName);
     const localPure = allLocal1.filter(([name]) => !usesNativeMenus(name));
     const settingsNative = allNative0.filter(([name]) => name.startsWith("native Settings"));
     const settingsPure = allNative1.filter(([name]) => name.startsWith("settings:"));
     const tailNative = allNative0.filter(([name]) => name.startsWith("close window:") || name.startsWith("quit:"));
+    const isRecovery = ([name]: Case): boolean => name.startsWith("transfer recovery:");
+    const recoveryInt = integrationCases(r0, serversA).filter(isRecovery);
 
     let resolveLane1IntDone!: () => void;
     const lane1IntDone = new Promise<void>((r) => {
@@ -161,8 +166,13 @@ try {
       const int0 = integrationCases(r0, serversA).filter(([name]) => NATIVE_INTEGRATION_NAMES.has(name));
       await runGroup(ui0, int0, "native");
 
-      // Overlap serversA teardown with close-window + quit once lanes 1 & 2 also finish with serversA.
-      const serversAClosing = Promise.all([lane1IntDone, lane2FtpDone]).then(() => serversA.close());
+      // Relaunch scenarios quit with ⌘Q and leave unrelated partial files on the shared
+      // servers while they run, so they wait until lanes 1 & 2 are done with serversA.
+      await Promise.all([lane1IntDone, lane2FtpDone]);
+      await runGroup(ui0, recoveryInt, "native");
+
+      // Overlap serversA teardown with close-window + quit.
+      const serversAClosing = serversA.close();
       if (await ui0.read<boolean>("!!document.querySelector('[data-pane=\"right\"]')")) {
         await ui0.nativeAsync('keystroke "w" using command down');
         await ui0.wait("!document.querySelector('[data-pane=\"right\"]')", "single pane before close-window guard");
@@ -181,7 +191,11 @@ try {
         await runGroup(ui1, settingsPure, "cdp-a");
         await serversAReady;
         const int1 = integrationCases(r1, serversA).filter(
-          ([name]) => !NATIVE_INTEGRATION_NAMES.has(name) && !LANE2_SFTP_NAMES.has(name) && name !== LANE2_FTP_NAME,
+          (entry) =>
+            !NATIVE_INTEGRATION_NAMES.has(entry[0]) &&
+            !LANE2_SFTP_NAMES.has(entry[0]) &&
+            entry[0] !== LANE2_FTP_NAME &&
+            !isRecovery(entry),
         );
         // Run favorite create last so its Electron restart happens after lane 0's early native menus.
         int1.sort(([a], [b]) => Number(a.startsWith("favorite create")) - Number(b.startsWith("favorite create")));
@@ -220,6 +234,7 @@ try {
       settingsNative.length +
       settingsPure.length +
       tailNative.length +
+      recoveryInt.length +
       24;
     console.log(`all: ${passed}/${total} passed, 0 skipped`);
   } else {

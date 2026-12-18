@@ -7,6 +7,7 @@ import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
+import { runRecoveryScenarios } from "./recovery-scenarios";
 import { tmpdir } from "node:os";
 
 // Live check against the SCP-only test server (Alpine: BusyBox ash and stat, OpenSSH scp, no SFTP subsystem).
@@ -153,5 +154,9 @@ try {
   await fs.rm(local, { recursive: true, force: true });
 }
 step("recursive delete removed the check folder");
+
+// Quit or kill mid-copy, then recover in a new process: upload, download and SCP to SCP.
+await runRecoveryScenarios(["scp"]);
+step("transfers recover after a quit or a forced kill");
 console.log("SCP live check passed.");
 process.exit(0);

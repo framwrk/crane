@@ -2186,6 +2186,19 @@ function TransfersPanel({
           />
         </Row>
         <Row
+          label="Keep unfinished transfers for next launch"
+          description="Quitting saves copies between local folders and saved SFTP, SCP, FTP or FTPS servers so you can review and resume them. Applies to new transfers."
+          separated
+          htmlFor="pref-keep-unfinished-transfers"
+        >
+          <SettingsSwitch
+            id="pref-keep-unfinished-transfers"
+            aria-describedby="pref-keep-unfinished-transfers-desc"
+            checked={prefs.keepUnfinishedTransfers}
+            onCheckedChange={(checked) => save({ keepUnfinishedTransfers: checked })}
+          />
+        </Row>
+        <Row
           label="Stall timeout"
           description="A transfer with no progress for this long is abandoned and retried."
           separated

@@ -187,6 +187,17 @@ export const TransferChannels = {
   conflict: "transfer:conflict",
 } as const;
 
+/** Jobs an earlier run left unfinished; listing reads only the local database. */
+export const TransferRecoveryChannels = {
+  list: "transferRecovery:list",
+  review: "transferRecovery:review",
+  cancelReview: "transferRecovery:cancelReview",
+  resume: "transferRecovery:resume",
+  discard: "transferRecovery:discard",
+  retryCleanup: "transferRecovery:retryCleanup",
+  forget: "transferRecovery:forget",
+} as const;
+
 export const ComparisonChannels = {
   start: "comparison:start",
   cancel: "comparison:cancel",

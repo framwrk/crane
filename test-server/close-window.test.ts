@@ -255,6 +255,33 @@ describe("closePromptCopy", () => {
     );
   });
 
+  test("quit explains which transfers are kept for next launch and which are canceled", () => {
+    expect(closePromptCopy({ remote: 0, transfers: 1, editedFiles: 0, keptTransfers: 1, mode: "quit" })).toEqual({
+      title: "Quit Crane?",
+      body: "1\u00A0transfer is in progress. Quitting Crane stops it and keeps it for next launch, where you can review and resume it.",
+      confirm: "Quit",
+      destructive: false,
+    });
+    expect(closePromptCopy({ remote: 0, transfers: 3, editedFiles: 0, keptTransfers: 1, mode: "quit" })).toEqual({
+      title: "Quit Crane?",
+      body: "3\u00A0transfers are in progress. Quitting Crane keeps 1\u00A0transfer for next launch and cancels 2\u00A0others, removing their partial files.",
+      confirm: "Quit",
+      destructive: true,
+    });
+    expect(closePromptCopy({ remote: 1, transfers: 2, editedFiles: 0, keptTransfers: 2, mode: "quit" }).body).toBe(
+      "2\u00A0transfers are in progress and you’re connected to 1\u00A0server. Quitting Crane stops them and keeps them for next launch, where you can review and resume them. Crane then disconnects.",
+    );
+    expect(closePromptCopy({ remote: 0, transfers: 2, editedFiles: 0, keptTransfers: 1, mode: "quit" }).body).toBe(
+      "2\u00A0transfers are in progress. Quitting Crane keeps 1\u00A0transfer for next launch and cancels 1\u00A0other, removing its partial files.",
+    );
+  });
+
+  test("closing the window never keeps transfers, whatever quit would keep", () => {
+    expect(closePromptCopy({ remote: 0, transfers: 2, editedFiles: 0, keptTransfers: 2, mode: "close" })).toEqual(
+      closePromptCopy({ remote: 0, transfers: 2, editedFiles: 0, mode: "close" }),
+    );
+  });
+
   test("edited files add a separate line and promise a recoverable copy", () => {
     expect(closePromptCopy({ remote: 0, transfers: 0, editedFiles: 1, mode: "close" })).toEqual({
       title: "Close the window?",

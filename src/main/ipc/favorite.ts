@@ -10,10 +10,13 @@ import { readSecret } from "../services/secrets";
 import { saveSessionAsFavorite } from "../services/favorite-from-session";
 import { sessionManager } from "./sftp";
 
-async function connectFavorite(id: string, attemptId?: string): Promise<ConnectResult & { favorite: Favorite }> {
-  const favorite = store.getFavorite(id);
-  if (!favorite) throw new Error("Favorite not found");
-
+/**
+ * The connect profile for a saved favorite, with its stored secret. A
+ * `oneTimeSecret` (password, or key passphrase) stands in for a missing or
+ * refused stored one for this connection only; it is never saved.
+ */
+export function favoriteProfile(favorite: Favorite, oneTimeSecret?: string): ConnectProfile {
+  const id = favorite.id;
   let profile: ConnectProfile;
   if (favorite.authMethod === "s3") {
     if (favorite.protocol !== "s3") {
@@ -64,7 +67,7 @@ async function connectFavorite(id: string, attemptId?: string): Promise<ConnectR
       ...(favorite.remotePath ? { remotePath: favorite.remotePath } : {}),
     };
   } else {
-    const secret = favorite.secretStored ? readSecret(id) : null;
+    const secret = oneTimeSecret ?? (favorite.secretStored ? readSecret(id) : null);
     if (favorite.authMethod === "password") {
       if (secret == null) {
         const err: NodeJS.ErrnoException = new Error(MISSING_SECRET_MESSAGES.password);
@@ -106,6 +109,13 @@ async function connectFavorite(id: string, attemptId?: string): Promise<ConnectR
     }
   }
 
+  return profile;
+}
+
+async function connectFavorite(id: string, attemptId?: string): Promise<ConnectResult & { favorite: Favorite }> {
+  const favorite = store.getFavorite(id);
+  if (!favorite) throw new Error("Favorite not found");
+  const profile = favoriteProfile(favorite);
   const result = await sessionManager.connect(profile, attemptId);
   store.touchLastUsed(id);
   return { ...result, favorite: store.getFavorite(id) ?? favorite };

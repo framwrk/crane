@@ -1,8 +1,11 @@
 /**
  * Quit coordination for the main process. Streams abort when the process
  * exits, so an active transfer's `finally` staging cleanup never runs and its
- * `.crane-part` files are left on the destination. Every quit path cancels
- * transfers and waits (bounded) for that cleanup before Electron quits.
+ * `.crane-part` files are left on the destination. Every quit path stops
+ * transfers and waits (bounded) for that cleanup before Electron quits:
+ * transfers recorded for recovery are suspended (their state saved before their
+ * staging is removed) and the rest are cancelled. Repeated quit requests share
+ * one pass, and a second pass finds nothing left to stop.
  */
 import { app } from "electron";
 import { log } from "./logger";
@@ -54,7 +57,7 @@ export function quitAction(input: {
 }
 
 /**
- * Cancel active work, wait for its cleanup, then quit. The update auto-quit
+ * Stop active work, wait for its cleanup, then quit. The update auto-quit
  * calls this directly; `before-quit` calls it once the quit is held. Concurrent
  * callers share one cleanup pass.
  */

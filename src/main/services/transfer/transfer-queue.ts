@@ -20,6 +20,13 @@ import {
   joinPath,
   makeEndpoint,
 } from "./transfer-endpoint";
+import type { JournalEndpoint, TransferNotRecoverableReason } from "@shared/transfer/transfer-recovery.types";
+import {
+  type JournalFileUpdate,
+  type JournalManifestEntry,
+  type TransferJournal,
+  TransferJournalError,
+} from "./transfer-journal";
 import {
   PART_SUFFIX,
   SPEED_GRAPH_MAX_POINTS,
@@ -107,6 +114,12 @@ interface PlanFile {
   failed?: boolean;
   /** Set for a prepared copy: what the comparison recorded for this file. */
   planned?: PlannedFile;
+  /** Recovered copy: the destination path the journal recorded. */
+  fixedFinalPath?: string;
+  /** Recovered copy: kept after its content was verified during review. */
+  retained?: boolean;
+  /** The staging path the journal records as owned by this file. */
+  journaledStaging?: string;
 }
 
 /**
@@ -124,12 +137,97 @@ export interface PreparedCopy {
   files: readonly PlannedFile[];
 }
 
-/** Thrown when a prepared file no longer looks the way the comparison recorded it. */
+/**
+ * The journal operations the queue uses. TransferJournal in production; tests
+ * inject one over a database that can fail.
+ */
+export type QueueJournal = Pick<
+  TransferJournal,
+  "createJob" | "recordManifest" | "updateFiles" | "setJobState" | "clearStaging" | "beginRecovery" | "ownsStaging" | "discard"
+>;
+
+/** The non-secret endpoint identities a journaled copy is recorded under. */
+export interface JournaledEndpoints {
+  from: JournalEndpoint;
+  to: JournalEndpoint;
+}
+
+/**
+ * One file of an approved recovery. The observations are what review read,
+ * so the queue can stop the file when either side changed since then.
+ * - retain: its content was verified equal; counted done, never copied.
+ * - copy: copied from byte zero to finalPath. A null destination must still
+ *   be absent at commit; a recorded one is replaced only while it is unchanged.
+ * - skip: left alone and recorded as skipped.
+ */
+export interface RecoveredFile {
+  relPath: string;
+  action: "retain" | "copy" | "skip";
+  finalPath: string;
+  source: ComparisonObservation | null;
+  destination: ComparisonObservation | null;
+}
+
+/** A reviewed and approved journal job, ready to resume on new sessions. */
+export interface RecoveredCopy {
+  journalId: string;
+  /** The record's updated_at when it was reviewed; a later change rejects the resume. */
+  reviewedUpdatedAt: number;
+  from: EndpointRef;
+  to: EndpointRef;
+  /** The recorded identities; a live retry of this job is journaled under them. */
+  endpoints: JournaledEndpoints;
+  sourceBase: string;
+  destDir: string;
+  names: readonly string[];
+  verification: TransferVerificationMode;
+  dirs: readonly string[];
+  files: readonly RecoveredFile[];
+  /** Staging files an earlier run recorded; removed only after ownership and type checks. */
+  staleStaging: readonly { relPath: string; stagingPath: string }[];
+}
+
+const STAGING_NAME = new RegExp(
+  `^\\.crane-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}${PART_SUFFIX.replace(".", "\\.")}$`,
+  "i",
+);
+
+function parentOf(path: string): string {
+  const slash = path.lastIndexOf("/");
+  return slash <= 0 ? "/" : path.slice(0, slash);
+}
+
+function baseName(path: string): string {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
+
+/** True when finalPath sits in the folder relPath maps to under destDir. */
+export function isFinalPathFor(destDir: string, relPath: string, finalPath: string): boolean {
+  const name = baseName(finalPath);
+  return (
+    parentOf(finalPath) === parentOf(joinPath(destDir, relPath)) && SAFE_SEGMENT.test(name) && name !== "." && name !== ".."
+  );
+}
+
+/** True when stagingPath is a queue-made staging name in the folder relPath maps to. */
+export function isStagingPathFor(destDir: string, relPath: string, stagingPath: string): boolean {
+  return parentOf(stagingPath) === parentOf(joinPath(destDir, relPath)) && STAGING_NAME.test(baseName(stagingPath));
+}
+
+/** Thrown when a prepared or recovered file no longer looks the way it was reviewed. */
 class ComparisonChangedError extends Error {
-  constructor(relPath: string, side: "source" | "destination") {
-    super(`The ${side} of ${relPath} has changed since the comparison. Compare the folders again to decide.`);
+  constructor(relPath: string, side: "source" | "destination", context: "comparison" | "review" = "comparison") {
+    super(
+      context === "comparison"
+        ? `The ${side} of ${relPath} has changed since the comparison. Compare the folders again to decide.`
+        : `The ${side} of ${relPath} has changed since this transfer was reviewed. Review it again to decide.`,
+    );
     this.name = "ComparisonChangedError";
   }
+}
+
+function journalStopMessage(err: unknown): string {
+  return `${(err as Error).message}. The transfer was stopped so nothing is written without a recovery record.`;
 }
 
 interface SpeedTracked {
@@ -163,6 +261,8 @@ export interface QueueHooks {
   onUpdate(snapshot: TransferJobSnapshot): void;
   onConflict(prompt: ConflictPrompt): void;
   record?(job: TransferJobSnapshot, request: TransferRequest): void;
+  /** A run ended and its cleanup finished; a retry of the same id may already be queued. */
+  onSettled?(jobId: string): void;
 }
 
 export interface TransferQueueOptions {
@@ -178,6 +278,7 @@ export interface TransferQueueOptions {
 /** Seam for tests: swap in in-memory endpoints instead of disk/SFTP. */
 export type EndpointFactory = (sessions: SessionManager, ref: TransferRequest["from"]) => TransferEndpoint;
 
+const SAFE_SEGMENT = /^[^/\0\r\n]+$/;
 const LIVE_RATE_WINDOW_MS = 3000;
 const LIVE_RATE_SAMPLE_MS = 100;
 const LIVE_RATE_MIN_SPAN_MS = 250;
@@ -219,6 +320,21 @@ class Job {
   pipeline = true;
   from!: TransferEndpoint;
   to!: TransferEndpoint;
+  /** Set when this job is journaled for recovery after a restart. */
+  journalEndpoints?: JournaledEndpoints;
+  /** The journal record this job owns; set once it is created or claimed. */
+  journalId?: string;
+  manifestRecorded = false;
+  /** A required journal write failed: no further copy or commit may start. */
+  journalFailed = false;
+  /** The cancel record could not be saved, so staging files are kept for later cleanup. */
+  keepStaging = false;
+  /** Approved recovery of a journal job; never rescanned. */
+  recovered?: RecoveredCopy;
+  /** Why this job is not kept for the next launch, when recovery was wanted. */
+  notRecoverable?: TransferNotRecoverableReason;
+  /** Stopped by quit and saved for the next launch; not canceled by the user. */
+  suspended = false;
 
   constructor(
     public id: string,
@@ -228,6 +344,10 @@ class Job {
   ) {}
 
   get label(): string {
+    if (this.recovered) {
+      const n = this.recovered.files.filter((file) => file.action !== "skip").length;
+      return `${n} recovered file${n === 1 ? "" : "s"} → ${this.request.destDir}`;
+    }
     if (this.prepared) {
       const n = this.prepared.files.length;
       return `${n} compared file${n === 1 ? "" : "s"} → ${this.request.destDir}`;
@@ -237,8 +357,6 @@ class Job {
   }
 }
 
-const SAFE_SEGMENT = /^[^/\0\r\n]+$/;
-
 function validRelPath(relPath: string): boolean {
   return relPath.split("/").every((seg) => SAFE_SEGMENT.test(seg) && seg !== "." && seg !== "..");
 }
@@ -246,6 +364,12 @@ function validRelPath(relPath: string): boolean {
 function topSegment(relPath: string): string {
   const slash = relPath.indexOf("/");
   return slash === -1 ? relPath : relPath.slice(0, slash);
+}
+
+/** What a stat describes; a mode without type bits (some servers) counts as a file. */
+export function statKind(stat: EndpointStat): "file" | "dir" | "symlink" | "special" {
+  const typeBits = stat.mode & 0o170000;
+  return stat.isSymlink ? "symlink" : stat.isDir ? "dir" : typeBits !== 0 && typeBits !== 0o100000 ? "special" : "file";
 }
 
 interface CurrentVersion {
@@ -267,8 +391,7 @@ async function currentVersion(
 ): Promise<CurrentVersion | null> {
   const stat = await endpoint.statOrNull(path);
   if (!stat) return null;
-  const typeBits = stat.mode & 0o170000;
-  const kind = stat.isSymlink ? "symlink" : stat.isDir ? "dir" : typeBits !== 0 && typeBits !== 0o100000 ? "special" : "file";
+  const kind = statKind(stat);
   const current: CurrentVersion = { kind, size: stat.size, mtimeMs: stat.mtimeMs, mode: stat.mode, precisionMs: 1 };
   if (kind === "file" && endpoint.fileVersion && observed && observed.timePrecisionMs <= 1000) {
     const version = await endpoint.fileVersion(path);
@@ -305,6 +428,7 @@ export class TransferQueue {
     private endpointFactory: EndpointFactory = makeEndpoint,
     private getOptions: () => TransferQueueOptions = () => ({}),
     private limiter: TransferRateLimiter = transferRateLimiter,
+    private journal: QueueJournal | null = null,
   ) {}
 
   private get stallTimeoutMs(): number {
@@ -441,6 +565,12 @@ export class TransferQueue {
       errors: job.errors.slice(0, 20),
       items: job.items.map((item) => this.itemSnapshot(job, item)),
       ...(job.prepared ? { fromComparison: true as const } : {}),
+      ...(job.journalEndpoints
+        ? { recovery: { kept: true as const } }
+        : job.notRecoverable
+          ? { recovery: { kept: false as const, reason: job.notRecoverable } }
+          : {}),
+      ...(job.suspended ? { suspended: true as const } : {}),
     };
   }
 
@@ -548,12 +678,23 @@ export class TransferQueue {
     this.shuttingDown = false;
   }
 
-  enqueue(request: TransferRequest): string {
+  /**
+   * Queue a copy. With `journal`, the job is recorded for recovery after a
+   * restart, and every journal write it needs is required: a failed write
+   * stops the job before its next copy or commit.
+   */
+  enqueue(
+    request: TransferRequest,
+    options: { journal?: JournaledEndpoints; notRecoverable?: TransferNotRecoverableReason } = {},
+  ): string {
     if (this.shuttingDown) throw new Error("Crane is closing; new transfers are not accepted");
+    if (options.journal && !this.journal) throw new Error("Transfer recovery is not available");
     const job = new Job(`t${++this.seq}`, {
       ...request,
       verification: request.verification ?? this.getOptions().verification ?? "metadata",
     });
+    if (options.journal) job.journalEndpoints = { ...options.journal };
+    else if (options.notRecoverable) job.notRecoverable = options.notRecoverable;
     this.jobs.set(job.id, job);
     this.order.push(job.id);
     job.settled = this.run(job);
@@ -603,6 +744,57 @@ export class TransferQueue {
     return job.id;
   }
 
+  /**
+   * Resume an approved recovery on new sessions. The job claims its journal
+   * record first, so a stale review or a second resume cannot run it; it then
+   * removes the earlier run's recorded staging files, records the decisions,
+   * and copies only the approved remaining files, each from byte zero.
+   */
+  enqueueRecovered(copy: RecoveredCopy): string {
+    if (this.shuttingDown) throw new Error("Crane is closing; new transfers are not accepted");
+    if (!this.journal) throw new Error("Transfer recovery is not available");
+    const paths = [...copy.dirs, ...copy.files.map((file) => file.relPath)];
+    if (!paths.every(validRelPath)) throw new Error("The recovered copy list has an invalid path.");
+    if (new Set(copy.files.map((file) => file.relPath)).size !== copy.files.length) {
+      throw new Error("The recovered copy list repeats a file.");
+    }
+    for (const file of copy.files) {
+      if (!isFinalPathFor(copy.destDir, file.relPath, file.finalPath)) {
+        throw new Error(`The recovered destination of ${file.relPath} is outside its folder.`);
+      }
+      if (file.action !== "skip" && !file.source) throw new Error(`No reviewed source for ${file.relPath}.`);
+      if (file.action === "retain" && !file.destination) throw new Error(`No reviewed destination for ${file.relPath}.`);
+    }
+    for (const stale of copy.staleStaging) {
+      if (!isStagingPathFor(copy.destDir, stale.relPath, stale.stagingPath)) {
+        throw new Error(`The recorded partial file of ${stale.relPath} is not a Crane staging file.`);
+      }
+    }
+    const recovered: RecoveredCopy = {
+      ...copy,
+      endpoints: { ...copy.endpoints },
+      names: [...copy.names],
+      dirs: [...copy.dirs],
+      files: copy.files.map((file) => ({ ...file })),
+      staleStaging: copy.staleStaging.map((stale) => ({ ...stale })),
+    };
+    const job = new Job(`t${++this.seq}`, {
+      from: copy.from,
+      to: copy.to,
+      sourceBase: copy.sourceBase,
+      destDir: copy.destDir,
+      names: [...copy.names],
+      verification: copy.verification,
+    });
+    job.recovered = recovered;
+    job.journalEndpoints = { ...copy.endpoints };
+    this.jobs.set(job.id, job);
+    this.order.push(job.id);
+    job.settled = this.run(job);
+    this.track(job.settled);
+    return job.id;
+  }
+
   private track(settled: Promise<void>): void {
     this.unsettled.add(settled);
     const done = (): void => void this.unsettled.delete(settled);
@@ -631,17 +823,42 @@ export class TransferQueue {
       job.to = this.endpointFactory(this.sessions, job.request.to);
       job.state = "enumerating";
       this.emit(job, true);
-      if (job.prepared) this.planPrepared(job, job.prepared);
-      else await this.enumerate(job);
-      if (job.canceled) return;
-      if (job.prepared) await this.checkPreviouslyCopied(job);
-      else await this.detectConflicts(job);
-      if (job.canceled) return;
-      if ([...job.conflicts.values()].some((c) => c.action === null)) {
-        job.state = "waiting";
-        this.emit(job, true);
-        await this.promptConflicts(job);
+      if (job.recovered) {
+        await this.startRecovered(job, job.recovered);
         if (job.canceled) return;
+      } else {
+        if (job.journalEndpoints) {
+          // Recorded before the source is listed, so a crash while listing
+          // leaves a record that can only be scanned again, never run.
+          const endpoints = job.journalEndpoints;
+          const journal = this.journal!;
+          job.journalId = this.journalWrite(job, () =>
+            journal.createJob({
+              from: endpoints.from,
+              to: endpoints.to,
+              sourceBase: job.request.sourceBase,
+              destDir: job.request.destDir,
+              names: job.request.names,
+              options: { verification: job.request.verification ?? "metadata" },
+            }),
+          );
+        }
+        if (job.prepared) this.planPrepared(job, job.prepared);
+        else await this.enumerate(job);
+        if (job.canceled) return;
+        // The full list is saved before anything is written, including the
+        // destination folder that detectConflicts creates.
+        this.recordManifest(job);
+        if (job.prepared) await this.checkPreviouslyCopied(job);
+        else await this.detectConflicts(job);
+        if (job.canceled) return;
+        if ([...job.conflicts.values()].some((c) => c.action === null)) {
+          job.state = "waiting";
+          this.emit(job, true);
+          await this.promptConflicts(job);
+          if (job.canceled) return;
+        }
+        this.recordPlanDecisions(job);
       }
       job.state = job.autoPaused ? "paused" : "running";
       this.emit(job, true);
@@ -656,15 +873,32 @@ export class TransferQueue {
       }
     } catch (err) {
       if (!job.canceled) {
-        job.errors.push({ relPath: "", message: (err as Error).message });
+        // A journal failure already reported itself when it stopped the job.
+        if (!(err instanceof TransferJournalError && job.journalFailed)) {
+          job.errors.push({ relPath: "", message: (err as Error).message });
+        }
         job.state = "failed";
       }
     } finally {
-      if (job.to) {
-        await Promise.allSettled(
-          job.planFiles.filter((file) => file.target).map((file) => job.to.removeFile(file.target!.partPath)),
-        );
+      const removed: { relPath: string; stagingPath: string }[] = [];
+      // A suspended job's streams have settled by now. Its record is saved as
+      // suspended before any partial file is touched, so a quit that times out
+      // during cleanup still leaves a job to review; the staging paths it
+      // keeps are removed by review or by Discard.
+      if (job.suspended) this.saveSuspended(job);
+      // A cancel whose record failed keeps its staging files: without the
+      // record a crash could resume the job, and the paths are its cleanup list.
+      if (job.to && !job.keepStaging) {
+        const staged = job.planFiles.filter((file) => file.target);
+        const results = await Promise.allSettled(staged.map((file) => job.to.removeFile(file.target!.partPath)));
+        results.forEach((result, index) => {
+          const file = staged[index];
+          if (result.status === "fulfilled" && file.journaledStaging === file.target!.partPath) {
+            removed.push({ relPath: file.relPath, stagingPath: file.target!.partPath });
+          }
+        });
       }
+      this.finishJournal(job, removed);
       job.from?.dispose();
       job.to?.dispose();
       release();
@@ -672,12 +906,246 @@ export class TransferQueue {
       this.flushSpeedSample(job, job.doneBytes);
       this.flushItemSpeeds(job, false);
       this.emit(job, true);
-      if (TERMINAL_TRANSFER_STATES.includes(job.state)) this.hooks.record?.(this.snapshot(job), job.request);
+      // A suspended job is not over; its recovered run records the outcome.
+      if (TERMINAL_TRANSFER_STATES.includes(job.state) && !job.suspended) this.hooks.record?.(this.snapshot(job), job.request);
+      this.hooks.onSettled?.(job.id);
+    }
+  }
+
+  /** Best effort: the record is already resumable as active if this fails. */
+  private saveSuspended(job: Job): void {
+    if (!job.journalId || !this.journal) return;
+    try {
+      this.journal.setJobState(job.journalId, "suspended");
+    } catch {
+      // An active record is listed after a restart just the same.
+    }
+  }
+
+  /**
+   * Run a required journal write. A failure stops the job before its next
+   * copy or commit and shows one error; once stopped, no later write runs.
+   */
+  private journalWrite<T>(job: Job, fn: () => T): T {
+    if (job.journalFailed) throw new TransferJournalError("The transfer recovery record could not be saved");
+    try {
+      return fn();
+    } catch (err) {
+      this.failJournal(job, err);
+      throw err;
+    }
+  }
+
+  private failJournal(job: Job, err: unknown): void {
+    if (job.journalFailed) return;
+    job.journalFailed = true;
+    job.errors.push({ relPath: "", message: journalStopMessage(err) });
+    for (const item of job.items) item.queue = [];
+    this.abortInFlight(job);
+    job.conflictWaiter?.();
+    job.conflictWaiter = null;
+    for (const wake of job.resumeWaiters.splice(0)) wake();
+    this.wakeItemWaiters(job);
+    this.emit(job, true);
+  }
+
+  /** Save the complete list in one transaction, before anything is written. */
+  private recordManifest(job: Job): void {
+    const journalId = job.journalId;
+    if (!journalId) return;
+    const itemCanceled = new Map(job.items.map((item) => [item.name, item.canceled]));
+    const entries: JournalManifestEntry[] = [
+      ...job.planDirs.map((relPath): JournalManifestEntry => ({
+        relPath,
+        kind: "dir",
+        state: itemCanceled.get(topSegment(relPath)) ? "canceled" : "pending",
+      })),
+      ...job.planFiles.map((file): JournalManifestEntry => ({
+        relPath: file.relPath,
+        kind: "file",
+        size: file.size,
+        mtimeMs: Math.max(0, Math.trunc(file.scanMtimeMs)),
+        state: file.canceled || file.item.canceled ? "canceled" : "pending",
+      })),
+    ];
+    this.journalWrite(job, () => this.journal!.recordManifest(journalId, entries));
+    job.manifestRecorded = true;
+  }
+
+  /**
+   * Record, in one batch, the files settled before copying starts: conflicts
+   * the user skipped, and files a live retry kept. A kept file is recorded as
+   * completed only so a restart checks its content; the live heuristic that
+   * kept it is never recovery evidence.
+   */
+  private recordPlanDecisions(job: Job): void {
+    const journalId = job.journalId;
+    if (!journalId) return;
+    const updates: { relPath: string; update: JournalFileUpdate }[] = [];
+    for (const file of job.planFiles) {
+      if (file.canceled || file.item.canceled) continue;
+      if (job.alreadyDone.has(file.relPath)) {
+        updates.push({
+          relPath: file.relPath,
+          update: { state: "completed", finalPath: joinPath(job.request.destDir, file.relPath) },
+        });
+      } else if (job.conflicts.get(file.relPath)?.action === "skip") {
+        updates.push({ relPath: file.relPath, update: { state: "skipped" } });
+      }
+    }
+    this.journalWrite(job, () => this.journal!.updateFiles(journalId, updates));
+  }
+
+  /** Claim the record, remove the earlier run's partial files, and check retained files again. */
+  private async startRecovered(job: Job, copy: RecoveredCopy): Promise<void> {
+    const journal = this.journal!;
+    // Throws for a stale review or a second resume; the record stays unclaimed.
+    journal.beginRecovery(copy.journalId, copy.reviewedUpdatedAt);
+    job.journalId = copy.journalId;
+    job.manifestRecorded = true;
+    this.planRecovered(job, copy);
+    const removed: { relPath: string; stagingPath: string }[] = [];
+    for (const stale of copy.staleStaging) {
+      if (job.canceled) return;
+      // Only a path this job still records, and only while it is a plain file.
+      if (!journal.ownsStaging(copy.journalId, stale.relPath, stale.stagingPath)) continue;
+      const stat = await this.operation(job, () => job.to.statOrNull(stale.stagingPath));
+      if (stat && statKind(stat) === "file") {
+        try {
+          await this.operation(job, () => job.to.removeFile(stale.stagingPath));
+        } catch (err) {
+          throw new Error(`Could not remove the earlier partial file of ${stale.relPath}: ${(err as Error).message}`);
+        }
+      }
+      if (!stat || statKind(stat) === "file") removed.push(stale);
+    }
+    if (job.canceled) return;
+    this.journalWrite(job, () => journal.clearStaging(copy.journalId, removed));
+    const decisions = copy.files
+      .filter((file) => file.action !== "retain")
+      .map((file) => ({
+        relPath: file.relPath,
+        update:
+          file.action === "skip"
+            ? ({ state: "skipped" } as const)
+            : ({ state: "pending", finalPath: file.finalPath, stagingPath: null, expectedDigest: null } as const),
+      }));
+    this.journalWrite(job, () => journal.updateFiles(copy.journalId, decisions));
+    await this.checkRetained(job);
+  }
+
+  /** Build the plan from the approved list: no folder is listed and skipped files are left out. */
+  private planRecovered(job: Job, copy: RecoveredCopy): void {
+    job.planDirs = [...copy.dirs];
+    const items = new Map<string, PlanItem>();
+    for (const name of job.request.names) {
+      const item = this.makeItem(name);
+      items.set(name, item);
+      job.items.push(item);
+    }
+    for (const file of copy.files) {
+      if (file.action === "skip") continue;
+      const source = file.source!;
+      const item = items.get(topSegment(file.relPath));
+      if (!item) throw new Error(`The recovered copy list has a file outside the selection: ${file.relPath}`);
+      job.planFiles.push({
+        relPath: file.relPath,
+        item,
+        size: source.size,
+        mtimeMs: source.mtimeMs ?? 0,
+        scanMtimeMs: source.mtimeMs ?? 0,
+        mode: 0o644,
+        checkpoint: 0,
+        planned: {
+          relPath: file.relPath,
+          action: file.destination ? "replace" : "create",
+          source,
+          destination: file.destination,
+        },
+        fixedFinalPath: file.finalPath,
+        retained: file.action === "retain",
+      });
+      job.totalBytes += source.size;
+      item.totalFiles++;
+      item.totalBytes += source.size;
+    }
+    this.emit(job);
+  }
+
+  /**
+   * Count a retained file done once, only while both sides still match what
+   * review verified. A changed file stops for renewed review instead.
+   */
+  private async checkRetained(job: Job): Promise<void> {
+    const kept: { relPath: string; update: JournalFileUpdate }[] = [];
+    for (const file of job.planFiles) {
+      if (job.canceled) return;
+      if (!file.retained || file.item.canceled) continue;
+      const planned = file.planned!;
+      const finalPath = file.fixedFinalPath!;
+      const source = await this.operation(job, () =>
+        currentVersion(job.from, joinPath(job.request.sourceBase, file.relPath), planned.source),
+      );
+      const sourceSame = matchesObservation(source, planned.source);
+      const destination = sourceSame
+        ? await this.operation(job, () => currentVersion(job.to, finalPath, planned.destination))
+        : null;
+      if (sourceSame && planned.destination && matchesObservation(destination, planned.destination)) {
+        job.alreadyDone.add(file.relPath);
+        file.completed = true;
+        job.doneFiles++;
+        job.doneBytes += file.size;
+        file.item.doneFiles++;
+        file.item.doneBytes += file.size;
+        kept.push({ relPath: file.relPath, update: { state: "completed", finalPath, stagingPath: null } });
+      } else {
+        const message = new ComparisonChangedError(file.relPath, sourceSame ? "destination" : "source", "review").message;
+        job.errors.push({ relPath: file.relPath, message });
+        file.item.errors.push(message);
+        file.item.failedFiles++;
+        file.failed = true;
+        this.excludeFileBytes(job, file);
+      }
+      this.settleItem(file.item);
+    }
+    const journalId = job.journalId!;
+    this.journalWrite(job, () => this.journal!.updateFiles(journalId, kept));
+    this.emit(job);
+  }
+
+  /**
+   * Final record of a journaled job. Best effort: the job has ended and these
+   * writes only tidy the record. A failed job stays resumable as suspended; a
+   * finished or canceled one is removed unless it still owns staging files.
+   */
+  private finishJournal(job: Job, removed: readonly { relPath: string; stagingPath: string }[]): void {
+    const journalId = job.journalId;
+    if (!journalId || !this.journal) return;
+    const journal = this.journal;
+    const attempt = (fn: () => unknown): boolean => {
+      try {
+        fn();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (job.keepStaging) return;
+    attempt(() => journal.clearStaging(journalId, removed));
+    if (job.suspended) return;
+    if (job.state === "completed") {
+      if (attempt(() => journal.setJobState(journalId, "completed"))) attempt(() => journal.discard(journalId));
+    } else if (job.state === "canceled") {
+      // A job canceled item by item has no tombstone yet.
+      if (job.canceled || attempt(() => journal.setJobState(journalId, "canceled"))) attempt(() => journal.discard(journalId));
+    } else if (job.state === "failed") {
+      attempt(() => journal.setJobState(journalId, "suspended"));
     }
   }
 
   private async ready(job: Job): Promise<void> {
     while (!job.canceled) {
+      if (job.journalFailed) throw new Error("Transfer stopped");
       if (this.sessionDown(job)) this.setAutoPaused(job, true);
       if (!job.userPaused && !job.autoPaused) return;
       await new Promise<void>((resolve) => job.resumeWaiters.push(resolve));
@@ -800,16 +1268,17 @@ export class TransferQueue {
   /** Stop a prepared file whose source or destination no longer matches the comparison. */
   private async checkPrepared(job: Job, file: PlanFile, finalPath: string, phase: "start" | "commit"): Promise<void> {
     const planned = file.planned!;
+    const context = job.recovered ? "review" : "comparison";
     if (phase === "start") {
       const source = await currentVersion(job.from, joinPath(job.request.sourceBase, file.relPath), planned.source);
-      if (!matchesObservation(source, planned.source)) throw new ComparisonChangedError(file.relPath, "source");
+      if (!matchesObservation(source, planned.source)) throw new ComparisonChangedError(file.relPath, "source", context);
       // Later checks in transferFile compare exactly against this reading.
       file.mode = source!.mode;
       if (!job.from.fileVersion) file.mtimeMs = source!.mtimeMs;
     }
     const destination = await currentVersion(job.to, finalPath, planned.destination);
     const unchanged = planned.destination ? matchesObservation(destination, planned.destination) : destination === null;
-    if (!unchanged) throw new ComparisonChangedError(file.relPath, "destination");
+    if (!unchanged) throw new ComparisonChangedError(file.relPath, "destination", context);
   }
 
   private async detectConflicts(job: Job): Promise<void> {
@@ -880,7 +1349,7 @@ export class TransferQueue {
 
   private async promptConflicts(job: Job): Promise<void> {
     for (;;) {
-      if (job.canceled) return;
+      if (job.canceled || job.journalFailed) return;
       const next = [...job.conflicts.values()].find((c) => c.action === null);
       if (!next) return;
       const remaining = [...job.conflicts.values()].filter((c) => c.action === null).length;
@@ -914,25 +1383,33 @@ export class TransferQueue {
 
   private async execute(job: Job): Promise<void> {
     const dirs = [...job.planDirs].sort((a, b) => a.split("/").length - b.split("/").length);
-    await this.operation(job, () => job.to.mkdirp(job.request.destDir));
+    if (job.recovered) {
+      // A recovered job never creates its root: a missing root may be an unmounted volume.
+      const root = await this.operation(job, () => job.to.statOrNull(job.request.destDir));
+      if (!root || !root.isDir || root.isSymlink) {
+        throw new Error("The destination folder is no longer available. Review the transfer again to decide.");
+      }
+    } else await this.operation(job, () => job.to.mkdirp(job.request.destDir));
     for (const dir of dirs) {
-      if (job.canceled) return;
+      if (job.canceled || job.journalFailed) return;
       const path = joinPath(job.request.destDir, dir);
       await this.operation(job, () => job.to.mkdirp(path));
-      if (job.prepared) {
-        // A folder replaced by a link since the comparison would send writes elsewhere.
+      if (job.prepared || job.recovered) {
+        // A folder replaced by a link since it was reviewed would send writes elsewhere.
         const st = await this.operation(job, () => job.to.statOrNull(path));
         if (!st || !st.isDir || st.isSymlink) {
           throw new Error(
-            `The destination folder ${dir} has changed since the comparison. Compare the folders again to decide.`,
+            job.prepared
+              ? `The destination folder ${dir} has changed since the comparison. Compare the folders again to decide.`
+              : `The destination folder ${dir} has changed since this transfer was reviewed. Review it again to decide.`,
           );
         }
       }
     }
-    if (job.canceled) return;
+    if (job.canceled || job.journalFailed) return;
 
     for (const file of job.planFiles) {
-      if (job.alreadyDone.has(file.relPath) || file.canceled || file.item.canceled) continue;
+      if (job.alreadyDone.has(file.relPath) || file.canceled || file.item.canceled || file.failed) continue;
       file.item.queue.push(file);
     }
     const queued = job.items.reduce((total, item) => total + item.queue.length, 0);
@@ -1006,6 +1483,11 @@ export class TransferQueue {
 
   private destPathsFor(job: Job, file: PlanFile): { finalPath: string; partPath: string } | "skip" {
     if (file.target) return file.target;
+    if (file.fixedFinalPath) {
+      const dir = parentOf(file.fixedFinalPath);
+      file.target = { finalPath: file.fixedFinalPath, partPath: joinPath(dir, `.crane-${randomUUID()}${PART_SUFFIX}`) };
+      return file.target;
+    }
     const conflict = job.conflicts.get(file.relPath);
     const slash = file.relPath.lastIndexOf("/");
     const dir = slash === -1 ? job.request.destDir : joinPath(job.request.destDir, file.relPath.slice(0, slash));
@@ -1159,6 +1641,7 @@ export class TransferQueue {
       });
     try {
       armStall();
+      if (job.journalFailed) throw new TransferJournalError("The transfer recovery record could not be saved");
       if (file.planned) await Promise.race([this.checkPrepared(job, file, finalPath, "start"), aborted]);
       await Promise.race([checkSource(), aborted]);
       if (file.checkpoint > 0) {
@@ -1187,6 +1670,18 @@ export class TransferQueue {
           aborted,
         ]);
         flight.src = src;
+        // Staging ownership is recorded before the staging file is created.
+        // Synchronous right after the abort check, so a cancel cannot slip between.
+        controller.signal.throwIfAborted();
+        const journalId = job.journalId;
+        if (journalId && file.journaledStaging !== partPath) {
+          this.journalWrite(job, () =>
+            this.journal!.updateFiles(journalId, [
+              { relPath: file.relPath, update: { state: "copying", finalPath, stagingPath: partPath } },
+            ]),
+          );
+          file.journaledStaging = partPath;
+        }
         const dst = await Promise.race([
           job.to
             .createWriteStream(partPath, verify ? 0o600 : file.mode, {
@@ -1249,6 +1744,7 @@ export class TransferQueue {
         throw new Error(`Size mismatch in staged file: ${file.relPath}`);
       }
       controller.signal.throwIfAborted();
+      let expectedDigest: string | null = null;
       if (verify) {
         flight.verification = { relPath: file.relPath, checkedBytes: 0, totalBytes: file.size * 2 };
         this.emit(job, true);
@@ -1283,6 +1779,7 @@ export class TransferQueue {
         if (sourceDigest !== destinationDigest)
           throw new TransferIntegrityError(`SHA-256 mismatch: ${file.relPath}. Retry to copy fresh content.`);
         await Promise.race([checkSource(), aborted]);
+        expectedDigest = sourceDigest;
       }
       controller.signal.throwIfAborted();
       if (!job.to.writesMeta || verify) {
@@ -1293,6 +1790,15 @@ export class TransferQueue {
         await Promise.race([this.checkPrepared(job, file, finalPath, "commit"), aborted]);
         controller.signal.throwIfAborted();
       }
+      const journalId = job.journalId;
+      if (journalId) {
+        // Commit intent before the rename; synchronous after the abort check above.
+        this.journalWrite(job, () =>
+          this.journal!.updateFiles(journalId, [
+            { relPath: file.relPath, update: { state: "commitIntent", finalPath, expectedDigest } },
+          ]),
+        );
+      }
       committing = true;
       await job.to.renameReplacing(partPath, finalPath);
       job.doneFiles++;
@@ -1301,6 +1807,18 @@ export class TransferQueue {
       file.target = undefined;
       file.checkpoint = 0;
       job.retries.delete(file.relPath);
+      if (journalId) {
+        try {
+          this.journalWrite(job, () =>
+            this.journal!.updateFiles(journalId, [
+              { relPath: file.relPath, update: { state: "completed", finalPath, stagingPath: null } },
+            ]),
+          );
+          file.journaledStaging = undefined;
+        } catch {
+          // The file is in place; the stop and its error are already reported.
+        }
+      }
     } catch (err) {
       controller.abort();
       flight.src?.destroy();
@@ -1311,9 +1829,11 @@ export class TransferQueue {
       if (
         !job.canceled &&
         !item.canceled &&
+        !job.journalFailed &&
         !committing &&
         !(err instanceof TransferIntegrityError) &&
-        !(err instanceof ComparisonChangedError)
+        !(err instanceof ComparisonChangedError) &&
+        !(err instanceof TransferJournalError)
       ) {
         if (this.sessionDown(job)) {
           this.setAutoPaused(job, true);
@@ -1332,7 +1852,7 @@ export class TransferQueue {
       else {
         this.keepRateThrough(job, item, discard);
         if (item.canceled) this.skipCanceledFile(job, file);
-        else if (!job.canceled) {
+        else if (!job.canceled && !(job.journalFailed && !committing)) {
           const message = committing
             ? `Could not confirm replacement of ${file.relPath}; check the destination before retrying. ${(err as Error).message}`
             : (err as Error).message;
@@ -1468,6 +1988,19 @@ export class TransferQueue {
     if (!job || TERMINAL_TRANSFER_STATES.includes(job.state)) return;
     const item = job.items.find((candidate) => candidate.name === name);
     if (!item || item.canceled) return;
+    // Recorded before anything stops, so a crash cannot resume a canceled item.
+    if (job.journalId && job.manifestRecorded) {
+      const journalId = job.journalId;
+      const updates = [
+        ...job.planDirs.filter((dir) => topSegment(dir) === name),
+        ...job.planFiles.filter((file) => file.item === item && !file.completed).map((file) => file.relPath),
+      ].map((relPath) => ({ relPath, update: { state: "canceled" } as const }));
+      try {
+        this.journalWrite(job, () => this.journal!.updateFiles(journalId, updates));
+      } catch {
+        // journalWrite stopped the job and reported the error.
+      }
+    }
     item.canceled = true;
     item.userPaused = false;
     item.finishedAt ??= Date.now();
@@ -1503,6 +2036,19 @@ export class TransferQueue {
   cancel(jobId: string, { silent = false }: { silent?: boolean } = {}): void {
     const job = this.jobs.get(jobId);
     if (!job || TERMINAL_TRANSFER_STATES.includes(job.state)) return;
+    if (job.journalId && this.journal) {
+      // The cancel record comes before any cleanup, so a crash during cleanup
+      // cannot bring the job back. Without it the staging files are kept.
+      try {
+        this.journal.setJobState(job.journalId, "canceled");
+      } catch (err) {
+        job.keepStaging = true;
+        job.errors.push({
+          relPath: "",
+          message: `${(err as Error).message}. Partial files were kept so this transfer can be cleaned up later.`,
+        });
+      }
+    }
     job.canceled = true;
     job.state = "canceled";
     job.finishedAt ??= Date.now();
@@ -1515,9 +2061,36 @@ export class TransferQueue {
     if (!silent) this.emit(job, true);
   }
 
+  /**
+   * Whether quitting now would save this job for the next launch: its record
+   * and full file list are saved and no journal write has failed. A job
+   * still waiting to start or still listing has no list yet, so quit cancels it.
+   */
+  private isSuspendable(job: Job): boolean {
+    return (
+      !TERMINAL_TRANSFER_STATES.includes(job.state) &&
+      !job.canceled &&
+      !!job.journalId &&
+      job.manifestRecorded &&
+      !job.journalFailed &&
+      !job.keepStaging
+    );
+  }
+
+  /** Unfinished jobs that quitting now would keep for the next launch. */
+  suspendableCount(): number {
+    return [...this.jobs.values()].filter((job) => this.isSuspendable(job)).length;
+  }
+
   /** Unfinished jobs (queued, running, paused, waiting on a conflict, cleaning up). */
   activeCount(): number {
     return this.unsettled.size;
+  }
+
+  /** True while the job with this id is queued or running (a retry counts). */
+  isUnfinished(jobId: string): boolean {
+    const job = this.jobs.get(jobId);
+    return !!job && !TERMINAL_TRANSFER_STATES.includes(job.state);
   }
 
   /** True while a job is still running or cleaning up its staging files. */
@@ -1538,6 +2111,48 @@ export class TransferQueue {
     for (const job of this.jobs.values()) {
       if (!TERMINAL_TRANSFER_STATES.includes(job.state)) this.cancel(job.id);
     }
+    return this.waitForUnsettled(timeoutMs);
+  }
+
+  /**
+   * Quit: keep what can be recovered, cancel the rest. A recoverable job stops
+   * its streams without a cancel record, and once they settle saves itself as
+   * suspended, then removes its partial files (partial bytes are never reused
+   * after a restart). Any other job is canceled and cleaned up as before.
+   * Sessions must stay connected until this settles. Bounded like shutdown;
+   * a second call only waits again.
+   */
+  async suspend(timeoutMs = SHUTDOWN_TIMEOUT_MS): Promise<{ timedOut: boolean; remaining: number; suspended: number }> {
+    this.beginShutdown();
+    let suspended = 0;
+    for (const job of this.jobs.values()) {
+      if (TERMINAL_TRANSFER_STATES.includes(job.state)) continue;
+      if (!this.isSuspendable(job)) {
+        this.cancel(job.id);
+        continue;
+      }
+      suspended++;
+      this.stopForSuspend(job);
+    }
+    const result = await this.waitForUnsettled(timeoutMs);
+    return { ...result, suspended };
+  }
+
+  /** Stop a job like cancel does, but without a cancel record: the job stays resumable. */
+  private stopForSuspend(job: Job): void {
+    job.suspended = true;
+    job.canceled = true;
+    job.state = "canceled";
+    job.finishedAt ??= Date.now();
+    this.abortInFlight(job);
+    job.conflictWaiter?.();
+    for (const wake of this.slotWaiters.splice(0)) wake();
+    for (const wake of job.resumeWaiters.splice(0)) wake();
+    this.wakeItemWaiters(job);
+    this.emit(job, true);
+  }
+
+  private async waitForUnsettled(timeoutMs: number): Promise<{ timedOut: boolean; remaining: number }> {
     const pending = [...this.unsettled];
     if (pending.length === 0) return { timedOut: false, remaining: 0 };
     let timer: NodeJS.Timeout | undefined;
@@ -1559,12 +2174,15 @@ export class TransferQueue {
   retry(jobId: string): void {
     if (this.shuttingDown) throw new Error("Crane is closing; transfers cannot be retried");
     const old = this.jobs.get(jobId);
-    if (!old || !["failed", "canceled"].includes(old.state)) return;
+    if (!old || old.suspended || !["failed", "canceled"].includes(old.state)) return;
     // A prepared copy keeps its approved list: retry never rescans or widens it.
     const job = new Job(jobId, old.request, old.prepared);
+    job.journalEndpoints = old.journalEndpoints;
     this.jobs.set(jobId, job);
     this.emit(job, true);
     job.settled = old.settled.then(() => {
+      // The retry keeps its own record; the old one is no longer resumable.
+      this.forgetJournal(old);
       for (const file of old.planFiles) {
         if (file.completed) job.previousCompleted.set(file.relPath, { size: file.size, scanMtimeMs: file.scanMtimeMs });
       }
@@ -1576,8 +2194,20 @@ export class TransferQueue {
   remove(jobId: string): void {
     const job = this.jobs.get(jobId);
     if (job && !TERMINAL_TRANSFER_STATES.includes(job.state)) this.cancel(jobId, { silent: true });
+    if (job) void job.settled.then(() => this.forgetJournal(job));
     this.jobs.delete(jobId);
     this.order = this.order.filter((id) => id !== jobId);
+  }
+
+  /** Best effort: a record that still owns staging files stays as cleanup-pending. */
+  private forgetJournal(job: Job): void {
+    // A suspended job is kept for the next launch even if its row is cleared.
+    if (!job.journalId || !this.journal || job.keepStaging || job.suspended) return;
+    try {
+      this.journal.discard(job.journalId);
+    } catch {
+      // Left for review after a restart.
+    }
   }
 
   private abortInFlight(job: Job): void {
