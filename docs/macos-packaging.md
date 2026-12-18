@@ -90,8 +90,10 @@ also pass `--config.electronDist=node_modules/electron/dist`.
 ## App icon
 
 The icon source is `build/Icon.icon` (Icon Composer, with Aqua, Dark Aqua and
-tintable appearances). Packaging never runs `actool`, so building the app does
-not require Xcode:
+tintable appearances). In Dark Aqua the background layer is hidden and the
+fill is `automatic`, so the icon sits on the same system dark background as
+Apple's icons; do not add a custom dark fill or dark background image.
+Packaging never runs `actool`, so building the app does not require Xcode:
 
 - `build/Assets.car` is the compiled catalog copied to
   `Crane.app/Contents/Resources/Assets.car`. Recompile it with the manual
