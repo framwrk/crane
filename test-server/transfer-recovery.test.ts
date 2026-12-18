@@ -334,7 +334,11 @@ async function runScenario(scenario: Scenario): Promise<void> {
       const stale = partsIn(await dest.contents()).filter((path) => !UNRELATED.includes(path));
       expect(stale.length).toBeGreaterThanOrEqual(1);
       const recorded = recordedStaging(dbFile).map((path) => relative(dest.path, path));
-      expect(recorded.sort()).toEqual(stale);
+      for (const path of stale) expect(recorded).toContain(path);
+      // A recorded path may have no file: the record is saved before the file
+      // is created, and kept until after a committed file is renamed. Recovery
+      // removes only staging files that exist.
+      for (const path of recorded) expect(path).toMatch(/^(tree\/(nested\/)?)?\.crane-[0-9a-f-]{36}\.crane-part$/);
       expect(stale).toContainEqual(expect.stringMatching(/^tree\/\.crane-[0-9a-f-]{36}\.crane-part$/));
       expect(stale[0]).toMatch(/^tree\/\.crane-[0-9a-f-]{36}\.crane-part$/);
     }
