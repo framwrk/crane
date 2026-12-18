@@ -10,7 +10,7 @@ import {
 import { type TransferEndpoint, makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { TransferJournal, TransferJournalError } from "../src/main/services/transfer/transfer-journal";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, promises as fs, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, promises as fs, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
 import Database from "better-sqlite3";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
@@ -572,6 +572,9 @@ describe("crash and restart", () => {
       {
         onStage: (path) => {
           staged = path;
+          // fs.createWriteStream opens the file later; under load the cancel can win that race,
+          // leaving no file to keep. Create it now so the staging file always exists.
+          writeFileSync(path, "");
           queueMicrotask(() => run.queue.cancel(jobId));
           return false;
         },
