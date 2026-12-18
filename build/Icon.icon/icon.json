@@ -7,9 +7,7 @@
     },
     {
       "appearance" : "dark",
-      "value" : {
-        "solid" : "srgb:0.10980,0.11373,0.12941,1.00000"
-      }
+      "value" : "automatic"
     }
   ],
   "groups" : [
@@ -89,13 +87,13 @@
             }
           ],
           "glass" : false,
-          "image-name-specializations" : [
+          "hidden-specializations" : [
             {
-              "value" : "background.png"
+              "value" : false
             },
             {
               "appearance" : "dark",
-              "value" : "background-dark.png"
+              "value" : true
             }
           ],
           "name" : "background",
@@ -105,7 +103,8 @@
               0,
               0
             ]
-          }
+          },
+          "image-name" : "background.png"
         }
       ],
       "name" : "Background",
