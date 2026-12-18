@@ -59,6 +59,10 @@ remote hosts.
   Crane resumes it with backoff after the connection returns. Large SFTP transfers keep a deep
   request pipeline in flight — so throughput is not one round trip per chunk — and resume from the
   last destination-confirmed byte. Crane abandons stalled channels after the stall timeout and marks the transfer failed so it can be retried.
+- **Transfers survive a quit or crash:** copies between local folders and saved SFTP, SCP, FTP, or
+  FTPS servers are listed under **Interrupted transfers** on the next launch. Review checks the
+  files already copied by checksum, and Resume copies only the rest, restarting interrupted files
+  from the beginning. See [Transfer recovery](docs/transfer-recovery.md).
 - **Keyboard-first:** F5 to copy across panes, F6 to move between local panes, ⌘K to connect, Return to rename, ⌘⌫
   to move files to the Trash, and ⌘⇧. for hidden files. Every shortcut is customizable in Settings →
   Keybindings. The full list, including the known limitations, is in [FEATURES.md](FEATURES.md).
@@ -298,7 +302,13 @@ With the local test servers running, `bun run server:verify:transfers` exercises
 over SFTP, FTP, and FTPS with application SHA-256 verification enabled before replacement, and
 independently compares SHA-256 hashes after downloading. It also checks overwrites
 and same-session remote copies with concurrency set to one. Set `CRANE_TEST_DISCONNECT=1` to also
-force a real SSH disconnect in the SFTP test and check automatic recovery.
+force a real SSH disconnect in the SFTP test and check automatic recovery. It then runs the
+restart-recovery scenarios in `test-server/transfer-recovery.test.ts`: a child process is quit or
+killed mid-copy, and a new process with new sessions reviews and resumes the transfer, for uploads,
+downloads, and server-to-server copies. `bun run test:scp` runs the same scenarios for SCP. Run them
+alone with `CRANE_TEST_SERVERS=1 bun test test-server/transfer-recovery.test.ts`; it covers SFTP,
+FTP, and FTPS unless `CRANE_RECOVERY_PROTOCOLS` lists others (for example `scp`, with the `scp`
+profile running).
 
 FTP/FTPS data streams that close prematurely during a server interruption use the same bounded
 retry policy as other lost connections; staged writes preserve the existing destination until
