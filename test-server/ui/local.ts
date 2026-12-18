@@ -1,7 +1,8 @@
 import { type ElectronUI, button, delay, dialogInput, grid, pane, row, runSwift, until, withDesktopFocus } from "./electron";
-import { chmod, cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, open, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
+import { createReadStream } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { release } from "node:os";
@@ -1445,8 +1446,8 @@ export function localCases(root: string): Case[] {
           const dest = join(dir, "dest");
           await mkdir(source, { recursive: true });
           await mkdir(join(dest, "other"), { recursive: true });
-          const files: Record<string, Buffer> = { "one.txt": randomBytes(4096), "big.bin": randomBytes(96 * 1024 * 1024) };
-          for (const [name, data] of Object.entries(files)) await writeFile(join(source, name), data);
+          await writeFile(join(source, "one.txt"), randomBytes(4096));
+          await sparseFile(join(source, "big.bin"), LARGE_LOCAL_BYTES, randomBytes(1024 * 1024));
           // Partial files the job doesn't own, in the destination and a sibling folder.
           await writeFile(join(dest, UNRELATED_PART), "not ours");
           await writeFile(join(dest, "other", UNRELATED_PART), "not ours either");
@@ -1496,8 +1497,8 @@ export function localCases(root: string): Case[] {
           await ui.start();
           await reviewAndResumeInterrupted(ui, { title: "one.txt and 1 more", files: 2, staleParts: stale.length });
 
-          for (const [name, data] of Object.entries(files))
-            assert.equal(await sha256(join(dest, name)), createHash("sha256").update(data).digest("hex"), `${name} matches`);
+          for (const name of ["one.txt", "big.bin"])
+            assert.equal(await sha256(join(dest, name)), await sha256(join(source, name)), `${name} matches`);
           assert.deepEqual(await partFiles(dest), unrelated, "only partial files the job doesn't own remain");
           assert.deepEqual((await readdir(dest)).sort(), [UNRELATED_PART, "big.bin", "one.txt", "other"].sort());
           assert.deepEqual(await partFiles(source), [], "the source has no partial files");
@@ -1512,8 +1513,9 @@ async function pausedLocalCopy(ui: ElectronUI, dir: string): Promise<{ id: strin
   const dest = join(dir, "dest");
   await mkdir(source, { recursive: true });
   await mkdir(dest, { recursive: true });
-  // Throttle temporarily when no speed limit is active so a small 16 MiB file
-  // stays in flight long enough to stage `.crane-part` and pause reliably.
+  // The speed limit paces only server sides, so a local copy runs at disk speed.
+  // A large sparse source keeps it in flight long enough to see its `.crane-part`
+  // and pause it; the throttle below only keeps the panel's gauge state as before.
   const currentPrefs = (
     await ui.call("Runtime.evaluate", {
       expression: "window.crane.prefs.get()",
@@ -1529,8 +1531,7 @@ async function pausedLocalCopy(ui: ElectronUI, dir: string): Promise<{ id: strin
     });
   }
   try {
-    const sizeMiB = throttledHere ? 16 : 32;
-    await writeFile(join(source, "big.bin"), Buffer.alloc(sizeMiB * 1024 * 1024, 7));
+    await sparseFile(join(source, "big.bin"), LARGE_LOCAL_BYTES);
     const request = {
       from: { kind: "local" },
       to: { kind: "local" },
@@ -1549,6 +1550,8 @@ async function pausedLocalCopy(ui: ElectronUI, dir: string): Promise<{ id: strin
       async () => (await readdir(dest)).some((name) => name.endsWith(".crane-part")),
       "staged .crane-part before pausing",
       20000,
+      true,
+      5,
     );
     await ui.call("Runtime.evaluate", {
       expression: `window.crane.transfer.pause(${JSON.stringify(id)})`,
@@ -1589,9 +1592,27 @@ export async function partFiles(dir: string): Promise<string[]> {
 }
 
 export async function sha256(path: string): Promise<string> {
-  return createHash("sha256")
-    .update(await readFile(path))
-    .digest("hex");
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
+/**
+ * Size of the source file for local copies that must still be running when the
+ * test pauses them. Local copies are never rate limited, so the file must be big
+ * enough that disk speed alone keeps the `.crane-part` visible for a while.
+ */
+const LARGE_LOCAL_BYTES = 1024 * 1024 * 1024;
+
+/** Creates a sparse file of `bytes` that costs no disk space until copied, optionally starting with `head`. */
+async function sparseFile(path: string, bytes: number, head?: Buffer): Promise<void> {
+  const file = await open(path, "w");
+  try {
+    if (head) await file.write(head, 0, head.length, 0);
+    await file.truncate(bytes);
+  } finally {
+    await file.close();
+  }
 }
 
 /**
