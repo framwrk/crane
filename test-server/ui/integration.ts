@@ -1,7 +1,17 @@
-import { type Case, comparison, comparisonRow, copyComparison, openComparison } from "./local";
+import {
+  type Case,
+  UNRELATED_PART,
+  comparison,
+  comparisonRow,
+  copyComparison,
+  interruptCrane,
+  openComparison,
+  partFiles,
+  reviewAndResumeInterrupted,
+} from "./local";
 import { type ElectronUI, button, delay, field, grid, pane, row, runSwift, until, withDesktopFocus } from "./electron";
 import { type Protocol, type Servers, protocols } from "./servers";
-import { appendFile, chmod, mkdir, open, readFile, readdir, stat, truncate, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, open, readFile, readdir, rm, stat, truncate, utimes, writeFile } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, mkdirSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -130,8 +140,15 @@ async function finishConnect(ui: ElectronUI, id = "right"): Promise<void> {
   await ui.wait(`${connected(id)} && !document.querySelector('[role=dialog]')`, "connection complete", 25000);
   await ui.wait(`!!${grid(id)} && ${pane(id)}?.getAttribute('aria-busy')!=='true'`, "initial remote listing", 20000);
 }
-async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", auth = "password"): Promise<void> {
-  const key = `${p}:${auth}`;
+async function connect(
+  ui: ElectronUI,
+  s: Servers,
+  p: Protocol,
+  id = "right",
+  auth = "password",
+  saveFavorite = false,
+): Promise<void> {
+  const key = `${p}:${auth}${saveFavorite ? ":favorite" : ""}`;
   if (activeConn(ui).get(id) === key && (await ui.read(connected(id)))) {
     const target = s.remote(p);
     const current = await ui.read<string>(
@@ -153,6 +170,7 @@ async function connect(ui: ElectronUI, s: Servers, p: Protocol, id = "right", au
   if (await ui.read(`!!${collapseTransfers}`)) await ui.click(collapseTransfers);
   await ui.key("k", 4);
   await form(ui, s, p, auth);
+  if (saveFavorite) await ui.click("document.querySelector('label[for=\"connect-add-favorite\"]')");
   if (p === "ftps")
     await ui.read(`document.querySelector('[role=checkbox][aria-label="Verify TLS certificate"]')?.click();true`);
   await clickControl(ui, "Connect");
@@ -293,6 +311,99 @@ async function nativeFavorite(ui: ElectronUI, name: string, action: string): Pro
     runSwift("test-server/ui/native-menu.swift", [String(ui.child!.pid), action], 30000);
   });
 }
+type RecoverySide = Protocol | "local";
+
+/**
+ * One relaunch scenario: copies a folder between favorites (or the local disk)
+ * through the panes, ends Crane mid-file, relaunches with the same profile and
+ * resumes from the Interrupted transfers list. Hashes and folder contents are
+ * checked on disk, and partial files the job doesn't own must survive.
+ */
+async function recoveryRound(
+  ui: ElectronUI,
+  s: Servers,
+  root: string,
+  from: RecoverySide,
+  to: RecoverySide,
+  how: "quit" | "kill",
+): Promise<void> {
+  const tag = `${from}-${to}-${how}`;
+  const folder = `recovery-${tag}`;
+  const local = join(root, "recovery", tag);
+  const srcRoot = from === "local" ? join(local, "source") : s.path(from);
+  const destRoot = to === "local" ? join(local, "dest") : s.path(to);
+  const src = join(srcRoot, folder);
+  const dest = join(destRoot, folder);
+  const others = join(destRoot, `other-${tag}`);
+  const unrelated = [join(destRoot, UNRELATED_PART), join(others, UNRELATED_PART)];
+  await mkdir(src, { recursive: true });
+  await mkdir(others, { recursive: true });
+  await writeFile(join(src, "one.txt"), randomBytes(4096));
+  await large(join(src, "big.bin"), 8);
+  for (const part of unrelated) await writeFile(part, `not ours: ${part}`);
+  const favoritesBefore = new Set(
+    ((
+      await ui.call("Runtime.evaluate", {
+        expression: "window.crane.favorites.list().then(f=>f.map(x=>x.id))",
+        awaitPromise: true,
+        returnByValue: true,
+      })
+    ).result?.value ?? []) as string[],
+  );
+  try {
+    // Fresh panes: the left one local at the local side, servers saved as favorites.
+    if (await ui.read(connected("left"))) await disconnect(ui, "left");
+    await disconnect(ui, "right");
+    await ui.go(from === "local" ? srcRoot : destRoot);
+    if (from === "local") await connect(ui, s, to as Protocol, "right", "password", true);
+    else if (to === "local") await connect(ui, s, from, "right", "password", true);
+    else {
+      await connect(ui, s, to, "right", "password", true);
+      await connect(ui, s, from, "left", "password", true);
+    }
+    await setThrottle(ui, 1);
+    await copy(ui, folder, from !== "local" && to === "local" ? "right" : "left");
+    await until(
+      async () => {
+        const names = await readdir(dest).catch(() => [] as string[]);
+        if (!names.includes("one.txt")) return false;
+        const parts = names.filter((n) => n.endsWith(".crane-part"));
+        return (await Promise.all(parts.map((n) => stat(join(dest, n))))).some((st) => st.size > 0);
+      },
+      `${tag}: one.txt copied and big.bin staging`,
+      30000,
+    );
+    await interruptCrane(ui, how);
+    activeConn(ui).clear();
+
+    const stale = await partFiles(dest);
+    if (how === "quit") assert.deepEqual(stale, [], `${tag}: quitting removes the job's own partial files`);
+    else assert.ok(stale.length >= 1, `${tag}: the forced kill left the job's partial file`);
+    for (const part of unrelated) assert.equal(await readFile(part, "utf8"), `not ours: ${part}`, `${tag}: ${part} kept`);
+
+    await ui.start();
+    await setThrottle(ui, null);
+    await reviewAndResumeInterrupted(ui, { title: folder, files: 2, staleParts: stale.length });
+
+    assert.deepEqual((await readdir(dest)).sort(), ["big.bin", "one.txt"], `${tag}: destination folder contents`);
+    for (const name of ["one.txt", "big.bin"])
+      assert.equal(await hash(join(dest, name)), await hash(join(src, name)), `${tag}: ${name} hash`);
+    assert.deepEqual(await partFiles(src), [], `${tag}: no partial files at the source`);
+    for (const part of unrelated) assert.equal(await readFile(part, "utf8"), `not ours: ${part}`, `${tag}: ${part} kept`);
+  } finally {
+    await setThrottle(ui, null).catch(() => undefined);
+    await ui
+      .call("Runtime.evaluate", {
+        expression: `window.crane.favorites.list().then(async f=>{for(const x of f)if(!${JSON.stringify([...favoritesBefore])}.includes(x.id))await window.crane.favorites.remove(x.id)})`,
+        awaitPromise: true,
+      })
+      .catch(() => undefined);
+    // Leave no partial files behind for other cases' staging checks on the shared servers.
+    for (const path of [...unrelated, others, src, dest])
+      await rm(path, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 export function integrationCases(root: string, s: Servers): Case[] {
   const source = join(root, "source");
   const download = join(root, "download");
@@ -1347,6 +1458,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         expression: "window.crane.prefs.set({ speedLimitEnabled: true, speedLimitMBps: 1 })",
         awaitPromise: true,
       });
+      let pausedId: string | undefined;
       try {
         await ui.key("F5");
         // Pause through the transfer API: the job can finish before a pointer
@@ -1358,6 +1470,7 @@ export function integrationCases(root: string, s: Servers): Case[] {
         });
         const pausedJob = (paused.result?.value ?? {}) as { id?: string };
         assert.ok(pausedJob.id, "the upload is running and paused");
+        pausedId = pausedJob.id;
 
         await ui.button("Open New Local Pane");
         await ui.wait("document.body.innerText.includes('Disconnect from 127.0.0.1?')", "confirm with a paused upload");
@@ -1374,14 +1487,38 @@ export function integrationCases(root: string, s: Servers): Case[] {
           "server replaced",
         );
       } finally {
-        // A failed case must not throttle every later transfer.
+        // A failed case must not throttle every later transfer, and the paused upload,
+        // left waiting for its disconnected server, must not linger into later cases.
         await ui
           .call("Runtime.evaluate", {
-            expression: "window.crane.prefs.set({ speedLimitEnabled: false })",
+            expression: `(async()=>{await window.crane.prefs.set({ speedLimitEnabled: false });${
+              pausedId ? `await window.crane.transfer.cancel(${JSON.stringify(pausedId)});` : ""
+            }})()`,
             awaitPromise: true,
           })
           .catch(() => undefined);
       }
+    },
+  ]);
+  // Relaunch scenarios last: they leave unrelated partial files on the servers while
+  // they run, and the full suite schedules them after the other lanes finish.
+  for (const [p, upload, download] of [
+    ["sftp", "quit", "kill"],
+    ["ftp", "kill", "quit"],
+    ["ftps", "quit", "kill"],
+  ] as const)
+    cases.push([
+      `transfer recovery: ${p} upload after a ${upload} and download after a ${download} resume on relaunch`,
+      async (ui) => {
+        await recoveryRound(ui, s, root, "local", p, upload);
+        await recoveryRound(ui, s, root, p, "local", download);
+      },
+    ]);
+  cases.push([
+    "transfer recovery: server to server resumes after a quit and after a forced kill",
+    async (ui) => {
+      await recoveryRound(ui, s, root, "sftp", "ftp", "quit");
+      await recoveryRound(ui, s, root, "ftps", "sftp", "kill");
     },
   ]);
   return cases;

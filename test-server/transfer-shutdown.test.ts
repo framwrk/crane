@@ -1,9 +1,13 @@
+import Database from "better-sqlite3";
+import type { JournalEndpoint } from "../src/shared/transfer/transfer-recovery.types";
 import { Readable } from "node:stream";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import type { TransferEndpoint } from "../src/main/services/transfer/transfer-endpoint";
+import { TransferJournal } from "../src/main/services/transfer/transfer-journal";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
+import { initializeDatabase } from "../src/main/services/database-schema";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { test } from "bun:test";
 import { tmpdir } from "node:os";
@@ -43,7 +47,7 @@ async function fixture(): Promise<Fixture> {
   return { root, source, dest, local, cleanup: () => fs.rm(root, { recursive: true, force: true }) };
 }
 
-function harness(source: TransferEndpoint, dest: TransferEndpoint): TransferQueue {
+function harness(source: TransferEndpoint, dest: TransferEndpoint, journal: TransferJournal | null = null): TransferQueue {
   const queue = new TransferQueue(
     sessions,
     {
@@ -52,6 +56,9 @@ function harness(source: TransferEndpoint, dest: TransferEndpoint): TransferQueu
     },
     3,
     (_sessions, ref) => (ref.kind === "local" ? source : dest),
+    undefined,
+    undefined,
+    journal,
   );
   return queue;
 }
@@ -250,6 +257,99 @@ test("activeCount includes a job waiting on a conflict", async () => {
     queue.resolveConflict(conflictJobId, "skip", true);
     await queue.shutdown();
     assert.equal(queue.activeCount(), 0);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+const UNRELATED_PART = ".crane-00000000-0000-4000-8000-000000000000.crane-part";
+const LOCAL: JournalEndpoint = { kind: "local" };
+
+/** A transfer journal in the fixture's own database file. */
+function openJournal(f: Fixture): { db: Database.Database; journal: TransferJournal } {
+  const db = new Database(`${f.root}/crane.db`);
+  initializeDatabase(db);
+  return { db, journal: new TransferJournal(db, { listFavorites: () => [] }) };
+}
+
+function savedStates(db: Database.Database): string[] {
+  return (db.prepare("SELECT state FROM transfer_jobs").all() as { state: string }[]).map((row) => row.state);
+}
+
+/** Stop the queue mid-file, as quit (suspend) or window close (shutdown) does, with one journaled job. */
+async function stopJournaledMidFile(
+  f: Fixture,
+  stop: (queue: TransferQueue) => Promise<ShutdownResult & { suspended?: number }>,
+  options: { recoverable: boolean },
+): Promise<{ queue: TransferQueue; db: Database.Database; id: string; result: ShutdownResult & { suspended?: number } }> {
+  await fs.writeFile(`${f.source}/a`, Buffer.alloc(CHUNK * 2, 27));
+  await fs.writeFile(`${f.dest}/${UNRELATED_PART}`, "someone else's partial file");
+  const { db, journal } = openJournal(f);
+  const control: { queue?: TransferQueue; stopping?: ReturnType<typeof stop>; release?: () => void } = {};
+  const halfway = new Promise<void>((resolve) => (control.release = resolve));
+  const source = stopAtHalfChunk(f.local, () => {
+    control.stopping = stop(control.queue!);
+    control.release?.();
+  });
+  const queue = harness(source, f.local, journal);
+  control.queue = queue;
+  const id = queue.enqueue(
+    { from: { kind: "local" }, to: { kind: "local" }, sourceBase: f.source, destDir: f.dest, names: ["a"] },
+    options.recoverable ? { journal: { from: LOCAL, to: LOCAL } } : { notRecoverable: { code: "unsavedSession" } },
+  );
+  await halfway;
+  return { queue, db, id, result: await control.stopping! };
+}
+
+test("quit mid-file keeps a journaled job and removes only its own staging file", async () => {
+  const f = await fixture();
+  try {
+    const { queue, db, id, result } = await stopJournaledMidFile(f, (queue) => queue.suspend(), { recoverable: true });
+    assert.deepEqual(result, { timedOut: false, remaining: 0, suspended: 1 });
+    assert.equal(queue.activeCount(), 0);
+    const snapshot = queue.snapshots().find((job) => job.id === id)!;
+    assert.equal(snapshot.suspended, true);
+    assert.deepEqual(savedStates(db), ["suspended"]);
+    assert.deepEqual(await fs.readdir(f.dest), [UNRELATED_PART], "only the job's staging file goes");
+    // Quit keeps the queue sealed; even reopened, a suspended job is never retried in this run.
+    assert.throws(() => queue.retry(id), /Crane is closing/);
+    queue.endShutdown();
+    queue.retry(id);
+    assert.equal(queue.activeCount(), 0);
+    assert.equal(queue.snapshots().find((job) => job.id === id)?.suspended, true);
+    assert.deepEqual(await queue.shutdown(), { timedOut: false, remaining: 0 });
+    assert.deepEqual(savedStates(db), ["suspended"]);
+    db.close();
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("quit mid-file cancels a job that can't be recovered, as before", async () => {
+  const f = await fixture();
+  try {
+    const { queue, db, id, result } = await stopJournaledMidFile(f, (queue) => queue.suspend(), { recoverable: false });
+    assert.deepEqual(result, { timedOut: false, remaining: 0, suspended: 0 });
+    assert.equal(queue.snapshots().find((job) => job.id === id)?.state, "canceled");
+    assert.deepEqual(savedStates(db), []);
+    assert.deepEqual(await fs.readdir(f.dest), [UNRELATED_PART]);
+    db.close();
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("closing the window mid-file cancels a journaled job and leaves nothing to recover", async () => {
+  const f = await fixture();
+  try {
+    const { queue, db, id, result } = await stopJournaledMidFile(f, (queue) => queue.shutdown(), { recoverable: true });
+    assert.deepEqual(result, { timedOut: false, remaining: 0 });
+    const snapshot = queue.snapshots().find((job) => job.id === id)!;
+    assert.equal(snapshot.state, "canceled");
+    assert.equal(snapshot.suspended, undefined);
+    assert.ok(!savedStates(db).includes("suspended"));
+    assert.deepEqual(await fs.readdir(f.dest), [UNRELATED_PART]);
+    db.close();
   } finally {
     await f.cleanup();
   }

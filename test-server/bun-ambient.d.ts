@@ -18,17 +18,27 @@ interface BunFile {
 interface BunSpawnOptions {
   cwd?: string;
   env?: Record<string, string | undefined>;
-  stdin?: "inherit" | "pipe" | "ignore" | null;
+  stdin?: "inherit" | "pipe" | "ignore" | Blob | null;
   stdout?: "inherit" | "pipe" | "ignore" | null;
   stderr?: "inherit" | "pipe" | "ignore" | null;
   timeout?: number;
 }
 
+interface BunFileSink {
+  write(data: string | Uint8Array): number;
+  flush(): number | Promise<number>;
+  end(): number | Promise<number>;
+}
+
 interface BunSubprocess {
+  readonly pid: number;
+  /** Present when spawned with `stdin: "pipe"`. */
+  readonly stdin: BunFileSink | null;
   readonly stdout: ReadableStream<Uint8Array> | null;
   readonly stderr: ReadableStream<Uint8Array> | null;
   readonly exited: Promise<number>;
   readonly exitCode: number | null;
+  readonly signalCode: NodeJS.Signals | null;
   kill(signal?: number | NodeJS.Signals): void;
 }
 

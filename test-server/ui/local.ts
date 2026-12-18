@@ -1,5 +1,6 @@
 import { type ElectronUI, button, delay, dialogInput, grid, pane, row, runSwift, until, withDesktopFocus } from "./electron";
 import { chmod, cp, mkdir, readFile, readdir, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -1435,6 +1436,74 @@ export function localCases(root: string): Case[] {
         }
       },
     ],
+    [
+      "transfer recovery: quit and forced kill keep a local copy that resumes after relaunch with the same profile",
+      async (ui) => {
+        for (const how of ["quit", "kill"] as const) {
+          const dir = join(root, `recovery-${how}`);
+          const source = join(dir, "source");
+          const dest = join(dir, "dest");
+          await mkdir(source, { recursive: true });
+          await mkdir(join(dest, "other"), { recursive: true });
+          const files: Record<string, Buffer> = { "one.txt": randomBytes(4096), "big.bin": randomBytes(96 * 1024 * 1024) };
+          for (const [name, data] of Object.entries(files)) await writeFile(join(source, name), data);
+          // Partial files the job doesn't own, in the destination and a sibling folder.
+          await writeFile(join(dest, UNRELATED_PART), "not ours");
+          await writeFile(join(dest, "other", UNRELATED_PART), "not ours either");
+          const unrelated = [UNRELATED_PART, join("other", UNRELATED_PART)].sort();
+
+          // The speed limit paces only server sides, so pause the local copy mid-file
+          // (as the quit case does) to keep it unfinished when Crane goes away.
+          const request = {
+            from: { kind: "local" },
+            to: { kind: "local" },
+            sourceBase: source,
+            destDir: dest,
+            names: ["one.txt", "big.bin"],
+          };
+          const enqueued = await ui.call("Runtime.evaluate", {
+            expression: `window.crane.transfer.enqueue(${JSON.stringify(request)})`,
+            awaitPromise: true,
+            returnByValue: true,
+          });
+          const id = enqueued.result?.value;
+          assert.equal(typeof id, "string", "transfer enqueued");
+          await until(
+            async () =>
+              (await readdir(dest)).includes("one.txt") && (await partFiles(dest)).some((p) => !unrelated.includes(p)),
+            "one.txt copied and big.bin staging",
+            20000,
+            true,
+            5,
+          );
+          await ui.call("Runtime.evaluate", {
+            expression: `window.crane.transfer.pause(${JSON.stringify(id)})`,
+            awaitPromise: true,
+          });
+          const state = await ui.call("Runtime.evaluate", {
+            expression: `window.crane.transfer.snapshots().then(jobs=>jobs.find(j=>j.id===${JSON.stringify(id)})?.state)`,
+            awaitPromise: true,
+            returnByValue: true,
+          });
+          assert.ok(!["completed", "failed", "canceled"].includes(String(state.result?.value)), "the copy is unfinished");
+          await interruptCrane(ui, how);
+
+          const parts = await partFiles(dest);
+          const stale = parts.filter((p) => !unrelated.includes(p));
+          if (how === "quit") assert.deepEqual(parts, unrelated, "quitting removes only the job's own partial file");
+          else assert.equal(stale.length, 1, `the forced kill left the job's partial file (${parts})`);
+
+          await ui.start();
+          await reviewAndResumeInterrupted(ui, { title: "one.txt and 1 more", files: 2, staleParts: stale.length });
+
+          for (const [name, data] of Object.entries(files))
+            assert.equal(await sha256(join(dest, name)), createHash("sha256").update(data).digest("hex"), `${name} matches`);
+          assert.deepEqual(await partFiles(dest), unrelated, "only partial files the job doesn't own remain");
+          assert.deepEqual((await readdir(dest)).sort(), [UNRELATED_PART, "big.bin", "one.txt", "other"].sort());
+          assert.deepEqual(await partFiles(source), [], "the source has no partial files");
+        }
+      },
+    ],
   ];
 }
 
@@ -1505,6 +1574,91 @@ async function pausedLocalCopy(ui: ElectronUI, dir: string): Promise<{ id: strin
         .catch(() => undefined);
     }
   }
+}
+
+/** A `.crane-part` name no transfer job owns; recovery must never remove it. */
+export const UNRELATED_PART = ".crane-00000000-0000-4000-8000-000000000000.crane-part";
+
+/** Every `.crane-part` file under `dir`, as paths relative to it. */
+export async function partFiles(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((e) => e.isFile() && e.name.endsWith(".crane-part"))
+    .map((e) => join(e.parentPath, e.name).slice(dir.length + 1))
+    .sort();
+}
+
+export async function sha256(path: string): Promise<string> {
+  return createHash("sha256")
+    .update(await readFile(path))
+    .digest("hex");
+}
+
+/**
+ * Ends this harness's Crane mid-transfer, either through ⌘Q and the quit prompt
+ * (the job is kept for next launch) or by force-killing its own process.
+ */
+export async function interruptCrane(ui: ElectronUI, how: "quit" | "kill"): Promise<void> {
+  if (how === "kill") {
+    await ui.kill();
+    assert.equal(ui.child?.signalCode, "SIGKILL", "Crane was force-killed");
+    return;
+  }
+  await ui.nativeAsync('keystroke "q" using command down');
+  await ui.wait("document.body.innerText.includes('Quit Crane?')", "quit confirmation");
+  await ui.wait("document.body.innerText.includes('keeps it for next launch')", "quit keeps the transfer");
+  await ui.button("Quit", "document.querySelector('[role=dialog]')");
+  await until(async () => ui.child?.exitCode !== null, "Crane quit", 15000);
+  assert.equal(ui.child?.exitCode, 0, "Crane quit cleanly");
+}
+
+/**
+ * Relaunched with the same profile: reviews the one interrupted transfer through
+ * its row and dialog, checks the summary, resumes it and waits for it to finish.
+ */
+export async function reviewAndResumeInterrupted(
+  ui: ElectronUI,
+  expected: { title: string; files: number; staleParts: number },
+): Promise<void> {
+  const section = "document.querySelector('[data-interrupted-transfers]')";
+  await ui.wait(`${section}?.querySelectorAll('[data-interrupted-row]').length===1`, "one interrupted transfer listed", 20000);
+  assert.ok(
+    (await ui.read<string>(`${section}.innerText`)).includes(expected.title),
+    `interrupted row names ${expected.title}`,
+  );
+  await ui.button("Review", section);
+  await ui.wait("!!document.querySelector('[data-recovery-total=\"kept\"]')", "recovery review summary", 60000);
+  const dialog = await ui.read<{ title: string; text: string; kept: string; copy: string; decide: string }>(
+    `(()=>{const d=document.querySelector('[role=dialog]');const t=k=>d.querySelector('[data-recovery-total="'+k+'"]').innerText.trim();return {title:d.querySelector('h2')?.innerText.trim(),text:d.innerText,kept:t('kept'),copy:t('copy'),decide:t('decide')}})()`,
+  );
+  assert.equal(dialog.title, `Resume “${expected.title}”`);
+  const kept = Number(dialog.kept.split(" ")[0]);
+  const copy = Number(dialog.copy.split(" ")[0]);
+  assert.ok(copy >= 1, `the unfinished file is copied again (${dialog.copy})`);
+  assert.equal(kept + copy, expected.files, `every file is kept or copied (${dialog.kept} / ${dialog.copy})`);
+  assert.equal(dialog.decide, "0", "no conflicts to decide");
+  if (expected.staleParts > 0)
+    assert.ok(
+      dialog.text.includes(`Resuming first removes ${expected.staleParts} partial`),
+      "the review lists the interrupted run's partial files",
+    );
+  else assert.ok(!dialog.text.includes("Resuming first removes"), "a clean quit leaves no partial files to remove");
+  await ui.button("Resume", "document.querySelector('[role=dialog]')");
+  await ui.wait(`!document.querySelector('[role=dialog]') && !(${section})`, "resumed and no longer interrupted", 30000);
+  await until(
+    async () => {
+      const result = await ui.call("Runtime.evaluate", {
+        expression: "window.crane.transfer.snapshots().then(jobs=>jobs.map(j=>j.state))",
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      const states = result.result?.value as string[] | undefined;
+      if (states?.some((s) => s === "failed" || s === "canceled")) throw new Error(`resumed job ended ${states}`);
+      return !!states?.length && states.every((s) => s === "completed");
+    },
+    "resumed transfer completed",
+    120000,
+  );
 }
 
 async function waitForWindowClose(ui: ElectronUI): Promise<void> {

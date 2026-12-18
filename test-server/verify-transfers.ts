@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
+import { runRecoveryScenarios } from "./recovery-scenarios";
 import { tmpdir } from "node:os";
 
 const CHUNK = 8 * 1024 * 1024;
@@ -153,4 +154,9 @@ try {
   sessions.disconnectAll();
   await fs.rm(root, { recursive: true, force: true });
 }
+// Quit or kill mid-copy, then recover in a new process, between the local disk and
+// each server and between servers. A CRANE_TEST_PROTOCOL filter keeps only its own.
+await runRecoveryScenarios(
+  process.env.CRANE_TEST_PROTOCOL ? [process.env.CRANE_TEST_PROTOCOL] : profiles.map((profile) => profile.protocol),
+);
 console.log("Transfer queue integration verification passed.");
