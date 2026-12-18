@@ -96,15 +96,17 @@ else
   die "asar CLI is not available to inspect $asar_path"
 fi
 
+# Project files must stay out of the archive root. Only the root is checked:
+# production dependencies legitimately ship their own scripts/ and src/ folders.
 for forbidden in \
-  "/.agents/" \
-  "/test-server/" \
-  "/scripts/" \
-  "/docs/" \
-  "/src/" \
-  "/docker-compose.yml"; do
-  if printf '%s\n' "$asar_list" | grep -Fq "$forbidden"; then
-    die "forbidden path '$forbidden' found in $asar_path"
+  ".agents" \
+  "test-server" \
+  "scripts" \
+  "docs" \
+  "src" \
+  "docker-compose.yml"; do
+  if printf '%s\n' "$asar_list" | awk -v p="/$forbidden" '$0 == p || index($0, p "/") == 1 { found = 1 } END { exit !found }'; then
+    die "forbidden path '/$forbidden' found in $asar_path"
   fi
 done
 

@@ -83,9 +83,12 @@ describe("Q27: Consistent release artifacts and verification script", () => {
       expect(script).toContain(key);
     }
     expect(script).toContain("app.asar");
-    for (const forbidden of [".agents/", "test-server/", "scripts/", "docs/", "docker-compose.yml"]) {
-      expect(script).toContain(forbidden);
+    for (const forbidden of [".agents", "test-server", "scripts", "docs", "src", "docker-compose.yml"]) {
+      expect(script).toContain(`"${forbidden}"`);
     }
+    // Forbidden paths are matched at the archive root only, so dependencies'
+    // own scripts/ and src/ folders under node_modules do not fail a release.
+    expect(script).toContain('index($0, p "/") == 1');
   });
 });
 
