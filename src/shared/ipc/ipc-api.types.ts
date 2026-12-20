@@ -27,6 +27,7 @@ import type { UpdateDownloadState, UpdateInfo } from "../update/update.types";
 import type { AppInfo } from "../app/app.types";
 import type { Preferences } from "../prefs/prefs.types";
 import type { SizeTarget } from "../fs/fs.types";
+import type { WhatsNewPending } from "../changelog/changelog.types";
 
 /** How the File → Disconnect from Server item was invoked. */
 export interface CloseRequestPayload {
@@ -224,6 +225,10 @@ export interface CraneApi {
     revealLog(): Promise<void>;
     /** Absolute path of the SQLite file, so it can be opened outside Crane. */
     databasePath(): Promise<string>;
+    /** Post-update release notes due at this launch, or null. */
+    whatsNewPending(): Promise<WhatsNewPending | null>;
+    /** Record that the post-update notes were shown. */
+    whatsNewSeen(): Promise<void>;
     onUpdateAvailable(cb: (info: UpdateInfo) => void): () => void;
     /** Subscribe to in-app DMG download progress; returns unsubscribe. */
     onUpdateDownloadState(cb: (state: UpdateDownloadState) => void): () => void;

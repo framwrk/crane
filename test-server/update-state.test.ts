@@ -16,6 +16,7 @@ const info = (version = "0.12.0"): UpdateInfo => ({
   url: `https://github.com/framwrk/crane/releases/tag/v${version}`,
   prerelease: false,
   dmgUrl: `https://github.com/framwrk/crane/releases/download/v${version}/crane-${version}.dmg`,
+  notes: null,
 });
 
 const idle = (result: "unknown" | "current" | "failed" = "unknown", error?: string): UpdateUiState => ({

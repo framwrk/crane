@@ -802,7 +802,7 @@ opens from the results. Back and Forward in the title row track pages visited si
 opened; closing Settings resets that history. **⌘[** and **⌘]** also move Back and Forward. Escape
 closes a nested dialog, cancels a shortcut recording or inline confirmation, clears a search, then
 closes Settings, one layer at a time. The pages are General, Appearance, Favorites, Transfers,
-Keybindings, Updates, Advanced, and About.
+Keybindings, Updates, Advanced, What’s New, and About.
 
 ### General
 
@@ -937,6 +937,14 @@ and **Cancel** stops it. The two switches below control automatic checks.
 **Database path** lets you copy or reveal the SQLite file containing favorites, preferences, host
 keys, and diagnostic transfer history. The history is not a resumable queue.
 
+### What’s New
+
+What’s New shows the release notes for the installed version, with every earlier version below it
+as a row that expands. The notes come from `CHANGELOG.md`, bundled into the app at build time, so they
+match the installed build and need no network. When an update is available, an **Available Update**
+section at the top shows its notes from the GitHub release, with the same update button as
+[Updates](#updates); a release without changelog notes links to its GitHub page instead.
+
 ### About
 
 The About tab shows the Crane version and description, then links to the GitHub repository,
@@ -980,6 +988,11 @@ active transfers, waits briefly for cleanup, then quits Crane; finish transfers 
 downloaded file is missing or changed, the button returns to Download so it can be fetched again.
 If the image cannot be opened, Crane stays running with the ready state and an explanatory tooltip.
 If a release has no disk image, the button opens the release page.
+
+At the first launch after an update, a sheet shows up to three changes from the new version and
+notes how many more there are and how many versions were skipped. **Continue** or Escape dismisses
+it, and **See All Changes** opens Settings → What’s New. It appears once per version and never on
+a fresh install or a downgrade.
 
 ---
 

@@ -9,6 +9,7 @@ const info: UpdateInfo = {
   url: "https://github.com/framwrk/crane/releases/tag/v0.12.0",
   prerelease: false,
   dmgUrl: "https://github.com/framwrk/crane/releases/download/v0.12.0/crane-0.12.0.dmg",
+  notes: null,
 };
 
 let availableCallback: ((update: UpdateInfo) => void) | null = null;

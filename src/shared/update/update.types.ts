@@ -16,6 +16,8 @@ export interface UpdateInfo {
   prerelease: boolean;
   /** Browser download URL of the release's DMG; null when the release has none. */
   dmgUrl: string | null;
+  /** Markdown release body, published from CHANGELOG.md; null when the release has none. */
+  notes: string | null;
 }
 
 /** Progress of the in-app DMG download, pushed main → renderer. */

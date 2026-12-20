@@ -49,6 +49,7 @@ import type { UpdateDownloadState, UpdateInfo } from "@shared/update/update.type
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { AppInfo } from "@shared/app/app.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
+import type { WhatsNewPending } from "@shared/changelog/changelog.types";
 
 /** Error surfaced to the renderer with a stable machine-readable code. */
 export class CraneError extends Error {
@@ -204,6 +205,8 @@ const crane: CraneApi = {
     openExternal: (url: string): Promise<void> => invoke(AppChannels.openExternal, url),
     revealLog: (): Promise<void> => invoke(AppChannels.revealLog),
     databasePath: (): Promise<string> => invoke(AppChannels.databasePath),
+    whatsNewPending: (): Promise<WhatsNewPending | null> => invoke(AppChannels.whatsNewPending),
+    whatsNewSeen: (): Promise<void> => invoke(AppChannels.whatsNewSeen),
     onUpdateAvailable: (cb: (info: UpdateInfo) => void): (() => void) => subscribe(AppChannels.updateAvailable, cb),
     onUpdateDownloadState: (cb: (state: UpdateDownloadState) => void): (() => void) =>
       subscribe(AppChannels.updateDownloadState, cb),

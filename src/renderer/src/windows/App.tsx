@@ -51,6 +51,7 @@ import { Sidebar } from "@/components/connection/Sidebar";
 import { Toasts } from "@/components/feedback/Toasts";
 import { Toolbar } from "@/components/browser/Toolbar";
 import { TransferPanel } from "@/components/transfer/TransferPanel";
+import { WhatsNewSheet } from "@/components/feedback/WhatsNewSheet";
 import { closeTarget } from "@/lib/close-window.utils";
 import { eventToKey } from "@shared/keybindings/keybinding.utils";
 import { initTerminalEvents } from "@/store/terminal.store";
@@ -339,6 +340,7 @@ function App(): React.JSX.Element {
         <ConflictDialog />
         <ConfirmDeleteDialog />
         <ReplacePaneDialog />
+        <WhatsNewSheet />
         {/* Rendered last so it stacks on top of the other dialogs; Base UI's
             topmost dialog owns the focus trap. Settings nests the Favorites
             add/edit form, which then never closes the tab behind it. */}

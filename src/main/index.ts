@@ -40,6 +40,7 @@ import type { IpcResult } from "@shared/ipc/ipc.types";
 import { closeAllTerminals } from "./ipc/terminal";
 import { closePromptCopy } from "@shared/window/close-prompt";
 import { getPreferences } from "./services/prefs-store";
+import { initWhatsNew } from "./services/whats-new-state";
 import { is } from "@electron-toolkit/utils";
 import { join } from "path";
 import { pathToFileURL } from "url";
@@ -516,6 +517,7 @@ app.whenReady().then(() => {
   });
 
   loadKeybindings();
+  initWhatsNew(app.getVersion());
   registerIpcHandlers();
   registerWindowHandlers();
   applyNativeTheme(getPreferences().appearance);

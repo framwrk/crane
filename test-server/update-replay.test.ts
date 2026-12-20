@@ -7,6 +7,7 @@ const info = (version: string, prerelease = false): UpdateInfo => ({
   url: `https://github.com/framwrk/crane/releases/tag/v${version}`,
   prerelease,
   dmgUrl: `https://github.com/framwrk/crane/releases/download/v${version}/crane-${version}.dmg`,
+  notes: null,
 });
 
 const prefs = (

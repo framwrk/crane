@@ -3,6 +3,7 @@ import * as localOps from "../services/local-ops";
 import { AppChannels, FsChannels, UiChannels } from "@shared/ipc/ipc.constants";
 import { app, ipcMain, shell } from "electron";
 import { downloadUpdate, installUpdate } from "../services/update-downloader";
+import { markWhatsNewSeen, whatsNewPending } from "../services/whats-new-state";
 import { stopAllWatchers, watchDir } from "../services/local-watch";
 import type { ContextMenuItem } from "@shared/ipc/ipc.types";
 import type { UpdateInfo } from "@shared/update/update.types";
@@ -88,6 +89,8 @@ export function registerIpcHandlers(): void {
   });
   handle(AppChannels.revealLog, () => shell.showItemInFolder(logFilePath()));
   handle(AppChannels.databasePath, () => databasePath());
+  handle(AppChannels.whatsNewPending, () => whatsNewPending());
+  handle(AppChannels.whatsNewSeen, () => markWhatsNewSeen());
 
   // Context menu needs the sender to anchor the popup, so it bypasses handle().
   ipcMain.handle(UiChannels.contextMenu, async (event, items: ContextMenuItem[]) => {
