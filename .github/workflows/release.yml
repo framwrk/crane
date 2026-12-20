@@ -69,6 +69,9 @@ jobs:
           echo "RELEASE_VERSION=$version" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=$TAG_NAME" >> "$GITHUB_ENV"
 
+      - name: Extract release notes from CHANGELOG.md
+        run: bash scripts/changelog-notes.sh "$RELEASE_VERSION" > "$RUNNER_TEMP/release-notes.md"
+
       - name: Format check
         run: bun run format:check
 
@@ -104,7 +107,7 @@ jobs:
             "dist/checksums.txt"
             --verify-tag
             --title "Crane - $RELEASE_TAG"
-            --generate-notes
+            --notes-file "$RUNNER_TEMP/release-notes.md"
           )
           if [ "${RELEASE_VERSION%%.*}" = "0" ]; then
             args+=(--prerelease)
