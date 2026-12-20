@@ -131,7 +131,12 @@ full-bleed square of the default appearance; Settings rounds it in CSS.
 - `bash scripts/verify-release.sh vX.Y.Z` verifies the DMG, locates `Crane.app` under `dist/`, checks the app
   version, `Info.plist` usage descriptions, and `app.asar` contents, and writes `dist/checksums.txt`.
   The release publishes the DMG and checksums. Versions below 1.0.0 are marked as GitHub prereleases.
-- `bash scripts/preview-release-notes.sh X.Y.Z` previews GitHub-generated notes with an authenticated
-  `gh` CLI. It reads remote history and does not publish anything.
+- Before tagging, rename `## [Unreleased]` in [`CHANGELOG.md`](../CHANGELOG.md) to `## [X.Y.Z] - YYYY-MM-DD`, add
+  a fresh empty `Unreleased` section above it, and update the compare links at the bottom. Release CI runs
+  `bash scripts/changelog-notes.sh X.Y.Z` early and fails if that section is missing or empty; its output becomes the
+  GitHub Release notes. Run the script locally to preview them.
+- `bash scripts/preview-release-notes.sh X.Y.Z` previews GitHub-generated notes (merged PR titles) with an
+  authenticated `gh` CLI, which helps draft the changelog section. It reads remote history and does not publish
+  anything.
 - On a new macOS major, re-run `bun run capture:glass-plates` and follow
   [`docs/glass-plates.md`](glass-plates.md) before tagging.
