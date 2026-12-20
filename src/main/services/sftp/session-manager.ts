@@ -69,6 +69,17 @@ interface ChannelPool {
   waiters: { resolve: (sftp: SFTPWrapper) => void; reject: (err: Error) => void }[];
 }
 
+interface SharedChannelEntry {
+  sftp: SFTPWrapper;
+  active: number;
+  evicted: boolean;
+}
+
+interface SharedChannelPool {
+  channels: SharedChannelEntry[];
+  opening: Promise<SharedChannelEntry> | null;
+}
+
 interface FtpPool {
   free: FtpClient[];
   total: number;
@@ -89,6 +100,7 @@ interface Session {
   sftp: SFTPWrapper | null;
   browseOpening?: Promise<SFTPWrapper> | null;
   pool: ChannelPool;
+  sharedPool?: SharedChannelPool;
   ftpPool: FtpPool;
   status: SessionStatus;
   closing: boolean;
@@ -360,6 +372,7 @@ export class SessionManager {
       scp: null,
       sftp: null,
       pool: { free: [], total: 0, waiters: [] },
+      sharedPool: { channels: [], opening: null },
       ftpPool: { free: [], total: 0, waiters: [] },
       status: "connecting",
       closing: false,
@@ -786,9 +799,46 @@ export class SessionManager {
     this.handleDrop(session);
   }
 
+  private sharedPoolOf(session: Session): SharedChannelPool {
+    if (!session.sharedPool) session.sharedPool = { channels: [], opening: null };
+    return session.sharedPool;
+  }
+
+  private evictSharedChannel(session: Session, entry: SharedChannelEntry, leaseGeneration: number): void {
+    if (entry.evicted) return;
+    entry.evicted = true;
+    this.closedChannels.add(entry.sftp);
+    const shared = session.sharedPool;
+    if (shared) {
+      const idx = shared.channels.indexOf(entry);
+      if (idx !== -1) shared.channels.splice(idx, 1);
+    }
+    if (session.generation === leaseGeneration) {
+      session.pool.total = Math.max(0, session.pool.total - 1);
+    }
+    try {
+      entry.sftp.end();
+    } catch {
+      // already dead
+    }
+  }
+
   private resetPool(session: Session, err: Error): void {
     for (const channel of session.pool.free) channel.end();
     session.pool.free = [];
+    if (session.sharedPool) {
+      for (const entry of session.sharedPool.channels) {
+        entry.evicted = true;
+        this.closedChannels.add(entry.sftp);
+        try {
+          entry.sftp.end();
+        } catch {
+          // already dead
+        }
+      }
+      session.sharedPool.channels = [];
+      session.sharedPool.opening = null;
+    }
     session.pool.total = 0;
     const waiters = session.pool.waiters.splice(0);
     for (const w of waiters) w.reject(err);
@@ -1059,6 +1109,168 @@ export class SessionManager {
     return session.webdav;
   }
 
+  private attachChannelClose(session: Session, sftp: SFTPWrapper, leaseGeneration: number): void {
+    sftp.on("error", () => {});
+    sftp.once("close", () => {
+      this.closedChannels.add(sftp);
+      const idx = session.pool.free.indexOf(sftp);
+      if (idx !== -1) {
+        session.pool.free.splice(idx, 1);
+        if (session.generation === leaseGeneration) {
+          session.pool.total = Math.max(0, session.pool.total - 1);
+        }
+        return;
+      }
+      const shared = session.sharedPool?.channels;
+      if (shared) {
+        const entry = shared.find((item) => item.sftp === sftp);
+        if (entry) this.evictSharedChannel(session, entry, leaseGeneration);
+      }
+    });
+  }
+
+  /**
+   * Lease a multiplexed SFTP channel for concurrent metadata ops and small-file
+   * transfers. Multiple callers share the same SFTPWrapper (ssh2 multiplexes by
+   * reqid) within the session's channel budget. Passing broken=true evicts and
+   * closes the channel so stalled/dead channels are never reused.
+   */
+  async acquireSharedTransferChannel(
+    sessionId: string,
+    signal?: AbortSignal,
+  ): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
+    signal?.throwIfAborted();
+    const session = this.mustGet(sessionId);
+    if (session.status !== "connected") {
+      const err: NodeJS.ErrnoException = new Error("Not connected");
+      err.code = "ENOTCONN";
+      throw err;
+    }
+    const leaseGeneration = session.generation;
+    const shared = this.sharedPoolOf(session);
+    const makeLease = (entry: SharedChannelEntry): { sftp: SFTPWrapper; release: (broken?: boolean) => void } => {
+      entry.active++;
+      return {
+        sftp: entry.sftp,
+        release: onceRelease((broken) => this.releaseSharedTransferChannel(session, entry, broken, leaseGeneration)),
+      };
+    };
+
+    const pickHealthy = (): SharedChannelEntry | undefined => {
+      let best: SharedChannelEntry | undefined;
+      for (const entry of shared.channels) {
+        if (entry.evicted || this.closedChannels.has(entry.sftp)) continue;
+        if (!best || entry.active < best.active) best = entry;
+      }
+      return best;
+    };
+
+    const existing = pickHealthy();
+    if (existing) return makeLease(existing);
+
+    if (shared.opening) {
+      let onAbort: (() => void) | undefined;
+      const abortWait = signal
+        ? new Promise<never>((_, reject) => {
+            onAbort = (): void => {
+              const err = new Error("Transfer aborted");
+              err.name = "AbortError";
+              reject(err);
+            };
+            if (signal.aborted) onAbort();
+            else signal.addEventListener("abort", onAbort, { once: true });
+          })
+        : null;
+      let entry: SharedChannelEntry;
+      try {
+        entry = abortWait ? await Promise.race([shared.opening, abortWait]) : await shared.opening;
+      } finally {
+        if (onAbort) signal?.removeEventListener("abort", onAbort);
+      }
+      signal?.throwIfAborted();
+      if (session.generation !== leaseGeneration || session.status !== "connected") {
+        throw new Error("Connection replaced");
+      }
+      if (!entry.evicted && !this.closedChannels.has(entry.sftp)) return makeLease(entry);
+      return this.acquireSharedTransferChannel(sessionId, signal);
+    }
+
+    while (session.pool.free.length > 0) {
+      const pooled = session.pool.free.pop()!;
+      if (!this.closedChannels.has(pooled)) {
+        const entry: SharedChannelEntry = { sftp: pooled, active: 0, evicted: false };
+        shared.channels.push(entry);
+        return makeLease(entry);
+      }
+      session.pool.total = Math.max(0, session.pool.total - 1);
+    }
+
+    if (session.pool.total < poolSizeFor(session.profile)) {
+      session.pool.total++;
+      const opening = (async (): Promise<SharedChannelEntry> => {
+        try {
+          const sftp = await boundedAcquire(
+            new Promise<SFTPWrapper>((resolve, reject) => session.client!.sftp((err, ch) => (err ? reject(err) : resolve(ch)))),
+            (channel) => channel.end(),
+          );
+          if (session.generation !== leaseGeneration || session.status !== "connected") {
+            sftp.end();
+            throw new Error("Connection replaced");
+          }
+          this.attachChannelClose(session, sftp, leaseGeneration);
+          const entry: SharedChannelEntry = { sftp, active: 0, evicted: false };
+          shared.channels.push(entry);
+          return entry;
+        } catch (err) {
+          if (session.generation === leaseGeneration) {
+            session.pool.total = Math.max(0, session.pool.total - 1);
+          }
+          throw err;
+        }
+      })();
+      shared.opening = opening;
+      try {
+        const entry = await opening;
+        signal?.throwIfAborted();
+        return makeLease(entry);
+      } finally {
+        if (shared.opening === opening) shared.opening = null;
+      }
+    }
+
+    // All channel slots are currently held exclusively; wait for one.
+    return this.acquireTransferChannel(sessionId, signal);
+  }
+
+  private releaseSharedTransferChannel(
+    session: Session,
+    entry: SharedChannelEntry,
+    broken: boolean,
+    leaseGeneration: number,
+  ): void {
+    entry.active = Math.max(0, entry.active - 1);
+    if (leaseGeneration !== session.generation || session.closing || session.status !== "connected") {
+      this.evictSharedChannel(session, entry, leaseGeneration);
+      return;
+    }
+    if (broken || entry.evicted || this.closedChannels.has(entry.sftp)) {
+      this.evictSharedChannel(session, entry, leaseGeneration);
+      return;
+    }
+    // Hand an idle shared channel to a waiting exclusive caller so large-file
+    // streams never starve behind metadata/small-file channels.
+    if (entry.active === 0 && session.pool.waiters.length > 0) {
+      const waiter = session.pool.waiters.shift()!;
+      const shared = session.sharedPool;
+      if (shared) {
+        const idx = shared.channels.indexOf(entry);
+        if (idx !== -1) shared.channels.splice(idx, 1);
+      }
+      entry.evicted = true;
+      waiter.resolve(entry.sftp);
+    }
+  }
+
   /**
    * Lease a transfer channel from the pool (§3.3). Callers MUST release();
    * pass broken=true if the channel errored so it gets discarded.
@@ -1097,17 +1309,7 @@ export class SessionManager {
           sftp.end();
           throw new Error("Connection replaced");
         }
-        sftp.on("error", () => {});
-        sftp.once("close", () => {
-          this.closedChannels.add(sftp);
-          const idx = session.pool.free.indexOf(sftp);
-          if (idx !== -1) {
-            session.pool.free.splice(idx, 1);
-            if (session.generation === leaseGeneration) {
-              session.pool.total = Math.max(0, session.pool.total - 1);
-            }
-          }
-        });
+        this.attachChannelClose(session, sftp, leaseGeneration);
         return lease(sftp);
       } catch (err) {
         if (session.generation === leaseGeneration) {
@@ -1115,6 +1317,19 @@ export class SessionManager {
           for (const waiter of session.pool.waiters.splice(0)) waiter.reject(err as Error);
         }
         throw err;
+      }
+    }
+
+    // Reclaim an idle shared channel before blocking in the exclusive waiter queue.
+    const shared = session.sharedPool;
+    if (shared) {
+      const idleIdx = shared.channels.findIndex(
+        (entry) => !entry.evicted && entry.active === 0 && !this.closedChannels.has(entry.sftp),
+      );
+      if (idleIdx !== -1) {
+        const [reclaimed] = shared.channels.splice(idleIdx, 1);
+        reclaimed.evicted = true;
+        return lease(reclaimed.sftp);
       }
     }
 

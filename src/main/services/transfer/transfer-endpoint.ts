@@ -35,6 +35,8 @@ export interface ReadOptions {
   signal?: AbortSignal;
   /** Count against the shared speed limit and shrink read-ahead. Copy and verification reads only. */
   paced?: boolean;
+  /** Prefer a multiplexed channel (small files) instead of an exclusive channel. */
+  shared?: boolean;
 }
 
 export interface WriteOptions {
@@ -44,6 +46,8 @@ export interface WriteOptions {
   signal?: AbortSignal;
   /** Final mode/mtime to apply to the staged file when the endpoint supports it. */
   meta?: { mtimeMs: number; mode?: number };
+  /** Prefer a multiplexed channel (small files) instead of an exclusive channel. */
+  shared?: boolean;
 }
 
 /** Writable whose destination can report how many bytes it has confirmed. */
@@ -55,6 +59,8 @@ export interface TransferWriteStream extends Writable {
 export interface TransferEndpoint {
   /** Supports bounded reads and writing at a confirmed checkpoint. */
   supportsRanges?: boolean;
+  /** Supports multiplexing many concurrent metadata ops and small-file transfers over shared channels. */
+  supportsMultiplexing?: boolean;
   statOrNull(p: string): Promise<EndpointStat | null>;
   fileVersion?(p: string): Promise<{ size: number; mtimeMs: number; etag?: string }>;
   fileSize?(p: string): Promise<number>;
@@ -180,16 +186,29 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 class SftpEndpoint implements TransferEndpoint {
   supportsRanges = true;
+  supportsMultiplexing = true;
   writesMeta = true;
+  private knownDirs = new Set<string>();
+  private pendingDirs = new Map<string, Promise<void>>();
 
   constructor(
     private sessions: SessionManager,
     private sessionId: string,
   ) {}
 
+  private acquireChannel(
+    shared: boolean,
+    signal?: AbortSignal,
+  ): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
+    if (shared && typeof this.sessions.acquireSharedTransferChannel === "function") {
+      return this.sessions.acquireSharedTransferChannel(this.sessionId, signal);
+    }
+    return this.sessions.acquireTransferChannel(this.sessionId, signal);
+  }
+
   private async withMeta<T>(fn: (sftp: SFTPWrapper) => Promise<T>, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted();
-    const lease = await this.sessions.acquireTransferChannel(this.sessionId, signal);
+    const lease = await this.acquireChannel(true, signal);
     try {
       signal?.throwIfAborted();
       const result = await withTimeout(fn(lease.sftp), META_TIMEOUT_MS);
@@ -244,28 +263,74 @@ class SftpEndpoint implements TransferEndpoint {
   }
 
   async mkdirp(p: string): Promise<void> {
-    const st = await this.statOrNull(p);
-    if (st?.isDir) return;
-    if (st) throw new Error(`Not a directory: ${p}`);
-    const parent = p.slice(0, p.lastIndexOf("/")) || "/";
-    if (parent !== p) await this.mkdirp(parent);
-    await this.withMeta(
-      (sftp) =>
-        new Promise<void>((resolve, reject) =>
-          sftp.mkdir(p, (err) => {
-            if (!err) return resolve();
-            sftp.stat(p, (statErr, stats) => {
-              if (!statErr && isDirMode(stats.mode)) resolve();
-              else reject(err);
-            });
-          }),
-        ),
-    );
+    const normalized = p.length > 1 ? p.replace(/\/+$/, "") : p;
+    if (this.knownDirs.has(normalized)) return;
+    const inflight = this.pendingDirs.get(normalized);
+    if (inflight) return inflight;
+
+    const task = (async (): Promise<void> => {
+      const parent = normalized.slice(0, normalized.lastIndexOf("/")) || "/";
+      if (parent !== normalized && this.knownDirs.has(parent)) {
+        // Parent is already confirmed in this job: try MKDIR directly in 1 RTT
+        // instead of lstat(child) + lstat(parent) + mkdir(child).
+        const outcome = await this.withMeta(
+          (sftp) =>
+            new Promise<"ok" | "missingParent">((resolve, reject) =>
+              sftp.mkdir(normalized, (err) => {
+                if (!err) return resolve("ok");
+                sftp.lstat(normalized, (statErr, stats) => {
+                  if (!statErr) {
+                    if (isDirMode(stats.mode)) resolve("ok");
+                    else reject(new Error(`Not a directory: ${normalized}`));
+                  } else if ((statErr as { code?: number }).code === 2) {
+                    resolve("missingParent");
+                  } else {
+                    reject(err);
+                  }
+                });
+              }),
+            ),
+        );
+        if (outcome === "ok") {
+          this.knownDirs.add(normalized);
+          return;
+        }
+        this.knownDirs.delete(parent);
+      }
+
+      const st = await this.statOrNull(normalized);
+      if (st?.isDir) {
+        this.knownDirs.add(normalized);
+        return;
+      }
+      if (st) throw new Error(`Not a directory: ${normalized}`);
+      if (parent !== normalized) await this.mkdirp(parent);
+      await this.withMeta(
+        (sftp) =>
+          new Promise<void>((resolve, reject) =>
+            sftp.mkdir(normalized, (err) => {
+              if (!err) return resolve();
+              sftp.stat(normalized, (statErr, stats) => {
+                if (!statErr && isDirMode(stats.mode)) resolve();
+                else reject(err);
+              });
+            }),
+          ),
+      );
+      this.knownDirs.add(normalized);
+    })();
+
+    this.pendingDirs.set(normalized, task);
+    try {
+      await task;
+    } finally {
+      if (this.pendingDirs.get(normalized) === task) this.pendingDirs.delete(normalized);
+    }
   }
 
   async createReadStream(p: string, options: ReadOptions = {}): Promise<Readable> {
     options.signal?.throwIfAborted();
-    const lease = await this.sessions.acquireTransferChannel(this.sessionId, options.signal);
+    const lease = await this.acquireChannel(options.shared === true, options.signal);
     // Abort even while OPEN is pending; a dead channel may never call it back.
     const abortOpen = (): void => lease.release(true);
     options.signal?.addEventListener("abort", abortOpen, { once: true });
@@ -309,7 +374,7 @@ class SftpEndpoint implements TransferEndpoint {
 
   async createWriteStream(p: string, mode?: number, options: WriteOptions = {}): Promise<TransferWriteStream> {
     options.signal?.throwIfAborted();
-    const lease = await this.sessions.acquireTransferChannel(this.sessionId, options.signal);
+    const lease = await this.acquireChannel(options.shared === true, options.signal);
     // Abort even while OPEN is pending; a dead channel may never call it back.
     const abortOpen = (): void => lease.release(true);
     options.signal?.addEventListener("abort", abortOpen, { once: true });

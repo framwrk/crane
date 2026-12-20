@@ -61,7 +61,57 @@ const PROGRESS_TICK_MS = 100;
 const SPEED_SAMPLE_MS = 1_000;
 const SPEED_MIN_SAMPLE_MS = 100;
 const CHUNK_THRESHOLD = 16 * 1024 * 1024;
+const SMALL_FILE_THRESHOLD = 256 * 1024;
+const TREE_OP_CONCURRENCY = 16;
+const MAX_MULTIPLEXED_WORKERS = 24;
+const MIN_PARALLEL_RANGE_BYTES = 4 * 1024 * 1024;
 const SHUTDOWN_TIMEOUT_MS = 5_000;
+
+async function runBounded<T>(items: readonly T[], limit: number, fn: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return;
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  let index = 0;
+  let firstError: unknown = null;
+  let hasError = false;
+  const worker = async (): Promise<void> => {
+    while (!hasError) {
+      const current = index++;
+      if (current >= items.length) return;
+      try {
+        await fn(items[current]);
+      } catch (err) {
+        if (!hasError) {
+          hasError = true;
+          firstError = err;
+        }
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (hasError) throw firstError;
+}
+
+function waitForLocalOpen(stream: TransferWriteStream, aborted: Promise<never>): Promise<void> {
+  if (!("fd" in stream) || (stream as unknown as { fd: number | null }).fd !== null) {
+    return Promise.resolve();
+  }
+  return Promise.race([
+    new Promise<void>((resolve, reject) => {
+      const onOpen = (): void => {
+        stream.removeListener("error", onError);
+        resolve();
+      };
+      const onError = (err: Error): void => {
+        stream.removeListener("open", onOpen);
+        reject(err);
+      };
+      stream.once("open", onOpen);
+      stream.once("error", onError);
+    }),
+    aborted,
+  ]);
+}
 
 class TransferStallError extends Error {
   readonly code = "ETIMEDOUT";
@@ -251,6 +301,7 @@ interface InFlight {
   item: PlanItem;
   src: Readable | null;
   dst: TransferWriteStream | null;
+  extraStreams: { destroy(): void }[];
   partPath: string | null;
   abort: ((err: Error) => void) | null;
   controller: AbortController;
@@ -318,6 +369,10 @@ class Job {
   conflictWaiter: (() => void) | null = null;
   settled: Promise<void> = Promise.resolve();
   pipeline = true;
+  canMultiplex = false;
+  streamConcurrency = 1;
+  largeInFlight = 0;
+  largeWaiters: (() => void)[] = [];
   from!: TransferEndpoint;
   to!: TransferEndpoint;
   /** Set when this job is journaled for recovery after a restart. */
@@ -1170,15 +1225,29 @@ export class TransferQueue {
     }
   }
 
+  private treeConcurrency(job: Job, side: "from" | "to"): number {
+    const ref = side === "from" ? job.request.from : job.request.to;
+    const endpoint = side === "from" ? job.from : job.to;
+    if (endpoint.supportsMultiplexing || ref.kind === "local") return TREE_OP_CONCURRENCY;
+    return 1;
+  }
+
   private async enumerate(job: Job): Promise<void> {
     const { sourceBase, names } = job.request;
-    const walk = async (item: PlanItem, relPath: string, knownStat?: EndpointStat): Promise<void> => {
-      if (job.canceled || item.canceled) return;
-      const abs = joinPath(sourceBase, relPath);
-      await this.ready(job);
-      const stat = knownStat ?? (await this.operation(job, () => job.from.statOrNull(abs)));
-      if (item.canceled) return;
-      if (!stat) throw new Error(`Source disappeared: ${relPath}`);
+    const uniqueNames = [...new Set(names)];
+    const topItems: { item: PlanItem; name: string }[] = [];
+    for (const name of uniqueNames) {
+      if (job.canceled) return;
+      if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0"))
+        throw new Error("Invalid source name");
+      const item = this.makeItem(name);
+      job.items.push(item);
+      topItems.push({ item, name });
+    }
+
+    const limit = this.treeConcurrency(job, "from");
+    const dirQueue: { item: PlanItem; relPath: string }[] = [];
+    const recordEntry = (item: PlanItem, relPath: string, stat: EndpointStat): void => {
       if (stat.isSymlink) {
         job.skippedSymlinks++;
         item.skippedSymlinks++;
@@ -1186,36 +1255,91 @@ export class TransferQueue {
       }
       if (stat.isDir) {
         job.planDirs.push(relPath);
-        for (const child of await this.operation(job, () => job.from.listEntries(abs))) {
-          if (!child.name || child.name === "." || child.name === ".." || child.name.includes("/")) {
-            throw new Error(`Invalid directory entry: ${child.name}`);
-          }
-          await walk(item, `${relPath}/${child.name}`, child.stat);
-        }
-      } else {
-        job.planFiles.push({
-          relPath,
-          item,
-          size: stat.size,
-          mtimeMs: stat.mtimeMs,
-          scanMtimeMs: stat.mtimeMs,
-          mode: stat.mode,
-          checkpoint: 0,
-        });
-        job.totalBytes += stat.size;
-        item.totalFiles++;
-        item.totalBytes += stat.size;
-        this.emit(job);
+        dirQueue.push({ item, relPath });
+        return;
+      }
+      job.planFiles.push({
+        relPath,
+        item,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        scanMtimeMs: stat.mtimeMs,
+        mode: stat.mode,
+        checkpoint: 0,
+      });
+      job.totalBytes += stat.size;
+      item.totalFiles++;
+      item.totalBytes += stat.size;
+      this.emit(job);
+    };
+
+    await runBounded(topItems, limit, async ({ item, name }) => {
+      if (job.canceled || item.canceled) return;
+      const abs = joinPath(sourceBase, name);
+      await this.ready(job);
+      const stat = await this.operation(job, () => job.from.statOrNull(abs));
+      if (job.canceled || item.canceled) return;
+      if (!stat) throw new Error(`Source disappeared: ${name}`);
+      recordEntry(item, name, stat);
+    });
+    if (job.canceled || dirQueue.length === 0) return;
+
+    let active = 0;
+    let hasError = false;
+    let firstError: unknown = null;
+    const idleWaiters: (() => void)[] = [];
+    const wakeIdle = (): void => {
+      while (idleWaiters.length > 0 && dirQueue.length > 0) {
+        idleWaiters.shift()!();
       }
     };
-    for (const name of new Set(names)) {
-      if (job.canceled) return;
-      if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0"))
-        throw new Error("Invalid source name");
-      const item = this.makeItem(name);
-      job.items.push(item);
-      await walk(item, name);
-    }
+    const wakeAll = (): void => {
+      for (const wake of idleWaiters.splice(0)) wake();
+    };
+
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (hasError || job.canceled) return;
+        const next = dirQueue.shift();
+        if (!next) {
+          if (active === 0) {
+            wakeAll();
+            return;
+          }
+          await new Promise<void>((resolve) => idleWaiters.push(resolve));
+          continue;
+        }
+        if (next.item.canceled) continue;
+        active++;
+        try {
+          await this.ready(job);
+          if (job.canceled || next.item.canceled) continue;
+          const abs = joinPath(sourceBase, next.relPath);
+          const children = await this.operation(job, () => job.from.listEntries(abs));
+          if (job.canceled || next.item.canceled) continue;
+          for (const child of children) {
+            if (!child.name || child.name === "." || child.name === ".." || child.name.includes("/")) {
+              throw new Error(`Invalid directory entry: ${child.name}`);
+            }
+            recordEntry(next.item, `${next.relPath}/${child.name}`, child.stat);
+          }
+          wakeIdle();
+        } catch (err) {
+          if (!hasError) {
+            hasError = true;
+            firstError = err;
+          }
+          wakeAll();
+          return;
+        } finally {
+          active--;
+          if (active === 0 && dirQueue.length === 0) wakeAll();
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: limit }, () => worker()));
+    if (hasError) throw firstError;
   }
 
   /** Build the plan straight from the approved list: no folder is listed. */
@@ -1287,14 +1411,31 @@ export class TransferQueue {
     const list = async (dir: string): Promise<Map<string, EndpointStat>> =>
       new Map((await this.operation(job, () => job.to.listEntries(dir))).map((entry) => [entry.name, entry.stat]));
     listings.set(job.request.destDir, await list(job.request.destDir));
+    const byDepth = new Map<number, string[]>();
     for (const rel of job.planDirs) {
+      const depth = rel.split("/").length;
+      const group = byDepth.get(depth);
+      if (group) group.push(rel);
+      else byDepth.set(depth, [rel]);
+    }
+    const depths = [...byDepth.keys()].sort((a, b) => a - b);
+    const listLimit = this.treeConcurrency(job, "to");
+    for (const depth of depths) {
       if (job.canceled) return;
-      const dir = joinPath(job.request.destDir, rel);
-      const slash = rel.lastIndexOf("/");
-      const parent = slash < 0 ? job.request.destDir : joinPath(job.request.destDir, rel.slice(0, slash));
-      const existing = listings.get(parent)?.get(rel.slice(slash + 1));
-      if (existing && (!existing.isDir || existing.isSymlink)) throw new Error(`Destination is not a regular folder: ${rel}`);
-      listings.set(dir, existing ? await list(dir) : new Map());
+      const toList: string[] = [];
+      for (const rel of byDepth.get(depth)!) {
+        const dir = joinPath(job.request.destDir, rel);
+        const slash = rel.lastIndexOf("/");
+        const parent = slash < 0 ? job.request.destDir : joinPath(job.request.destDir, rel.slice(0, slash));
+        const existing = listings.get(parent)?.get(rel.slice(slash + 1));
+        if (existing && (!existing.isDir || existing.isSymlink)) throw new Error(`Destination is not a regular folder: ${rel}`);
+        if (existing) toList.push(dir);
+        else listings.set(dir, new Map());
+      }
+      await runBounded(toList, listLimit, async (dir) => {
+        if (job.canceled) return;
+        listings.set(dir, await list(dir));
+      });
     }
     job.destNames = new Map([...listings].map(([dir, entries]) => [dir, new Set(entries.keys())]));
     for (const file of job.planFiles) {
@@ -1382,7 +1523,6 @@ export class TransferQueue {
   }
 
   private async execute(job: Job): Promise<void> {
-    const dirs = [...job.planDirs].sort((a, b) => a.split("/").length - b.split("/").length);
     if (job.recovered) {
       // A recovered job never creates its root: a missing root may be an unmounted volume.
       const root = await this.operation(job, () => job.to.statOrNull(job.request.destDir));
@@ -1390,21 +1530,34 @@ export class TransferQueue {
         throw new Error("The destination folder is no longer available. Review the transfer again to decide.");
       }
     } else await this.operation(job, () => job.to.mkdirp(job.request.destDir));
-    for (const dir of dirs) {
+
+    const byDepth = new Map<number, string[]>();
+    for (const dir of job.planDirs) {
+      const depth = dir.split("/").length;
+      const group = byDepth.get(depth);
+      if (group) group.push(dir);
+      else byDepth.set(depth, [dir]);
+    }
+    const depths = [...byDepth.keys()].sort((a, b) => a - b);
+    const mkdirLimit = this.treeConcurrency(job, "to");
+    for (const depth of depths) {
       if (job.canceled || job.journalFailed) return;
-      const path = joinPath(job.request.destDir, dir);
-      await this.operation(job, () => job.to.mkdirp(path));
-      if (job.prepared || job.recovered) {
-        // A folder replaced by a link since it was reviewed would send writes elsewhere.
-        const st = await this.operation(job, () => job.to.statOrNull(path));
-        if (!st || !st.isDir || st.isSymlink) {
-          throw new Error(
-            job.prepared
-              ? `The destination folder ${dir} has changed since the comparison. Compare the folders again to decide.`
-              : `The destination folder ${dir} has changed since this transfer was reviewed. Review it again to decide.`,
-          );
+      await runBounded(byDepth.get(depth)!, mkdirLimit, async (dir) => {
+        if (job.canceled || job.journalFailed) return;
+        const path = joinPath(job.request.destDir, dir);
+        await this.operation(job, () => job.to.mkdirp(path));
+        if (job.prepared || job.recovered) {
+          // A folder replaced by a link since it was reviewed would send writes elsewhere.
+          const st = await this.operation(job, () => job.to.statOrNull(path));
+          if (!st || !st.isDir || st.isSymlink) {
+            throw new Error(
+              job.prepared
+                ? `The destination folder ${dir} has changed since the comparison. Compare the folders again to decide.`
+                : `The destination folder ${dir} has changed since this transfer was reviewed. Review it again to decide.`,
+            );
+          }
         }
-      }
+      });
     }
     if (job.canceled || job.journalFailed) return;
 
@@ -1421,8 +1574,28 @@ export class TransferQueue {
       const configured = this.sessions.transferConcurrency(ref.sessionId);
       limit = Math.min(limit, sameSession ? Math.floor((configured + 1) / 2) : configured);
     }
-    const workers = Array.from({ length: Math.min(limit, queued || 1) }, () => this.worker(job));
+    job.streamConcurrency = limit;
+    job.canMultiplex =
+      !sameSession &&
+      limit > 1 &&
+      (job.request.from.kind === "local" || job.from.supportsMultiplexing === true) &&
+      (job.request.to.kind === "local" || job.to.supportsMultiplexing === true);
+    const workerLimit = job.canMultiplex ? Math.min(limit * 4, MAX_MULTIPLEXED_WORKERS) : limit;
+    const workers = Array.from({ length: Math.min(workerLimit, queued || 1) }, () => this.worker(job));
     await Promise.all(workers);
+  }
+
+  private async acquireLargeSlot(job: Job): Promise<void> {
+    while (!job.canceled && !job.journalFailed && job.largeInFlight >= job.streamConcurrency) {
+      await new Promise<void>((resolve) => job.largeWaiters.push(resolve));
+    }
+    job.largeInFlight++;
+  }
+
+  private releaseLargeSlot(job: Job): void {
+    job.largeInFlight = Math.max(0, job.largeInFlight - 1);
+    const next = job.largeWaiters.shift();
+    if (next) next();
   }
 
   private async worker(job: Job): Promise<void> {
@@ -1543,6 +1716,14 @@ export class TransferQueue {
       this.emit(job);
       return;
     }
+    const isLarge = file.size > SMALL_FILE_THRESHOLD;
+    if (isLarge) {
+      await this.acquireLargeSlot(job);
+      if (job.canceled || job.journalFailed) {
+        this.releaseLargeSlot(job);
+        return;
+      }
+    }
     item.runningFiles++;
     if (!item.startedAt) item.startedAt = Date.now();
     const { finalPath, partPath } = target;
@@ -1552,6 +1733,7 @@ export class TransferQueue {
       item,
       src: null,
       dst: null,
+      extraStreams: [],
       partPath,
       abort: null,
       controller,
@@ -1639,6 +1821,7 @@ export class TransferQueue {
         onWait: () => clearTimeout(timer),
         onResume: armStall,
       });
+    let rangeContiguousConfirmed: (() => number) | null = null;
     try {
       armStall();
       if (job.journalFailed) throw new TransferJournalError("The transfer recovery record could not be saved");
@@ -1654,80 +1837,237 @@ export class TransferQueue {
       controller.signal.throwIfAborted();
       armStall();
       let confirmedSize: number | undefined = offset === file.size && checkpointed ? file.size : undefined;
+      let usedParallelRanges = false;
       if (offset < file.size || !checkpointed) {
-        const src = await Promise.race([
-          job.from
-            .createReadStream(sourcePath, {
-              ...(file.size > 0 ? { start: offset, end: file.size - 1 } : {}),
-              signal: controller.signal,
-              paced: true,
-            })
-            .then((stream) => {
-              stream.on("error", () => {});
-              if (controller.signal.aborted) stream.destroy();
-              return stream;
-            }),
-          aborted,
-        ]);
-        flight.src = src;
-        // Staging ownership is recorded before the staging file is created.
-        // Synchronous right after the abort check, so a cancel cannot slip between.
-        controller.signal.throwIfAborted();
-        const journalId = job.journalId;
-        if (journalId && file.journaledStaging !== partPath) {
-          this.journalWrite(job, () =>
-            this.journal!.updateFiles(journalId, [
-              { relPath: file.relPath, update: { state: "copying", finalPath, stagingPath: partPath } },
-            ]),
+        const remaining = file.size - offset;
+        const useShared = job.canMultiplex && file.size <= SMALL_FILE_THRESHOLD;
+        const supportsParallelSftp =
+          (job.from.supportsMultiplexing === true || job.to.supportsMultiplexing === true) &&
+          job.from.supportsRanges === true &&
+          job.to.supportsRanges === true;
+        const availableRangeSlots = Math.max(1, job.streamConcurrency - Math.max(0, job.largeInFlight - 1));
+        const rangeCount =
+          supportsParallelSftp &&
+          job.pipeline &&
+          file.size >= CHUNK_THRESHOLD &&
+          remaining >= MIN_PARALLEL_RANGE_BYTES * 2 &&
+          this.limiter.rate === null &&
+          availableRangeSlots > 1
+            ? Math.min(availableRangeSlots, Math.floor(remaining / MIN_PARALLEL_RANGE_BYTES))
+            : 1;
+
+        if (rangeCount > 1) {
+          usedParallelRanges = true;
+          // Staging ownership is recorded before the staging file is created.
+          controller.signal.throwIfAborted();
+          const journalId = job.journalId;
+          if (journalId && file.journaledStaging !== partPath) {
+            this.journalWrite(job, () =>
+              this.journal!.updateFiles(journalId, [
+                { relPath: file.relPath, update: { state: "copying", finalPath, stagingPath: partPath } },
+              ]),
+            );
+            file.journaledStaging = partPath;
+          }
+
+          const ranges: { start: number; end: number }[] = [];
+          const baseSize = Math.floor(remaining / rangeCount);
+          let cursor = offset;
+          for (let i = 0; i < rangeCount; i++) {
+            const end = i === rangeCount - 1 ? file.size - 1 : cursor + baseSize - 1;
+            ranges.push({ start: cursor, end });
+            cursor = end + 1;
+          }
+
+          // Open range 0's destination stream first so partPath exists before
+          // sibling ranges open it with "r+" at non-zero offsets.
+          const firstDst = await Promise.race([
+            job.to
+              .createWriteStream(partPath, verify ? 0o600 : file.mode, {
+                start: ranges[0].start,
+                size: ranges[0].end - ranges[0].start + 1,
+                signal: controller.signal,
+              })
+              .then((stream) => {
+                stream.on("error", () => {});
+                if (controller.signal.aborted) stream.destroy();
+                return stream;
+              }),
+            aborted,
+          ]);
+          flight.dst = firstDst;
+          flight.extraStreams.push(firstDst);
+          if (ranges[0].start === 0) await waitForLocalOpen(firstDst, aborted);
+
+          const rangeConfirmed = ranges.map((r) => r.start);
+          const rangeDsts: (TransferWriteStream | null)[] = Array.from({ length: rangeCount }, (_, i) =>
+            i === 0 ? firstDst : null,
           );
-          file.journaledStaging = partPath;
-        }
-        const dst = await Promise.race([
-          job.to
-            .createWriteStream(partPath, verify ? 0o600 : file.mode, {
-              start: offset,
-              size: file.size - offset,
-              signal: controller.signal,
-              ...(job.to.writesMeta && !verify ? { meta: { mtimeMs: file.mtimeMs, mode: file.mode } } : {}),
-            })
-            .then((stream) => {
-              stream.on("error", () => {});
-              if (controller.signal.aborted) stream.destroy();
-              return stream;
-            }),
-          aborted,
-        ]);
-        flight.dst = dst;
-        let bytes = 0;
-        const counter = new Transform({
-          transform: (chunk: Buffer, _enc, cb) => {
-            armStall();
-            if (bytes + chunk.length > file.size - offset) {
-              cb(new Error(`Source grew during transfer: ${file.relPath}`));
-              return;
+          const contiguousConfirmed = (): number => {
+            let pos = offset;
+            for (let i = 0; i < rangeCount; i++) {
+              const dstStream = rangeDsts[i];
+              const confirmed = Math.max(rangeConfirmed[i], dstStream?.confirmedBytes?.() ?? rangeConfirmed[i]);
+              const rangeEnd = ranges[i].end + 1;
+              if (confirmed < rangeEnd) return Math.min(confirmed, rangeEnd);
+              pos = rangeEnd;
             }
-            bytes += chunk.length;
-            credit(chunk.length);
-            if (checkpointed) confirm(dst.confirmedBytes?.() ?? offset);
-            const now = Date.now();
-            this.pushRateSample(job.samples, now, job.doneBytes);
-            this.pushRateSample(item.samples, now, item.doneBytes);
-            this.emit(job);
-            cb(null, chunk);
-          },
-        });
-        await Promise.race([
-          weight > 0 ? pipeline(src, paced(weight === 2 ? 2 : 1), counter, dst) : pipeline(src, counter, dst),
-          aborted,
-        ]);
-        if (verify) armStall();
-        else clearTimeout(timer);
-        controller.signal.throwIfAborted();
-        if (bytes !== file.size - offset) throw new Error(`Source ended early: ${file.relPath}`);
-        if (checkpointed) confirm(file.size);
-        flight.src = null;
-        flight.dst = null;
-        confirmedSize = dst.confirmedBytes?.();
+            return pos;
+          };
+          rangeContiguousConfirmed = contiguousConfirmed;
+
+          let totalBytes = 0;
+          await Promise.race([
+            Promise.all(
+              ranges.map(async (range, index) => {
+                const expectedLen = range.end - range.start + 1;
+                const [src, dst] = await Promise.all([
+                  job.from
+                    .createReadStream(sourcePath, {
+                      start: range.start,
+                      end: range.end,
+                      signal: controller.signal,
+                      paced: true,
+                    })
+                    .then((stream) => {
+                      stream.on("error", () => {});
+                      if (controller.signal.aborted) stream.destroy();
+                      return stream;
+                    }),
+                  index === 0
+                    ? Promise.resolve(firstDst)
+                    : job.to
+                        .createWriteStream(partPath, verify ? 0o600 : file.mode, {
+                          start: range.start,
+                          size: expectedLen,
+                          signal: controller.signal,
+                        })
+                        .then((stream) => {
+                          stream.on("error", () => {});
+                          if (controller.signal.aborted) stream.destroy();
+                          return stream;
+                        }),
+                ]);
+                flight.extraStreams.push(src);
+                if (index !== 0) {
+                  flight.extraStreams.push(dst);
+                  rangeDsts[index] = dst;
+                }
+                let rangeBytes = 0;
+                const counter = new Transform({
+                  transform: (chunk: Buffer, _enc, cb) => {
+                    armStall();
+                    if (rangeBytes + chunk.length > expectedLen) {
+                      cb(new Error(`Source grew during transfer: ${file.relPath}`));
+                      return;
+                    }
+                    rangeBytes += chunk.length;
+                    totalBytes += chunk.length;
+                    credit(chunk.length);
+                    rangeConfirmed[index] = Math.max(rangeConfirmed[index], dst.confirmedBytes?.() ?? range.start);
+                    if (checkpointed) confirm(contiguousConfirmed());
+                    const now = Date.now();
+                    this.pushRateSample(job.samples, now, job.doneBytes);
+                    this.pushRateSample(item.samples, now, item.doneBytes);
+                    this.emit(job);
+                    cb(null, chunk);
+                  },
+                });
+                await (weight > 0 ? pipeline(src, paced(weight === 2 ? 2 : 1), counter, dst) : pipeline(src, counter, dst));
+                if (rangeBytes !== expectedLen) throw new Error(`Source ended early: ${file.relPath}`);
+                rangeConfirmed[index] = range.end + 1;
+                if (checkpointed) confirm(contiguousConfirmed());
+              }),
+            ),
+            aborted,
+          ]);
+          if (verify) armStall();
+          else clearTimeout(timer);
+          controller.signal.throwIfAborted();
+          if (totalBytes !== remaining) throw new Error(`Source ended early: ${file.relPath}`);
+          if (checkpointed) confirm(file.size);
+          const allConfirmed = rangeDsts.every((d, i) => d?.confirmedBytes?.() === ranges[i].end + 1);
+          confirmedSize = allConfirmed ? file.size : undefined;
+          flight.src = null;
+          flight.dst = null;
+          flight.extraStreams.length = 0;
+        } else {
+          const src = await Promise.race([
+            job.from
+              .createReadStream(sourcePath, {
+                ...(file.size > 0 ? { start: offset, end: file.size - 1 } : {}),
+                signal: controller.signal,
+                paced: true,
+                shared: useShared,
+              })
+              .then((stream) => {
+                stream.on("error", () => {});
+                if (controller.signal.aborted) stream.destroy();
+                return stream;
+              }),
+            aborted,
+          ]);
+          flight.src = src;
+          // Staging ownership is recorded before the staging file is created.
+          // Synchronous right after the abort check, so a cancel cannot slip between.
+          controller.signal.throwIfAborted();
+          const journalId = job.journalId;
+          if (journalId && file.journaledStaging !== partPath) {
+            this.journalWrite(job, () =>
+              this.journal!.updateFiles(journalId, [
+                { relPath: file.relPath, update: { state: "copying", finalPath, stagingPath: partPath } },
+              ]),
+            );
+            file.journaledStaging = partPath;
+          }
+          const dst = await Promise.race([
+            job.to
+              .createWriteStream(partPath, verify ? 0o600 : file.mode, {
+                start: offset,
+                size: file.size - offset,
+                signal: controller.signal,
+                shared: useShared,
+                ...(job.to.writesMeta && !verify ? { meta: { mtimeMs: file.mtimeMs, mode: file.mode } } : {}),
+              })
+              .then((stream) => {
+                stream.on("error", () => {});
+                if (controller.signal.aborted) stream.destroy();
+                return stream;
+              }),
+            aborted,
+          ]);
+          flight.dst = dst;
+          let bytes = 0;
+          const counter = new Transform({
+            transform: (chunk: Buffer, _enc, cb) => {
+              armStall();
+              if (bytes + chunk.length > file.size - offset) {
+                cb(new Error(`Source grew during transfer: ${file.relPath}`));
+                return;
+              }
+              bytes += chunk.length;
+              credit(chunk.length);
+              if (checkpointed) confirm(dst.confirmedBytes?.() ?? offset);
+              const now = Date.now();
+              this.pushRateSample(job.samples, now, job.doneBytes);
+              this.pushRateSample(item.samples, now, item.doneBytes);
+              this.emit(job);
+              cb(null, chunk);
+            },
+          });
+          await Promise.race([
+            weight > 0 ? pipeline(src, paced(weight === 2 ? 2 : 1), counter, dst) : pipeline(src, counter, dst),
+            aborted,
+          ]);
+          if (verify) armStall();
+          else clearTimeout(timer);
+          controller.signal.throwIfAborted();
+          if (bytes !== file.size - offset) throw new Error(`Source ended early: ${file.relPath}`);
+          if (checkpointed) confirm(file.size);
+          flight.src = null;
+          flight.dst = null;
+          confirmedSize = dst.confirmedBytes?.();
+        }
       }
 
       await Promise.race([checkSource(), aborted]);
@@ -1782,7 +2122,7 @@ export class TransferQueue {
         expectedDigest = sourceDigest;
       }
       controller.signal.throwIfAborted();
-      if (!job.to.writesMeta || verify) {
+      if (!job.to.writesMeta || verify || usedParallelRanges) {
         await Promise.race([job.to.setMeta(partPath, { mtimeMs: file.mtimeMs, mode: file.mode }), aborted]);
         controller.signal.throwIfAborted();
       }
@@ -1823,7 +2163,10 @@ export class TransferQueue {
       controller.abort();
       flight.src?.destroy();
       flight.dst?.destroy();
-      if (checkpointed) confirm(flight.dst?.confirmedBytes?.() ?? file.checkpoint);
+      for (const stream of flight.extraStreams) stream.destroy();
+      if (checkpointed) {
+        confirm(rangeContiguousConfirmed ? rangeContiguousConfirmed() : (flight.dst?.confirmedBytes?.() ?? file.checkpoint));
+      }
       this.keepRateThrough(job, item, rollback);
       let retry = false;
       if (
@@ -1864,6 +2207,7 @@ export class TransferQueue {
       }
     } finally {
       clearTimeout(timer);
+      if (isLarge) this.releaseLargeSlot(job);
       item.runningFiles = Math.max(0, item.runningFiles - 1);
       this.settleItem(item);
       if (item.runningFiles === 0) this.flushSpeedSample(item, item.doneBytes);
@@ -2211,12 +2555,14 @@ export class TransferQueue {
   }
 
   private abortInFlight(job: Job): void {
+    for (const wake of job.largeWaiters.splice(0)) wake();
     for (const flight of job.inFlight.values()) {
       flight.paused = true;
       flight.abort?.(new Error("Transfer interrupted"));
       flight.controller.abort();
       flight.src?.destroy();
       flight.dst?.destroy();
+      for (const stream of flight.extraStreams) stream.destroy();
     }
   }
 
@@ -2228,6 +2574,7 @@ export class TransferQueue {
       flight.controller.abort();
       flight.src?.destroy();
       flight.dst?.destroy();
+      for (const stream of flight.extraStreams) stream.destroy();
     }
   }
 }
