@@ -194,6 +194,8 @@
   --settings-tile-updates-bottom: #05679c;
   --settings-tile-advanced-top: #c875f2;
   --settings-tile-advanced-bottom: #8530b8;
+  --settings-tile-whats-new-top: #ff6b8b;
+  --settings-tile-whats-new-bottom: #c5164a;
 
   /* shadcn aliases keep every existing component on the new tokens. */
   --background: var(--workspace);
@@ -307,6 +309,8 @@
   --settings-tile-updates-bottom: #05679c;
   --settings-tile-advanced-top: #cd7cfa;
   --settings-tile-advanced-bottom: #8a2fbe;
+  --settings-tile-whats-new-top: #ff7393;
+  --settings-tile-whats-new-bottom: #c91a4e;
   color-scheme: dark;
 }
 

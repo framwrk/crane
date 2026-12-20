@@ -134,7 +134,8 @@ full-bleed square of the default appearance; Settings rounds it in CSS.
 - Before tagging, rename `## [Unreleased]` in [`CHANGELOG.md`](../CHANGELOG.md) to `## [X.Y.Z] - YYYY-MM-DD`, add
   a fresh empty `Unreleased` section above it, and update the compare links at the bottom. Release CI runs
   `bash scripts/changelog-notes.sh X.Y.Z` early and fails if that section is missing or empty; its output becomes the
-  GitHub Release notes. Run the script locally to preview them.
+  GitHub Release notes. Run the script locally to preview them. The renderer also bundles `CHANGELOG.md` for
+  Settings → What’s New and the post-update sheet, so the released section is what users see in the app.
 - `bash scripts/preview-release-notes.sh X.Y.Z` previews GitHub-generated notes (merged PR titles) with an
   authenticated `gh` CLI, which helps draft the changelog section. It reads remote history and does not publish
   anything.

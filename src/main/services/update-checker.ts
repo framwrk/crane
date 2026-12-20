@@ -7,6 +7,7 @@ import { log } from "./logger";
 const REPO = "framwrk/crane";
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const CHECK_TIMEOUT_MS = 15_000;
+const MAX_NOTES_LENGTH = 20_000;
 
 interface FakeUpdateCheck {
   result: "current" | "available" | "failed";
@@ -53,6 +54,7 @@ export interface GithubRelease {
   html_url: string;
   prerelease: boolean;
   draft: boolean;
+  body?: string | null;
   assets?: Array<{ name: string; browser_download_url: string }>;
 }
 
@@ -73,6 +75,7 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
         url: "https://github.com/framwrk/crane/releases/tag/v999.0.0",
         prerelease: false,
         dmgUrl: null,
+        notes: "### Added\n\n- A test release used by the UI suites.\n",
       };
     }
     return null;
@@ -127,6 +130,7 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     url: best.release.html_url,
     prerelease: best.release.prerelease,
     dmgUrl: best.release.assets?.find((a) => a.name.endsWith(".dmg"))?.browser_download_url ?? null,
+    notes: typeof best.release.body === "string" ? best.release.body.slice(0, MAX_NOTES_LENGTH) : null,
   };
 }
 

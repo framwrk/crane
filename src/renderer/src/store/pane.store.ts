@@ -10,6 +10,7 @@ import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { EndpointRef } from "@shared/transfer/transfer.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
+import type { WhatsNewPending } from "@shared/changelog/changelog.types";
 import { closeLocalPaneTarget } from "../lib/local-pane.utils";
 import { handOffTerminal } from "../lib/terminal-handoff.utils";
 import { sameEntries } from "../lib/live-refresh.utils";
@@ -109,6 +110,9 @@ export interface ConnectionAttempt {
  * no saved favorite has no `favoriteId`, so saving adds it to Favorites first.
  * `edit` renames a bookmark and, for a remote one, can reassign its favorite.
  */
+/** Settings tabs other surfaces may open directly. */
+export type SettingsTabRequest = "whats-new";
+
 export type BookmarkDialogRequest =
   | {
       mode: "create";
@@ -195,6 +199,10 @@ export interface AppState {
   goToOpen: boolean;
   /** Whether the in-app Settings modal is open. */
   settingsOpen: boolean;
+  /** Settings tab to show when the modal next renders; Settings clears it. */
+  settingsRequestedTab: SettingsTabRequest | null;
+  /** Post-update release notes shown once after Crane updates. */
+  whatsNew: WhatsNewPending | null;
   /** Whether the modal connection form is open. */
   quickConnectOpen: boolean;
   /** Pane the connection form will replace. */
@@ -284,6 +292,8 @@ let state: AppState = {
   knownFolders: null,
   goToOpen: false,
   settingsOpen: false,
+  settingsRequestedTab: null,
+  whatsNew: null,
   quickConnectOpen: false,
   quickConnectPane: "right",
   quickConnectPrefill: null,
@@ -672,6 +682,7 @@ export function isModalOpen(): boolean {
     s.goToOpen ||
     s.quickConnectOpen ||
     s.settingsOpen ||
+    s.whatsNew !== null ||
     s.editingFavorite !== null ||
     s.addingFavorite ||
     s.bookmarkDialog !== null ||
@@ -716,6 +727,19 @@ export function setGoToOpen(open: boolean): void {
 
 export function setSettingsOpen(open: boolean): void {
   setApp({ settingsOpen: open });
+}
+
+/** Open Settings on a specific tab. */
+export function openSettingsTab(tab: SettingsTabRequest): void {
+  setApp({ settingsOpen: true, settingsRequestedTab: tab });
+}
+
+export function clearSettingsTabRequest(): void {
+  setApp({ settingsRequestedTab: null });
+}
+
+export function setWhatsNew(pending: WhatsNewPending | null): void {
+  setApp({ whatsNew: pending });
 }
 
 /** Pane showing the local disk, if any. */

@@ -36,10 +36,12 @@ import {
   Search,
   Server,
   Settings2,
+  Sparkles,
   Star,
   Trash2,
   XIcon,
 } from "lucide-react";
+import { CHANGELOG, releaseDateLabel } from "@/lib/changelog";
 import type { CommandId, KeybindingCommand } from "@shared/keybindings/keybinding.types";
 import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { GlassMaterial, GlassTheme } from "@shared/appearance/glass.utils";
@@ -63,6 +65,16 @@ import {
   SPEED_STATS_WINDOW_OPTIONS,
 } from "@shared/prefs/prefs.constants";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@renderer/components/ui/select";
+import {
+  type SettingsTabRequest,
+  clearSettingsTabRequest,
+  invokeOrToast,
+  pushToast,
+  setAddingFavorite,
+  setEditingFavorite,
+  setSettingsOpen,
+  useAppState,
+} from "@/store/pane.store";
 import type { SortDir, SortKey } from "@shared/fs/fs.types";
 import {
   acknowledgeGlassPreferences,
@@ -75,14 +87,7 @@ import {
 import { activateUpdateButton, useUpdateState } from "@/store/update.store";
 import { commitGlassDraft, setGlassDraft } from "@/lib/theme.utils";
 import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
-import {
-  invokeOrToast,
-  pushToast,
-  setAddingFavorite,
-  setEditingFavorite,
-  setSettingsOpen,
-  useAppState,
-} from "@/store/pane.store";
+import { findRelease, parseReleaseNotes } from "@shared/changelog/changelog.utils";
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
 import { removeFavorite, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
 import {
@@ -94,6 +99,7 @@ import {
 import { APPEARANCE_SETTINGS_KEYWORDS } from "@/lib/settings-search.constants";
 import type { AppInfo } from "@shared/app/app.types";
 import { Button } from "@renderer/components/ui/button";
+import type { ChangelogRelease } from "@shared/changelog/changelog.types";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import { FavoriteDialog } from "@renderer/components/connection/FavoriteDialog";
@@ -101,9 +107,12 @@ import { Input } from "@renderer/components/ui/input";
 import { LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { LucideIcon } from "lucide-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { ReleaseSections } from "@renderer/components/feedback/ReleaseNotes";
 import { Switch as SettingsSwitchPrimitive } from "@base-ui/react/switch";
+import type { UpdateInfo } from "@shared/update/update.types";
 import appIcon from "@renderer/assets/crane-icon.png";
 import { cn } from "@renderer/lib/utils";
+import { compareVersions } from "@shared/version/version.utils";
 import { formatBytes } from "@renderer/lib/format.utils";
 import { glassMapping } from "@shared/appearance/glass.utils";
 import { glassPlateFor } from "@/lib/glass-plates";
@@ -111,7 +120,8 @@ import { matchesSettingsSearch } from "@/lib/settings-search.utils";
 import { restoreSettingsOpener } from "@/lib/settings-focus.utils";
 import { versionLabel } from "@/lib/update-state.utils";
 
-type TabId = "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "about";
+type TabId =
+  "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "whats-new" | "about";
 
 type EscapeHandler = () => boolean;
 const SettingsEscapeContext = createContext<{ current: EscapeHandler[] } | null>(null);
@@ -148,6 +158,12 @@ const TABS: { id: TabId; label: string; icon: LucideIcon; keywords?: string[] }[
   { id: "keybindings", label: "Keybindings", icon: Keyboard },
   { id: "updates", label: "Updates", icon: RefreshCw },
   { id: "advanced", label: "Advanced", icon: Cog },
+  {
+    id: "whats-new",
+    label: "What’s New",
+    icon: Sparkles,
+    keywords: ["changelog", "release notes", "whats new", "what's new", "version history"],
+  },
   { id: "about", label: "About", icon: Info },
 ];
 
@@ -155,7 +171,7 @@ const SETTINGS_NAV_GROUPS: { label?: string; tabs: TabId[] }[] = [
   { tabs: ["general", "appearance"] },
   { tabs: ["favorites", "transfers"] },
   { tabs: ["keybindings"] },
-  { label: "Maintenance", tabs: ["updates", "advanced"] },
+  { label: "Maintenance", tabs: ["updates", "advanced", "whats-new"] },
 ];
 function navRow(active: boolean): string {
   return cn(
@@ -2502,6 +2518,171 @@ function AdvancedPanel({
   );
 }
 
+function ReleaseRow({ release, separated }: { release: ChangelogRelease; separated: boolean }): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  const date = releaseDateLabel(release.date);
+  const id = `whats-new-${release.version.replaceAll(".", "-")}`;
+  return (
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        className={cn(
+          "focus-visible:ring-ring/55 relative flex min-h-10 w-full items-center gap-3 px-3 py-2 text-left outline-none hover:bg-[var(--fill-hover)] focus-visible:ring-2 focus-visible:ring-inset",
+          separated && "before:absolute before:inset-x-3 before:top-0 before:h-[0.5px] before:bg-[var(--hairline)]",
+        )}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span className="text-foreground min-w-0 flex-1 text-[13px] leading-[18px] tabular-nums">
+          Version {release.version}
+        </span>
+        {date && <span className="text-text-secondary shrink-0 text-[12px]">{date}</span>}
+        <ChevronRight
+          aria-hidden="true"
+          className={cn("text-text-tertiary size-3 shrink-0 transition-transform duration-[120ms]", open && "rotate-90")}
+          strokeWidth={1.75}
+        />
+      </button>
+      {open && (
+        <div id={id}>
+          <ReleaseSections
+            sections={release.sections}
+            className="px-3 pt-1 pb-3"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WhatsNewPanel({
+  appInfo,
+  updateInfo,
+  updateNote,
+  updateAction,
+  progress,
+  updateTone,
+  updateDisabled,
+  onActivate,
+}: {
+  appInfo: AppInfo | null;
+  updateInfo: UpdateInfo | null;
+  updateNote: string;
+  updateAction: string;
+  progress: number | null;
+  updateTone: "default" | "accent" | "danger";
+  updateDisabled: boolean;
+  onActivate: () => void;
+}): React.JSX.Element {
+  const current = appInfo ? findRelease(CHANGELOG, appInfo.version) : null;
+  const earlier = appInfo
+    ? CHANGELOG.filter((release) => compareVersions(release.version, appInfo.version) < 0)
+    : CHANGELOG.slice(1);
+  const updateSections = updateInfo ? parseReleaseNotes(updateInfo.notes) : [];
+  const installedDate = releaseDateLabel(current?.date ?? null);
+
+  return (
+    <div className="flex flex-col">
+      {updateInfo && (
+        <Section title="Available Update">
+          <div className="relative flex items-center gap-3 px-3 py-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-foreground text-[13px] leading-[18px] font-semibold">Crane {versionLabel(updateInfo)}</p>
+              <p
+                id="note-whats-new-update"
+                className={cn(
+                  "mt-0.5 text-[12px] leading-4",
+                  updateTone === "danger" ? "text-danger-text" : "text-text-secondary",
+                )}
+              >
+                {updateNote}
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant={updateTone === "accent" ? "default" : "outline"}
+              className="h-7 shrink-0 rounded-[8px] px-3"
+              aria-describedby="note-whats-new-update"
+              disabled={updateDisabled}
+              onClick={onActivate}
+            >
+              {updateAction}
+            </Button>
+            {progress !== null && (
+              <div
+                role="progressbar"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progress}
+                className="absolute right-3 bottom-1.5 left-3 h-[3px] overflow-hidden rounded-full bg-[var(--fill-selected-inactive)]"
+              >
+                <span
+                  className="bg-primary block h-full rounded-full transition-[width] duration-300 dark:bg-[var(--accent-text)]"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+            )}
+          </div>
+          {updateSections.length > 0 ? (
+            <div className="relative px-3 pt-3 pb-3 before:absolute before:inset-x-3 before:top-0 before:h-[0.5px] before:bg-[var(--hairline)]">
+              <ReleaseSections sections={updateSections} />
+            </div>
+          ) : (
+            <LinkRow
+              label="Release Notes"
+              description="This release’s notes are on GitHub."
+              href={updateInfo.url}
+              separated
+            />
+          )}
+        </Section>
+      )}
+
+      <Section
+        title={appInfo ? `Version ${appInfo.version}` : "This Version"}
+        action={
+          <span className="flex items-center gap-2 pr-1">
+            {installedDate && <span className="text-text-secondary text-[12px]">{installedDate}</span>}
+            <span className="rounded-full bg-[var(--fill)] px-2 py-px text-[11px] leading-4 font-medium text-[var(--text-secondary)]">
+              Installed
+            </span>
+          </span>
+        }
+      >
+        {current ? (
+          <ReleaseSections
+            sections={current.sections}
+            className="px-3 py-3"
+          />
+        ) : (
+          <Row label="No notes for this build." />
+        )}
+      </Section>
+
+      {earlier.length > 0 && (
+        <Section title="Earlier Versions">
+          {earlier.map((release, index) => (
+            <ReleaseRow
+              key={release.version}
+              release={release}
+              separated={index > 0}
+            />
+          ))}
+        </Section>
+      )}
+
+      <Section footnote="Versions before 0.10.0 shipped under the name Pallet.">
+        <LinkRow
+          label="All Releases on GitHub"
+          description="Downloads and notes for every version."
+          href={RELEASES_URL}
+        />
+      </Section>
+    </div>
+  );
+}
+
 function AboutPanel({
   appInfo,
   copiedInfo,
@@ -3328,7 +3509,7 @@ function SettingsSidebarNav({
  * interaction.
  */
 export function SettingsDialog(): React.JSX.Element {
-  const { settingsOpen, editingFavorite, addingFavorite } = useAppState();
+  const { settingsOpen, settingsRequestedTab, editingFavorite, addingFavorite } = useAppState();
   const [tab, setTab] = useState<TabId>("general");
   const [searchQuery, setSearchQuery] = useState("");
   const [history, setHistory] = useState<TabId[]>(["general"]);
@@ -3372,6 +3553,21 @@ export function SettingsDialog(): React.JSX.Element {
     if (!settingsOpen) return;
     scrollRef.current?.scrollTo({ top: 0 });
   }, [settingsOpen, tab]);
+
+  // Another surface (the post-update sheet) asked for a specific tab: adopt it
+  // while rendering, then clear the one-shot request.
+  const [adoptedRequest, setAdoptedRequest] = useState<SettingsTabRequest | null>(null);
+  if (settingsRequestedTab !== adoptedRequest) {
+    setAdoptedRequest(settingsRequestedTab);
+    if (settingsRequestedTab !== null) {
+      setTab(settingsRequestedTab);
+      setHistory([settingsRequestedTab]);
+      setHistoryIndex(0);
+    }
+  }
+  useEffect(() => {
+    if (settingsRequestedTab !== null) clearSettingsTabRequest();
+  }, [settingsRequestedTab]);
 
   function selectTab(next: TabId): void {
     if (next === tab) return;
@@ -3677,6 +3873,17 @@ export function SettingsDialog(): React.JSX.Element {
                           dbPathFailed={dbPathFailed}
                           copied={copied}
                           copyDbPath={copyDbPath}
+                        />
+                      ) : tab === "whats-new" ? (
+                        <WhatsNewPanel
+                          appInfo={appInfo}
+                          updateInfo={"info" in update ? update.info : null}
+                          updateNote={updateNote}
+                          updateAction={updateAction}
+                          progress={progress}
+                          updateTone={updateTone}
+                          updateDisabled={updateDisabled}
+                          onActivate={activateUpdateButton}
                         />
                       ) : tab === "about" ? (
                         <AboutPanel

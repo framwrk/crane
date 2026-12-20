@@ -33,6 +33,7 @@ const info: UpdateInfo = {
   url: "https://github.com/framwrk/crane/releases/tag/v9.9.9",
   prerelease: false,
   dmgUrl,
+  notes: null,
 };
 
 type FetchHandler = (url: string) => Response | Promise<Response>;

@@ -56,6 +56,8 @@ export const AppChannels = {
   info: "app:info",
   revealLog: "app:revealLog",
   databasePath: "app:databasePath",
+  whatsNewPending: "app:whatsNewPending",
+  whatsNewSeen: "app:whatsNewSeen",
   /** main → renderer: a newer release exists. */
   updateAvailable: "app:updateAvailable",
   /** main → renderer: progress of the in-app DMG download. */
