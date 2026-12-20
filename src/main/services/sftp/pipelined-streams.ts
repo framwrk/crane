@@ -14,8 +14,34 @@ import type { SFTPWrapper } from "ssh2";
 
 const WINDOW = 32;
 const CHUNK = 128 * 1024;
+/** Target bytes in flight per stream when unpaced so small server packet limits still fill the 2 MiB SSH window. */
+const TARGET_IN_FLIGHT_BYTES = 4 * 1024 * 1024;
+/** Upper bound on concurrent SFTP READ/WRITE requests per stream for small-packet servers. */
+const MAX_SCALED_WINDOW = 128;
+/** Maximum buffered bytes in an unpaced ReadStream when downstream signals backpressure. */
+const MAX_UNPACED_READ_BUFFER = 4 * 1024 * 1024;
 /** Smallest read while paced, so a low limit does not land one 128 KiB lump. */
 const MIN_PACED_READ = 16 * 1024;
+
+function maxWriteLengthFor(sftp: SFTPWrapper): number {
+  const reported = (sftp as unknown as { _maxWriteLen?: unknown })._maxWriteLen;
+  if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) {
+    return Math.min(Math.floor(reported), CHUNK);
+  }
+  return CHUNK;
+}
+
+function maxReadLengthFor(sftp: SFTPWrapper): number {
+  const reported = (sftp as unknown as { _maxReadLen?: unknown })._maxReadLen;
+  if (typeof reported === "number" && Number.isFinite(reported) && reported > 0) {
+    return Math.min(Math.floor(reported), CHUNK);
+  }
+  return CHUNK;
+}
+
+function scaledWindowFor(sliceLength: number): number {
+  return Math.max(WINDOW, Math.min(MAX_SCALED_WINDOW, Math.ceil(TARGET_IN_FLIGHT_BYTES / sliceLength)));
+}
 /** About two and a half limiter grants: its slices are 0.02 s of budget. */
 const PACED_READ_SECONDS = 0.05;
 /**
@@ -136,6 +162,7 @@ class ReadStream extends Readable {
   private window: () => number;
   private readLength: () => number;
   private leadBytes: (() => number) | null;
+  private maxReadLen: number;
 
   constructor(
     private sftp: SFTPWrapper,
@@ -143,16 +170,19 @@ class ReadStream extends Readable {
     options: PipelinedReadOptions,
   ) {
     const readLength = options.readLength ?? (() => CHUNK);
-    // A paced stream buffers at most 16 KiB. Buffering one whole read (25-100
-    // KB) made push() and the byte budget stall each other, starving
-    // concurrent downloads to a fraction of the limit.
-    const highWaterMark = options.leadBytes ? MIN_PACED_READ : CHUNK;
+    // A paced stream buffers at most 16 KiB so push() and the byte budget do
+    // not stall each other. When unpaced (no leadBytes or speed limit is off),
+    // use a larger highWaterMark so 128 KiB reads do not immediately trigger
+    // backpressure on every chunk.
+    const unpacedAtStart = !options.leadBytes || !Number.isFinite(options.leadBytes());
+    const highWaterMark = unpacedAtStart ? CHUNK : MIN_PACED_READ;
     super({ highWaterMark });
     this.handle = handle;
     this.nextPush = options.start ?? 0;
     this.window = options.window ?? (() => WINDOW);
     this.readLength = readLength;
     this.leadBytes = options.leadBytes ?? null;
+    this.maxReadLen = maxReadLengthFor(sftp);
     this.ranges.push({ start: this.nextPush, end: options.end !== undefined ? options.end + 1 : Infinity });
   }
 
@@ -170,11 +200,18 @@ class ReadStream extends Readable {
   }
 
   private pump(): void {
-    if (this.destroyed || this.needPush) return;
-    const window = this.window();
+    if (this.destroyed) return;
     const lead = this.leadBytes ? this.leadBytes() : Infinity;
+    const paced = Number.isFinite(lead);
+    if (this.needPush) {
+      if (paced || this.bufferedBytes() >= MAX_UNPACED_READ_BUFFER) return;
+    }
+    let window = this.window();
+    if (!paced && this.maxReadLen < CHUNK) {
+      window = Math.max(window, scaledWindowFor(this.maxReadLen));
+    }
     while (this.outstanding < window && this.ranges.length > 0) {
-      const length = Math.min(this.readLength(), this.ranges[0].end - this.ranges[0].start);
+      const length = Math.min(this.readLength(), this.maxReadLen, this.ranges[0].end - this.ranges[0].start);
       if (length <= 0) {
         this.ranges.shift();
         continue;
@@ -185,6 +222,7 @@ class ReadStream extends Readable {
       // buffer otherwise waits for a _read that never comes.
       const inFlight = this.outstanding * length + this.bufferedBytes();
       if (this.outstanding > 0 && inFlight >= lead) break;
+      if (!paced && this.needPush && this.bufferedBytes() + this.outstanding * length >= MAX_UNPACED_READ_BUFFER) break;
       const range = this.ranges.shift()!;
       const offset = range.start;
       if (range.end > offset + length) this.ranges.unshift({ start: offset + length, end: range.end });
@@ -212,6 +250,7 @@ class ReadStream extends Readable {
   }
 
   private drain(): void {
+    if (this.needPush) return;
     for (;;) {
       const chunk = this.ready.get(this.nextPush);
       if (!chunk) break;
@@ -249,6 +288,9 @@ class WriteStream extends Writable {
   private handle: Buffer | null;
   private pos: number;
   private acked: number;
+  private maxWriteLen: number;
+  private writeWindow: number;
+  private pending: { buffer: Buffer; offset: number; length: number; pos: number }[] = [];
   private entries: { end: number; done: boolean }[] = [];
   private front = 0;
   private outstanding = 0;
@@ -266,6 +308,8 @@ class WriteStream extends Writable {
     this.handle = handle;
     this.pos = start;
     this.acked = start;
+    this.maxWriteLen = maxWriteLengthFor(sftp);
+    this.writeWindow = scaledWindowFor(this.maxWriteLen);
   }
 
   confirmedBytes(): number {
@@ -278,28 +322,45 @@ class WriteStream extends Writable {
       return;
     }
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    const entry = { end: this.pos + buffer.length, done: false };
-    const offset = this.pos;
-    this.pos = entry.end;
-    this.entries.push(entry);
-    this.outstanding++;
-    this.sftp.write(this.handle!, buffer, 0, buffer.length, offset, (err) => {
-      this.outstanding--;
-      if (this.destroyed) return;
-      if (err) {
-        this.failure = err as Error;
-        // The scheduling callback may already have admitted the next write.
-        // Fail the stream without calling that callback a second time.
-        this.destroy(err as Error);
-        return;
-      }
-      entry.done = true;
-      this.advanceAcked();
-      this.releaseSlot();
-    });
+    if (buffer.length === 0) {
+      callback();
+      return;
+    }
+    // Slice to <= sftp._maxWriteLen so ssh2 never falls back to a sequential
+    // round-trip overflow write for the tail of a 256 KiB local read chunk.
+    for (let offset = 0; offset < buffer.length; offset += this.maxWriteLen) {
+      const length = Math.min(this.maxWriteLen, buffer.length - offset);
+      this.pending.push({ buffer, offset, length, pos: this.pos });
+      this.pos += length;
+    }
+    this.pump();
     if (this.failure) callback(this.failure);
-    else if (this.outstanding < WINDOW) callback();
+    else if (this.pending.length === 0 && this.outstanding < this.writeWindow) callback();
     else this.deferred = callback;
+  }
+
+  private pump(): void {
+    while (!this.destroyed && !this.failure && this.outstanding < this.writeWindow && this.pending.length > 0) {
+      const slice = this.pending.shift()!;
+      const entry = { end: slice.pos + slice.length, done: false };
+      this.entries.push(entry);
+      this.outstanding++;
+      this.sftp.write(this.handle!, slice.buffer, slice.offset, slice.length, slice.pos, (err) => {
+        this.outstanding--;
+        if (this.destroyed) return;
+        if (err) {
+          this.failure = err as Error;
+          this.pending.length = 0;
+          // The scheduling callback may already have admitted the next write.
+          // Fail the stream without calling that callback a second time.
+          this.destroy(err as Error);
+          return;
+        }
+        entry.done = true;
+        this.advanceAcked();
+        this.releaseSlot();
+      });
+    }
   }
 
   private advanceAcked(): void {
@@ -314,12 +375,13 @@ class WriteStream extends Writable {
   }
 
   private releaseSlot(): void {
-    if (this.deferred && this.outstanding < WINDOW) {
+    this.pump();
+    if (this.deferred && this.pending.length === 0 && this.outstanding < this.writeWindow) {
       const callback = this.deferred;
       this.deferred = null;
       callback();
     }
-    if (this.finalCallback && this.outstanding === 0) this.finish();
+    if (this.finalCallback && this.pending.length === 0 && this.outstanding === 0) this.finish();
   }
 
   _final(callback: (error?: Error | null) => void): void {
@@ -327,7 +389,7 @@ class WriteStream extends Writable {
       callback(this.failure);
       return;
     }
-    if (this.outstanding === 0) {
+    if (this.pending.length === 0 && this.outstanding === 0) {
       this.finish(callback);
       return;
     }
