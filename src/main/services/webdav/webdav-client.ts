@@ -45,6 +45,7 @@ export interface RequestOptions {
   body?: string;
   dir?: boolean;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export function webdavError(code: string, message: string, status?: number): NodeJS.ErrnoException {
@@ -251,6 +252,7 @@ export class WebDavConnection {
 
   private open(method: string, p: string, options: RequestOptions): ClientRequest {
     if (this.closed) throw webdavError("ENOTCONN", "Not connected");
+    options.signal?.throwIfAborted();
     const auth = Buffer.from(`${this.config.username}:${this.config.password}`).toString("base64");
     const request = (this.config.secure ? httpsRequest : httpRequest)({
       host: this.config.host,
@@ -262,7 +264,14 @@ export class WebDavConnection {
     });
     request.on("error", () => {});
     this.inflight.add(request);
-    request.once("close", () => this.inflight.delete(request));
+    const onAbort = (): void => {
+      request.destroy(new Error("Transfer interrupted"));
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    request.once("close", () => {
+      options.signal?.removeEventListener("abort", onAbort);
+      this.inflight.delete(request);
+    });
     request.setTimeout(options.timeoutMs ?? WEBDAV_REQUEST_TIMEOUT_MS, () => {
       request.destroy(webdavError("ETIMEDOUT", "WebDAV request timed out"));
     });

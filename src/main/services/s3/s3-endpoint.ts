@@ -1,11 +1,12 @@
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import {
+  type CopyFileOptions,
   type EndpointStat,
   type ReadOptions,
   type TransferEndpoint,
   type TransferWriteStream,
   type WriteOptions,
 } from "../transfer/transfer-endpoint";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, type S3Client } from "@aws-sdk/client-s3";
 import { PassThrough, Readable, Writable } from "stream";
 import {
   type S3Like,
@@ -260,6 +261,20 @@ export class S3Endpoint implements TransferEndpoint {
   setMeta(): Promise<void> {
     // S3 has no settable POSIX mode or source mtime; provider timestamps win.
     return Promise.resolve();
+  }
+
+  async copyFile(sourcePath: string, destPartPath: string, options: CopyFileOptions = {}): Promise<boolean> {
+    await this.run(async (client, target) => {
+      options.signal?.throwIfAborted();
+      const fromKey = keyForPath(target.location, normalizePath(sourcePath));
+      const toKey = keyForPath(target.location, normalizePath(destPartPath));
+      if (fromKey === toKey) return;
+      await copyObject(client, target.bucket, fromKey, toKey, {
+        ...copyOptionsFor(target),
+        signal: options.signal,
+      });
+    });
+    return true;
   }
 
   async renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {

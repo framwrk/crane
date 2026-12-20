@@ -57,6 +57,20 @@ export async function moveWebDav(
   });
 }
 
+export async function copyWebDav(
+  connection: WebDavConnection,
+  from: string,
+  to: string,
+  options: { overwrite: boolean; timeoutMs?: number; signal?: AbortSignal },
+): Promise<void> {
+  await connection.expectOk("COPY", from, {
+    dir: false,
+    headers: { Destination: connection.url(to, false), Overwrite: options.overwrite ? "T" : "F" },
+    ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
+  });
+}
+
 export async function removeWebDav(connection: WebDavConnection, p: string): Promise<void> {
   const entry = await statWebDav(connection, p);
   if (entry.path === "/") throw webdavError("EINVAL", "Cannot delete the server folder Crane is connected to");

@@ -1,12 +1,13 @@
 import type {
+  CopyFileOptions,
   EndpointStat,
   ReadOptions,
   TransferEndpoint,
   TransferWriteStream,
   WriteOptions,
 } from "../transfer/transfer-endpoint";
-import { type WebDavConnection, normalizePath, webdavError } from "./webdav-client";
-import { listWebDav, moveWebDav, statWebDavOrNull } from "./webdav.service";
+import { WEBDAV_STREAM_TIMEOUT_MS, type WebDavConnection, normalizePath, webdavError } from "./webdav-client";
+import { copyWebDav, listWebDav, moveWebDav, statWebDavOrNull } from "./webdav.service";
 import type { Entry } from "@shared/fs/fs.types";
 import { Readable } from "stream";
 import type { SessionManager } from "../sftp/session-manager";
@@ -42,6 +43,7 @@ function abortWith(stream: Readable | TransferWriteStream, signal: AbortSignal |
 export class WebDavEndpoint implements TransferEndpoint {
   supportsRanges = false;
   writesMeta = false;
+  private copySupported = true;
 
   constructor(
     private sessions: SessionManager,
@@ -108,6 +110,29 @@ export class WebDavEndpoint implements TransferEndpoint {
 
   setMeta(): Promise<void> {
     return Promise.resolve();
+  }
+
+  async copyFile(sourcePath: string, destPartPath: string, options: CopyFileOptions = {}): Promise<boolean> {
+    if (!this.copySupported) return false;
+    options.signal?.throwIfAborted();
+    try {
+      await this.run((connection) =>
+        copyWebDav(connection, sourcePath, destPartPath, {
+          overwrite: true,
+          timeoutMs: WEBDAV_STREAM_TIMEOUT_MS,
+          signal: options.signal,
+        }),
+      );
+      return true;
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (status === 405 || status === 501 || code === "ENOTSUP") {
+        this.copySupported = false;
+        return false;
+      }
+      throw err;
+    }
   }
 
   renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {

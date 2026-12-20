@@ -95,6 +95,9 @@ loop.
   newline-terminated lines and takes the size from them. The name inside the `C` record is
   ignored, because OpenSSH escapes newlines there; the requested path identifies the file. The
   download finishes only after the remote `scp` reports final success and exits with status 0.
+- **Same-session copies** run `cp -P` on the server into the `.crane-<id>.crane-part` staging file
+  (rejecting symlinks and folders) and apply permissions and modification time before replacement,
+  avoiding a round trip through the Mac when no speed limit is active.
 - **Progress** is counted as bytes flow, with SSH flow control providing backpressure.
 - **Cancel** closes the exec channel, so the remote `scp` exits. The queue then deletes the staged
   file with `rm -f`.

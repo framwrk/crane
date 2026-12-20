@@ -66,6 +66,7 @@ function harness(source: TransferEndpoint, dest: TransferEndpoint, journal: Tran
 function stopAtHalfChunk(local: TransferEndpoint, onHalf: () => void): TransferEndpoint {
   let first = true;
   return wrap(local, {
+    copyFile: undefined,
     createReadStream: async (p, options) => {
       const read = await local.createReadStream(p, options);
       if (!first) return read;

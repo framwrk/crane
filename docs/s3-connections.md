@@ -219,9 +219,11 @@ When editing a favorite:
 ## Transfers, staging, and cost
 
 Uploads are written to a unique staging key named `.crane-<id>.crane-part` in the destination
-folder, then copied server-side to the final key. An existing final object is replaced only after the
-staged upload and the server-side copy succeed, so a failed replacement leaves it intact. Deleting the
-staging key or aborting an upload is best effort.
+folder, then copied server-side to the final key. Same-session S3-to-S3 copies use server-side
+`CopyObject` (or bounded-concurrency `UploadPartCopy` over 5,000,000,000 bytes) directly into the
+staging key instead of downloading and re-uploading through the Mac, unless a speed limit is active.
+An existing final object is replaced only after the staged copy and commit succeed, so a failed
+replacement leaves it intact. Deleting the staging key or aborting an upload is best effort.
 
 Interrupted files that involve S3 restart from byte zero; Crane does not persist multipart upload
 IDs or resume partial objects. With AWS and custom endpoints, objects larger than 5,000,000,000 bytes

@@ -36,6 +36,7 @@ prefixes, so `D:`, `d:`, and default-namespace replies all work.
 | Upload           | `PUT` with a chunked body                                                                   |
 | New folder       | `MKCOL`                                                                                     |
 | Rename / replace | `MOVE` with `Overwrite: F` for renames and `Overwrite: T` for staged uploads                |
+| Same-server copy | `COPY` with `Overwrite: T` into the staging file (falls back to `GET` + `PUT` on 405/501)   |
 | Delete           | `DELETE`; the server removes folder contents itself                                         |
 
 Request paths are percent-encoded per segment, and folders get a trailing slash. If a server
@@ -49,7 +50,9 @@ outside the server path are ignored.
 - **Rename** refuses to overwrite an existing name. **Delete** sends one `DELETE`, even for folders.
 - **Transfers** stage uploads as `.crane-<id>.crane-part`. The upload stream finishes only after
   the server answers the `PUT` with a 2xx status, so a quota or permission failure fails the file
-  instead of looking like success. Crane then checks the staged size and `MOVE`s it over the
+  instead of looking like success. Same-session WebDAV-to-WebDAV copies use HTTP `COPY` directly
+  into the staging file (when no speed limit is active) and fall back to streaming if the server
+  replies with HTTP 405 or 501. Crane then checks the staged size and `MOVE`s it over the
   destination. Interrupted WebDAV files restart from byte zero. Copied files keep the upload time,
   not the source modification time.
 - **Permissions** are read-only in the inspector; `chmod` is not available over WebDAV.
