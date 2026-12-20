@@ -45,6 +45,8 @@ testing against Samba:
 | Return size and modification time from `readdir` | Listings would otherwise need one extra request per entry.                                  |
 | `rename(from, to, { replace: true })`            | Staged uploads replace the destination with one server rename.                              |
 | Pass close errors to the write stream            | A failed close otherwise looked like a successful upload.                                   |
+| Dynamic SMB2 credit requests & multi-credit IDs  | Lets pipelined reads/writes sustain multiple in-flight requests without credit deadlocks.   |
+| Expose `openFile` handle API                     | Allows Crane's pipelined SMB streams to manage concurrency, credits, and backpressure.      |
 
 smb3-client publishes ES modules only, so `electron.vite.config.ts` bundles it into the main
 process instead of leaving it for `require()`.
@@ -55,9 +57,11 @@ process instead of leaving it for `require()`.
   follow the leading-dot rule used for other remote panes.
 - **Rename** refuses to overwrite an existing name. **Delete** walks folders and removes their
   contents first.
-- **Transfers** stage uploads as `.crane-<id>.crane-part`, check the staged size, then rename over
-  the destination. Interrupted SMB files restart from byte zero. Copied files keep the upload time,
-  not the source modification time.
+- **Transfers** pipeline up to 32 concurrent READ or WRITE requests (up to 256 KiB each when the
+  server negotiates `LARGE_MTU`, dynamically bounded by negotiated `maxReadSize`/`maxWriteSize` and
+  available SMB credits so servers with small credit limits never deadlock). Uploads stage as
+  `.crane-<id>.crane-part`, check the staged size, then rename over the destination. Interrupted SMB
+  files restart from byte zero. Copied files keep the upload time, not the source modification time.
 - **Permissions** are read-only in the inspector; `chmod` is not available over SMB.
 - **Connection drops** pause transfers and reconnect with the usual backoff. Crane adds its own
   20-second request timeout, because the library has none. Sign-in, share, and permission errors fail

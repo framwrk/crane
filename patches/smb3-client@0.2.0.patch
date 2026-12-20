@@ -1,11 +1,21 @@
+diff --git a/node_modules/smb3-client/.bun-tag-446240fec0453130 b/.bun-tag-446240fec0453130
+new file mode 100644
+index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/node_modules/smb3-client/.bun-tag-cf14c540d928b65 b/.bun-tag-cf14c540d928b65
 new file mode 100644
 index 0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
 diff --git a/dist/client.d.ts b/dist/client.d.ts
-index 901130ffade2fe09ab5395da595cb31fc00e3c69..2226b01d5a90523f1e32d8a26f683ad310992cb1 100644
+index 901130ffade2fe09ab5395da595cb31fc00e3c69..a9609393b588f432f9f7e9c496cc21d7a7d6acbd 100644
 --- a/dist/client.d.ts
 +++ b/dist/client.d.ts
-@@ -20,7 +20,9 @@ export declare class Client {
+@@ -1,5 +1,5 @@
+ import { Readable, Writable } from "node:stream";
+-import type { ClientOptions, Dirent, FileStat, ChangeEvent, ShareInfo } from "./types.js";
++import type { ClientOptions, Dirent, FileStat, ChangeEvent, ShareInfo, SmbFileHandle } from "./types.js";
+ export declare class Client {
+     private readonly opts;
+     private conn;
+@@ -20,11 +20,16 @@ export declare class Client {
      mkdir(path: string): Promise<void>;
      rm(path: string): Promise<void>;
      rmdir(path: string): Promise<void>;
@@ -16,11 +26,18 @@ index 901130ffade2fe09ab5395da595cb31fc00e3c69..2226b01d5a90523f1e32d8a26f683ad3
      watch(path: string, opts?: {
          recursive?: boolean;
          signal?: AbortSignal;
+     }): AsyncGenerator<ChangeEvent>;
++    openFile(path: string, mode: "r" | "w", opts?: {
++        targetCredits?: number;
++    }): Promise<SmbFileHandle>;
+     createReadStream(path: string): Readable;
+     private _beginReadStream;
+     createWriteStream(path: string): Writable;
 diff --git a/dist/client.js b/dist/client.js
-index 8998d79e324d0ea2d2a0d8b96f9bfcb70bcb582f..6a7a9f8747fddd798fa969b2f99ed59186888bda 100644
+index 8998d79e324d0ea2d2a0d8b96f9bfcb70bcb582f..2747481d373310bb4f20708d3e2f35a96b2fd546 100644
 --- a/dist/client.js
 +++ b/dist/client.js
-@@ -12,7 +12,7 @@ import { createReadStream as openCreateReadStream } from "./open/readStream.js";
+@@ -12,10 +12,10 @@ import { createReadStream as openCreateReadStream } from "./open/readStream.js";
  import { createWriteStream as openCreateWriteStream } from "./open/writeStream.js";
  import { watchOpen } from "./open/changeNotify.js";
  import { CreateDisposition, CreateOptions, FileAccess, FileAttribute, ShareAccess, } from "./wire/structs/create.js";
@@ -28,7 +45,11 @@ index 8998d79e324d0ea2d2a0d8b96f9bfcb70bcb582f..6a7a9f8747fddd798fa969b2f99ed591
 +import { smbTimeToDate, splitSharePath, toSmbPath } from "./paths.js";
  import { encodeSetInfoRequest, encodeFileRenameInformation } from "./wire/structs/setInfo.js";
  import { InfoType, FileInformationClass } from "./wire/structs/queryInfo.js";
- import { SmbCommand, Cipher, Capability, SecurityMode, isSuccess, statusName } from "./wire/commands.js";
+-import { SmbCommand, Cipher, Capability, SecurityMode, isSuccess, statusName } from "./wire/commands.js";
++import { SmbCommand, Cipher, Capability, SecurityMode, NTStatus, isSuccess, statusName } from "./wire/commands.js";
+ import { SmbError } from "./errors.js";
+ import { encodeWriteRequest, decodeWriteResponse } from "./wire/structs/write.js";
+ import { encodeReadRequest, decodeReadResponse } from "./wire/structs/read.js";
 @@ -113,6 +113,8 @@ export class Client {
                  const isDir = (e.fileAttributes & FileAttribute.DIRECTORY) !== 0;
                  return {
@@ -56,7 +77,104 @@ index 8998d79e324d0ea2d2a0d8b96f9bfcb70bcb582f..6a7a9f8747fddd798fa969b2f99ed591
                  fileName: toSmbPath(t.rest),
              });
              const body = encodeSetInfoRequest({
-@@ -294,7 +296,7 @@ export class Client {
+@@ -233,6 +235,96 @@ export class Client {
+             catch { /* ignore */ }
+         }
+     }
++    async openFile(path, mode, opts) {
++        const { share, rest } = splitSharePath(path);
++        const tree = await this.treeFor(share);
++        const open = await Open.create(tree, mode === "r"
++            ? {
++                filename: toSmbPath(rest),
++                desiredAccess: FileAccess.FILE_READ_DATA | FileAccess.FILE_READ_ATTRIBUTES,
++                shareAccess: ShareAccess.READ | ShareAccess.WRITE | ShareAccess.DELETE,
++                createDisposition: CreateDisposition.OPEN,
++                createOptions: CreateOptions.NON_DIRECTORY_FILE,
++                fileAttributes: 0,
++            }
++            : {
++                filename: toSmbPath(rest),
++                desiredAccess: FileAccess.GENERIC_WRITE | FileAccess.FILE_READ_ATTRIBUTES,
++                shareAccess: ShareAccess.READ | ShareAccess.WRITE | ShareAccess.DELETE,
++                createDisposition: CreateDisposition.OVERWRITE_IF,
++                createOptions: CreateOptions.NON_DIRECTORY_FILE,
++                fileAttributes: 0,
++            }, { targetCredits: opts?.targetCredits ?? 128 });
++        const conn = open.tree.conn;
++        const maxReadSize = conn.state?.maxReadSize ?? 65536;
++        const maxWriteSize = conn.state?.maxWriteSize ?? 65536;
++        const supportsMultiCredit = ((conn.state?.capabilities ?? 0) & Capability.LARGE_MTU) !== 0;
++        return {
++            size: Number(open.meta.endOfFile),
++            maxReadSize,
++            maxWriteSize,
++            supportsMultiCredit,
++            availableCredits: () => conn.availableCredits(),
++            tryTakeCredits: (max) => conn.tryTakeCredits(max),
++            reserveCredits: (max) => conn.reserveCredits(max),
++            releaseCredits: (count) => conn.releaseCredits(count),
++            readChunk: async (offset, length, reservedCredits, targetCredits) => {
++                const charge = supportsMultiCredit ? Math.max(1, Math.ceil(length / 65536)) : 1;
++                let body;
++                let signing;
++                try {
++                    body = encodeReadRequest({ fileId: open.fileId, offset: BigInt(offset), length });
++                    signing = open.tree.session.makeSigning();
++                }
++                catch (err) {
++                    conn.releaseCredits(reservedCredits);
++                    throw err;
++                }
++                const resp = await conn.send(SmbCommand.READ, body, {
++                    sessionId: open.tree.session.sessionId,
++                    treeId: open.tree.treeId,
++                    ...(signing !== undefined ? { signing } : {}),
++                    encrypt: open.tree.encryptRequired,
++                    creditCharge: charge,
++                    preReservedCredits: reservedCredits,
++                    targetCredits,
++                });
++                if (resp.header.status === NTStatus.STATUS_END_OF_FILE)
++                    return Buffer.alloc(0);
++                if (!isSuccess(resp.header.status)) {
++                    throw new SmbError({ status: resp.header.status, message: `READ failed: ${statusName(resp.header.status)}` });
++                }
++                return decodeReadResponse(resp.body, 64);
++            },
++            writeChunk: async (offset, data, reservedCredits, targetCredits) => {
++                const charge = supportsMultiCredit ? Math.max(1, Math.ceil(data.length / 65536)) : 1;
++                let body;
++                let signing;
++                try {
++                    body = encodeWriteRequest({ fileId: open.fileId, offset: BigInt(offset), data });
++                    signing = open.tree.session.makeSigning();
++                }
++                catch (err) {
++                    conn.releaseCredits(reservedCredits);
++                    throw err;
++                }
++                const resp = await conn.send(SmbCommand.WRITE, body, {
++                    sessionId: open.tree.session.sessionId,
++                    treeId: open.tree.treeId,
++                    ...(signing !== undefined ? { signing } : {}),
++                    encrypt: open.tree.encryptRequired,
++                    creditCharge: charge,
++                    preReservedCredits: reservedCredits,
++                    targetCredits,
++                });
++                if (!isSuccess(resp.header.status)) {
++                    throw new SmbError({ status: resp.header.status, message: `WRITE failed: ${statusName(resp.header.status)}` });
++                }
++                return decodeWriteResponse(resp.body);
++            },
++            close: () => open.close(),
++        };
++    }
+     createReadStream(path) {
+         const out = new PassThrough();
+         void this._beginReadStream(path, {
+@@ -294,7 +386,7 @@ export class Client {
                      return;
                  }
                  if (inner)
@@ -65,7 +183,7 @@ index 8998d79e324d0ea2d2a0d8b96f9bfcb70bcb582f..6a7a9f8747fddd798fa969b2f99ed591
                  else
                      pendingFinal = cb;
              },
-@@ -319,7 +321,7 @@ export class Client {
+@@ -319,7 +411,7 @@ export class Client {
                      if (pendingFinal) {
                          const cb = pendingFinal;
                          pendingFinal = null;
@@ -74,20 +192,281 @@ index 8998d79e324d0ea2d2a0d8b96f9bfcb70bcb582f..6a7a9f8747fddd798fa969b2f99ed591
                      }
                  }).catch((err) => proxy.destroy(err));
                  i.on("error", (e) => proxy.destroy(e));
+diff --git a/dist/connection/connection.d.ts b/dist/connection/connection.d.ts
+index 17c08e70ec0601cf8e1686de7b1dc0c43ca0ba1e..47980ab39e6730cdf01f7976da23adead70c0b0e 100644
+--- a/dist/connection/connection.d.ts
++++ b/dist/connection/connection.d.ts
+@@ -26,6 +26,9 @@ export interface SendOptions {
+     treeId?: number;
+     sessionId?: bigint;
+     creditCharge?: number;
++    creditRequest?: number;
++    targetCredits?: number;
++    preReservedCredits?: number;
+     flags?: number;
+     signing?: {
+         sign: (msg: Buffer) => Buffer;
+@@ -50,6 +53,10 @@ export declare class Connection extends EventEmitter {
+     private signingRequired;
+     constructor(transport: Transport);
+     get state(): NegotiatedConnection | null;
++    availableCredits(): number;
++    tryTakeCredits(max: number): number;
++    reserveCredits(max: number): Promise<number>;
++    releaseCredits(n: number): void;
+     open(opts?: ConnectionOpenOptions): Promise<NegotiatedConnection>;
+     send(command: number, body: Buffer, opts?: SendOptions): Promise<{
+         header: SmbHeader;
 diff --git a/dist/connection/connection.js b/dist/connection/connection.js
-index 28949615d752da1428e8772833b16b0ff25477c1..e39324547d70c96ef676a0ed98017c468a3bf49c 100644
+index 28949615d752da1428e8772833b16b0ff25477c1..6530df26dea8a357b3bfd1c3cba0cd74360b2748 100644
 --- a/dist/connection/connection.js
 +++ b/dist/connection/connection.js
-@@ -80,8 +80,7 @@ export class Connection extends EventEmitter {
+@@ -17,6 +17,7 @@ export class Connection extends EventEmitter {
+     /** Tracks the asyncId assigned by the server for pending async requests, keyed by messageId string. */
+     asyncIdByMessageId = new Map();
+     credits = new CreditWindow(1);
++    inFlightCredits = 0;
+     preauth = new PreauthHash();
+     negotiated = null;
+     closed = false;
+@@ -76,19 +77,64 @@ export class Connection extends EventEmitter {
+         this.negotiated = negotiated;
+         return this.negotiated;
+     }
+-    async send(command, body, opts = {}) {
++    availableCredits() {
++        return this.credits.available();
++    }
++    tryTakeCredits(max) {
++        return this.closed ? 0 : this.credits.tryTakeUpTo(max);
++    }
++    reserveCredits(max) {
          if (this.closed)
++            return Promise.reject(new SmbProtocolError({ status: 0, message: "connection closed" }));
++        return this.credits.reserve(max);
++    }
++    releaseCredits(n) {
++        this.credits.release(n);
++    }
++    async send(command, body, opts = {}) {
++        if (this.closed) {
++            if (opts.preReservedCredits)
++                this.credits.release(opts.preReservedCredits);
              throw new SmbProtocolError({ status: 0, message: "connection closed" });
++        }
          const charge = opts.creditCharge ?? 1;
 -        if (charge > 0)
 -            await this.credits.take(charge);
-+        await this.credits.take(Math.max(1, charge));
-         const messageId = this.nextMessageId++;
+-        const messageId = this.nextMessageId++;
++        const consumed = Math.max(1, charge);
++        if (opts.preReservedCredits !== undefined) {
++            if (opts.preReservedCredits < consumed) {
++                await this.credits.take(consumed - opts.preReservedCredits);
++            }
++            else if (opts.preReservedCredits > consumed) {
++                this.credits.release(opts.preReservedCredits - consumed);
++            }
++        }
++        else {
++            await this.credits.take(consumed);
++        }
++        if (this.closed) {
++            this.credits.release(consumed);
++            throw new SmbProtocolError({ status: 0, message: "connection closed" });
++        }
++        const messageId = this.nextMessageId;
++        this.nextMessageId += BigInt(consumed);
++        this.inFlightCredits += consumed;
++        let creditRequest = 1;
++        if (opts.creditRequest !== undefined) {
++            creditRequest = Math.min(0xffff, Math.max(consumed, opts.creditRequest));
++        }
++        else if (opts.targetCredits !== undefined && command !== SmbCommand.NEGOTIATE) {
++            const held = this.credits.available() + this.inFlightCredits;
++            const deficit = Math.max(0, opts.targetCredits - held);
++            creditRequest = Math.min(0xffff, Math.max(consumed, consumed + Math.min(64, deficit)));
++        }
++        else if (command !== SmbCommand.NEGOTIATE) {
++            creditRequest = Math.max(1, consumed);
++        }
          const flags = opts.flags ?? 0;
          const wantEncrypt = opts.encrypt === true && this.encryptor !== null;
+         let header = encodeHeader({
+             command,
+             creditCharge: charge,
+-            creditRequestResponse: 1,
++            creditRequestResponse: creditRequest,
+             flags,
+             messageId,
+             sessionId: opts.sessionId ?? 0n,
+@@ -103,7 +149,7 @@ export class Connection extends EventEmitter {
+             header = encodeHeader({
+                 command,
+                 creditCharge: charge,
+-                creditRequestResponse: 1,
++                creditRequestResponse: creditRequest,
+                 flags: signedFlags,
+                 messageId,
+                 sessionId: opts.sessionId ?? 0n,
+@@ -126,6 +172,7 @@ export class Connection extends EventEmitter {
+                 reject,
+                 expectsAsync: command === SmbCommand.CHANGE_NOTIFY,
+                 encrypted: wantEncrypt,
++                creditCharge: consumed,
+             });
+         });
+         const wire = wantEncrypt ? this.encryptor.encrypt(frameBuf) : frameBuf;
+@@ -242,6 +289,7 @@ export class Connection extends EventEmitter {
+                     this.pendingByAsyncId.delete(asyncKey);
+                     // Clean up the reverse mapping.
+                     this.asyncIdByMessageId.delete(messageKey);
++                    this.inFlightCredits = Math.max(0, this.inFlightCredits - a.creditCharge);
+                     a.resolve({ header, body });
+                     return;
+                 }
+@@ -258,6 +306,7 @@ export class Connection extends EventEmitter {
+             return;
+         }
+         this.pendingByMessageId.delete(messageKey);
++        this.inFlightCredits = Math.max(0, this.inFlightCredits - pending.creditCharge);
+         pending.resolve({ header, body });
+     }
+     onClose() {
+@@ -269,6 +318,8 @@ export class Connection extends EventEmitter {
+         this.fail(new SmbProtocolError({ status: 0, message: err.message, cause: err }));
+     }
+     fail(err) {
++        this.inFlightCredits = 0;
++        this.credits.fail(err);
+         for (const p of this.pendingByMessageId.values())
+             p.reject(err);
+         for (const p of this.pendingByAsyncId.values())
+diff --git a/dist/connection/credits.d.ts b/dist/connection/credits.d.ts
+index 82fa8c7b3a84bd841452c978bd084996385a0c65..cf8d8fa6aaf046b93c2da567c4fc47958a0d078b 100644
+--- a/dist/connection/credits.d.ts
++++ b/dist/connection/credits.d.ts
+@@ -1,8 +1,12 @@
+ export declare class CreditWindow {
+     private credits;
+     private waiters;
++    private failedErr;
+     constructor(credits: number);
+     available(): number;
++    tryTakeUpTo(max: number): number;
+     take(n: number): Promise<void>;
++    reserve(max: number): Promise<number>;
+     release(n: number): void;
++    fail(err: Error): void;
+ }
+diff --git a/dist/connection/credits.js b/dist/connection/credits.js
+index 19f6e1bfac3026f0492fe27322376c0f20434600..4b343288241d5632b59fdb978130ff812bef57e4 100644
+--- a/dist/connection/credits.js
++++ b/dist/connection/credits.js
+@@ -1,23 +1,41 @@
+ export class CreditWindow {
+     credits;
+     waiters = [];
++    failedErr = null;
+     constructor(credits) {
+         this.credits = credits;
+     }
+     available() {
+         return this.credits;
+     }
++    tryTakeUpTo(max) {
++        if (this.failedErr || max <= 0 || this.credits <= 0 || this.waiters.length > 0)
++            return 0;
++        const granted = Math.min(this.credits, max);
++        this.credits -= granted;
++        return granted;
++    }
+     take(n) {
+         if (n <= 0)
+             return Promise.resolve();
+-        if (this.credits >= n) {
++        if (this.failedErr)
++            return Promise.reject(this.failedErr);
++        if (this.credits >= n && this.waiters.length === 0) {
+             this.credits -= n;
+             return Promise.resolve();
+         }
+-        return new Promise((resolve) => {
+-            this.waiters.push({ n, resolve });
++        return new Promise((resolve, reject) => {
++            this.waiters.push({ n, resolve, reject });
+         });
+     }
++    async reserve(max) {
++        const limit = Math.max(1, max);
++        const immediate = this.tryTakeUpTo(limit);
++        if (immediate > 0)
++            return immediate;
++        await this.take(1);
++        return 1 + this.tryTakeUpTo(limit - 1);
++    }
+     release(n) {
+         if (n <= 0)
+             return;
+@@ -28,5 +46,12 @@ export class CreditWindow {
+             w.resolve();
+         }
+     }
++    fail(err) {
++        if (!this.failedErr)
++            this.failedErr = err;
++        const pending = this.waiters.splice(0);
++        for (const w of pending)
++            w.reject(err);
++    }
+ }
+ //# sourceMappingURL=credits.js.map
+\ No newline at end of file
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 77211a54e4897c5b1ec54a259eccfd5d0f29e4c8..a421d313fbec416bf7785bfbbb253d7ef18cd63a 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -1,4 +1,4 @@
+ export declare const VERSION = "0.0.0";
+ export { Client } from "./client.js";
+ export { SmbError, SmbAuthError, SmbProtocolError } from "./errors.js";
+-export type { ClientOptions, FileStat, Dirent, ShareInfo, ChangeEvent, ChangeAction } from "./types.js";
++export type { ClientOptions, FileStat, Dirent, ShareInfo, ChangeEvent, ChangeAction, SmbFileHandle } from "./types.js";
+diff --git a/dist/open/open.d.ts b/dist/open/open.d.ts
+index 571236a5ac39b29e9fd19ba918920f49d2c6e5ef..b3593e06aa091afee502f5dd7a37d06bd4145d0c 100644
+--- a/dist/open/open.d.ts
++++ b/dist/open/open.d.ts
+@@ -6,7 +6,9 @@ export declare class Open {
+     readonly meta: CreateResponse;
+     private closed;
+     private constructor();
+-    static create(tree: Tree, req: CreateRequest): Promise<Open>;
++    static create(tree: Tree, req: CreateRequest, opts?: {
++        targetCredits?: number;
++    }): Promise<Open>;
+     close(): Promise<void>;
+     static withOpen<T>(tree: Tree, req: CreateRequest, fn: (o: Open) => Promise<T>): Promise<T>;
+ }
+diff --git a/dist/open/open.js b/dist/open/open.js
+index 59bd5de5e33d0eab52e307d438436f54bfbe6c17..c25460b21b4a9708dad34de4661ef7e4a4a82ba6 100644
+--- a/dist/open/open.js
++++ b/dist/open/open.js
+@@ -12,7 +12,7 @@ export class Open {
+         this.fileId = fileId;
+         this.meta = meta;
+     }
+-    static async create(tree, req) {
++    static async create(tree, req, opts) {
+         const body = encodeCreateRequest(req);
+         const signing = tree.session.makeSigning();
+         const resp = await tree.conn.send(SmbCommand.CREATE, body, {
+@@ -21,6 +21,7 @@ export class Open {
+             ...(signing !== undefined ? { signing } : {}),
+             encrypt: tree.encryptRequired,
+             creditCharge: 1,
++            ...(opts?.targetCredits !== undefined ? { targetCredits: opts.targetCredits } : {}),
+         });
+         if (!isSuccess(resp.header.status)) {
+             throw new SmbError({ status: resp.header.status, message: `CREATE failed: ${statusName(resp.header.status)}` });
 diff --git a/dist/open/readdir.js b/dist/open/readdir.js
 index 37bef080bb1cd7be5e045d7e64789dbeeac74ba6..18fcb3778e457dc29772ae9b33f62c8100473ea9 100644
 --- a/dist/open/readdir.js
@@ -102,7 +481,7 @@ index 37bef080bb1cd7be5e045d7e64789dbeeac74ba6..18fcb3778e457dc29772ae9b33f62c81
          });
          first = false;
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index 98924c9aa586157f00d47cb6664b42f6dfbb78a3..3731e12f3ca1d3162fb1162d7b7488724de2e14a 100644
+index 98924c9aa586157f00d47cb6664b42f6dfbb78a3..b0d5c4ac41d52582822dcb1f51cd08c5db3832a3 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
 @@ -14,6 +14,8 @@ export interface FileStat {
@@ -114,3 +493,23 @@ index 98924c9aa586157f00d47cb6664b42f6dfbb78a3..3731e12f3ca1d3162fb1162d7b748872
      isFile: () => boolean;
      isDirectory: () => boolean;
  }
+@@ -27,6 +29,19 @@ export interface ChangeEvent {
+     action: ChangeAction;
+     path: string;
+ }
++export interface SmbFileHandle {
++    readonly size: number;
++    readonly maxReadSize: number;
++    readonly maxWriteSize: number;
++    readonly supportsMultiCredit: boolean;
++    availableCredits(): number;
++    tryTakeCredits(max: number): number;
++    reserveCredits(max: number): Promise<number>;
++    releaseCredits(count: number): void;
++    readChunk(offset: number, length: number, reservedCredits: number, targetCredits: number): Promise<Buffer>;
++    writeChunk(offset: number, data: Buffer, reservedCredits: number, targetCredits: number): Promise<number>;
++    close(): Promise<void>;
++}
+ export interface ClientOptions {
+     host: string;
+     port?: number;
