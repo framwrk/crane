@@ -247,6 +247,10 @@ export class ScpConnection {
       }, timeoutMs);
       timer.unref?.();
     });
+    const onAbort = (): void => {
+      exec.channel.close();
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       // The channel is the commit boundary: an abort while the lease or the
       // exec channel was pending must not send the script.
@@ -264,6 +268,7 @@ export class ScpConnection {
       }
       throw err;
     } finally {
+      signal?.removeEventListener("abort", onAbort);
       clearTimeout(timer);
     }
   }

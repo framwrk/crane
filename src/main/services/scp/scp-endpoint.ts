@@ -1,11 +1,21 @@
 import type {
+  CopyFileOptions,
   EndpointStat,
   ReadOptions,
   TransferEndpoint,
   TransferWriteStream,
   WriteOptions,
 } from "../transfer/transfer-endpoint";
-import { type RawStat, chmodScript, mkdirpScript, removeFileScript, replaceScript, scpError, touchScript } from "./scp-shell";
+import {
+  type RawStat,
+  chmodScript,
+  copyFileScript,
+  mkdirpScript,
+  removeFileScript,
+  replaceScript,
+  scpError,
+  touchScript,
+} from "./scp-shell";
 import { isDirMode, isSymlinkMode } from "../../utils/file-mode";
 import { listScp, statScpOrNull } from "./scp.service";
 import type { Readable } from "stream";
@@ -13,6 +23,7 @@ import type { ScpConnection } from "./scp-client";
 import type { SessionManager } from "../sftp/session-manager";
 
 const META_TIMEOUT_MS = 20_000;
+const COPY_TIMEOUT_MS = 120_000;
 
 function statFrom(stat: Pick<RawStat, "mode" | "size" | "mtimeMs">): EndpointStat {
   return {
@@ -78,6 +89,16 @@ export class ScpEndpoint implements TransferEndpoint {
   async setMeta(p: string, meta: { mtimeMs: number; mode?: number }): Promise<void> {
     const script = `set -e\n${touchScript(p, meta.mtimeMs)}${meta.mode != null ? chmodScript(p, meta.mode) : ""}`;
     await this.run(script, "Could not set file info");
+  }
+
+  async copyFile(sourcePath: string, destPartPath: string, options: CopyFileOptions = {}): Promise<boolean> {
+    options.signal?.throwIfAborted();
+    const script = copyFileScript(sourcePath, destPartPath, {
+      mode: options.mode ?? 0o600,
+      ...(options.meta ? { meta: options.meta } : {}),
+    });
+    await this.connection.run(script, "Could not copy the file", COPY_TIMEOUT_MS, options.signal);
+    return true;
   }
 
   async renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {

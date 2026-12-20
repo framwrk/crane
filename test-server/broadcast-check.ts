@@ -130,6 +130,7 @@ if (mode === "destroyed" || mode === "send") {
   );
 
   const createReadStream = local.createReadStream.bind(local);
+  local.copyFile = undefined;
   local.createReadStream = async (path, options) => {
     const stream = await createReadStream(path, options);
     return Readable.from(

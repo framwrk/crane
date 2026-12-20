@@ -1,7 +1,14 @@
+import { Client, type SmbFileHandle } from "smb3-client";
 import type { Readable, Writable } from "stream";
-import { Client } from "smb3-client";
+import {
+  type SmbPipelinedReadOptions,
+  type SmbPipelinedWriteOptions,
+  createPipelinedSmbReadStream,
+  createPipelinedSmbWriteStream,
+} from "./pipelined-streams";
 import type { ConnectProfile } from "@shared/sftp/sftp.types";
 import type { EventEmitter } from "events";
+import type { TransferWriteStream } from "../transfer/transfer-endpoint";
 
 export const SMB_DIR_MODE = 0o040755;
 export const SMB_FILE_MODE = 0o100644;
@@ -27,6 +34,7 @@ export interface SmbLike {
   rename(from: string, to: string, options?: { replace?: boolean }): Promise<void>;
   createReadStream(path: string): Readable;
   createWriteStream(path: string): Writable;
+  openFile?(path: string, mode: "r" | "w", options?: { targetCredits?: number }): Promise<SmbFileHandle>;
   close(): Promise<void>;
 }
 
@@ -176,12 +184,43 @@ export class SmbConnection {
     });
   }
 
+  get supportsPipelining(): boolean {
+    return typeof this.client.openFile === "function";
+  }
+
   openRead(p: string): Readable {
     return this.track(this.client.createReadStream(this.path(p)));
   }
 
   openWrite(p: string): Writable {
     return this.track(this.client.createWriteStream(this.path(p)));
+  }
+
+  async openReadStream(p: string, options: SmbPipelinedReadOptions & { signal?: AbortSignal } = {}): Promise<Readable> {
+    if (!this.client.openFile) return this.openRead(p);
+    options.signal?.throwIfAborted();
+    const handle = await this.run((client) => client.openFile!(this.path(p), "r"));
+    if (options.signal?.aborted || this.closed) {
+      void handle.close().catch(() => {});
+      if (options.signal?.aborted) options.signal.throwIfAborted();
+      throw smbError("ENOTCONN", "Not connected");
+    }
+    return this.track(createPipelinedSmbReadStream(handle, { ...options, normalizeError: normalizeSmbError }));
+  }
+
+  async openWriteStream(
+    p: string,
+    options: SmbPipelinedWriteOptions & { signal?: AbortSignal } = {},
+  ): Promise<TransferWriteStream> {
+    if (!this.client.openFile) return this.openWrite(p);
+    options.signal?.throwIfAborted();
+    const handle = await this.run((client) => client.openFile!(this.path(p), "w"));
+    if (options.signal?.aborted || this.closed) {
+      void handle.close().catch(() => {});
+      if (options.signal?.aborted) options.signal.throwIfAborted();
+      throw smbError("ENOTCONN", "Not connected");
+    }
+    return this.track(createPipelinedSmbWriteStream(handle, { ...options, normalizeError: normalizeSmbError }));
   }
 
   private track<S extends Readable | Writable>(stream: S): S {

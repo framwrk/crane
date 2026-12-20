@@ -49,7 +49,9 @@ remote hosts.
   or HTTPS with a username and password, optionally scoped to a server path. See
   [WebDAV connections](docs/webdav-connections.md).
 - **Remote to remote:** replace the local pane with a second server from the toolbar, then copy
-  between the two remote panes with F5 or drag and drop.
+  between the two remote panes with F5 or drag and drop. Same-server copies over SFTP (`copy-data`),
+  S3, WebDAV, and SCP run server-side when supported, and same-volume macOS APFS local copies use
+  copy-on-write clones, falling back to streaming otherwise.
 - **Real transfer totals:** Crane enumerates every job before the first byte moves, so progress
   bars show actual totals. Files are written to staged temporary files, verified, and renamed into
   place, so a failed transfer leaves the existing destination intact. Enable **Verify copied files

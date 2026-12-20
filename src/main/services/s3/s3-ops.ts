@@ -54,6 +54,7 @@ export const GCS_SINGLE_COPY_LIMIT = 5 * 1024 * GIB;
 const MULTIPART_MIN_PART = 5 * MB;
 const MULTIPART_MAX_PART = 5 * GIB;
 const MULTIPART_MAX_PARTS = 10_000;
+const MULTIPART_COPY_CONCURRENCY = 4;
 const DELETE_BATCH = 1_000;
 
 function lastModifiedMs(value: Date | undefined): number {
@@ -370,26 +371,36 @@ export async function copyObject(
   const uploadId = created.UploadId;
   if (!uploadId) throw s3Error("EIO", "S3 did not return a multipart upload id");
   try {
-    const parts: { ETag?: string; PartNumber: number }[] = [];
+    const descriptors: { partNumber: number; offset: number; end: number }[] = [];
     for (let offset = 0, partNumber = 1; offset < head.size; offset += partSize, partNumber++) {
-      options.signal?.throwIfAborted();
-      const end = Math.min(offset + partSize, head.size) - 1;
-      const out = await s3Call(() =>
-        client.send<{ CopyPartResult?: { ETag?: string } }>(
-          new UploadPartCopyCommand({
-            Bucket: bucket,
-            Key: toKey,
-            UploadId: uploadId,
-            PartNumber: partNumber,
-            CopySource: copySource,
-            CopySourceRange: `bytes=${offset}-${end}`,
-          }),
-        ),
-      );
-      const etag = out.CopyPartResult?.ETag;
-      if (!etag) throw s3Error("EIO", `S3 did not return an ETag for copied part ${partNumber}`);
-      parts.push({ ETag: etag, PartNumber: partNumber });
+      descriptors.push({ partNumber, offset, end: Math.min(offset + partSize, head.size) - 1 });
     }
+    const parts: { ETag?: string; PartNumber: number }[] = new Array(descriptors.length);
+    let nextIndex = 0;
+    const worker = async (): Promise<void> => {
+      while (nextIndex < descriptors.length) {
+        const index = nextIndex++;
+        const { partNumber, offset, end } = descriptors[index];
+        options.signal?.throwIfAborted();
+        const out = await s3Call(() =>
+          client.send<{ CopyPartResult?: { ETag?: string } }>(
+            new UploadPartCopyCommand({
+              Bucket: bucket,
+              Key: toKey,
+              UploadId: uploadId,
+              PartNumber: partNumber,
+              CopySource: copySource,
+              CopySourceRange: `bytes=${offset}-${end}`,
+            }),
+            options.signal ? { abortSignal: options.signal } : undefined,
+          ),
+        );
+        const etag = out.CopyPartResult?.ETag;
+        if (!etag) throw s3Error("EIO", `S3 did not return an ETag for copied part ${partNumber}`);
+        parts[index] = { ETag: etag, PartNumber: partNumber };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(MULTIPART_COPY_CONCURRENCY, descriptors.length) }, () => worker()));
     // CompleteMultipartUpload is the command that replaces the destination.
     options.signal?.throwIfAborted();
     await s3Call(() =>

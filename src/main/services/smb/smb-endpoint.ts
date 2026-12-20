@@ -7,9 +7,14 @@ import type {
 } from "../transfer/transfer-endpoint";
 import { type SmbConnection, normalizePath, smbError } from "./smb-client";
 import { listSmb, statSmbOrNull } from "./smb.service";
+import { smbPipelinedLeadBytes, smbPipelinedReadLength, smbPipelinedReadWindow } from "./pipelined-streams";
 import type { Entry } from "@shared/fs/fs.types";
 import { Readable } from "stream";
 import type { SessionManager } from "../sftp/session-manager";
+import { transferRateLimiter } from "../transfer/transfer-rate-limiter";
+
+/** Active paced SMB read streams sharing the read-ahead budget. */
+let activePacedSmbReads = 0;
 
 function statFrom(entry: Entry): EndpointStat {
   return { size: entry.size, mtimeMs: entry.mtimeMs, mode: entry.mode, isDir: entry.kind === "dir", isSymlink: false };
@@ -89,8 +94,36 @@ export class SmbEndpoint implements TransferEndpoint {
   async createReadStream(p: string, options: ReadOptions = {}): Promise<Readable> {
     options.signal?.throwIfAborted();
     if (options.start) throw smbError("ENOTSUP", "SMB transfers do not resume mid-file");
-    const source = this.sessions.smbConnection(this.sessionId).openRead(p);
-    const stream = options.end === undefined ? source : Readable.from(limitBytes(source, options.end + 1));
+    const connection = this.sessions.smbConnection(this.sessionId);
+    if (!connection.supportsPipelining) {
+      const source = connection.openRead(p);
+      const stream = options.end === undefined ? source : Readable.from(limitBytes(source, options.end + 1));
+      abortWith(stream, options.signal);
+      return stream;
+    }
+    const paced = options.paced === true;
+    const stream = await this.run((conn) =>
+      conn.openReadStream(p, {
+        end: options.end,
+        signal: options.signal,
+        window: paced ? () => smbPipelinedReadWindow(transferRateLimiter.rate, activePacedSmbReads) : undefined,
+        readLength: paced ? () => smbPipelinedReadLength(transferRateLimiter.rate, activePacedSmbReads) : undefined,
+        leadBytes: paced ? () => smbPipelinedLeadBytes(transferRateLimiter.rate, activePacedSmbReads) : undefined,
+      }),
+    );
+    if (paced) {
+      activePacedSmbReads++;
+      let released = false;
+      const release = (): void => {
+        if (released) return;
+        released = true;
+        activePacedSmbReads = Math.max(0, activePacedSmbReads - 1);
+        options.signal?.removeEventListener("abort", release);
+      };
+      stream.once("close", release);
+      stream.once("error", release);
+      options.signal?.addEventListener("abort", release, { once: true });
+    }
     abortWith(stream, options.signal);
     return stream;
   }
@@ -98,7 +131,10 @@ export class SmbEndpoint implements TransferEndpoint {
   async createWriteStream(p: string, _mode?: number, options: WriteOptions = {}): Promise<TransferWriteStream> {
     options.signal?.throwIfAborted();
     if (options.start) throw smbError("ENOTSUP", "SMB transfers do not resume mid-file");
-    const stream = this.sessions.smbConnection(this.sessionId).openWrite(p);
+    const connection = this.sessions.smbConnection(this.sessionId);
+    const stream = connection.supportsPipelining
+      ? await this.run((conn) => conn.openWriteStream(p, { signal: options.signal }))
+      : connection.openWrite(p);
     abortWith(stream, options.signal);
     return stream;
   }
