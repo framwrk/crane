@@ -7,7 +7,7 @@ import {
   pipelinedReadLength,
   pipelinedReadWindow,
 } from "../sftp/pipelined-streams";
-import { createReadStream, createWriteStream, promises as fs } from "fs";
+import { createReadStream, createWriteStream, promises as fs, constants as fsConstants } from "fs";
 import { ftpTlsMode, isWebDav } from "@shared/sftp/sftp.utils";
 import { isDirMode, isSymlinkMode } from "../../utils/file-mode";
 import { S3Endpoint } from "../s3/s3-endpoint";
@@ -46,6 +46,16 @@ export interface WriteOptions {
   meta?: { mtimeMs: number; mode?: number };
 }
 
+export interface CopyFileOptions {
+  /** Expected file size in bytes (e.g. for SFTP copy-data length). */
+  size?: number;
+  /** Initial mode for the staging file (e.g. 0o600 when verifying). */
+  mode?: number;
+  /** Final mode/mtime to apply to the staged file when the endpoint supports it. */
+  meta?: { mtimeMs: number; mode?: number };
+  signal?: AbortSignal;
+}
+
 /** Writable whose destination can report how many bytes it has confirmed. */
 export interface TransferWriteStream extends Writable {
   /** Highest contiguous destination-confirmed byte offset, when known. */
@@ -63,6 +73,12 @@ export interface TransferEndpoint {
   mkdirp(p: string): Promise<void>;
   createReadStream(p: string, options?: ReadOptions): Promise<Readable>;
   createWriteStream(p: string, mode?: number, options?: WriteOptions): Promise<TransferWriteStream>;
+  /**
+   * Optional same-endpoint server-side or CoW copy into a staging file.
+   * Returns true if copied, or false if unsupported so the queue falls back
+   * to the streaming pipeline.
+   */
+  copyFile?(sourcePath: string, destPartPath: string, options?: CopyFileOptions): Promise<boolean>;
   /** True when createWriteStream applies options.meta on close, so no separate setMeta is needed. */
   writesMeta?: boolean;
   setMeta(p: string, meta: { mtimeMs: number; mode?: number }): Promise<void>;
@@ -125,6 +141,29 @@ class LocalEndpoint implements TransferEndpoint {
     return Object.assign(stream, { confirmedBytes: () => start + stream.bytesWritten });
   }
 
+  async copyFile(sourcePath: string, destPartPath: string, options: CopyFileOptions = {}): Promise<boolean> {
+    options.signal?.throwIfAborted();
+    try {
+      await fs.copyFile(sourcePath, destPartPath, fsConstants.COPYFILE_FICLONE_FORCE);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "EXDEV" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "EINVAL" || code === "ENOSYS") {
+        await fs.rm(destPartPath, { force: true }).catch(() => {});
+        return false;
+      }
+      throw err;
+    }
+    try {
+      options.signal?.throwIfAborted();
+      await fs.chmod(destPartPath, (options.mode ?? 0o600) & 0o7777);
+      options.signal?.throwIfAborted();
+    } catch (err) {
+      await fs.rm(destPartPath, { force: true }).catch(() => {});
+      throw err;
+    }
+    return true;
+  }
+
   async setMeta(p: string, meta: { mtimeMs: number; mode?: number }): Promise<void> {
     const t = meta.mtimeMs / 1000;
     await fs.utimes(p, t, t);
@@ -181,6 +220,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 class SftpEndpoint implements TransferEndpoint {
   supportsRanges = true;
   writesMeta = true;
+  private copyDataSupported = true;
 
   constructor(
     private sessions: SessionManager,
@@ -338,6 +378,89 @@ class SftpEndpoint implements TransferEndpoint {
       throw err;
     } finally {
       options.signal?.removeEventListener("abort", abortOpen);
+    }
+  }
+
+  async copyFile(sourcePath: string, destPartPath: string, options: CopyFileOptions = {}): Promise<boolean> {
+    if (!this.copyDataSupported) return false;
+    options.signal?.throwIfAborted();
+    const lease = await this.sessions.acquireTransferChannel(this.sessionId, options.signal);
+    let released = false;
+    const release = (broken: boolean): void => {
+      if (released) return;
+      released = true;
+      options.signal?.removeEventListener("abort", onAbort);
+      lease.release(broken);
+    };
+    const onAbort = (): void => release(true);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    let srcHandle: Buffer | null = null;
+    let dstHandle: Buffer | null = null;
+    let used = false;
+    const closeHandle = (sftp: SFTPWrapper, handle: Buffer): Promise<void> =>
+      new Promise<void>((resolve, reject) => sftp.close(handle, (err) => (err ? reject(err) : resolve())));
+    try {
+      options.signal?.throwIfAborted();
+      const sftp = lease.sftp;
+      if (typeof sftp.ext_copy_data !== "function") {
+        this.copyDataSupported = false;
+        release(false);
+        return false;
+      }
+      const exts = (sftp as unknown as { _extensions?: Record<string, string> })._extensions;
+      if (exts && exts["copy-data"] !== "1") {
+        this.copyDataSupported = false;
+        release(false);
+        return false;
+      }
+      used = true;
+      srcHandle = await new Promise<Buffer>((resolve, reject) =>
+        sftp.open(sourcePath, "r", 0o600, (err, handle) => (err ? reject(err) : resolve(handle))),
+      );
+      options.signal?.throwIfAborted();
+      dstHandle = await new Promise<Buffer>((resolve, reject) =>
+        sftp.open(destPartPath, "w", options.mode ?? 0o600, (err, handle) => (err ? reject(err) : resolve(handle))),
+      );
+      options.signal?.throwIfAborted();
+      try {
+        await new Promise<void>((resolve, reject) =>
+          sftp.ext_copy_data(srcHandle!, 0, options.size ?? 0, dstHandle!, 0, (err) => (err ? reject(err) : resolve())),
+        );
+      } catch (err) {
+        if ((err as { code?: number }).code === 8 || /unsupported|not support/i.test((err as Error).message)) {
+          this.copyDataSupported = false;
+          const src = srcHandle;
+          const dst = dstHandle;
+          srcHandle = null;
+          dstHandle = null;
+          await Promise.allSettled([...(src ? [closeHandle(sftp, src)] : []), ...(dst ? [closeHandle(sftp, dst)] : [])]);
+          await new Promise<void>((resolve) => sftp.unlink(destPartPath, () => resolve()));
+          release(false);
+          return false;
+        }
+        throw err;
+      }
+      options.signal?.throwIfAborted();
+      if (options.meta) {
+        const t = Math.floor(options.meta.mtimeMs / 1000);
+        const mode = options.meta.mode != null ? options.meta.mode & 0o7777 : undefined;
+        await new Promise<void>((resolve, reject) =>
+          sftp.fsetstat(dstHandle!, { mode, atime: t, mtime: t }, (err) => (err ? reject(err) : resolve())),
+        );
+      }
+      const src = srcHandle;
+      const dst = dstHandle;
+      srcHandle = null;
+      dstHandle = null;
+      await Promise.all([closeHandle(sftp, src), closeHandle(sftp, dst)]);
+      release(false);
+      return true;
+    } catch (err) {
+      const sftp = lease.sftp;
+      if (srcHandle) sftp.close(srcHandle, () => {});
+      if (dstHandle) sftp.close(dstHandle, () => {});
+      release(used || (err as Error)?.name !== "AbortError");
+      throw err;
     }
   }
 

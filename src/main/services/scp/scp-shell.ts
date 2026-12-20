@@ -5,7 +5,7 @@ import { kindFromMode } from "../../utils/file-mode";
 export type StatDialect = "gnu" | "bsd";
 
 /** Exit codes the scripts below use to report errno-like failures. */
-const EXIT_CODES: Record<number, string> = { 44: "ENOENT", 45: "ENOTDIR", 46: "EEXIST", 47: "EISDIR" };
+const EXIT_CODES: Record<number, string> = { 44: "ENOENT", 45: "ENOTDIR", 46: "EEXIST", 47: "EISDIR", 48: "EINVAL" };
 
 export const READY_MARKER = "CRANE-READY\n";
 
@@ -229,6 +229,35 @@ export function touchScript(path: string, mtimeMs: number): string {
   return `TZ=UTC0 touch -t ${stamp} -- ${quotePath(path)}\n`;
 }
 
+/**
+ * Server-side copy of a regular file into a staging path. Rejects symlinks and
+ * directories instead of following or recursing into them.
+ */
+export function copyFileScript(
+  from: string,
+  to: string,
+  options: { mode?: number; meta?: { mtimeMs: number; mode?: number } } = {},
+): string {
+  const src = quotePath(from);
+  const dst = quotePath(to);
+  const lines = [
+    "set -e",
+    `[ -L ${src} ] && exit 48`,
+    `[ -d ${src} ] && exit 47`,
+    `[ -f ${src} ] || exit 44`,
+    `cp -P -- ${src} ${dst}`,
+  ];
+  if (options.meta) {
+    lines.push(touchScript(to, options.meta.mtimeMs).trimEnd());
+    const mode = options.meta.mode ?? options.mode;
+    if (mode != null) lines.push(chmodScript(to, mode).trimEnd());
+  } else if (options.mode != null) {
+    lines.push(chmodScript(to, options.mode).trimEnd());
+  }
+  lines.push("");
+  return lines.join("\n");
+}
+
 /** The marker is printed on the same line as `exec`, so the shell has read the whole script before it appears. */
 export const sinkScript = (path: string): string => `printf 'CRANE-READY\\n'; exec scp -p -t -- ${quotePath(path)}\n`;
 export const sourceScript = (path: string): string => `printf 'CRANE-READY\\n'; exec scp -p -f -- ${quotePath(path)}\n`;
@@ -240,6 +269,7 @@ export function exitError(code: number | null, stderr: string, fallback: string)
   if (errno === "ENOTDIR") return scpError(errno, `${fallback}: not a folder`);
   if (errno === "EEXIST") return scpError(errno, `${fallback}: already exists`);
   if (errno === "EISDIR") return scpError(errno, `${fallback}: a folder is in the way`);
+  if (errno === "EINVAL") return scpError(errno, `${fallback}: not a regular file`);
   if (/permission denied/i.test(detail ?? "")) return scpError("EACCES", `${fallback}: ${detail}`);
   return scpError(code === null ? "ECONNABORTED" : "EIO", detail ? `${fallback}: ${detail}` : fallback);
 }

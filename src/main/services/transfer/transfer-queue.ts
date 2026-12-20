@@ -1653,8 +1653,56 @@ export class TransferQueue {
       const offset = file.checkpoint;
       controller.signal.throwIfAborted();
       armStall();
+      const sameEndpoint =
+        (job.request.from.kind === "local" && job.request.to.kind === "local") ||
+        (job.request.from.kind === "sftp" &&
+          job.request.to.kind === "sftp" &&
+          job.request.from.sessionId === job.request.to.sessionId);
       let confirmedSize: number | undefined = offset === file.size && checkpointed ? file.size : undefined;
-      if (offset < file.size || !checkpointed) {
+      let fastCopied = false;
+      if (
+        (offset < file.size || !checkpointed) &&
+        sameEndpoint &&
+        offset === 0 &&
+        job.to.copyFile &&
+        this.limiter.rate === null
+      ) {
+        // Staging ownership is recorded before the staging file is created.
+        // Synchronous right after the abort check, so a cancel cannot slip between.
+        controller.signal.throwIfAborted();
+        const journalId = job.journalId;
+        if (journalId && file.journaledStaging !== partPath) {
+          this.journalWrite(job, () =>
+            this.journal!.updateFiles(journalId, [
+              { relPath: file.relPath, update: { state: "copying", finalPath, stagingPath: partPath } },
+            ]),
+          );
+          file.journaledStaging = partPath;
+        }
+        fastCopied = await Promise.race([
+          job.to.copyFile(sourcePath, partPath, {
+            size: file.size,
+            mode: verify ? 0o600 : file.mode,
+            ...(job.to.writesMeta && !verify ? { meta: { mtimeMs: file.mtimeMs, mode: file.mode } } : {}),
+            signal: controller.signal,
+          }),
+          aborted,
+        ]);
+        if (fastCopied) {
+          if (verify) armStall();
+          else clearTimeout(timer);
+          controller.signal.throwIfAborted();
+          credit(file.size);
+          if (checkpointed) confirm(file.size);
+          const now = Date.now();
+          this.pushRateSample(job.samples, now, job.doneBytes);
+          this.pushRateSample(item.samples, now, item.doneBytes);
+          this.emit(job);
+        } else {
+          armStall();
+        }
+      }
+      if (!fastCopied && (offset < file.size || !checkpointed)) {
         const src = await Promise.race([
           job.from
             .createReadStream(sourcePath, {
