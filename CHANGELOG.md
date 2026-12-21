@@ -9,6 +9,13 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-20
+
+### Added
+
+- Settings → What’s New shows the release notes for the installed version and every earlier one, plus the notes for an available update.
+- After Crane updates, a one-time sheet summarizes what changed, with a link to the full notes.
+
 ## [0.18.0] - 2026-12-20
 
 ### Changed
@@ -396,7 +403,8 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 - First release: a macOS file manager for SFTP connections.
 
-[Unreleased]: https://github.com/framwrk/crane/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/framwrk/crane/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/framwrk/crane/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/framwrk/crane/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/framwrk/crane/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/framwrk/crane/compare/v0.16.0...v0.17.0
