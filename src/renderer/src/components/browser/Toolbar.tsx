@@ -2,6 +2,7 @@ import { ArrowLeft, ArrowRight, Columns2, FolderPlus, Info, RotateCw, Trash2 } f
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { goBack, goForward, isUsable, pathLib, refresh, setInspectorOpen, useAppState } from "@/store/pane.store";
 import { newFolder, trashSelection } from "@/store/ops.store";
+import { AgentIndicator } from "@/components/agent/AgentIndicator";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
 import type { VolumeInfo } from "@shared/fs/fs.types";
 import { cn } from "@/lib/utils";
@@ -162,6 +163,7 @@ export function Toolbar(): React.JSX.Element {
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2 [-webkit-app-region:no-drag]">
+        <AgentIndicator />
         {showOpenLocalPaneButton(app.panes) && (
           <SingleButton
             icon={Columns2}

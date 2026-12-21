@@ -9,6 +9,12 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 ## [Unreleased]
 
+### Added
+
+- Agent access: Claude Code, T3 Code, Claude Desktop, and other MCP apps can browse, read, and transfer files on your favorites and manage favorites and bookmarks while Crane is open. Turn it on in Settings → Agent Access. It is Read-only by default, with Ask for changes and Full access levels.
+- A Hidden from agents option on each favorite keeps it and its bookmarks out of Agent access.
+- Transfers started by an agent show who started them, and pass to you if the agent disconnects.
+
 ## [0.19.0] - 2026-12-20
 
 ### Added

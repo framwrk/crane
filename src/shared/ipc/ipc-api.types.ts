@@ -1,3 +1,4 @@
+import type { AgentPrompt, AgentPromptAnswer, AgentSetup, AgentStatus, PaneReport } from "../agent/agent.types";
 import type { Bookmark, BookmarkAddResult, BookmarkInput } from "../bookmark/bookmark.types";
 import type { CommandId, KeybindingsState } from "../keybindings/keybinding.types";
 import type {
@@ -200,6 +201,23 @@ export interface CraneApi {
     reorder(ids: string[]): Promise<void>;
     /** Point a remote bookmark at a favorite; rejects with EEXIST when that target is already saved. */
     reassign(id: string, favoriteId: string): Promise<Bookmark>;
+  };
+  agent: {
+    status(): Promise<AgentStatus>;
+    /** Copy-ready lines for adding Crane to an agent app. */
+    setup(): Promise<AgentSetup>;
+    /** Prompts still waiting for an answer. */
+    prompts(): Promise<AgentPrompt[]>;
+    respond(requestId: string, answer: AgentPromptAnswer): Promise<void>;
+    /** Disconnect one agent; its unfinished transfers pass to the user. */
+    disconnect(agentId: string): Promise<void>;
+    /** What the panes show, for the get_panes tool. */
+    reportPanes(reports: PaneReport[]): Promise<void>;
+    onChange(cb: (status: AgentStatus) => void): () => void;
+    onPrompt(cb: (prompt: AgentPrompt) => void): () => void;
+    onPromptClosed(cb: (requestId: string) => void): () => void;
+    /** An agent changed favorites or bookmarks. */
+    onLibraryChanged(cb: () => void): () => void;
   };
   hostKeys: {
     /** Subscribe to TOFU verification prompts; returns unsubscribe. */

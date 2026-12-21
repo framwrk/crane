@@ -1,0 +1,5 @@
+#!/bin/sh
+# Connects an agent to Crane's built-in MCP server. Runs Crane's own binary as
+# Node; it relays stdio to the socket Crane opens while Agent access is on.
+DIR="$(cd "$(dirname "$0")" && pwd)"
+ELECTRON_RUN_AS_NODE=1 exec "$DIR/../MacOS/Crane" "$DIR/crane-mcp.cjs" "$@"

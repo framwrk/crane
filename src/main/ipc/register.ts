@@ -15,6 +15,7 @@ import { isAbsolute } from "path";
 import { isAllowedExternalUrl } from "../utils/navigation-policy";
 import { logFilePath } from "../services/logger";
 import { popupContextMenu } from "../services/context-menu";
+import { registerAgentHandlers } from "./agent";
 import { registerBookmarkHandlers } from "./bookmark";
 import { registerComparisonHandlers } from "./comparison";
 import { registerFavoriteHandlers } from "./favorite";
@@ -65,6 +66,7 @@ export function registerIpcHandlers(): void {
   registerPrefHandlers();
   registerKeybindingHandlers();
   registerTerminalHandlers();
+  registerAgentHandlers();
 
   // Watchers belong to the window that asked for them; a reload or crash
   // must not leave one watching a folder nobody displays. DevTools and other

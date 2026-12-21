@@ -11,6 +11,9 @@ export type TransferPanelSide = "left" | "right";
 /** Unit used to display transfer speeds and the speed limit. */
 export type SpeedUnit = "bits" | "bytes";
 
+/** How much Agent access allows: see GLOSSARY.md, "Access level". */
+export type AgentAccessLevel = "readOnly" | "ask" | "full";
+
 export interface Preferences {
   /** Show dotfiles in both panes (also toggled with ⇧⌘.). */
   showHidden: boolean;
@@ -87,4 +90,9 @@ export interface Preferences {
   automaticallyCheckForUpdates: boolean;
   /** Include GitHub releases flagged as prereleases. */
   receivePrereleaseUpdates: boolean;
+
+  /** Let agents use Crane through its built-in MCP server while Crane is open. */
+  agentAccessEnabled: boolean;
+  /** What agents may do; read on every agent request. */
+  agentAccessLevel: AgentAccessLevel;
 }

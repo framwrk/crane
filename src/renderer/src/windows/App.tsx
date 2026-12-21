@@ -31,7 +31,9 @@ import {
 } from "@/store/pane.store";
 import { disconnectPane, initSftpEvents } from "@/store/sftp.store";
 import { getKeybindingLookup, initKeybindings } from "@/store/keybinding.store";
+import { initAgentEvents, paneReports } from "@/store/agent.store";
 import { useEffect, useState } from "react";
+import { AgentPromptDialog } from "@/components/agent/AgentPromptDialog";
 import { BookmarkDialog } from "@/components/connection/BookmarkDialog";
 import { COMMAND_BY_ID } from "@shared/keybindings/keybinding.constants";
 import { CloseWindowDialog } from "@/components/feedback/CloseWindowDialog";
@@ -227,6 +229,7 @@ function App(): React.JSX.Element {
     initTransferEvents();
     initTerminalEvents();
     initKeybindings();
+    initAgentEvents();
     void initApp();
     void loadFavorites();
     // Read-only: lists what an earlier run left unfinished, never connects.
@@ -253,6 +256,12 @@ function App(): React.JSX.Element {
       else if (target.kind === "close") void window.crane.window.close();
     });
   }, []);
+
+  // Main answers get_panes from this; it decides what agents may see.
+  const reportKey = JSON.stringify(paneReports(app.panes, app.active));
+  useEffect(() => {
+    void window.crane.agent?.reportPanes(JSON.parse(reportKey)).catch(() => {});
+  }, [reportKey]);
 
   const canOpenLocal = canOpenLocalPane({
     panes: app.panes,
@@ -347,6 +356,8 @@ function App(): React.JSX.Element {
         <ComparisonDialog />
         <BookmarkDialog />
         <SettingsDialog />
+        {/* After Settings: an agent's request must stack on top of any open dialog. */}
+        <AgentPromptDialog />
         <CloseWindowDialog />
         <Toasts />
       </div>

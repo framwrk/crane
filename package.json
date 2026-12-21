@@ -66,12 +66,14 @@
     "@aws-sdk/lib-storage": "^3.1172.0",
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "basic-ftp": "^6.2.1",
     "better-sqlite3": "^13.0.2",
     "fast-xml-parser": "^5.12.1",
     "node-pty": "^1.1.0",
     "react-colorful": "^5.9.0",
-    "ssh2": "^1.17.0"
+    "ssh2": "^1.17.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@base-ui/react": "^1.6.0",

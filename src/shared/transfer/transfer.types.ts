@@ -114,6 +114,8 @@ export interface TransferJobSnapshot {
    * exactly the approved files, so a failure is fixed by comparing again.
    */
   fromComparison?: true;
+  /** The agent that queued this job; absent when the user did. */
+  startedBy?: string;
   /**
    * Whether quitting keeps this job for the next launch. Absent when the
    * "Keep unfinished transfers for next launch" setting was off at enqueue.

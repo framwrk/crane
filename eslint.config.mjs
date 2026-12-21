@@ -17,6 +17,7 @@ export default defineConfig(
       ".*/",
       "src/renderer/src/components/ui/**",
       "scripts/capture-glass-plates.cjs",
+      "resources/agent/crane-mcp.cjs",
     ],
   },
   tseslint.configs.recommended,
