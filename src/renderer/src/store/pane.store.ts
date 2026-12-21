@@ -111,7 +111,7 @@ export interface ConnectionAttempt {
  * `edit` renames a bookmark and, for a remote one, can reassign its favorite.
  */
 /** Settings tabs other surfaces may open directly. */
-export type SettingsTabRequest = "whats-new";
+export type SettingsTabRequest = "whats-new" | "agents";
 
 export type BookmarkDialogRequest =
   | {

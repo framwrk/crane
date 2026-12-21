@@ -5,6 +5,7 @@ import { getPreferences, setPreferences } from "../services/prefs-store";
 import type { IpcResult } from "@shared/ipc/ipc.types";
 import type { Preferences } from "@shared/prefs/prefs.types";
 import { handle } from "./handle";
+import { syncAgentAccess } from "./agent";
 import { syncSpeedLimit } from "../services/transfer/speed-limit-sync";
 import { transferRateLimiter } from "../services/transfer/transfer-rate-limiter";
 
@@ -15,6 +16,9 @@ export function registerPrefHandlers(): void {
     const next = setPreferences(patch);
     syncSpeedLimit(before, next, transferRateLimiter);
     applyNativeTheme(next.appearance);
+    if (before.agentAccessEnabled !== next.agentAccessEnabled || before.agentAccessLevel !== next.agentAccessLevel) {
+      void syncAgentAccess();
+    }
     for (const win of BrowserWindow.getAllWindows()) {
       applyWindowMaterial(win, next);
       win.webContents.send(PrefChannels.changed, next);

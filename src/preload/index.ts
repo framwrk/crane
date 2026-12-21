@@ -1,4 +1,5 @@
 import {
+  AgentChannels,
   AppChannels,
   AppearanceChannels,
   BookmarkChannels,
@@ -19,6 +20,7 @@ import {
   UiChannels,
   WindowChannels,
 } from "@shared/ipc/ipc.constants";
+import type { AgentPrompt, AgentPromptAnswer, AgentSetup, AgentStatus, PaneReport } from "@shared/agent/agent.types";
 import type { Bookmark, BookmarkAddResult, BookmarkInput } from "@shared/bookmark/bookmark.types";
 import type { ClosePromptRequest, CloseRequestPayload, CraneApi, LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import type { CommandId, KeybindingsState } from "@shared/keybindings/keybinding.types";
@@ -192,6 +194,18 @@ const crane: CraneApi = {
     remove: (id: string): Promise<void> => invoke(BookmarkChannels.remove, id),
     reorder: (ids: string[]): Promise<void> => invoke(BookmarkChannels.reorder, ids),
     reassign: (id: string, favoriteId: string): Promise<Bookmark> => invoke(BookmarkChannels.reassign, id, favoriteId),
+  },
+  agent: {
+    status: (): Promise<AgentStatus> => invoke(AgentChannels.status),
+    setup: (): Promise<AgentSetup> => invoke(AgentChannels.setup),
+    prompts: (): Promise<AgentPrompt[]> => invoke(AgentChannels.prompts),
+    respond: (requestId: string, answer: AgentPromptAnswer): Promise<void> => invoke(AgentChannels.respond, requestId, answer),
+    disconnect: (agentId: string): Promise<void> => invoke(AgentChannels.disconnect, agentId),
+    reportPanes: (reports: PaneReport[]): Promise<void> => invoke(AgentChannels.reportPanes, reports),
+    onChange: (cb: (status: AgentStatus) => void): (() => void) => subscribe(AgentChannels.changed, cb),
+    onPrompt: (cb: (prompt: AgentPrompt) => void): (() => void) => subscribe(AgentChannels.prompt, cb),
+    onPromptClosed: (cb: (requestId: string) => void): (() => void) => subscribe(AgentChannels.promptClosed, cb),
+    onLibraryChanged: (cb: () => void): (() => void) => subscribe(AgentChannels.libraryChanged, cb),
   },
   hostKeys: {
     onVerify: (cb: (prompt: HostKeyPrompt) => void): (() => void) => subscribe(HostKeyChannels.verify, cb),

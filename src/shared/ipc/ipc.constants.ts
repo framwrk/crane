@@ -211,6 +211,24 @@ export const ComparisonChannels = {
   progress: "comparison:progress",
 } as const;
 
+export const AgentChannels = {
+  status: "agent:status",
+  setup: "agent:setup",
+  /** main → renderer: Agent access status changed. */
+  changed: "agent:changed",
+  /** main → renderer: an agent needs the user's answer. */
+  prompt: "agent:prompt",
+  /** main → renderer: a prompt was answered elsewhere or timed out. */
+  promptClosed: "agent:prompt-closed",
+  /** Prompts still waiting, for a window that loaded after they were sent. */
+  prompts: "agent:prompts",
+  respond: "agent:respond",
+  /** main → renderer: an agent changed favorites or bookmarks. */
+  libraryChanged: "agent:library-changed",
+  disconnect: "agent:disconnect",
+  reportPanes: "agent:report-panes",
+} as const;
+
 export const HostKeyChannels = {
   /** main → renderer verification prompts. */
   verify: "hostkeys:verify",

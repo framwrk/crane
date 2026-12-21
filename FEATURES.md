@@ -24,6 +24,7 @@ to send it to the other pane. The rest of this document covers the details.
 - [Conflicts](#conflicts)
 - [The inspector](#the-inspector)
 - [Editing remote files](#editing-remote-files)
+- [Agent access](#agent-access)
 - [Settings](#settings)
 - [Updates](#updates)
 - [Logs and privacy](#logs-and-privacy)
@@ -494,6 +495,9 @@ through whatever key is loaded in your agent.
 
 Favorites also record when you last used them.
 
+Check **Hidden from agents** in a favorite's edit form to keep it, and its bookmarks, out of
+[Agent access](#agent-access). Only you can change it.
+
 ## Bookmarks
 
 Bookmarks save a folder, on your Mac or on a server, and list it in the sidebar's Bookmarks section
@@ -793,6 +797,29 @@ that late write is lost.
 
 ---
 
+## Agent access
+
+Agents such as Claude Code, T3 Code, and Claude Desktop can use Crane while it is open, over a
+local MCP server. They can browse and read files on your favorites, transfer files, and manage
+favorites and bookmarks. Turn it on in **Settings → Agent Access**, then copy the setup line for
+your app. It is off by default, and Crane opens no network port.
+
+| Access level                | What agents may do                                   |
+| --------------------------- | ---------------------------------------------------- |
+| **Read-only** (the default) | Browse and read text files. No downloads or changes. |
+| **Ask for changes**         | Crane asks you before each change.                   |
+| **Full access**             | Changes without asking.                              |
+
+- Agents connect only through favorites, and never read or set passwords. A missing password is
+  asked for in Crane and used once.
+- Agent sessions don't appear in your panes. The toolbar's agent indicator lists each agent and its
+  sessions, with a **Disconnect** button.
+- Agent transfers join your transfer queue, labelled **Started by** and the agent's name. When an
+  agent disconnects, its unfinished transfers are handed over to you and finish as if you had
+  started them.
+
+See [docs/agent-access.md](docs/agent-access.md) for the tools, the security model, and setup.
+
 ## Settings
 
 Press **⌘,** or choose **Crane → Settings**. Settings opens as an in-window sheet with a 220px
@@ -869,6 +896,16 @@ Favorites** in a connected pane's header; the tab adds them without connecting a
 | **Speed units**                               | Bits (Mbps)    | Display transfer speeds and the speed limit in bits per second (bps–Tbps) or bytes per second (B/s–TB/s); file sizes stay in bytes.                                                                                                 |
 | **Speed window**                              | 30 s           | Trailing window for the transfer panel's average and median speeds.                                                                                                                                                                 |
 | **Keep unfinished transfers for next launch** | On             | Quitting saves copies between local folders and saved SFTP, SCP, FTP, or FTPS servers for review and resume on the next launch. Applies to transfers queued after the change.                                                       |
+
+### Agent Access
+
+| Setting          | Default   | What it does                                                                                     |
+| ---------------- | --------- | ------------------------------------------------------------------------------------------------ |
+| **Agent access** | Off       | Opens the local socket agents connect to. Turning it off disconnects every agent, with handover. |
+| **Permissions**  | Read-only | Read-only, Ask for changes, or Full access. Applies to each agent's next request.                |
+
+Below them, the tab shows setup lines to copy for Claude Code, Claude Desktop, and other apps. See
+[Agent access](#agent-access).
 
 ### Keybindings
 

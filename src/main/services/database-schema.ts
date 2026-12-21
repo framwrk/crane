@@ -127,6 +127,7 @@ export function initializeDatabase(db: Database.Database): void {
     { column: "smb_domain", definition: "TEXT" },
     { column: "webdav_root", definition: "TEXT" },
     { column: "custom_color", definition: "TEXT" },
+    { column: "hidden_from_agents", definition: "INTEGER NOT NULL DEFAULT 0" },
   ];
   for (const { column, definition } of favoriteMigrations) {
     if (!favoriteColumns.has(column)) {

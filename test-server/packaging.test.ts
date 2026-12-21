@@ -133,3 +133,9 @@ test("packaging includes runtime output and excludes project-only files", () => 
     expect(filter(join(root, file), fileStat), file).toBe(false);
   }
 });
+
+test("macOS bundle ships the Agent access command and its relay", () => {
+  expect(config.mac?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp", to: "crane-mcp" });
+  expect(config.mac?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp.cjs", to: "crane-mcp.cjs" });
+  expect(statSync(join(root, "resources/agent/crane-mcp")).mode & 0o111).toBe(0o111);
+});

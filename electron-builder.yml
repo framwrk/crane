@@ -21,6 +21,11 @@ mac:
   extraResources:
     - from: build/Assets.car
       to: Assets.car
+    # Agent access: the stdio command agents run, and the relay it starts.
+    - from: resources/agent/crane-mcp
+      to: crane-mcp
+    - from: resources/agent/crane-mcp.cjs
+      to: crane-mcp.cjs
   # arm64 only for the beta. A universal build needs every native dependency
   # compiled for both slices; ssh2's optional `sshcrypto.node` addon is a
   # single locally-built binary, so a universal package would carry an arm64

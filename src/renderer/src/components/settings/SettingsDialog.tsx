@@ -6,6 +6,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
+  Bot,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -97,6 +98,7 @@ import {
   speedLimitStep,
 } from "@/lib/transfer-speed-limit.utils";
 import { APPEARANCE_SETTINGS_KEYWORDS } from "@/lib/settings-search.constants";
+import type { AgentSetup } from "@shared/agent/agent.types";
 import type { AppInfo } from "@shared/app/app.types";
 import { Button } from "@renderer/components/ui/button";
 import type { ChangelogRelease } from "@shared/changelog/changelog.types";
@@ -118,10 +120,20 @@ import { glassMapping } from "@shared/appearance/glass.utils";
 import { glassPlateFor } from "@/lib/glass-plates";
 import { matchesSettingsSearch } from "@/lib/settings-search.utils";
 import { restoreSettingsOpener } from "@/lib/settings-focus.utils";
+import { useAgentState } from "@/store/agent.store";
 import { versionLabel } from "@/lib/update-state.utils";
 
 type TabId =
-  "general" | "appearance" | "favorites" | "transfers" | "keybindings" | "updates" | "advanced" | "whats-new" | "about";
+  | "general"
+  | "appearance"
+  | "favorites"
+  | "transfers"
+  | "agents"
+  | "keybindings"
+  | "updates"
+  | "advanced"
+  | "whats-new"
+  | "about";
 
 type EscapeHandler = () => boolean;
 const SettingsEscapeContext = createContext<{ current: EscapeHandler[] } | null>(null);
@@ -155,6 +167,12 @@ const TABS: { id: TabId; label: string; icon: LucideIcon; keywords?: string[] }[
   },
   { id: "favorites", label: "Favorites", icon: Star },
   { id: "transfers", label: "Transfers", icon: ArrowUpDown },
+  {
+    id: "agents",
+    label: "Agent Access",
+    icon: Bot,
+    keywords: ["agent", "agents", "mcp", "claude", "claude code", "claude desktop", "t3 code", "ai", "automation"],
+  },
   { id: "keybindings", label: "Keybindings", icon: Keyboard },
   { id: "updates", label: "Updates", icon: RefreshCw },
   { id: "advanced", label: "Advanced", icon: Cog },
@@ -169,7 +187,7 @@ const TABS: { id: TabId; label: string; icon: LucideIcon; keywords?: string[] }[
 
 const SETTINGS_NAV_GROUPS: { label?: string; tabs: TabId[] }[] = [
   { tabs: ["general", "appearance"] },
-  { tabs: ["favorites", "transfers"] },
+  { tabs: ["favorites", "transfers", "agents"] },
   { tabs: ["keybindings"] },
   { label: "Maintenance", tabs: ["updates", "advanced", "whats-new"] },
 ];
@@ -2519,6 +2537,167 @@ function AdvancedPanel({
   );
 }
 
+const AGENT_LEVELS: Record<Preferences["agentAccessLevel"], string> = {
+  readOnly: "Read-only",
+  ask: "Ask for changes",
+  full: "Full access",
+};
+
+const AGENT_LEVEL_DESCRIPTIONS: Record<Preferences["agentAccessLevel"], string> = {
+  readOnly: "Agents can browse and read files, but not download, upload, or change anything.",
+  ask: "Crane asks you before each change an agent makes.",
+  full: "Agents can transfer, change, and delete files, and edit favorites and bookmarks, without asking.",
+};
+
+function SetupBlock({
+  label,
+  hint,
+  text,
+  separated,
+}: {
+  label: string;
+  hint: string;
+  text: string;
+  separated?: boolean;
+}): React.JSX.Element {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div
+      className={cn(
+        "relative flex flex-col gap-1.5 px-3 py-2.5",
+        separated && "before:absolute before:inset-x-3 before:top-0 before:h-[0.5px] before:bg-[var(--hairline)]",
+      )}
+    >
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="text-foreground text-[13px] leading-[18px]">{label}</div>
+          <div className="text-text-secondary text-[12px] leading-4">{hint}</div>
+        </div>
+        <Button
+          size="xs"
+          variant="outline"
+          className="h-7 rounded-[8px] px-3"
+          onClick={() =>
+            void navigator.clipboard.writeText(text).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            })
+          }
+        >
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      </div>
+      <pre className="text-text-secondary max-h-32 overflow-auto rounded-[6px] bg-[var(--fill)] px-2 py-1.5 font-mono text-[11px] leading-4 break-all whitespace-pre-wrap select-text">
+        {text}
+      </pre>
+    </div>
+  );
+}
+
+function AgentsPanel({ prefs, save }: { prefs: Preferences; save: (patch: Partial<Preferences>) => void }): React.JSX.Element {
+  const { status } = useAgentState();
+  const [setup, setSetup] = useState<AgentSetup | null>(null);
+  useEffect(() => {
+    let live = true;
+    void window.crane.agent
+      .setup()
+      .then((next) => {
+        if (live) setSetup(next);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const commandLine = setup
+    ? [...Object.entries(setup.env ?? {}).map(([key, value]) => `${key}=${value}`), setup.command, ...setup.args].join(" ")
+    : "";
+  const connected = status?.agents.length ?? 0;
+  const state = !prefs.agentAccessEnabled
+    ? "Off"
+    : status?.error
+      ? status.error
+      : status?.listening
+        ? connected > 0
+          ? `${connected} agent${connected === 1 ? "" : "s"} connected`
+          : "Waiting for agents"
+        : "Starting…";
+
+  return (
+    <div className="flex flex-col">
+      <Section footnote="Agents connect only while Crane is open, through a private connection on this Mac. Turning Agent access off disconnects every agent; transfers they started keep running as yours.">
+        <Row
+          label="Agent access"
+          description="Let AI agents such as Claude Code, Claude Desktop, and T3 Code use Crane through its built-in MCP server."
+          htmlFor="pref-agent-access"
+        >
+          <SettingsSwitch
+            id="pref-agent-access"
+            aria-describedby="pref-agent-access-desc"
+            checked={prefs.agentAccessEnabled}
+            onCheckedChange={(checked) => save({ agentAccessEnabled: checked })}
+          />
+        </Row>
+        <Row
+          label="Status"
+          separated
+        >
+          <span
+            className={cn(
+              "text-[13px]",
+              status?.error && prefs.agentAccessEnabled ? "text-destructive" : "text-text-secondary",
+            )}
+          >
+            {state}
+          </span>
+        </Row>
+      </Section>
+      <Section
+        title="Permissions"
+        footnote="Agents never see passwords or keys, and never see favorites hidden from agents. A change of level applies to the agent's next request."
+      >
+        <Row
+          label="Access level"
+          description={AGENT_LEVEL_DESCRIPTIONS[prefs.agentAccessLevel]}
+          htmlFor="pref-agent-level"
+        >
+          <SettingsSelect
+            id="pref-agent-level"
+            items={AGENT_LEVELS}
+            value={prefs.agentAccessLevel}
+            describedBy="pref-agent-level-desc"
+            onValueChange={(value) => save({ agentAccessLevel: value as Preferences["agentAccessLevel"] })}
+          />
+        </Row>
+      </Section>
+      {setup && (
+        <Section
+          title="Add Crane to an agent"
+          footnote="Crane never edits other apps' settings. Paste one of these where your agent app adds MCP servers."
+        >
+          <SetupBlock
+            label="Claude Code"
+            hint="Run in Terminal."
+            text={setup.claudeCode}
+          />
+          <SetupBlock
+            label="Claude Desktop"
+            hint="Add to claude_desktop_config.json (Settings → Developer → Edit Config)."
+            text={setup.claudeDesktop}
+            separated
+          />
+          <SetupBlock
+            label="T3 Code and other apps"
+            hint="Add a stdio MCP server named crane with this command."
+            text={commandLine}
+            separated
+          />
+        </Section>
+      )}
+    </div>
+  );
+}
+
 function ReleaseRow({ release, separated }: { release: ChangelogRelease; separated: boolean }): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const date = releaseDateLabel(release.date);
@@ -3857,6 +4036,11 @@ export function SettingsDialog(): React.JSX.Element {
                         <FavoritesPanel onClose={requestSettingsClose} />
                       ) : tab === "transfers" ? (
                         <TransfersPanel
+                          prefs={prefs}
+                          save={save}
+                        />
+                      ) : tab === "agents" ? (
+                        <AgentsPanel
                           prefs={prefs}
                           save={save}
                         />

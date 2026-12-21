@@ -48,20 +48,23 @@ export const transferQueue = new TransferQueue(
 onSessionStatus((event) => transferQueue.handleSessionStatus(event));
 
 /**
- * Queue a copy from a pane selection. With "Keep unfinished transfers for
- * next launch" on, whether the job can be kept is decided here, once: the
- * setting and endpoint identities at enqueue time are what count.
+ * Queue a copy from a pane selection or an agent. With "Keep unfinished
+ * transfers for next launch" on, whether the job can be kept is decided here,
+ * once: the setting and endpoint identities at enqueue time are what count.
  */
-function enqueueCopy(request: TransferRequest): string {
-  if (!getPreferences().keepUnfinishedTransfers) return transferQueue.enqueue(request);
+export function enqueueCopy(
+  request: TransferRequest,
+  agent: { startedBy?: string; conflictPolicy?: ConflictAction } = {},
+): string {
+  if (!getPreferences().keepUnfinishedTransfers) return transferQueue.enqueue(request, agent);
   const assessed = assessRecoverability(
     { operation: "copy", origin: "selection", from: request.from, to: request.to },
     sessionManager,
     { listFavorites },
   );
   return assessed.recoverable
-    ? transferQueue.enqueue(request, { journal: { from: assessed.from, to: assessed.to } })
-    : transferQueue.enqueue(request, { notRecoverable: assessed.reason });
+    ? transferQueue.enqueue(request, { ...agent, journal: { from: assessed.from, to: assessed.to } })
+    : transferQueue.enqueue(request, { ...agent, notRecoverable: assessed.reason });
 }
 
 export function registerTransferHandlers(): void {

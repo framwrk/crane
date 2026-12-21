@@ -41,6 +41,7 @@ interface Row {
   smb_share: string | null;
   smb_domain: string | null;
   webdav_root: string | null;
+  hidden_from_agents: number;
 }
 
 function protocolFrom(value: string): Favorite["protocol"] {
@@ -102,6 +103,7 @@ function fromRow(row: Row): Favorite {
     sortOrder: row.sort_order,
     createdAt: row.created_at,
     ...(row.last_used_at ? { lastUsedAt: row.last_used_at } : {}),
+    ...(row.hidden_from_agents === 1 ? { hiddenFromAgents: true } : {}),
   };
 }
 
@@ -197,6 +199,8 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
   const customColor = incomingCustom ?? existing?.customColor ?? null;
   if (input.colorLabel === "custom" && !customColor) throw invalid("A custom label needs a custom color");
 
+  const hiddenFromAgents = (input.hiddenFromAgents ?? existing?.hiddenFromAgents ?? false) ? 1 : 0;
+
   let secretStored = existing?.secretStored ?? false;
   if (authMethod === "agent" || secret === null || (secret === undefined && existing && existing.authMethod !== authMethod)) {
     deleteSecret(id);
@@ -215,7 +219,7 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
          secret_stored=?, private_key_path=?, tls_reject_unauthorized=?, remote_path=?, local_path=?,
          note=?, color_label=?, custom_color=COALESCE(?, custom_color), s3_endpoint=?, s3_region=?,
          s3_bucket=?, s3_force_path_style=?,
-         s3_preset=?, smb_share=?, smb_domain=?, webdav_root=?
+         s3_preset=?, smb_share=?, smb_domain=?, webdav_root=?, hidden_from_agents=?
        WHERE id=?`,
     ).run(
       input.name,
@@ -240,6 +244,7 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
       smbShare,
       smbDomain,
       webdavRoot,
+      hiddenFromAgents,
       id,
     );
   } else {
@@ -248,8 +253,8 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
          (id, name, protocol, host, port, username, auth_method, secret_stored,
           private_key_path, tls_reject_unauthorized, remote_path, local_path, note, color_label,
           custom_color, s3_endpoint, s3_region, s3_bucket, s3_force_path_style, s3_preset, smb_share,
-          smb_domain, webdav_root, sort_order, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+          smb_domain, webdav_root, hidden_from_agents, sort_order, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
     ).run(
       id,
       input.name,
@@ -274,6 +279,7 @@ export function saveFavorite(input: FavoriteInput, secret?: FavoriteSecret | nul
       smbShare,
       smbDomain,
       webdavRoot,
+      hiddenFromAgents,
       Date.now(),
     );
   }

@@ -81,4 +81,6 @@ export const DEFAULT_PREFERENCES: Preferences = {
   editorUploadTimeoutMs: 60_000,
   automaticallyCheckForUpdates: true,
   receivePrereleaseUpdates: true,
+  agentAccessEnabled: false,
+  agentAccessLevel: "readOnly",
 };

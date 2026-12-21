@@ -63,6 +63,8 @@ function coerce(stored: Record<string, unknown>): Preferences {
     editorUploadTimeoutMs,
     automaticallyCheckForUpdates,
     receivePrereleaseUpdates,
+    agentAccessEnabled,
+    agentAccessLevel,
   } = stored;
   return {
     showHidden: bool(showHidden, DEFAULT_PREFERENCES.showHidden),
@@ -137,6 +139,9 @@ function coerce(stored: Record<string, unknown>): Preferences {
     ),
     automaticallyCheckForUpdates: bool(automaticallyCheckForUpdates, DEFAULT_PREFERENCES.automaticallyCheckForUpdates),
     receivePrereleaseUpdates: bool(receivePrereleaseUpdates, DEFAULT_PREFERENCES.receivePrereleaseUpdates),
+    agentAccessEnabled: bool(agentAccessEnabled, DEFAULT_PREFERENCES.agentAccessEnabled),
+    agentAccessLevel:
+      agentAccessLevel === "ask" || agentAccessLevel === "full" ? agentAccessLevel : DEFAULT_PREFERENCES.agentAccessLevel,
   };
 }
 

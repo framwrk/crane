@@ -257,6 +257,7 @@ export function ConnectForm({
   const [remotePathField, setRemotePathField] = useState(seed?.remotePath ?? "");
   const [localPathField, setLocalPathField] = useState(seed?.localPath ?? "");
   const [note, setNote] = useState(seed?.note ?? "");
+  const [hiddenFromAgents, setHiddenFromAgents] = useState(editing?.hiddenFromAgents === true);
   const [colorLabel, setColorLabel] = useState<ColorLabel>(seed?.colorLabel ?? "none");
   const [customColor, setCustomColor] = useState<string | null>(seed?.customColor ?? null);
   // Picking a colour on the custom swatch selects it at once; if the picker is
@@ -415,6 +416,7 @@ export function ConnectForm({
         ...(note.trim() ? { note: note.trim() } : {}),
         colorLabel,
         ...(customColor ? { customColor } : {}),
+        hiddenFromAgents,
       };
     }
     return {
@@ -436,6 +438,7 @@ export function ConnectForm({
       ...(note.trim() ? { note: note.trim() } : {}),
       colorLabel,
       ...(customColor ? { customColor } : {}),
+      hiddenFromAgents,
     };
   }
 
@@ -1319,6 +1322,28 @@ export function ConnectForm({
               group
             >
               {swatchPicker}
+            </Row>
+            <Row
+              label="Agents"
+              layout="stacked"
+            >
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-2 text-[13px]">
+                  <Checkbox
+                    aria-label="Hidden from agents"
+                    aria-describedby="favorite-hidden-from-agents-desc"
+                    checked={hiddenFromAgents}
+                    onCheckedChange={setHiddenFromAgents}
+                  />
+                  <span className="text-foreground">Hidden from agents</span>
+                </div>
+                <p
+                  id="favorite-hidden-from-agents-desc"
+                  className="text-text-secondary text-[11px]"
+                >
+                  Agents using Agent access can&apos;t see or connect to this favorite, or its bookmarks.
+                </p>
+              </div>
             </Row>
           </div>
         )}

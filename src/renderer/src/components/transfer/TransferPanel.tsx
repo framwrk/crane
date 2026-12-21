@@ -981,6 +981,14 @@ function JobRow({
               </Tooltip>
             )}
           </div>
+          {job.startedBy && (
+            <p
+              data-started-by=""
+              className="text-text-secondary mt-1 truncate text-[11px] leading-4"
+            >
+              Started by {job.startedBy}
+            </p>
+          )}
           {job.fromComparison && (job.state === "failed" || job.state === "canceled") && <ComparisonOutcome job={job} />}
           {!terminal && job.recovery?.kept === false && (
             <p

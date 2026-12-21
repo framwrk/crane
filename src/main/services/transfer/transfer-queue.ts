@@ -390,6 +390,10 @@ class Job {
   notRecoverable?: TransferNotRecoverableReason;
   /** Stopped by quit and saved for the next launch; not canceled by the user. */
   suspended = false;
+  /** The agent that queued this job, shown in the panel; absent for the user's own. */
+  startedBy?: string;
+  /** Answer every file conflict this way instead of asking; set by agents. */
+  conflictPolicy?: ConflictAction;
 
   constructor(
     public id: string,
@@ -626,6 +630,7 @@ export class TransferQueue {
           ? { recovery: { kept: false as const, reason: job.notRecoverable } }
           : {}),
       ...(job.suspended ? { suspended: true as const } : {}),
+      ...(job.startedBy ? { startedBy: job.startedBy } : {}),
     };
   }
 
@@ -740,7 +745,12 @@ export class TransferQueue {
    */
   enqueue(
     request: TransferRequest,
-    options: { journal?: JournaledEndpoints; notRecoverable?: TransferNotRecoverableReason } = {},
+    options: {
+      journal?: JournaledEndpoints;
+      notRecoverable?: TransferNotRecoverableReason;
+      startedBy?: string;
+      conflictPolicy?: ConflictAction;
+    } = {},
   ): string {
     if (this.shuttingDown) throw new Error("Crane is closing; new transfers are not accepted");
     if (options.journal && !this.journal) throw new Error("Transfer recovery is not available");
@@ -750,6 +760,8 @@ export class TransferQueue {
     });
     if (options.journal) job.journalEndpoints = { ...options.journal };
     else if (options.notRecoverable) job.notRecoverable = options.notRecoverable;
+    if (options.startedBy) job.startedBy = options.startedBy;
+    if (options.conflictPolicy) job.conflictPolicy = options.conflictPolicy;
     this.jobs.set(job.id, job);
     this.order.push(job.id);
     job.settled = this.run(job);
@@ -1474,7 +1486,7 @@ export class TransferQueue {
         relPath: file.relPath,
         destSize: st.size,
         destMtimeMs: st.mtimeMs,
-        action: st.isDir ? "skip" : null,
+        action: st.isDir ? "skip" : (job.conflictPolicy ?? null),
       });
     }
     for (const file of job.planFiles) {
@@ -2485,6 +2497,22 @@ export class TransferQueue {
     return !!job && !TERMINAL_TRANSFER_STATES.includes(job.state);
   }
 
+  /** Where a job reads from and writes to. */
+  endpointsOf(jobId: string): { from: EndpointRef; to: EndpointRef } | null {
+    const job = this.jobs.get(jobId);
+    return job ? { from: job.request.from, to: job.request.to } : null;
+  }
+
+  /** Unfinished jobs that read from or write to this session. */
+  unfinishedUsing(sessionId: string): number {
+    let count = 0;
+    for (const job of this.jobs.values()) {
+      if (TERMINAL_TRANSFER_STATES.includes(job.state)) continue;
+      if ([job.request.from, job.request.to].some((r) => r.kind === "sftp" && r.sessionId === sessionId)) count++;
+    }
+    return count;
+  }
+
   /** True while a job is still running or cleaning up its staging files. */
   hasActiveTransfers(): boolean {
     return this.activeCount() > 0;
@@ -2570,6 +2598,8 @@ export class TransferQueue {
     // A prepared copy keeps its approved list: retry never rescans or widens it.
     const job = new Job(jobId, old.request, old.prepared);
     job.journalEndpoints = old.journalEndpoints;
+    job.startedBy = old.startedBy;
+    job.conflictPolicy = old.conflictPolicy;
     this.jobs.set(jobId, job);
     this.emit(job, true);
     job.settled = old.settled.then(() => {

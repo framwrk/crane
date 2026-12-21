@@ -37,6 +37,8 @@ export interface Favorite {
   sortOrder: number;
   createdAt: number;
   lastUsedAt?: number;
+  /** Agents can't see or use this favorite, or bookmarks on it. Only the user changes it. */
+  hiddenFromAgents?: boolean;
 }
 
 /** S3 secret payload: both values stay in the single encrypted blob. */
@@ -73,4 +75,6 @@ export interface FavoriteInput {
   colorLabel: ColorLabel;
   /** Custom label only: normalized `#rrggbb`. Absent keeps the stored color. */
   customColor?: string;
+  /** Absent keeps the stored value; a new favorite starts visible to agents. */
+  hiddenFromAgents?: boolean;
 }

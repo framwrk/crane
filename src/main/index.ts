@@ -48,6 +48,7 @@ import { randomUUID } from "crypto";
 import { registerIpcHandlers } from "./ipc/register";
 import { runCleanup } from "./services/cleanup";
 import { startUpdateChecks } from "./services/update-checker";
+import { stopAgentAccess } from "./ipc/agent";
 import { stopAllWatchers } from "./services/local-watch";
 import { transferQueue } from "./ipc/transfer";
 import { watchDevShortcuts } from "./services/dev-shortcuts";
@@ -593,6 +594,7 @@ app.on("before-quit", (event) => {
 });
 
 app.on("will-quit", () => {
+  void stopAgentAccess();
   clearClosePrompt();
   clearQuitPrompt();
   stopWatchingAccent?.();

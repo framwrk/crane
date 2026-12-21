@@ -188,6 +188,8 @@
   --settings-tile-favorites-bottom: #b04400;
   --settings-tile-transfers-top: #3d9bff;
   --settings-tile-transfers-bottom: #005bcc;
+  --settings-tile-agents-top: #2fc8a8;
+  --settings-tile-agents-bottom: #00806a;
   --settings-tile-keybindings-top: #919aad;
   --settings-tile-keybindings-bottom: #566072;
   --settings-tile-updates-top: #38aee6;
@@ -303,6 +305,8 @@
   --settings-tile-favorites-bottom: #b04400;
   --settings-tile-transfers-top: #3f9dff;
   --settings-tile-transfers-bottom: #005ac2;
+  --settings-tile-agents-top: #34cfae;
+  --settings-tile-agents-bottom: #00846d;
   --settings-tile-keybindings-top: #8a93a6;
   --settings-tile-keybindings-bottom: #4d5566;
   --settings-tile-updates-top: #38aee6;
