@@ -1065,7 +1065,7 @@ These are the **defaults**. Every shortcut listed here (except selection movemen
 
 ## Known limitations
 
-Deliberate omissions in the beta, not bugs:
+Deliberate omissions in the beta, not bugs. Planned work is tracked in [ROADMAP.md](ROADMAP.md).
 
 - **Moves involving remote panes**: copy, verify, then delete.
 - **Symlink transfers**: links are skipped, not copied or followed.
