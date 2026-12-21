@@ -85,7 +85,8 @@ remote hosts.
   GitHub Releases update checks, and update downloads you request.
 
 See [FEATURES.md](FEATURES.md) for everything Crane can do, including the complete keyboard
-shortcuts and a candid list of what it doesn't do yet.
+shortcuts and a candid list of what it doesn't do yet. [ROADMAP.md](ROADMAP.md) lists what is planned,
+and [CHANGELOG.md](CHANGELOG.md) what each release changed.
 
 ## Installing
 
@@ -334,6 +335,8 @@ side behaves under latency.
 Bug reports and pull requests are welcome. Before you open a pull request (PR), make sure
 `bun run lint`, `bun run typecheck`, and `bun run test:offline` pass. For UI changes, also build and
 run `bun run test:ui:local`; see [UI regression coverage](docs/ui-regression.md) for other suites.
+Add user-facing changes under `Unreleased` in [CHANGELOG.md](CHANGELOG.md), and when a pull request
+implements a [roadmap](ROADMAP.md) item, move that item to `Implemented`.
 
 ## License
 

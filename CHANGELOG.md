@@ -5,7 +5,7 @@ and Crane uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Relea
 Pallet.
 
 Add each user-facing change under `Unreleased` in the pull request that makes it. The release workflow publishes the
-section for the tagged version as the GitHub Release notes.
+section for the tagged version as the GitHub Release notes. Planned features live in [ROADMAP.md](ROADMAP.md).
 
 ## [Unreleased]
 

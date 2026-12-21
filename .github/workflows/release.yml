@@ -72,6 +72,9 @@ jobs:
       - name: Extract release notes from CHANGELOG.md
         run: bash scripts/changelog-notes.sh "$RELEASE_VERSION" > "$RUNNER_TEMP/release-notes.md"
 
+      - name: Check ROADMAP.md has no unreleased items
+        run: bash scripts/roadmap-check.sh
+
       - name: Format check
         run: bun run format:check
 
