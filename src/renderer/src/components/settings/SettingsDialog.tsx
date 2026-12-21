@@ -199,6 +199,7 @@ function NavTile({ id, icon: Icon }: { id: TabId; icon: LucideIcon }): React.JSX
 
 const REPO_URL = "https://github.com/framwrk/crane";
 const RELEASES_URL = `${REPO_URL}/releases`;
+const ROADMAP_URL = `${REPO_URL}/blob/main/ROADMAP.md`;
 const ISSUES_URL = `${REPO_URL}/issues`;
 const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
 const AUTHOR_URL = "https://github.com/framwrk";
@@ -2677,6 +2678,12 @@ function WhatsNewPanel({
           label="All Releases on GitHub"
           description="Downloads and notes for every version."
           href={RELEASES_URL}
+        />
+        <LinkRow
+          label="Roadmap"
+          description="Features planned for upcoming versions."
+          href={ROADMAP_URL}
+          separated
         />
       </Section>
     </div>

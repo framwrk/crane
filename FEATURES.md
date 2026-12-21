@@ -943,7 +943,8 @@ What’s New shows the release notes for the installed version, with every earli
 as a row that expands. The notes come from `CHANGELOG.md`, bundled into the app at build time, so they
 match the installed build and need no network. When an update is available, an **Available Update**
 section at the top shows its notes from the GitHub release, with the same update button as
-[Updates](#updates); a release without changelog notes links to its GitHub page instead.
+[Updates](#updates); a release without changelog notes links to its GitHub page instead. Links at the
+bottom open every release on GitHub and the roadmap of planned features.
 
 ### About
 
