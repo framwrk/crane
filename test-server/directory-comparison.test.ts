@@ -394,18 +394,20 @@ describe.skipIf(!enabled)("directory comparison against live servers", () => {
         const { sessionId } = remoteSessions.get(protocol)!;
         inFlight.delete(sessionId);
         const internal = sessions as unknown as {
-          sessions: Map<string, { pool: { total: number }; ftpPool: { total: number } }>;
+          sessions: Map<string, { channels: { size: number } | null; ftpClients: { size: number } | null }>;
         };
-        const before = internal.sessions.get(sessionId)!;
-        const pooled = protocol === "sftp" ? before.pool.total : before.ftpPool.total;
+        const pooledNow = (): number => {
+          const session = internal.sessions.get(sessionId)!;
+          return (protocol === "sftp" ? session.channels : session.ftpClients)?.size ?? 0;
+        };
+        const pooled = pooledNow();
 
         const compared = await compare(protocol, sourceDir, "local", destDir);
         expect(compared.rows.size).toBe(6 * 5);
         const calls = inFlight.get(sessionId)!;
         expect(calls.peak).toBe(1);
         // The pool holds at most one more connection than before: the scan never fanned out.
-        const after = internal.sessions.get(sessionId)!;
-        expect((protocol === "sftp" ? after.pool.total : after.ftpPool.total) - pooled).toBeLessThanOrEqual(1);
+        expect(pooledNow() - pooled).toBeLessThanOrEqual(1);
         comparisons.release(compared.comparisonId);
       },
       TIMEOUT_MS,

@@ -15,6 +15,10 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 - A Hidden from agents option on each favorite keeps it and its bookmarks out of Agent access.
 - Transfers started by an agent show who started them, and pass to you if the agent disconnects.
 
+### Fixed
+
+- A transfer waiting for a free SFTP channel no longer waits up to 20 seconds after another channel fails, and one failed channel no longer interrupts the others waiting.
+
 ## [0.19.0] - 2026-12-20
 
 ### Added

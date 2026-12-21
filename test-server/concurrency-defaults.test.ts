@@ -6,7 +6,6 @@ import {
 } from "../src/shared/prefs/prefs.constants";
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import type { SFTPWrapper } from "ssh2";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
@@ -19,6 +18,7 @@ describe("concurrency defaults (Q30)", () => {
 
   test("a ConnectProfile without concurrency uses the same pool size as the default preference", async () => {
     const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
+    let opened = 0;
     const session = {
       id: "default-concurrency",
       generation: 1,
@@ -31,9 +31,9 @@ describe("concurrency defaults (Q30)", () => {
         username: "alice",
         auth: { method: "agent" as const },
       },
-      pool: { total: 0, free: [] as SFTPWrapper[], waiters: [] },
       client: {
         sftp(callback: (err: Error | null, channel: unknown) => void) {
+          opened++;
           const channel = Object.assign(new EventEmitter(), { end: () => {} });
           callback(null, channel);
         },
@@ -48,8 +48,11 @@ describe("concurrency defaults (Q30)", () => {
     const leases = await Promise.all(
       Array.from({ length: expectedPoolSize }, () => manager.acquireTransferChannel(session.id)),
     );
-    expect(session.pool.total).toBe(expectedPoolSize);
+    const extra = manager.acquireTransferChannel(session.id);
+    await Bun.sleep(5);
+    expect(opened).toBe(expectedPoolSize);
     for (const lease of leases) lease.release();
+    (await extra).release();
   });
 
   test("ConnectProfile concurrency comment matches MIN_CONCURRENCY–MAX_CONCURRENCY (1–7)", () => {

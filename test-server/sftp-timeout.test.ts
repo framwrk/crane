@@ -103,8 +103,6 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
       closing: false,
       profile: { protocol: "sftp", concurrency: 1 },
       sftp: first,
-      pool: { total: 0, free: [], waiters: [] },
-      ftpPool: { total: 0, free: [], waiters: [] },
       client: {
         sftp(cb: (err: Error | null, ch: SFTPWrapper) => void) {
           opens++;
