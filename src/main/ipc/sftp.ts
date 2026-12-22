@@ -7,8 +7,8 @@ import type { PreviewData, SizeTarget } from "@shared/fs/fs.types";
 import { EditSessions } from "../services/edit-sessions";
 import { FolderSizes } from "../services/folder-size.service";
 import { HostKeyPrompter } from "../services/sftp/host-key-prompt";
+import { RemoteFiles } from "../services/remote-files/remote-files";
 import type { SessionStatusEvent } from "@shared/sftp/sftp.types";
-import { SftpService } from "../services/sftp/sftp.service";
 import { broadcast } from "../utils/broadcast";
 import { getPreferences } from "../services/prefs-store";
 import { handle } from "./handle";
@@ -61,12 +61,14 @@ export const sessionManager = new SessionManager(
   () => ({ autoReconnect: getPreferences().autoReconnect }),
 );
 
-export const sftpService = new SftpService(sessionManager);
+export const remoteFiles = new RemoteFiles(sessionManager);
 
-export const folderSizes = new FolderSizes(sessionManager);
+export const folderSizes = new FolderSizes(remoteFiles);
 
 onSessionStatus((event) => {
-  if (event.status === "disconnected") folderSizes.forgetSession(event.sessionId);
+  if (event.status !== "disconnected") return;
+  folderSizes.forgetSession(event.sessionId);
+  remoteFiles.forgetSession(event.sessionId);
 });
 
 export const editSessions = new EditSessions(
@@ -96,18 +98,18 @@ export function registerSftpHandlers(): void {
     sessionManager.disconnect(sessionId);
   });
   handle(SftpChannels.reconnect, (sessionId: string) => sessionManager.reconnectNow(sessionId));
-  handle(SftpChannels.list, (sessionId: string, dirPath: string) => sftpService.list(sessionId, dirPath));
-  handle(SftpChannels.mkdirUnique, (sessionId: string, dirPath: string) => sftpService.mkdirUnique(sessionId, dirPath));
-  handle(SftpChannels.rename, (sessionId: string, from: string, to: string) => sftpService.rename(sessionId, from, to));
+  handle(SftpChannels.list, (sessionId: string, dirPath: string) => remoteFiles.list(sessionId, dirPath));
+  handle(SftpChannels.mkdirUnique, (sessionId: string, dirPath: string) => remoteFiles.mkdirUnique(sessionId, dirPath));
+  handle(SftpChannels.rename, (sessionId: string, from: string, to: string) => remoteFiles.rename(sessionId, from, to));
   handle(SftpChannels.remove, async (sessionId: string, paths: string[]) => {
     for (const p of paths) {
-      await sftpService.removeRecursive(sessionId, p);
+      await remoteFiles.remove(sessionId, p);
     }
   });
-  handle(SftpChannels.chmod, (sessionId: string, p: string, mode: number) => sftpService.chmod(sessionId, p, mode));
+  handle(SftpChannels.chmod, (sessionId: string, p: string, mode: number) => remoteFiles.chmod(sessionId, p, mode));
   handle(SftpChannels.readPreview, async (sessionId: string, p: string, maxBytes: number): Promise<PreviewData> => {
-    const entry = await sftpService.stat(sessionId, p);
-    const buf = await sftpService.readBytes(sessionId, p, maxBytes);
+    const entry = await remoteFiles.stat(sessionId, p);
+    const buf = await remoteFiles.readBytes(sessionId, p, maxBytes);
     return {
       base64: buf.toString("base64"),
       totalSize: entry.size,

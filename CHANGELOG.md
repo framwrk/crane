@@ -18,6 +18,13 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 ### Fixed
 
 - A transfer waiting for a free SFTP channel no longer waits up to 20 seconds after another channel fails, and one failed channel no longer interrupts the others waiting.
+- FTP: deleting a large folder no longer fails after 20 seconds and drops the connection. You can keep browsing while it runs.
+- FTP: opening a missing or unreadable folder shows an error instead of an empty folder.
+- FTP: creating a folder whose name is taken now fails instead of appearing to work.
+- FTP: changing permissions on a server that can’t do it says so plainly.
+- SCP: symlinks show the size and date of the file they point to, so their previews are no longer marked as cut short, and folder sizes count symlinks as they do on other connections.
+- Remote folder sizes no longer show 0 for a folder that is missing or can’t be read.
+- Creating a folder over SFTP or WebDAV where the name is taken says that it already exists.
 
 ## [0.19.0] - 2026-12-20
 

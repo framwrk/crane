@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { S3Service } from "../src/main/services/s3/s3.service";
+import { S3Files } from "../src/main/services/s3/s3-files";
 import { S3_PUBLIC_MESSAGES } from "../src/main/services/s3/s3-client";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { locationFor } from "../src/main/services/s3/s3-path";
@@ -21,27 +21,26 @@ class FailingClient {
   }
 }
 
-function setup(): { service: S3Service; failures: NodeJS.ErrnoException[] } {
+function setup(): { service: S3Files; failures: NodeJS.ErrnoException[] } {
   const failures: NodeJS.ErrnoException[] = [];
   const sessions = {
     s3Session: () => ({ client: new FailingClient(), target: { bucket: "bucket", location: locationFor() } }),
     noteS3Failure: (_sessionId: string, err: NodeJS.ErrnoException) => failures.push(err),
   } as unknown as SessionManager;
-  return { service: new S3Service(sessions), failures };
+  return { service: new S3Files(sessions, "session-1"), failures };
 }
 
-const actions: [string, (service: S3Service) => Promise<unknown>][] = [
-  ["stat", (service) => service.stat("session-1", "/file.txt")],
-  ["mkdir", (service) => service.mkdir("session-1", "/folder")],
-  ["mkdirUnique", (service) => service.mkdirUnique("session-1", "/")],
-  ["rename", (service) => service.rename("session-1", "/a.txt", "/b.txt")],
-  ["removeRecursive", (service) => service.removeRecursive("session-1", "/folder")],
-  ["readBytes", (service) => service.readBytes("session-1", "/file.txt", 1024)],
-  ["folderSize", (service) => service.folderSize("session-1", "/folder")],
-  ["list", (service) => service.list("session-1", "/")],
+const actions: [string, (service: S3Files) => Promise<unknown>][] = [
+  ["stat", (service) => service.stat("/file.txt")],
+  ["mkdir", (service) => service.mkdir("/folder")],
+  ["rename", (service) => service.rename("/a.txt", "/b.txt")],
+  ["remove", (service) => service.remove("/folder")],
+  ["readBytes", (service) => service.readBytes("/file.txt", 1024)],
+  ["folderSize", (service) => service.folderSize("/folder")],
+  ["list", (service) => service.list("/")],
 ];
 
-describe("S3Service public errors", () => {
+describe("S3Files public errors", () => {
   for (const [name, action] of actions) {
     test(`${name} redacts provider text and keeps the code`, async () => {
       const { service, failures } = setup();

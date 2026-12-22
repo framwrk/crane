@@ -1,80 +1,31 @@
-import { execFile, spawn } from "node:child_process";
-import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { parseListing, parseProbe, parseStat, shQuote } from "../src/main/services/scp/scp-shell";
-import type { AddressInfo } from "node:net";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { ScpEndpoint } from "../src/main/services/scp/scp-endpoint";
-import { ScpService } from "../src/main/services/scp/scp.service";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
-import { Server as SshServer } from "ssh2";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { promisify } from "node:util";
+import { randomBytes } from "node:crypto";
+import { startSshServer } from "./stand-ins/ssh-server";
 import { test } from "bun:test";
 import { tmpdir } from "node:os";
 
 const execFileAsync = promisify(execFile);
 
-const HOST_KEY = generateKeyPairSync("rsa", {
-  modulusLength: 2048,
-  publicKeyEncoding: { type: "pkcs1", format: "pem" },
-  privateKeyEncoding: { type: "pkcs1", format: "pem" },
-}).privateKey;
-
 const ODD_NAMES = ["a b", "new\nline", "é ünïcode", "it's", "$(touch pwned)", "`touch pwned`", "-dash", "!bang", ".hidden"];
-
-/** An SSH server without an SFTP subsystem whose exec runs the local /bin/sh, like a real host. */
-async function startServer(home: string): Promise<{ port: number; maxOpen: () => number; close: () => Promise<void> }> {
-  let open = 0;
-  let maxOpen = 0;
-  const server = new SshServer({ hostKeys: [HOST_KEY] }, (client) => {
-    client.on("authentication", (ctx) => {
-      if (ctx.method === "password" && ctx.username === "crane" && ctx.password === "secret") ctx.accept();
-      else ctx.reject(["password"]);
-    });
-    client.on("error", () => {});
-    client.on("ready", () => {
-      client.on("session", (acceptSession) => {
-        const session = acceptSession();
-        session.on("sftp", (_accept, reject) => reject());
-        session.on("exec", (accept, _reject, info) => {
-          const channel = accept();
-          open++;
-          maxOpen = Math.max(maxOpen, open);
-          const child = spawn("/bin/sh", ["-c", info.command], { cwd: home });
-          child.stdin.on("error", () => {});
-          channel.on("data", (chunk: Buffer) => child.stdin.write(chunk));
-          channel.on("end", () => child.stdin.end());
-          child.stdout.on("data", (chunk: Buffer) => channel.write(chunk));
-          child.stderr.on("data", (chunk: Buffer) => channel.stderr.write(chunk));
-          child.on("close", (code) => {
-            open--;
-            channel.exit(code ?? 1);
-            channel.end();
-          });
-          channel.on("close", () => child.kill());
-        });
-      });
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return {
-    port: (server.address() as AddressInfo).port,
-    maxOpen: () => maxOpen,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
-  };
-}
 
 async function withScp(
   fn: (ctx: { manager: SessionManager; sessionId: string; root: string; maxOpen: () => number }) => Promise<void>,
   concurrency = 3,
 ): Promise<void> {
   const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "crane-scp-")));
-  const server = await startServer(root);
+  const server = await startSshServer(root);
   const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
   try {
     const profile: ConnectProfile = {
@@ -127,22 +78,26 @@ test("shQuote survives a real POSIX shell for hostile values", async () => {
 
 test("parses GNU/BusyBox listings with newline names and a vanished entry", () => {
   const stdout = Buffer.concat([
-    Buffer.from("fa b\0fnew\nline\0dsub\0fgone\0uloop\0\0"),
-    Buffer.from("81a4 3 1700000000 a b\n81a4 5 1700000001 new\nline\n41ed 4096 1700000002 sub\na1ff 4 1700000003 loop\n"),
+    Buffer.from("fa b\0fnew\nline\0dsub\0fgone\0uloop\0flink\0\0"),
+    Buffer.from(
+      "81a4 3 1700000000 a b\n81a4 5 1700000001 new\nline\n41ed 4096 1700000002 sub\na1ff 4 1700000003 loop\na1ff 9 1700000004 link\n\x0081a4 70 1700000005 link\n",
+    ),
   ]);
   const entries = parseListing(stdout, "gnu");
   assert.deepEqual(
-    entries.map((e) => [e.name, e.stat.mode.toString(8), e.stat.size, e.stat.mtimeMs, e.stat.target]),
+    entries.map((e) => [e.name, e.stat.mode.toString(8), e.stat.size, e.stat.mtimeMs, e.stat.target, e.stat.followed]),
     [
-      ["a b", "100644", 3, 1700000000000, "f"],
-      ["new\nline", "100644", 5, 1700000001000, "f"],
-      ["sub", "40755", 4096, 1700000002000, "d"],
-      ["loop", "120777", 4, 1700000003000, "u"],
+      ["a b", "100644", 3, 1700000000000, "f", undefined],
+      ["new\nline", "100644", 5, 1700000001000, "f", undefined],
+      ["sub", "40755", 4096, 1700000002000, "d", undefined],
+      ["loop", "120777", 4, 1700000003000, "u", undefined],
+      ["link", "120777", 9, 1700000004000, "f", { size: 70, mtimeMs: 1700000005000 }],
     ],
   );
-  assert.deepEqual(parseListing(Buffer.from("\0"), "gnu"), []);
-  assert.throws(() => parseListing(Buffer.from("fa\0\0zz 1 2 a\n"), "gnu"), /Unexpected stat output/);
-  assert.deepEqual(parseStat(Buffer.from("f\x00100644 7 1700000000 /x/y z\n"), "/x/y z", "bsd"), {
+  assert.deepEqual(parseListing(Buffer.from("\0\0"), "gnu"), []);
+  assert.throws(() => parseListing(Buffer.from("fa\0\0zz 1 2 a\n\0"), "gnu"), /Unexpected stat output/);
+  assert.throws(() => parseListing(Buffer.from("fa\0\0"), "gnu"), /Truncated stat output/);
+  assert.deepEqual(parseStat(Buffer.from("f\x00100644 7 1700000000 /x/y z\n\0"), "/x/y z", "bsd"), {
     mode: 0o100644,
     size: 7,
     mtimeMs: 1700000000000,
@@ -162,7 +117,7 @@ test("probe picks the stat dialect from real output", () => {
 
 test("SFTP against a server without the subsystem points at SCP", async () => {
   const root = await fs.mkdtemp(join(tmpdir(), "crane-scp-"));
-  const server = await startServer(root);
+  const server = await startSshServer(root);
   const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
   try {
     await assert.rejects(
@@ -186,7 +141,7 @@ test("lists odd names without running them, and reports symlink targets", async 
     await fs.mkdir(join(root, "sub dir"));
     await fs.symlink("sub dir", join(root, "to-dir"));
     await fs.symlink("missing", join(root, "dangling"));
-    const service = new ScpService(manager);
+    const service = new RemoteFiles(manager);
     const listing = await service.list(sessionId, root);
     const byName = new Map(listing.entries.map((e) => [e.name, e]));
     assert.deepEqual([...byName.keys()].sort(), [...ODD_NAMES, "sub dir", "to-dir", "dangling"].sort());
@@ -199,38 +154,6 @@ test("lists odd names without running them, and reports symlink targets", async 
     assert.deepEqual((await service.list(sessionId, join(root, "sub dir"))).entries, []);
     await assert.rejects(service.list(sessionId, join(root, "nope")), { code: "ENOENT" });
     await assert.rejects(service.list(sessionId, join(root, "a b")), { code: "ENOTDIR" });
-  });
-});
-
-test("browse operations: stat, mkdir, rename refuses overwrite, chmod, delete, preview, folder size", async () => {
-  await withScp(async ({ manager, sessionId, root }) => {
-    const service = new ScpService(manager);
-    await fs.writeFile(join(root, "it's.txt"), "hello world");
-    const entry = await service.stat(sessionId, join(root, "it's.txt"));
-    assert.equal(entry.kind, "file");
-    assert.equal(entry.size, 11);
-    await assert.rejects(service.stat(sessionId, join(root, "missing")), { code: "ENOENT" });
-    assert.equal(await service.realpath(sessionId, root), root);
-
-    await service.mkdir(sessionId, join(root, "new dir"));
-    await assert.rejects(service.mkdir(sessionId, join(root, "new dir")), { code: "EEXIST" });
-    await fs.writeFile(join(root, "other"), "x");
-    await assert.rejects(service.rename(sessionId, join(root, "it's.txt"), join(root, "other")), { code: "EEXIST" });
-    await service.rename(sessionId, join(root, "it's.txt"), join(root, "new dir/moved $x"));
-    assert.equal(await fs.readFile(join(root, "new dir/moved $x"), "utf8"), "hello world");
-
-    await service.chmod(sessionId, join(root, "other"), 0o640);
-    assert.equal((await fs.stat(join(root, "other"))).mode & 0o777, 0o640);
-    assert.equal((await service.readBytes(sessionId, join(root, "new dir/moved $x"), 5)).toString(), "hello");
-
-    const outside = await fs.mkdtemp(join(tmpdir(), "crane-scp-outside-"));
-    await fs.writeFile(join(outside, "keep"), "keep");
-    await fs.symlink(outside, join(root, "new dir/link-out"));
-    assert.equal(await service.folderSize(sessionId, join(root, "new dir")), 11 + 0);
-    await service.removeRecursive(sessionId, join(root, "new dir"));
-    await assert.rejects(fs.access(join(root, "new dir")));
-    assert.equal(await fs.readFile(join(outside, "keep"), "utf8"), "keep");
-    await fs.rm(outside, { recursive: true, force: true });
   });
 });
 
@@ -342,7 +265,7 @@ test("endpoint: cancelled or short uploads never reach the final path; folders b
 
 test("exec channels stay within the session limit, and waiting can be cancelled", async () => {
   await withScp(async ({ manager, sessionId, root, maxOpen }) => {
-    const service = new ScpService(manager);
+    const service = new RemoteFiles(manager);
     await fs.writeFile(join(root, "f"), "x");
     await Promise.all(Array.from({ length: 8 }, () => service.list(sessionId, root)));
     assert.ok(maxOpen() <= 2, `opened ${maxOpen()} channels`);

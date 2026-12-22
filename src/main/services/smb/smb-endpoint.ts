@@ -6,7 +6,7 @@ import type {
   WriteOptions,
 } from "../transfer/transfer-endpoint";
 import { type SmbConnection, normalizePath, smbError } from "./smb-client";
-import { listSmb, statSmbOrNull } from "./smb.service";
+import { listSmb, statSmbOrNull } from "./smb-files";
 import { smbPipelinedLeadBytes, smbPipelinedReadLength, smbPipelinedReadWindow } from "./pipelined-streams";
 import type { Entry } from "@shared/fs/fs.types";
 import { Readable } from "stream";

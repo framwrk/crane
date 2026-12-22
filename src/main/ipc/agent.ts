@@ -3,7 +3,7 @@ import * as favorites from "../services/favorite-store.service";
 import type { AgentPromptAnswer, AgentSetup, AgentStatus, PaneReport } from "@shared/agent/agent.types";
 import { BrowserWindow, app } from "electron";
 import { enqueueCopy, onTransferSettled, transferQueue } from "./transfer";
-import { folderSizes, onSessionStatus, sessionManager, sftpService } from "./sftp";
+import { folderSizes, onSessionStatus, remoteFiles, sessionManager } from "./sftp";
 import { mkdtemp, rm, stat, writeFile } from "fs/promises";
 import { AgentChannels } from "@shared/ipc/ipc.constants";
 import { AgentHub } from "../services/agent/agent-hub";
@@ -124,12 +124,12 @@ const socketServer = new AgentSocketServer({
     registerAgentTools(server, agentId, {
       hub: agentHub,
       files: {
-        list: (sessionId, dir) => sftpService.list(sessionId, dir),
-        stat: (sessionId, p) => sftpService.stat(sessionId, p),
-        readBytes: (sessionId, p, max) => sftpService.readBytes(sessionId, p, max),
-        mkdir: (sessionId, p) => sftpService.mkdir(sessionId, p),
-        rename: (sessionId, from, to) => sftpService.rename(sessionId, from, to),
-        remove: (sessionId, p) => sftpService.removeRecursive(sessionId, p),
+        list: (sessionId, dir) => remoteFiles.list(sessionId, dir),
+        stat: (sessionId, p) => remoteFiles.stat(sessionId, p),
+        readBytes: (sessionId, p, max) => remoteFiles.readBytes(sessionId, p, max),
+        mkdir: (sessionId, p) => remoteFiles.mkdir(sessionId, p),
+        rename: (sessionId, from, to) => remoteFiles.rename(sessionId, from, to),
+        remove: (sessionId, p) => remoteFiles.remove(sessionId, p),
         folderSize: (sessionId, p) => folderSizes.get({ kind: "sftp", sessionId }, p),
       },
       comparisons: {

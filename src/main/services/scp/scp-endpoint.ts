@@ -17,7 +17,7 @@ import {
   touchScript,
 } from "./scp-shell";
 import { isDirMode, isSymlinkMode } from "../../utils/file-mode";
-import { listScp, statScpOrNull } from "./scp.service";
+import { listScp, statScpOrNull } from "./scp-files";
 import type { Readable } from "stream";
 import type { ScpConnection } from "./scp-client";
 import type { SessionManager } from "../sftp/session-manager";
@@ -60,7 +60,7 @@ export class ScpEndpoint implements TransferEndpoint {
   }
 
   async listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]> {
-    return (await listScp(this.connection, dir, META_TIMEOUT_MS)).map((entry) => ({ name: entry.name, stat: statFrom(entry) }));
+    return (await listScp(this.connection, dir, META_TIMEOUT_MS)).map(({ name, stat }) => ({ name, stat: statFrom(stat) }));
   }
 
   async mkdirp(p: string): Promise<void> {

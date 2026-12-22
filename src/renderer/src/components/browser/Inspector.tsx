@@ -7,8 +7,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { isDirLike } from "@/lib/entry.utils";
-import { isWebDav } from "@shared/sftp/sftp.utils";
 import { localPath } from "@shared/path/path.utils";
+import { permissionsNote } from "@shared/sftp/sftp.utils";
 
 const TEXT_EXTS = new Set([
   ".txt",
@@ -198,10 +198,8 @@ export function Inspector(): React.JSX.Element | null {
     return null;
   }, [pane.selected, pane.entries, pane.view]);
 
-  const isS3 = pane.backend.kind === "sftp" && pane.backend.protocol === "s3";
-  const isSmb = pane.backend.kind === "sftp" && pane.backend.protocol === "smb";
-  const isWebDavPane = pane.backend.kind === "sftp" && isWebDav(pane.backend.protocol);
-  const editable = pane.backend.kind === "sftp" && !isS3 && !isSmb && !isWebDavPane && entry !== null;
+  const managedPermissions = pane.backend.kind === "sftp" ? permissionsNote(pane.backend.protocol) : null;
+  const editable = pane.backend.kind === "sftp" && !managedPermissions && entry !== null;
   const [draft, setDraft] = useState<{ path: string; mode: number } | null>(null);
   const draftMode = entry && draft?.path === entry.path ? draft.mode : null;
   const setDraftMode = (m: number): void => {
@@ -327,14 +325,8 @@ export function Inspector(): React.JSX.Element | null {
               )}
             </dl>
 
-            {isS3 || isSmb || isWebDavPane ? (
-              <p className="text-muted-foreground border-t pt-2 text-[11px]">
-                {isS3
-                  ? "Permissions and timestamps are managed by the object store."
-                  : isSmb
-                    ? "Permissions are managed by the SMB server."
-                    : "Permissions and timestamps are managed by the WebDAV server."}
-              </p>
+            {managedPermissions ? (
+              <p className="text-muted-foreground border-t pt-2 text-[11px]">{managedPermissions}</p>
             ) : (
               <div className="border-t pt-2">
                 <div className="mb-1 flex items-center justify-between">

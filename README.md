@@ -269,7 +269,9 @@ The SCP-only server (sshd without an SFTP subsystem) is opt-in: start it with
 
 With all four servers running, `bun run test:comparison` compares and copies folders between the
 local disk, SFTP, SCP, FTP, and FTPS in every direction. See
-[Directory comparison](docs/directory-comparison.md#tests).
+[Directory comparison](docs/directory-comparison.md#tests). `bun run test:remote-files` checks that
+browsing, rename, delete, and folder sizes behave the same on all four. See
+[Remote file operations](docs/remote-files.md#tests).
 
 The SSH host keys persist across container rebuilds, so Crane's trusted-host entry remains valid.
 FTPS generates a self-signed certificate for `localhost` on first start and persists it in a Docker

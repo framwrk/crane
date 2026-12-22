@@ -3,7 +3,7 @@ import { S3_PUBLIC_MESSAGES, publicS3Error, s3Error } from "../src/main/services
 import { SessionManager, connectionError, redactConnectError } from "../src/main/services/sftp/session-manager";
 import { describe, expect, test } from "bun:test";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
-import { SftpService } from "../src/main/services/sftp/sftp.service";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 
 const ACCESS_KEY = "AKIAIOSFODNN7EXAMPLE";
 const SECRET = "SYNTHETIC-SECRET";
@@ -167,7 +167,7 @@ describe("S3 listing errors after a successful connect", () => {
       },
     } as unknown as SessionManager;
 
-    const error = await caught(new SftpService(manager).list("s1", "/"));
+    const error = await caught(new RemoteFiles(manager).list("s1", "/"));
     expect(noted?.code).toBe("EACCES");
     expect(error.code).toBe("EACCES");
     expect(error.message).toBe(S3_PUBLIC_MESSAGES.EACCES);
@@ -190,7 +190,7 @@ describe("S3 listing errors after a successful connect", () => {
       noteS3Failure: () => {},
     } as unknown as SessionManager;
 
-    const error = await caught(new SftpService(manager).list("s1", "/"));
+    const error = await caught(new RemoteFiles(manager).list("s1", "/"));
     expect(error.code).toBe("EUNKNOWN");
     expect(error.message).toBe(S3_PUBLIC_MESSAGES.EUNKNOWN);
   });

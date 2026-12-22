@@ -77,8 +77,10 @@ newlines, quotes, and unicode survive intact. Each `stat` line is matched agains
 read, so a newline inside a name cannot shift the results. An entry that disappears mid-listing is
 dropped. Any other `stat` error, or output that does not parse, fails the listing. Sizes, modes,
 and modification times come from `lstat`. Symlinks show as links, with the target kind taken from
-`[ -d ]`. Folder sizing walks these listings and never descends into a symlink, so it cannot
-loop.
+`[ -d ]`. If the folder has links with a target, one more `stat -L` reads their targets' sizes and
+dates, which Crane shows instead of the link's own. Folder sizing walks these listings, counts a
+symlink at its own size, and never descends into one, so it cannot loop. What browsing does on every
+protocol is in [Remote file operations](remote-files.md).
 
 ## Transfers
 
@@ -111,7 +113,7 @@ loop.
 
 | Operation        | Command                                                                     |
 | ---------------- | --------------------------------------------------------------------------- |
-| Info             | `stat` on one path (lstat data)                                             |
+| Info             | `stat` on one path, and `stat -L` for a symlink's size and date             |
 | New folder       | `mkdir --`, refusing an existing name                                       |
 | Rename           | refuses an existing destination, then `mv --`                               |
 | Delete           | `rm -rf --`, which removes symlinks without following them                  |
@@ -131,7 +133,7 @@ overwritten. SFTP has the same gap between its check and its rename.
 
 ## Tests
 
-`test-server/scp.test.ts` runs `SessionManager`, the browse service, the endpoint, and the transfer
+`test-server/scp.test.ts` runs `SessionManager`, browsing, the endpoint, and the transfer
 queue against an in-process ssh2 server with no SFTP subsystem. That server's exec channel runs the
 local `/bin/sh` and the system `scp`, so the macOS run exercises the BSD `stat` path for real. The
 same file tests quoting through a real shell and parses GNU/BusyBox and BSD output.
