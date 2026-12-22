@@ -36,7 +36,8 @@ const UNSUPPORTED_REPLIES = new Set([500, 502, 504]);
 
 /** FTP gives the cause only as text, so an unfamiliar wording keeps its numeric reply code. */
 function ftpError(err: unknown): unknown {
-  if (!(err instanceof FTPError)) return err;
+  // 421 means the server hung up, whatever the reason it gives.
+  if (!(err instanceof FTPError) || err.code === 421) return err;
   const code = /permission denied|access is denied/i.test(err.message)
     ? "EACCES"
     : /no such file|not found|cannot find|does(n't| not) exist/i.test(err.message)
@@ -52,10 +53,14 @@ function ftpError(err: unknown): unknown {
 /**
  * Servers may answer LIST for a missing or unreadable folder with an empty
  * listing, and for a file with that file. Entering the folder tells them apart.
+ * Then leave it again: pure-ftpd hangs up when the current folder is deleted.
  */
 async function listFtp(ftp: FtpClient, dir: string): Promise<Entry[]> {
   const infos = await ftp.list(dir);
-  if (infos.length === 0 || (infos.length === 1 && infos[0].name.includes("/"))) await ftp.cd(dir);
+  if (infos.length === 0 || (infos.length === 1 && infos[0].name.includes("/"))) {
+    await ftp.cd(dir);
+    await ftp.sendIgnoringError("CWD /");
+  }
   return infos.map((info) => ftpEntry(dir, info));
 }
 
@@ -129,10 +134,22 @@ export class FtpFiles implements RemoteFileAdapter {
 
   async remove(p: string): Promise<void> {
     const entry = await this.stat(p);
-    await this.run("remove", async (ftp) => {
-      if (entry.kind === "dir") await ftp.removeDir(p);
-      else await ftp.remove(p);
-    });
+    if (entry.kind === "dir") await this.removeTree(p);
+    else await this.run("remove", (ftp) => ftp.remove(p));
+  }
+
+  /**
+   * One queued step per file, so a big folder isn't held to a single timeout
+   * and browsing gets its turn in between.
+   */
+  private async removeTree(dir: string): Promise<void> {
+    // An unreadable folder may list as empty; removing it then fails with the reason.
+    const entries = await this.run("remove", (ftp) => ftp.list(dir));
+    for (const entry of entries.map((info) => ftpEntry(dir, info))) {
+      if (entry.kind === "dir") await this.removeTree(entry.path);
+      else await this.run("remove", (ftp) => ftp.remove(entry.path));
+    }
+    await this.run("remove", (ftp) => ftp.removeEmptyDir(dir));
   }
 
   async chmod(p: string, mode: number): Promise<void> {

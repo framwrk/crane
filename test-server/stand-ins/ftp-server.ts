@@ -38,8 +38,8 @@ async function listLine(path: string, name: string): Promise<string> {
 
 /**
  * A plain FTP server over a local folder that answers the way pure-ftpd does:
- * LIST sends an empty listing for a missing or unreadable folder, and there is
- * no SITE CHMOD. `delay` holds back the reply to a command, in milliseconds.
+ * LIST sends an empty listing for a missing or unreadable folder, there is no
+ * SITE CHMOD, and it hangs up once the current folder has been deleted. `delay` holds back the reply to a command, in milliseconds.
  */
 export async function startFtpServer(home: string, delay: (command: string) => number = () => 0): Promise<FtpTestServer> {
   const commands: string[] = [];
@@ -102,6 +102,12 @@ export async function startFtpServer(home: string, delay: (command: string) => n
         reply("250 OK");
       },
       LIST: async (arg) => {
+        try {
+          await fs.access(disk("."));
+        } catch {
+          control.end("421 chdir: No such file or directory\r\n");
+          return;
+        }
         const target = arg.replace(/^-a ?/, "") || ".";
         const text = await listing(disk(target), target);
         reply("150 Accepted data connection");

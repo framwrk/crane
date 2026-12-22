@@ -31,6 +31,8 @@ the queue on top of its totals. Transfers use the separate `TransferEndpoint` in
 - **Rename** never replaces an existing name. The check and the rename are separate requests, so a
   file created between them can still be overwritten on some servers.
 - **Delete** is recursive, removes links without following them, and fails if the path is missing.
+  The 20-second timeout applies to each request, not to the whole folder. FTP deletes one file at a
+  time over the browse connection, and browsing takes its turn between files.
 - **Links** show the size and date of their target. A link without a target shows its own.
 - **Folder totals** count links at their own size and never follow them. Unreadable subfolders add
   nothing. A folder that can't be read itself is an error, not a total of 0.
@@ -43,7 +45,7 @@ the queue on top of its totals. Transfers use the separate `TransferEndpoint` in
   a new folder needs no parent.
 - **FTP** listings don't say what a link points to, so links show their own size and an unknown
   target. Servers may also answer a listing of a missing or unreadable folder with an empty one, so
-  when a listing comes back empty Crane tries to enter the folder, one extra round trip. Changing
+  when a listing comes back empty Crane tries to enter the folder and then leaves it, two extra round trips. Changing
   permissions uses `SITE CHMOD`, which some servers don't have; that reports `ENOTSUP`. Error codes
   come from the wording of the server's reply, so an unfamiliar wording keeps its numeric code.
 
