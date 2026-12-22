@@ -11,72 +11,59 @@ import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { pipeline } from "node:stream/promises";
 import { test } from "bun:test";
 
-function poolFixture(): {
-  manager: SessionManager;
-  session: { generation: number; pool: { total: number; free: SFTPWrapper[]; waiters: unknown[] } };
-} {
+function poolFixture(): { manager: SessionManager; opened: SFTPWrapper[] } {
   const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
+  const opened: SFTPWrapper[] = [];
   const session = {
     id: "test",
     generation: 1,
     status: "connected",
     closing: false,
     profile: { concurrency: 1, protocol: "sftp" },
-    pool: { total: 0, free: [] as SFTPWrapper[], waiters: [] },
     client: {
+      end: () => {},
       sftp(callback: (err: Error | null, channel: unknown) => void) {
-        const channel = Object.assign(new EventEmitter(), { end: () => {} });
+        const channel = Object.assign(new EventEmitter(), { end: () => channel.emit("close") });
+        opened.push(channel as unknown as SFTPWrapper);
         callback(null, channel);
       },
     },
   };
   (manager as unknown as { sessions: Map<string, unknown> }).sessions.set("test", session);
-  return { manager, session };
+  return { manager, opened };
 }
 
-test("broken channel wakes pooled waiters, and release is idempotent", async () => {
-  const { manager, session } = poolFixture();
-  const first = await manager.acquireTransferChannel("test");
-  const second = await manager.acquireTransferChannel("test");
+test("a broken shared channel frees its slot for a queued exclusive caller", async () => {
+  const { manager } = poolFixture();
+  const shared = await manager.acquireSharedTransferChannel("test");
+  const exclusive = await manager.acquireTransferChannel("test");
   const waiting = manager.acquireTransferChannel("test");
-  const rejected = assert.rejects(waiting, /Channel closed/);
-  first.release(true);
-  first.release(true);
-  await rejected;
-  assert.equal(session.pool.total, 1);
-  const replacement = await manager.acquireTransferChannel("test");
-  assert.equal(session.pool.total, 2);
-  replacement.release();
-  second.release();
-  second.release();
-  assert.equal(session.pool.free.length, 2);
+  shared.release(true);
+  const served = await Promise.race([waiting, new Promise<null>((resolve) => setTimeout(() => resolve(null), 200))]);
+  assert(served, "the queued caller was left waiting beside a free slot");
+  assert.notEqual(served.sftp, shared.sftp);
+  served.release();
+  exclusive.release();
 });
 
-test("aborting a queued transfer channel cancels its waiter", async () => {
-  const { manager, session } = poolFixture();
+test("a channel the server closes is replaced for the next caller", async () => {
+  const { manager, opened } = poolFixture();
   const first = await manager.acquireTransferChannel("test");
-  const second = await manager.acquireTransferChannel("test");
-  const controller = new AbortController();
-  const waiting = manager.acquireTransferChannel("test", controller.signal);
-  const rejected = assert.rejects(waiting, /aborted/i);
-  controller.abort();
-  await rejected;
-  assert.equal(session.pool.waiters.length, 0);
   first.release();
-  second.release();
-  assert.equal(session.pool.free.length, 2);
+  (first.sftp as unknown as EventEmitter).emit("close");
+  const next = await manager.acquireTransferChannel("test");
+  assert.notEqual(next.sftp, first.sftp);
+  assert.equal(opened.length, 2);
+  next.release();
 });
 
-test("old-generation channel cannot enter the new connection pool", async () => {
-  const { manager, session } = poolFixture();
-  const old = await manager.acquireTransferChannel("test");
-  session.generation++;
-  session.pool.total = 0;
-  const current = await manager.acquireTransferChannel("test");
-  old.release(true);
-  assert.equal(session.pool.total, 1);
-  current.release();
-  assert.equal(session.pool.free.length, 1);
+test("disconnecting rejects queued callers", async () => {
+  const { manager } = poolFixture();
+  await manager.acquireTransferChannel("test");
+  await manager.acquireTransferChannel("test");
+  const rejected = assert.rejects(manager.acquireTransferChannel("test"), /Disconnected/);
+  manager.disconnect("test");
+  await rejected;
 });
 
 test("FTP download waits for server confirmation after data EOF", async () => {

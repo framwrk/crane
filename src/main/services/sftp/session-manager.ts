@@ -38,7 +38,9 @@ import {
 import { ftpTlsMode, isSsh, isWebDav } from "@shared/sftp/sftp.utils";
 import { locationFor, prefixForPath } from "../s3/s3-path";
 import { Client as FtpClient } from "basic-ftp";
+import { LeasePool } from "./lease-pool";
 import { ScpConnection } from "../scp/scp-client";
+import { boundedAcquire } from "../../utils/concurrency";
 import { createHash } from "crypto";
 import { expandHome } from "@shared/path/path.utils";
 import { promises as fs } from "fs";
@@ -63,29 +65,6 @@ export interface SessionManagerOptions {
   autoReconnect?: boolean;
 }
 
-interface ChannelPool {
-  free: SFTPWrapper[];
-  total: number;
-  waiters: { resolve: (sftp: SFTPWrapper) => void; reject: (err: Error) => void }[];
-}
-
-interface SharedChannelEntry {
-  sftp: SFTPWrapper;
-  active: number;
-  evicted: boolean;
-}
-
-interface SharedChannelPool {
-  channels: SharedChannelEntry[];
-  opening: Promise<SharedChannelEntry> | null;
-}
-
-interface FtpPool {
-  free: FtpClient[];
-  total: number;
-  waiters: { resolve: (client: FtpClient) => void; reject: (err: Error) => void }[];
-}
-
 interface Session {
   id: string;
   profile: ConnectProfile;
@@ -99,9 +78,9 @@ interface Session {
   scp: ScpConnection | null;
   sftp: SFTPWrapper | null;
   browseOpening?: Promise<SFTPWrapper> | null;
-  pool: ChannelPool;
-  sharedPool?: SharedChannelPool;
-  ftpPool: FtpPool;
+  /** Transfer leases for the live connection; made on first use and closed with it. */
+  channels: LeasePool<SFTPWrapper> | null;
+  ftpClients: LeasePool<FtpClient> | null;
   status: SessionStatus;
   closing: boolean;
   reconnectAttempt: number;
@@ -110,37 +89,6 @@ interface Session {
 }
 
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
-
-function boundedAcquire<T>(pending: Promise<T>, discard: (value: T) => void): Promise<T> {
-  return new Promise((resolve, reject) => {
-    let expired = false;
-    const timer = setTimeout(() => {
-      expired = true;
-      reject(Object.assign(new Error("Transfer connection timed out"), { code: "ETIMEDOUT" }));
-    }, 20_000);
-    pending.then(
-      (value) => {
-        clearTimeout(timer);
-        if (expired) discard(value);
-        else resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
-}
-
-function onceRelease(fn: (broken: boolean) => void): (broken?: boolean) => void {
-  let released = false;
-  return (broken = false) => {
-    if (!released) {
-      released = true;
-      fn(broken);
-    }
-  };
-}
 
 export function parseKeyType(keyBlob: Buffer): string {
   try {
@@ -252,7 +200,6 @@ export class SessionManager {
   private sessions = new Map<string, Session>();
   private seq = 0;
   private attempts = new Map<string, () => void>();
-  private readonly closedChannels = new WeakSet<SFTPWrapper>();
 
   constructor(
     private hooks: SessionManagerHooks,
@@ -371,9 +318,8 @@ export class SessionManager {
       webdav: null,
       scp: null,
       sftp: null,
-      pool: { free: [], total: 0, waiters: [] },
-      sharedPool: { channels: [], opening: null },
-      ftpPool: { free: [], total: 0, waiters: [] },
+      channels: null,
+      ftpClients: null,
       status: "connecting",
       closing: false,
       reconnectAttempt: 0,
@@ -451,8 +397,7 @@ export class SessionManager {
     this.closeWebDav(session);
     this.closeScp(session);
     session.generation++;
-    this.resetPool(session, new Error("Connection cancelled"));
-    this.resetFtpPool(session, new Error("Connection cancelled"));
+    this.closePools(session, new Error("Connection cancelled"));
   }
 
   private async dial(session: Session): Promise<void> {
@@ -544,7 +489,7 @@ export class SessionManager {
     }
     session.reconnectAttempt = 0;
     session.dropNotified = false;
-    this.resetPool(session, new Error("Connection replaced"));
+    this.closePools(session, new Error("Connection replaced"));
     session.generation++;
     this.setStatus(session, "connected");
   }
@@ -592,7 +537,7 @@ export class SessionManager {
     session.ftp = client;
     session.reconnectAttempt = 0;
     session.dropNotified = false;
-    this.resetFtpPool(session, new Error("Connection replaced"));
+    this.closePools(session, new Error("Connection replaced"));
     session.generation++;
     this.setStatus(session, "connected");
   }
@@ -628,8 +573,7 @@ export class SessionManager {
     session.s3Target = target;
     session.reconnectAttempt = 0;
     session.dropNotified = false;
-    this.resetPool(session, new Error("Connection replaced"));
-    this.resetFtpPool(session, new Error("Connection replaced"));
+    this.closePools(session, new Error("Connection replaced"));
     session.generation++;
     this.setStatus(session, "connected");
   }
@@ -770,8 +714,7 @@ export class SessionManager {
     this.closeWebDav(session);
     this.closeScp(session);
     session.generation++;
-    this.resetPool(session, new Error("Connection lost"));
-    this.resetFtpPool(session, new Error("Connection lost"));
+    this.closePools(session, new Error("Connection lost"));
     this.scheduleReconnect(session);
   }
 
@@ -799,57 +742,11 @@ export class SessionManager {
     this.handleDrop(session);
   }
 
-  private sharedPoolOf(session: Session): SharedChannelPool {
-    if (!session.sharedPool) session.sharedPool = { channels: [], opening: null };
-    return session.sharedPool;
-  }
-
-  private evictSharedChannel(session: Session, entry: SharedChannelEntry, leaseGeneration: number): void {
-    if (entry.evicted) return;
-    entry.evicted = true;
-    this.closedChannels.add(entry.sftp);
-    const shared = session.sharedPool;
-    if (shared) {
-      const idx = shared.channels.indexOf(entry);
-      if (idx !== -1) shared.channels.splice(idx, 1);
-    }
-    if (session.generation === leaseGeneration) {
-      session.pool.total = Math.max(0, session.pool.total - 1);
-    }
-    try {
-      entry.sftp.end();
-    } catch {
-      // already dead
-    }
-  }
-
-  private resetPool(session: Session, err: Error): void {
-    for (const channel of session.pool.free) channel.end();
-    session.pool.free = [];
-    if (session.sharedPool) {
-      for (const entry of session.sharedPool.channels) {
-        entry.evicted = true;
-        this.closedChannels.add(entry.sftp);
-        try {
-          entry.sftp.end();
-        } catch {
-          // already dead
-        }
-      }
-      session.sharedPool.channels = [];
-      session.sharedPool.opening = null;
-    }
-    session.pool.total = 0;
-    const waiters = session.pool.waiters.splice(0);
-    for (const w of waiters) w.reject(err);
-  }
-
-  private resetFtpPool(session: Session, err: Error): void {
-    for (const client of session.ftpPool.free) client.close();
-    session.ftpPool.free = [];
-    session.ftpPool.total = 0;
-    const waiters = session.ftpPool.waiters.splice(0);
-    for (const waiter of waiters) waiter.reject(err);
+  private closePools(session: Session, err: Error): void {
+    session.channels?.close(err);
+    session.channels = null;
+    session.ftpClients?.close(err);
+    session.ftpClients = null;
   }
 
   private scheduleReconnect(session: Session): void {
@@ -920,8 +817,7 @@ export class SessionManager {
     this.closeWebDav(session);
     this.closeScp(session);
     session.generation++;
-    this.resetPool(session, new Error("Disconnected"));
-    this.resetFtpPool(session, new Error("Disconnected"));
+    this.closePools(session, new Error("Disconnected"));
     this.sessions.delete(sessionId);
     this.setStatus(session, "disconnected", "Disconnected");
   }
@@ -941,6 +837,16 @@ export class SessionManager {
   private mustGet(sessionId: string): Session {
     const session = this.sessions.get(sessionId);
     if (!session) throw new Error("Unknown session");
+    return session;
+  }
+
+  private mustGetConnected(sessionId: string): Session {
+    const session = this.mustGet(sessionId);
+    if (session.status !== "connected") {
+      const err: NodeJS.ErrnoException = new Error("Not connected");
+      err.code = "ENOTCONN";
+      throw err;
+    }
     return session;
   }
 
@@ -1109,24 +1015,18 @@ export class SessionManager {
     return session.webdav;
   }
 
-  private attachChannelClose(session: Session, sftp: SFTPWrapper, leaseGeneration: number): void {
-    sftp.on("error", () => {});
-    sftp.once("close", () => {
-      this.closedChannels.add(sftp);
-      const idx = session.pool.free.indexOf(sftp);
-      if (idx !== -1) {
-        session.pool.free.splice(idx, 1);
-        if (session.generation === leaseGeneration) {
-          session.pool.total = Math.max(0, session.pool.total - 1);
-        }
-        return;
-      }
-      const shared = session.sharedPool?.channels;
-      if (shared) {
-        const entry = shared.find((item) => item.sftp === sftp);
-        if (entry) this.evictSharedChannel(session, entry, leaseGeneration);
-      }
-    });
+  private channelPool(sessionId: string): LeasePool<SFTPWrapper> {
+    const session = this.mustGetConnected(sessionId);
+    const client = session.client!;
+    return (session.channels ??= new LeasePool<SFTPWrapper>({
+      size: poolSizeFor(session.profile),
+      open: () => new Promise((resolve, reject) => client.sftp((err, channel) => (err ? reject(err) : resolve(channel)))),
+      close: (channel) => channel.end(),
+      onClosed: (channel, closed) => {
+        channel.on("error", () => {});
+        channel.once("close", closed);
+      },
+    }));
   }
 
   /**
@@ -1140,135 +1040,8 @@ export class SessionManager {
     signal?: AbortSignal,
   ): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
     signal?.throwIfAborted();
-    const session = this.mustGet(sessionId);
-    if (session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    const leaseGeneration = session.generation;
-    const shared = this.sharedPoolOf(session);
-    const makeLease = (entry: SharedChannelEntry): { sftp: SFTPWrapper; release: (broken?: boolean) => void } => {
-      entry.active++;
-      return {
-        sftp: entry.sftp,
-        release: onceRelease((broken) => this.releaseSharedTransferChannel(session, entry, broken, leaseGeneration)),
-      };
-    };
-
-    const pickHealthy = (): SharedChannelEntry | undefined => {
-      let best: SharedChannelEntry | undefined;
-      for (const entry of shared.channels) {
-        if (entry.evicted || this.closedChannels.has(entry.sftp)) continue;
-        if (!best || entry.active < best.active) best = entry;
-      }
-      return best;
-    };
-
-    const existing = pickHealthy();
-    if (existing) return makeLease(existing);
-
-    if (shared.opening) {
-      let onAbort: (() => void) | undefined;
-      const abortWait = signal
-        ? new Promise<never>((_, reject) => {
-            onAbort = (): void => {
-              const err = new Error("Transfer aborted");
-              err.name = "AbortError";
-              reject(err);
-            };
-            if (signal.aborted) onAbort();
-            else signal.addEventListener("abort", onAbort, { once: true });
-          })
-        : null;
-      let entry: SharedChannelEntry;
-      try {
-        entry = abortWait ? await Promise.race([shared.opening, abortWait]) : await shared.opening;
-      } finally {
-        if (onAbort) signal?.removeEventListener("abort", onAbort);
-      }
-      signal?.throwIfAborted();
-      if (session.generation !== leaseGeneration || session.status !== "connected") {
-        throw new Error("Connection replaced");
-      }
-      if (!entry.evicted && !this.closedChannels.has(entry.sftp)) return makeLease(entry);
-      return this.acquireSharedTransferChannel(sessionId, signal);
-    }
-
-    while (session.pool.free.length > 0) {
-      const pooled = session.pool.free.pop()!;
-      if (!this.closedChannels.has(pooled)) {
-        const entry: SharedChannelEntry = { sftp: pooled, active: 0, evicted: false };
-        shared.channels.push(entry);
-        return makeLease(entry);
-      }
-      session.pool.total = Math.max(0, session.pool.total - 1);
-    }
-
-    if (session.pool.total < poolSizeFor(session.profile)) {
-      session.pool.total++;
-      const opening = (async (): Promise<SharedChannelEntry> => {
-        try {
-          const sftp = await boundedAcquire(
-            new Promise<SFTPWrapper>((resolve, reject) => session.client!.sftp((err, ch) => (err ? reject(err) : resolve(ch)))),
-            (channel) => channel.end(),
-          );
-          if (session.generation !== leaseGeneration || session.status !== "connected") {
-            sftp.end();
-            throw new Error("Connection replaced");
-          }
-          this.attachChannelClose(session, sftp, leaseGeneration);
-          const entry: SharedChannelEntry = { sftp, active: 0, evicted: false };
-          shared.channels.push(entry);
-          return entry;
-        } catch (err) {
-          if (session.generation === leaseGeneration) {
-            session.pool.total = Math.max(0, session.pool.total - 1);
-          }
-          throw err;
-        }
-      })();
-      shared.opening = opening;
-      try {
-        const entry = await opening;
-        signal?.throwIfAborted();
-        return makeLease(entry);
-      } finally {
-        if (shared.opening === opening) shared.opening = null;
-      }
-    }
-
-    // All channel slots are currently held exclusively; wait for one.
-    return this.acquireTransferChannel(sessionId, signal);
-  }
-
-  private releaseSharedTransferChannel(
-    session: Session,
-    entry: SharedChannelEntry,
-    broken: boolean,
-    leaseGeneration: number,
-  ): void {
-    entry.active = Math.max(0, entry.active - 1);
-    if (leaseGeneration !== session.generation || session.closing || session.status !== "connected") {
-      this.evictSharedChannel(session, entry, leaseGeneration);
-      return;
-    }
-    if (broken || entry.evicted || this.closedChannels.has(entry.sftp)) {
-      this.evictSharedChannel(session, entry, leaseGeneration);
-      return;
-    }
-    // Hand an idle shared channel to a waiting exclusive caller so large-file
-    // streams never starve behind metadata/small-file channels.
-    if (entry.active === 0 && session.pool.waiters.length > 0) {
-      const waiter = session.pool.waiters.shift()!;
-      const shared = session.sharedPool;
-      if (shared) {
-        const idx = shared.channels.indexOf(entry);
-        if (idx !== -1) shared.channels.splice(idx, 1);
-      }
-      entry.evicted = true;
-      waiter.resolve(entry.sftp);
-    }
+    const { resource, release } = await this.channelPool(sessionId).acquireShared(signal);
+    return { sftp: resource, release };
   }
 
   /**
@@ -1280,83 +1053,8 @@ export class SessionManager {
     signal?: AbortSignal,
   ): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
     signal?.throwIfAborted();
-    const session = this.mustGet(sessionId);
-    if (session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    const leaseGeneration = session.generation;
-    const lease = (sftp: SFTPWrapper): { sftp: SFTPWrapper; release: (broken?: boolean) => void } => ({
-      sftp,
-      release: onceRelease((broken) => this.releaseTransferChannel(session, sftp, broken, leaseGeneration)),
-    });
-
-    while (session.pool.free.length > 0) {
-      const pooled = session.pool.free.pop()!;
-      if (!this.closedChannels.has(pooled)) return lease(pooled);
-      session.pool.total = Math.max(0, session.pool.total - 1);
-    }
-
-    if (session.pool.total < poolSizeFor(session.profile)) {
-      session.pool.total++;
-      try {
-        const sftp = await boundedAcquire(
-          new Promise<SFTPWrapper>((resolve, reject) => session.client!.sftp((err, ch) => (err ? reject(err) : resolve(ch)))),
-          (channel) => channel.end(),
-        );
-        if (session.generation !== leaseGeneration || session.status !== "connected") {
-          sftp.end();
-          throw new Error("Connection replaced");
-        }
-        this.attachChannelClose(session, sftp, leaseGeneration);
-        return lease(sftp);
-      } catch (err) {
-        if (session.generation === leaseGeneration) {
-          session.pool.total = Math.max(0, session.pool.total - 1);
-          for (const waiter of session.pool.waiters.splice(0)) waiter.reject(err as Error);
-        }
-        throw err;
-      }
-    }
-
-    // Reclaim an idle shared channel before blocking in the exclusive waiter queue.
-    const shared = session.sharedPool;
-    if (shared) {
-      const idleIdx = shared.channels.findIndex(
-        (entry) => !entry.evicted && entry.active === 0 && !this.closedChannels.has(entry.sftp),
-      );
-      if (idleIdx !== -1) {
-        const [reclaimed] = shared.channels.splice(idleIdx, 1);
-        reclaimed.evicted = true;
-        return lease(reclaimed.sftp);
-      }
-    }
-
-    let waiter!: ChannelPool["waiters"][number];
-    const onAbort = (): void => {
-      const index = session.pool.waiters.indexOf(waiter);
-      if (index !== -1) session.pool.waiters.splice(index, 1);
-      const err = new Error("Transfer aborted");
-      err.name = "AbortError";
-      waiter.reject(err);
-    };
-    try {
-      const pending = new Promise<SFTPWrapper>((resolve, reject) => {
-        waiter = { resolve, reject };
-        session.pool.waiters.push(waiter);
-      });
-      signal?.addEventListener("abort", onAbort, { once: true });
-      if (signal?.aborted) onAbort();
-      const sftp = await boundedAcquire(pending, (channel) =>
-        this.releaseTransferChannel(session, channel, true, leaseGeneration),
-      );
-      return lease(sftp);
-    } finally {
-      signal?.removeEventListener("abort", onAbort);
-      const index = session.pool.waiters.indexOf(waiter);
-      if (index !== -1) session.pool.waiters.splice(index, 1);
-    }
+    const { resource, release } = await this.channelPool(sessionId).acquire(signal);
+    return { sftp: resource, release };
   }
 
   /** Lease an independent FTP control connection for one transfer/endpoint. */
@@ -1365,104 +1063,18 @@ export class SessionManager {
     signal?: AbortSignal,
   ): Promise<{ client: FtpClient; release: (broken?: boolean) => void }> {
     signal?.throwIfAborted();
-    const session = this.mustGet(sessionId);
-    if (protocolOf(session.profile) !== "ftp" && !ftpTlsMode(protocolOf(session.profile))) {
+    const { profile } = this.mustGet(sessionId);
+    if (protocolOf(profile) !== "ftp" && !ftpTlsMode(protocolOf(profile))) {
       throw new Error("Not an FTP session");
     }
-    if (session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    const generation = session.generation;
-    const makeLease = (client: FtpClient): { client: FtpClient; release: (broken?: boolean) => void } => ({
-      client,
-      release: onceRelease((broken) => this.releaseFtpClient(session, client, broken, generation)),
+    const session = this.mustGetConnected(sessionId);
+    session.ftpClients ??= new LeasePool<FtpClient>({
+      size: poolSizeFor(profile),
+      open: () => this.openFtpClient(profile),
+      close: (client) => client.close(),
+      isClosed: (client) => client.closed,
     });
-    while (session.ftpPool.free.length > 0) {
-      const pooled = session.ftpPool.free.pop()!;
-      if (!pooled.closed) return makeLease(pooled);
-      session.ftpPool.total = Math.max(0, session.ftpPool.total - 1);
-    }
-
-    if (session.ftpPool.total < poolSizeFor(session.profile)) {
-      session.ftpPool.total++;
-      try {
-        const client = await boundedAcquire(this.openFtpClient(session.profile), (late) => late.close());
-        if (session.generation !== generation || session.status !== "connected") {
-          client.close();
-          throw new Error("Connection replaced");
-        }
-        return makeLease(client);
-      } catch (err) {
-        if (session.generation === generation) {
-          session.ftpPool.total = Math.max(0, session.ftpPool.total - 1);
-          for (const waiter of session.ftpPool.waiters.splice(0)) waiter.reject(err as Error);
-        }
-        throw err;
-      }
-    }
-    let waiter!: FtpPool["waiters"][number];
-    const onAbort = (): void => {
-      const index = session.ftpPool.waiters.indexOf(waiter);
-      if (index !== -1) session.ftpPool.waiters.splice(index, 1);
-      const err = new Error("Transfer aborted");
-      err.name = "AbortError";
-      waiter.reject(err);
-    };
-    try {
-      const pending = new Promise<FtpClient>((resolve, reject) => {
-        waiter = { resolve, reject };
-        session.ftpPool.waiters.push(waiter);
-      });
-      signal?.addEventListener("abort", onAbort, { once: true });
-      if (signal?.aborted) onAbort();
-      const client = await boundedAcquire(pending, (late) => this.releaseFtpClient(session, late, true, generation));
-      return makeLease(client);
-    } finally {
-      signal?.removeEventListener("abort", onAbort);
-      const index = session.ftpPool.waiters.indexOf(waiter);
-      if (index !== -1) session.ftpPool.waiters.splice(index, 1);
-    }
-  }
-
-  private releaseFtpClient(session: Session, client: FtpClient, broken: boolean, generation: number): void {
-    if (generation !== session.generation || session.closing || session.status !== "connected") {
-      client.close();
-      return;
-    }
-    if (broken || client.closed) {
-      client.close();
-      session.ftpPool.total = Math.max(0, session.ftpPool.total - 1);
-      for (const waiter of session.ftpPool.waiters.splice(0)) waiter.reject(new Error("FTP connection lost"));
-      return;
-    }
-    const waiter = session.ftpPool.waiters.shift();
-    if (waiter) waiter.resolve(client);
-    else session.ftpPool.free.push(client);
-  }
-
-  private releaseTransferChannel(session: Session, sftp: SFTPWrapper, broken: boolean, leaseGeneration: number): void {
-    if (leaseGeneration !== session.generation || session.closing || session.status !== "connected") {
-      try {
-        sftp.end();
-      } catch {
-        // already dead
-      }
-      return;
-    }
-    if (broken || this.closedChannels.has(sftp)) {
-      session.pool.total = Math.max(0, session.pool.total - 1);
-      for (const waiter of session.pool.waiters.splice(0)) waiter.reject(new Error("Channel closed"));
-      try {
-        sftp.end();
-      } catch {
-        // already dead
-      }
-      return;
-    }
-    const waiter = session.pool.waiters.shift();
-    if (waiter) waiter.resolve(sftp);
-    else session.pool.free.push(sftp);
+    const { resource, release } = await session.ftpClients.acquire(signal);
+    return { client: resource, release };
   }
 }

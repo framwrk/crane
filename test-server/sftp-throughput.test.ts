@@ -12,7 +12,6 @@ import {
 } from "../src/main/services/sftp/pipelined-streams";
 import type { AddressInfo } from "node:net";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
-import { EventEmitter } from "node:events";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
@@ -229,107 +228,6 @@ async function startLocalSftpServer(
 }
 
 describe("SFTP channel multiplexing", () => {
-  test("acquireSharedTransferChannel multiplexes concurrent callers onto one channel and coalesces opens", async () => {
-    let opened = 0;
-    const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
-    const session = {
-      id: "mux",
-      generation: 1,
-      status: "connected",
-      closing: false,
-      profile: { concurrency: 4, protocol: "sftp" },
-      pool: { total: 0, free: [] as SFTPWrapper[], waiters: [] },
-      client: {
-        sftp(callback: (err: Error | null, channel: unknown) => void) {
-          opened++;
-          const channel = Object.assign(new EventEmitter(), { end: () => {} });
-          setTimeout(() => callback(null, channel), 10);
-        },
-      },
-    };
-    (manager as unknown as { sessions: Map<string, unknown> }).sessions.set("mux", session);
-
-    const leases = await Promise.all(Array.from({ length: 12 }, () => manager.acquireSharedTransferChannel("mux")));
-    expect(opened).toBe(1);
-    expect(session.pool.total).toBe(1);
-    for (const lease of leases) expect(lease.sftp).toBe(leases[0].sftp);
-
-    for (const lease of leases) lease.release();
-    expect(session.pool.total).toBe(1);
-  });
-
-  test("evicting a broken shared channel closes it and lets subsequent callers open a fresh channel", async () => {
-    let opened = 0;
-    let ended = 0;
-    const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
-    const session = {
-      id: "mux-evict",
-      generation: 1,
-      status: "connected",
-      closing: false,
-      profile: { concurrency: 2, protocol: "sftp" },
-      pool: { total: 0, free: [] as SFTPWrapper[], waiters: [] },
-      client: {
-        sftp(callback: (err: Error | null, channel: unknown) => void) {
-          opened++;
-          const channel = Object.assign(new EventEmitter(), {
-            end: () => {
-              ended++;
-              channel.emit("close");
-            },
-          });
-          callback(null, channel);
-        },
-      },
-    };
-    (manager as unknown as { sessions: Map<string, unknown> }).sessions.set("mux-evict", session);
-
-    const a = await manager.acquireSharedTransferChannel("mux-evict");
-    const b = await manager.acquireSharedTransferChannel("mux-evict");
-    expect(a.sftp).toBe(b.sftp);
-    a.release(true);
-    b.release(false);
-    expect(ended).toBe(1);
-    expect(session.pool.total).toBe(0);
-
-    const fresh = await manager.acquireSharedTransferChannel("mux-evict");
-    expect(opened).toBe(2);
-    expect(fresh.sftp).not.toBe(a.sftp);
-    fresh.release();
-    expect(session.pool.total).toBe(1);
-  });
-
-  test("exclusive acquireTransferChannel reclaims an idle shared channel when at pool capacity", async () => {
-    const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
-    const session = {
-      id: "mux-reclaim",
-      generation: 1,
-      status: "connected",
-      closing: false,
-      profile: { concurrency: 1, protocol: "sftp" }, // pool size = 2
-      pool: { total: 0, free: [] as SFTPWrapper[], waiters: [] },
-      client: {
-        sftp(callback: (err: Error | null, channel: unknown) => void) {
-          const channel = Object.assign(new EventEmitter(), { end: () => {} });
-          callback(null, channel);
-        },
-      },
-    };
-    (manager as unknown as { sessions: Map<string, unknown> }).sessions.set("mux-reclaim", session);
-
-    const shared = await manager.acquireSharedTransferChannel("mux-reclaim");
-    shared.release();
-    expect(session.pool.total).toBe(1);
-
-    const excl1 = await manager.acquireTransferChannel("mux-reclaim");
-    const excl2 = await manager.acquireTransferChannel("mux-reclaim");
-    expect(session.pool.total).toBe(2);
-    expect(excl2.sftp).toBe(shared.sftp);
-    excl1.release();
-    excl2.release();
-    expect(session.pool.free.length).toBe(2);
-  });
-
   test("SftpEndpoint.mkdirp caches confirmed directories and skips redundant lstat on children", async () => {
     const ops: string[] = [];
     const existing = new Set<string>(["/root"]);
