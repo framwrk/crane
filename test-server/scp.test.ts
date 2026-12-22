@@ -3,8 +3,8 @@ import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { parseListing, parseProbe, parseStat, shQuote } from "../src/main/services/scp/scp-shell";
 import type { AddressInfo } from "node:net";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { ScpEndpoint } from "../src/main/services/scp/scp-endpoint";
-import { ScpService } from "../src/main/services/scp/scp.service";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import { Server as SshServer } from "ssh2";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
@@ -186,7 +186,7 @@ test("lists odd names without running them, and reports symlink targets", async 
     await fs.mkdir(join(root, "sub dir"));
     await fs.symlink("sub dir", join(root, "to-dir"));
     await fs.symlink("missing", join(root, "dangling"));
-    const service = new ScpService(manager);
+    const service = new RemoteFiles(manager);
     const listing = await service.list(sessionId, root);
     const byName = new Map(listing.entries.map((e) => [e.name, e]));
     assert.deepEqual([...byName.keys()].sort(), [...ODD_NAMES, "sub dir", "to-dir", "dangling"].sort());
@@ -204,13 +204,12 @@ test("lists odd names without running them, and reports symlink targets", async 
 
 test("browse operations: stat, mkdir, rename refuses overwrite, chmod, delete, preview, folder size", async () => {
   await withScp(async ({ manager, sessionId, root }) => {
-    const service = new ScpService(manager);
+    const service = new RemoteFiles(manager);
     await fs.writeFile(join(root, "it's.txt"), "hello world");
     const entry = await service.stat(sessionId, join(root, "it's.txt"));
     assert.equal(entry.kind, "file");
     assert.equal(entry.size, 11);
     await assert.rejects(service.stat(sessionId, join(root, "missing")), { code: "ENOENT" });
-    assert.equal(await service.realpath(sessionId, root), root);
 
     await service.mkdir(sessionId, join(root, "new dir"));
     await assert.rejects(service.mkdir(sessionId, join(root, "new dir")), { code: "EEXIST" });
@@ -227,7 +226,7 @@ test("browse operations: stat, mkdir, rename refuses overwrite, chmod, delete, p
     await fs.writeFile(join(outside, "keep"), "keep");
     await fs.symlink(outside, join(root, "new dir/link-out"));
     assert.equal(await service.folderSize(sessionId, join(root, "new dir")), 11 + 0);
-    await service.removeRecursive(sessionId, join(root, "new dir"));
+    await service.remove(sessionId, join(root, "new dir"));
     await assert.rejects(fs.access(join(root, "new dir")));
     assert.equal(await fs.readFile(join(outside, "keep"), "utf8"), "keep");
     await fs.rm(outside, { recursive: true, force: true });
@@ -342,7 +341,7 @@ test("endpoint: cancelled or short uploads never reach the final path; folders b
 
 test("exec channels stay within the session limit, and waiting can be cancelled", async () => {
   await withScp(async ({ manager, sessionId, root, maxOpen }) => {
-    const service = new ScpService(manager);
+    const service = new RemoteFiles(manager);
     await fs.writeFile(join(root, "f"), "x");
     await Promise.all(Array.from({ length: 8 }, () => service.list(sessionId, root)));
     assert.ok(maxOpen() <= 2, `opened ${maxOpen()} channels`);

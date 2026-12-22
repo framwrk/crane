@@ -1,8 +1,8 @@
 import type { ConnectProfile, ConnectionProtocol } from "../src/shared/sftp/sftp.types";
 import { FolderSizes } from "../src/main/services/folder-size.service";
 import { Readable } from "node:stream";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
-import { SftpService } from "../src/main/services/sftp/sftp.service";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { pipeline } from "node:stream/promises";
 
@@ -25,8 +25,8 @@ const profiles: { protocol: ConnectionProtocol; port: number; remotePath: string
 ];
 
 const sessions = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
-const service = new SftpService(sessions);
-const sizes = new FolderSizes(sessions);
+const service = new RemoteFiles(sessions);
+const sizes = new FolderSizes(service);
 
 for (const item of profiles) {
   const profile: ConnectProfile = {
@@ -69,12 +69,12 @@ for (const item of profiles) {
     await service.mkdir(sessionId, folder);
     const total = await sizes.get({ kind: "sftp", sessionId }, initialPath);
     if (total == null || total < payload.length) throw new Error("Folder sizing failed");
-    await service.removeRecursive(sessionId, folder);
+    await service.remove(sessionId, folder);
     await endpoint.removeFile(renamed);
 
     console.log(`✓ ${item.protocol}: connect/list/preview/upload/stat/download/rename/mkdir/size/delete`);
   } finally {
-    await service.removeRecursive(sessionId, folder).catch(() => {});
+    await service.remove(sessionId, folder).catch(() => {});
     await endpoint.removeFile(source).catch(() => {});
     await endpoint.removeFile(renamed).catch(() => {});
     endpoint.dispose();

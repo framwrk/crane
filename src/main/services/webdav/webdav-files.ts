@@ -7,6 +7,7 @@ import {
   normalizePath,
   webdavError,
 } from "./webdav-client";
+import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
 import type { SessionManager } from "../sftp/session-manager";
 
 export function webdavEntry(resource: WebDavResource): Entry {
@@ -111,46 +112,41 @@ export async function readWebDavBytes(connection: WebDavConnection, p: string, m
   return Buffer.concat(chunks).subarray(0, maxBytes);
 }
 
-export class WebDavService {
-  constructor(private sessions: SessionManager) {}
+export class WebDavFiles implements RemoteFileAdapter {
+  constructor(
+    private sessions: SessionManager,
+    private sessionId: string,
+  ) {}
 
-  private async run<T>(sessionId: string, fn: (connection: WebDavConnection) => Promise<T>): Promise<T> {
-    const connection = this.sessions.webdavConnection(sessionId);
+  private async run<T>(fn: (connection: WebDavConnection) => Promise<T>): Promise<T> {
+    const connection = this.sessions.webdavConnection(this.sessionId);
     try {
       return await fn(connection);
     } catch (err) {
-      this.sessions.noteWebDavFailure(sessionId, err);
+      this.sessions.noteWebDavFailure(this.sessionId, err);
       throw err;
     }
   }
 
-  async list(sessionId: string, dirPath: string): Promise<DirListing> {
+  async list(dirPath: string): Promise<DirListing> {
     const path = normalizePath(dirPath);
-    return this.run(sessionId, async (connection) => ({
+    return this.run(async (connection) => ({
       path,
       entries: await listWebDav(connection, path),
       availBytes: null,
     }));
   }
 
-  stat(sessionId: string, p: string): Promise<Entry> {
-    return this.run(sessionId, (connection) => statWebDav(connection, p));
+  stat(p: string): Promise<Entry> {
+    return this.run((connection) => statWebDav(connection, p));
   }
 
-  realpath(sessionId: string, p: string): Promise<string> {
-    return this.run(sessionId, async (connection) => {
-      const entry = await statWebDav(connection, p);
-      if (entry.kind !== "dir") throw webdavError("ENOTDIR", `Not a folder: ${entry.path}`);
-      return entry.path;
-    });
+  mkdir(p: string): Promise<void> {
+    return this.run((connection) => connection.expectOk("MKCOL", p, { dir: true }));
   }
 
-  mkdir(sessionId: string, p: string): Promise<void> {
-    return this.run(sessionId, (connection) => connection.expectOk("MKCOL", p, { dir: true }));
-  }
-
-  rename(sessionId: string, from: string, to: string): Promise<void> {
-    return this.run(sessionId, async (connection) => {
+  rename(from: string, to: string): Promise<void> {
+    return this.run(async (connection) => {
       if (await statWebDavOrNull(connection, to)) {
         throw webdavError("EEXIST", `"${to.slice(to.lastIndexOf("/") + 1)}" already exists`);
       }
@@ -159,19 +155,15 @@ export class WebDavService {
     });
   }
 
-  removeRecursive(sessionId: string, p: string): Promise<void> {
-    return this.run(sessionId, (connection) => removeWebDav(connection, p));
+  remove(p: string): Promise<void> {
+    return this.run((connection) => removeWebDav(connection, p));
   }
 
-  chmod(): Promise<void> {
-    return Promise.reject(webdavError("ENOTSUP", "WebDAV servers do not expose editable POSIX permissions"));
+  readBytes(p: string, maxBytes: number): Promise<Buffer> {
+    return this.run((connection) => readWebDavBytes(connection, p, maxBytes));
   }
 
-  readBytes(sessionId: string, p: string, maxBytes: number): Promise<Buffer> {
-    return this.run(sessionId, (connection) => readWebDavBytes(connection, p, maxBytes));
-  }
-
-  folderSize(sessionId: string, p: string): Promise<number> {
-    return this.run(sessionId, (connection) => sumWebDav(connection, p));
+  folderSize(p: string): Promise<number> {
+    return this.run((connection) => sumWebDav(connection, p));
   }
 }

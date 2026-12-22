@@ -1,8 +1,8 @@
 import type { ConnectProfile, ConnectionProtocol } from "../src/shared/sftp/sftp.types";
 import type { TransferJobSnapshot, TransferRequest } from "../src/shared/transfer/transfer.types";
 import { Readable } from "node:stream";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
-import { SftpService } from "../src/main/services/sftp/sftp.service";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -19,7 +19,7 @@ const profiles: { protocol: ConnectionProtocol; port: number; remotePath: string
 ];
 const records = new Map<string, (job: TransferJobSnapshot) => void>();
 const sessions = new SessionManager({ verifyHostKey: async () => true, onStatus: (event) => queue.handleSessionStatus(event) });
-const service = new SftpService(sessions);
+const service = new RemoteFiles(sessions);
 let activeSessionId = "";
 const starts: number[] = [];
 const queue = new TransferQueue(
@@ -146,7 +146,7 @@ try {
         `✓ ${profile.protocol}: ${expected.size} files round-trip with SHA-256 equality, empty folder, replacement, concurrent jobs and same-session copy at concurrency=1`,
       );
     } finally {
-      await service.removeRecursive(sessionId, remote).catch(() => {});
+      await service.remove(sessionId, remote).catch(() => {});
       sessions.disconnect(sessionId);
     }
   }

@@ -11,9 +11,9 @@ import {
 import { describe, expect, test } from "bun:test";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
 import { EventEmitter } from "node:events";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { SmbEndpoint } from "../src/main/services/smb/smb-endpoint";
-import { SmbService } from "../src/main/services/smb/smb.service";
 
 function statusError(code: string): Error {
   return Object.assign(new Error(code), { code });
@@ -125,6 +125,7 @@ function harness(): {
   const connection = new SmbConnection(fake, "Public", socket);
   const failures: unknown[] = [];
   const sessions = {
+    protocol: () => "smb",
     smbConnection: () => connection,
     noteSmbFailure: (_id: string, err: unknown) => failures.push(err),
   } as unknown as SessionManager;
@@ -207,18 +208,17 @@ describe("SmbConnection", () => {
   });
 });
 
-describe("SmbService", () => {
+describe("RemoteFiles", () => {
   test("lists, stats, and previews files", async () => {
     const { fake, sessions } = harness();
     fake.dirs.add("Public/docs");
     fake.files.set("Public/docs/a.txt", Buffer.from("hello world"));
-    const service = new SmbService(sessions);
+    const service = new RemoteFiles(sessions);
     const listing = await service.list("s1", "/docs");
     expect(listing.entries.map((entry) => [entry.path, entry.kind, entry.size])).toEqual([["/docs/a.txt", "file", 11]]);
     expect((await service.stat("s1", "/")).kind).toBe("dir");
     expect((await service.stat("s1", "/docs")).kind).toBe("dir");
     expect((await service.readBytes("s1", "/docs/a.txt", 5)).toString()).toBe("hello");
-    expect(await service.realpath("s1", "/docs/../docs")).toBe("/docs");
     await expect(service.stat("s1", "/missing")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
@@ -228,9 +228,9 @@ describe("SmbService", () => {
     fake.dirs.add("Public/d/e");
     fake.files.set("Public/d/e/f.txt", Buffer.from("x"));
     fake.files.set("Public/g.txt", Buffer.from("y"));
-    const service = new SmbService(sessions);
+    const service = new RemoteFiles(sessions);
     await expect(service.rename("s1", "/g.txt", "/d")).rejects.toMatchObject({ code: "EEXIST" });
-    await service.removeRecursive("s1", "/d");
+    await service.remove("s1", "/d");
     expect(fake.dirs.has("Public/d")).toBe(false);
     expect(fake.calls.filter((call) => /^(rm|rmdir) /.test(call))).toEqual([
       "rm Public/d/e/f.txt",
@@ -239,7 +239,7 @@ describe("SmbService", () => {
     ]);
     expect(await service.folderSize("s1", "/")).toBe(1);
     expect(failures).toHaveLength(1);
-    await expect(service.chmod()).rejects.toMatchObject({ code: "ENOTSUP" });
+    await expect(service.chmod("s1", "/g.txt", 0o644)).rejects.toMatchObject({ code: "ENOTSUP" });
   });
 });
 

@@ -17,7 +17,7 @@ import {
   touchScript,
 } from "./scp-shell";
 import { isDirMode, isSymlinkMode } from "../../utils/file-mode";
-import { listScp, statScpOrNull } from "./scp.service";
+import { listScp, statScpOrNull } from "./scp-files";
 import type { Readable } from "stream";
 import type { ScpConnection } from "./scp-client";
 import type { SessionManager } from "../sftp/session-manager";

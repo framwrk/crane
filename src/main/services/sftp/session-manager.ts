@@ -874,17 +874,6 @@ export class SessionManager {
     return poolSizeFor(this.mustGet(sessionId).profile) - 1;
   }
 
-  /** The dedicated browse channel; throws while not connected. */
-  browseChannel(sessionId: string): SFTPWrapper {
-    const session = this.mustGet(sessionId);
-    if (!session.sftp || session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    return session.sftp;
-  }
-
   /**
    * Drop a stuck or broken browse SFTP channel so the next browse call opens
    * a fresh one on the existing SSH transport.

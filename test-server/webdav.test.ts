@@ -9,9 +9,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import type { AddressInfo } from "node:net";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
 import { Readable } from "node:stream";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import { WebDavEndpoint } from "../src/main/services/webdav/webdav-endpoint";
-import { WebDavService } from "../src/main/services/webdav/webdav.service";
 import { pipeline } from "node:stream/promises";
 
 const ROOT = "/dav/files/alice";
@@ -246,7 +246,7 @@ describe("WebDAV sessions", () => {
   test("browses, creates, renames, and deletes under the server path", async () => {
     const { fake, sessions, sessionId, initialPath } = await connected({ remotePath: "/missing" });
     expect(initialPath).toBe("/");
-    const service = new WebDavService(sessions);
+    const service = new RemoteFiles(sessions);
     await service.mkdir(sessionId, "/Photos 2024");
     fake.files.set(`${ROOT}/Photos 2024/a#1.txt`, { body: Buffer.from("hello world"), mtime: 1_700_000_000_000 });
 
@@ -263,10 +263,10 @@ describe("WebDAV sessions", () => {
     await service.rename(sessionId, "/Photos 2024", "/Photos");
     expect(fake.files.has(`${ROOT}/Photos/a#1.txt`)).toBe(true);
 
-    await service.removeRecursive(sessionId, "/Photos");
+    await service.remove(sessionId, "/Photos");
     expect(fake.dirs.has(`${ROOT}/Photos`)).toBe(false);
-    await expect(service.removeRecursive(sessionId, "/")).rejects.toMatchObject({ code: "EINVAL" });
-    await expect(service.chmod()).rejects.toMatchObject({ code: "ENOTSUP" });
+    await expect(service.remove(sessionId, "/")).rejects.toMatchObject({ code: "EINVAL" });
+    await expect(service.chmod(sessionId, "/taken.txt", 0o644)).rejects.toMatchObject({ code: "ENOTSUP" });
   });
 
   test("the endpoint stages an upload, confirms it, and replaces the destination", async () => {

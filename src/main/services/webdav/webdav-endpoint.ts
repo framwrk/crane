@@ -7,7 +7,7 @@ import type {
   WriteOptions,
 } from "../transfer/transfer-endpoint";
 import { WEBDAV_STREAM_TIMEOUT_MS, type WebDavConnection, normalizePath, webdavError } from "./webdav-client";
-import { copyWebDav, listWebDav, moveWebDav, statWebDavOrNull } from "./webdav.service";
+import { copyWebDav, listWebDav, moveWebDav, statWebDavOrNull } from "./webdav-files";
 import type { Entry } from "@shared/fs/fs.types";
 import { Readable } from "stream";
 import type { SessionManager } from "../sftp/session-manager";

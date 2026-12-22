@@ -19,3 +19,11 @@ export function isWebDav(protocol: ConnectionProtocol): boolean {
 export function verifiesTls(protocol: ConnectionProtocol): boolean {
   return ftpTlsMode(protocol) !== null || protocol === "webdavs";
 }
+
+/** Who manages permissions on protocols where Crane can't change them; null where it can. */
+export function permissionsNote(protocol: ConnectionProtocol): string | null {
+  if (protocol === "s3") return "Permissions and timestamps are managed by the object store.";
+  if (protocol === "smb") return "Permissions are managed by the SMB server.";
+  if (isWebDav(protocol)) return "Permissions and timestamps are managed by the WebDAV server.";
+  return null;
+}

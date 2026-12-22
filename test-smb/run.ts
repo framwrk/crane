@@ -1,8 +1,8 @@
 import type { ConnectProfile, SessionStatusEvent } from "../src/shared/sftp/sftp.types";
 import type { TransferJobSnapshot, TransferRequest } from "../src/shared/transfer/transfer.types";
 import { FolderSizes } from "../src/main/services/folder-size.service";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
-import { SftpService } from "../src/main/services/sftp/sftp.service";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -28,8 +28,8 @@ const sessions = new SessionManager({
     queue.handleSessionStatus(event);
   },
 });
-const service = new SftpService(sessions);
-const sizes = new FolderSizes(sessions);
+const service = new RemoteFiles(sessions);
+const sizes = new FolderSizes(service);
 const queue = new TransferQueue(
   sessions,
   {
@@ -163,7 +163,7 @@ try {
   assert.equal((await service.list(sessionId, `${remote}/tree/many`)).entries.length, 40);
   step("a dropped connection reconnects and browsing resumes");
 } finally {
-  await service.removeRecursive(sessionId, remote).catch((err) => console.error("cleanup failed:", err));
+  await service.remove(sessionId, remote).catch((err) => console.error("cleanup failed:", err));
   await rejectsWith(service.stat(sessionId, remote), "ENOENT").catch((err) => console.error(err));
   sessions.disconnectAll();
   await fs.rm(local, { recursive: true, force: true });

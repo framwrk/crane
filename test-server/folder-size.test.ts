@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { FolderSizes } from "../src/main/services/folder-size.service";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 
 test("remote folder totals exclude directory metadata and never follow symlinks", async () => {
@@ -28,7 +29,7 @@ test("remote folder totals exclude directory metadata and never follow symlinks"
       release: () => {},
     }),
   } as unknown as SessionManager;
-  const sizes = new FolderSizes(sessions);
+  const sizes = new FolderSizes(new RemoteFiles(sessions));
   expect(await sizes.get({ kind: "sftp", sessionId: "test" }, "/tree")).toBe(21);
   expect(visited).toEqual(["/tree", "/tree/empty"]);
 });

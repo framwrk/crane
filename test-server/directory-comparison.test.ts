@@ -11,8 +11,8 @@ import {
 } from "../src/main/services/directory-comparison";
 import type { EndpointRef, TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
-import { SftpService } from "../src/main/services/sftp/sftp.service";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
@@ -52,7 +52,7 @@ const run = randomUUID().slice(0, 8);
 const records = new Map<string, (job: TransferJobSnapshot) => void>();
 // Created only when enabled: constructing them must not touch the network.
 let sessions!: SessionManager;
-let service!: SftpService;
+let service!: RemoteFiles;
 let queue!: TransferQueue;
 let comparisons!: DirectoryComparisons;
 let scratch = "";
@@ -251,7 +251,7 @@ describe.skipIf(!enabled)("directory comparison against live servers", () => {
         comparisons.handleSessionStatus(event);
       },
     });
-    service = new SftpService(sessions);
+    service = new RemoteFiles(sessions);
     queue = new TransferQueue(sessions, {
       onUpdate: () => {},
       onConflict: (prompt) => queue.resolveConflict(prompt.jobId, "replace", true),
@@ -265,7 +265,7 @@ describe.skipIf(!enabled)("directory comparison against live servers", () => {
   }, TIMEOUT_MS);
 
   afterAll(async () => {
-    for (const { sessionId, path } of remoteDirs) await service.removeRecursive(sessionId, path).catch(() => {});
+    for (const { sessionId, path } of remoteDirs) await service.remove(sessionId, path).catch(() => {});
     sessions.disconnectAll();
     if (scratch) {
       // A failed partial-failure case may leave a read-only folder behind.

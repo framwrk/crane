@@ -1,7 +1,7 @@
 import type { TerminalDataEvent, TerminalExitEvent } from "../src/shared/terminal/terminal.types";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
-import { SftpService } from "../src/main/services/sftp/sftp.service";
 import { TerminalSessions } from "../src/main/services/ssh/terminal-sessions";
 import assert from "node:assert/strict";
 import { connect } from "node:net";
@@ -159,7 +159,7 @@ dockerTest("only SFTP sessions accept a terminal, one per session", async () => 
 dockerTest("the file session keeps listing while a terminal is open", async () => {
   const sessions = manager();
   const terminal = harness(sessions);
-  const service = new SftpService(sessions);
+  const service = new RemoteFiles(sessions);
   try {
     const { sessionId, initialPath } = await sessions.connect(profile("sftp", sftpPort));
     await terminal.sessions.open("t8", sessionId, 80, 24);

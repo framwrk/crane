@@ -2,11 +2,11 @@ import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { FolderSizes } from "../src/main/services/folder-size.service";
 import { PassThrough } from "node:stream";
+import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import type { SFTPWrapper } from "ssh2";
 import { ScpConnection } from "../src/main/services/scp/scp-client";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
-import { SftpService } from "../src/main/services/sftp/sftp.service";
-import { sumScp } from "../src/main/services/scp/scp.service";
+import { sumScp } from "../src/main/services/scp/scp-files";
 
 function hangingSftp(): SFTPWrapper & { ended: boolean; streams: PassThrough[] } {
   const streams: PassThrough[] = [];
@@ -37,7 +37,6 @@ function hangingSftp(): SFTPWrapper & { ended: boolean; streams: PassThrough[] }
 function makeMockSessions(sftp: SFTPWrapper, onInvalidate?: (sessionId: string, ch?: SFTPWrapper) => void): SessionManager {
   return {
     protocol: () => "sftp",
-    browseChannel: () => sftp,
     ensureBrowseChannel: async () => sftp,
     invalidateBrowseChannel: (sessionId: string, ch?: SFTPWrapper) => onInvalidate?.(sessionId, ch),
   } as unknown as SessionManager;
@@ -47,7 +46,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
   test("hanging SFTP list rejects with ETIMEDOUT and invalidates the browse channel", async () => {
     const sftp = hangingSftp();
     let invalidated = 0;
-    const service = new SftpService(
+    const service = new RemoteFiles(
       makeMockSessions(sftp, () => {
         invalidated++;
       }),
@@ -60,13 +59,12 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
     expect(invalidated).toBe(1);
   });
 
-  test("hanging SFTP stat, realpath, mkdir, rename, removeRecursive, chmod, and readBytes reject with ETIMEDOUT", async () => {
-    const ops: Array<[string, (svc: SftpService) => Promise<unknown>]> = [
+  test("hanging SFTP stat, mkdir, rename, remove, chmod, and readBytes reject with ETIMEDOUT", async () => {
+    const ops: Array<[string, (svc: RemoteFiles) => Promise<unknown>]> = [
       ["stat", (svc) => svc.stat("s1", "/a")],
-      ["realpath", (svc) => svc.realpath("s1", ".")],
       ["mkdir", (svc) => svc.mkdir("s1", "/dir")],
       ["rename", (svc) => svc.rename("s1", "/a", "/b")],
-      ["removeRecursive", (svc) => svc.removeRecursive("s1", "/a")],
+      ["remove", (svc) => svc.remove("s1", "/a")],
       ["chmod", (svc) => svc.chmod("s1", "/a", 0o644)],
       ["readBytes", (svc) => svc.readBytes("s1", "/a", 1024)],
     ];
@@ -74,7 +72,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
     for (const [name, run] of ops) {
       const sftp = hangingSftp();
       let invalidated = 0;
-      const service = new SftpService(
+      const service = new RemoteFiles(
         makeMockSessions(sftp, () => {
           invalidated++;
         }),
@@ -134,7 +132,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
       protocol: () => "ftp",
       browseFtpClient: () => ftp,
     } as unknown as SessionManager;
-    const service = new SftpService(sessions, { timeoutMs: 40 });
+    const service = new RemoteFiles(sessions, { timeoutMs: 40 });
 
     const err = await service.list("s1", "/").catch((e) => e as NodeJS.ErrnoException);
     expect(err).toBeInstanceOf(Error);
@@ -155,7 +153,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
       }),
     } as unknown as SessionManager;
 
-    const sizes = new FolderSizes(sessions, { timeoutMs: 40 });
+    const sizes = new FolderSizes(new RemoteFiles(sessions, { timeoutMs: 40 }));
     const err = await sizes.get({ kind: "sftp", sessionId: "s1" }, "/tree").catch((e) => e as NodeJS.ErrnoException);
     expect(err).toBeInstanceOf(Error);
     expect((err as NodeJS.ErrnoException).code).toBe("ETIMEDOUT");
@@ -183,7 +181,7 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
       }),
     } as unknown as SessionManager;
 
-    const sizes = new FolderSizes(sessions, { timeoutMs: 40 });
+    const sizes = new FolderSizes(new RemoteFiles(sessions, { timeoutMs: 40 }));
     const err = await sizes.get({ kind: "sftp", sessionId: "s1" }, "/tree").catch((e) => e as NodeJS.ErrnoException);
     expect(err).toBeInstanceOf(Error);
     expect((err as NodeJS.ErrnoException).code).toBe("ETIMEDOUT");

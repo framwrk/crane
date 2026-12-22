@@ -7,12 +7,12 @@ import {
   mkdirScript,
   parseListing,
   parseStat,
-  realpathScript,
   removeTreeScript,
   renameScript,
   scpError,
   statScript,
 } from "./scp-shell";
+import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
 import type { ScpConnection } from "./scp-client";
 import type { SessionManager } from "../sftp/session-manager";
 
@@ -58,37 +58,36 @@ export async function sumScp(connection: ScpConnection, root: string, timeoutMs?
   return total;
 }
 
-export class ScpService {
-  constructor(private sessions: SessionManager) {}
+export class ScpFiles implements RemoteFileAdapter {
+  constructor(
+    private sessions: SessionManager,
+    private sessionId: string,
+    private timeoutMs: number,
+  ) {}
 
-  private connection(sessionId: string): ScpConnection {
-    return this.sessions.scpConnection(sessionId);
+  private connection(): ScpConnection {
+    return this.sessions.scpConnection(this.sessionId);
   }
 
-  async list(sessionId: string, dirPath: string): Promise<DirListing> {
-    return { path: dirPath, entries: await listScp(this.connection(sessionId), dirPath), availBytes: null };
+  async list(dirPath: string): Promise<DirListing> {
+    return { path: dirPath, entries: await listScp(this.connection(), dirPath), availBytes: null };
   }
 
-  async stat(sessionId: string, p: string): Promise<Entry> {
-    const stat = await statScpOrNull(this.connection(sessionId), p);
+  async stat(p: string): Promise<Entry> {
+    const stat = await statScpOrNull(this.connection(), p);
     if (!stat) throw scpError("ENOENT", `Remote path not found: ${p}`);
     if (p === "/") return { ...entryFrom("/", "/", stat), path: "/" };
     const slash = p.lastIndexOf("/");
     return entryFrom(p.slice(0, slash) || "/", p.slice(slash + 1), stat);
   }
 
-  async realpath(sessionId: string, p: string): Promise<string> {
-    const { stdout } = await this.connection(sessionId).run(realpathScript(p), "Could not open the folder");
-    return stdout.toString("utf8").replace(/\n$/, "");
+  async mkdir(p: string): Promise<void> {
+    await this.connection().run(mkdirScript(p), "Could not create the folder");
   }
 
-  async mkdir(sessionId: string, p: string): Promise<void> {
-    await this.connection(sessionId).run(mkdirScript(p), "Could not create the folder");
-  }
-
-  async rename(sessionId: string, from: string, to: string): Promise<void> {
+  async rename(from: string, to: string): Promise<void> {
     try {
-      await this.connection(sessionId).run(renameScript(from, to), "Could not rename");
+      await this.connection().run(renameScript(from, to), "Could not rename");
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "EEXIST") {
         throw scpError("EEXIST", `"${to.slice(to.lastIndexOf("/") + 1)}" already exists`);
@@ -97,23 +96,23 @@ export class ScpService {
     }
   }
 
-  async removeRecursive(sessionId: string, p: string): Promise<void> {
-    await this.connection(sessionId).run(removeTreeScript(p), "Could not delete");
+  async remove(p: string): Promise<void> {
+    await this.connection().run(removeTreeScript(p), "Could not delete");
   }
 
-  async chmod(sessionId: string, p: string, mode: number): Promise<void> {
-    await this.connection(sessionId).run(chmodScript(p, mode), "Could not change permissions");
+  async chmod(p: string, mode: number): Promise<void> {
+    await this.connection().run(chmodScript(p, mode), "Could not change permissions");
   }
 
-  async readBytes(sessionId: string, p: string, maxBytes: number): Promise<Buffer> {
+  async readBytes(p: string, maxBytes: number): Promise<Buffer> {
     if (maxBytes <= 0) return Buffer.alloc(0);
-    const stream = await this.connection(sessionId).openSource(p, { limit: maxBytes });
+    const stream = await this.connection().openSource(p, { limit: maxBytes });
     const chunks: Buffer[] = [];
     for await (const chunk of stream) chunks.push(chunk as Buffer);
     return Buffer.concat(chunks);
   }
 
-  folderSize(sessionId: string, p: string, timeoutMs?: number): Promise<number> {
-    return sumScp(this.connection(sessionId), p, timeoutMs);
+  folderSize(p: string): Promise<number> {
+    return sumScp(this.connection(), p, this.timeoutMs);
   }
 }
