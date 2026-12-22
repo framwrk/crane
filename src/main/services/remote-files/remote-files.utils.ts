@@ -30,8 +30,9 @@ export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: 
 
 /**
  * Add up a folder tree one listing at a time. `list` reports only what counts:
- * folders to descend into and the size of everything else. A folder that can't
- * be listed adds nothing, unless `fatal` says the connection itself failed.
+ * folders to descend into and the size of everything else. A subfolder that
+ * can't be listed adds nothing, unless `fatal` says the connection itself
+ * failed. A root that can't be listed is an error: its total is unknown, not 0.
  */
 export async function sumFolder(
   root: string,
@@ -46,7 +47,7 @@ export async function sumFolder(
     try {
       entries = await list(dir);
     } catch (err) {
-      if (fatal(err)) throw err;
+      if (dir === root || fatal(err)) throw err;
       continue;
     }
     for (const entry of entries) {

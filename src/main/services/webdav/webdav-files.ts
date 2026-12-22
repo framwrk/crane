@@ -4,9 +4,11 @@ import {
   WEBDAV_FILE_MODE,
   type WebDavConnection,
   type WebDavResource,
+  isConnectivityError,
   normalizePath,
   webdavError,
 } from "./webdav-client";
+import { alreadyExists, sumFolder } from "../remote-files/remote-files.utils";
 import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
 import type { SessionManager } from "../sftp/session-manager";
 
@@ -78,24 +80,12 @@ export async function removeWebDav(connection: WebDavConnection, p: string): Pro
   await connection.expectOk("DELETE", entry.path, { dir: entry.kind === "dir" });
 }
 
-export async function sumWebDav(connection: WebDavConnection, root: string): Promise<number> {
-  let total = 0;
-  const stack = [normalizePath(root)];
-  while (stack.length > 0) {
-    const dir = stack.pop()!;
-    let entries: Entry[];
-    try {
-      entries = await listWebDav(connection, dir);
-    } catch (err) {
-      if (connection.closed) throw err;
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.kind === "dir") stack.push(entry.path);
-      else total += entry.size;
-    }
-  }
-  return total;
+export function sumWebDav(connection: WebDavConnection, root: string): Promise<number> {
+  return sumFolder(
+    normalizePath(root),
+    (dir) => listWebDav(connection, dir),
+    (err) => connection.closed || isConnectivityError(err),
+  );
 }
 
 export async function readWebDavBytes(connection: WebDavConnection, p: string, maxBytes: number): Promise<Buffer> {
@@ -142,7 +132,15 @@ export class WebDavFiles implements RemoteFileAdapter {
   }
 
   mkdir(p: string): Promise<void> {
-    return this.run((connection) => connection.expectOk("MKCOL", p, { dir: true }));
+    return this.run(async (connection) => {
+      try {
+        await connection.expectOk("MKCOL", p, { dir: true });
+      } catch (err) {
+        // 405 is MKCOL's answer for a path that is taken, or a server that never allows it.
+        if ((err as { status?: number }).status === 405 && (await statWebDavOrNull(connection, p))) throw alreadyExists(p);
+        throw err;
+      }
+    });
   }
 
   rename(from: string, to: string): Promise<void> {

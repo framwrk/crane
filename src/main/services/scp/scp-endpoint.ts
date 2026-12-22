@@ -60,7 +60,7 @@ export class ScpEndpoint implements TransferEndpoint {
   }
 
   async listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]> {
-    return (await listScp(this.connection, dir, META_TIMEOUT_MS)).map((entry) => ({ name: entry.name, stat: statFrom(entry) }));
+    return (await listScp(this.connection, dir, META_TIMEOUT_MS)).map(({ name, stat }) => ({ name, stat: statFrom(stat) }));
   }
 
   async mkdirp(p: string): Promise<void> {

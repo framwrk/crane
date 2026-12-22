@@ -1,11 +1,16 @@
 import type { DirListing, Entry } from "@shared/fs/fs.types";
-import { SMB_DIR_MODE, SMB_FILE_MODE, type SmbConnection, type SmbStats, normalizePath, smbError } from "./smb-client";
+import {
+  SMB_DIR_MODE,
+  SMB_FILE_MODE,
+  type SmbConnection,
+  type SmbStats,
+  isConnectivityError,
+  normalizePath,
+  smbError,
+} from "./smb-client";
+import { joinRemote, sumFolder } from "../remote-files/remote-files.utils";
 import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
 import type { SessionManager } from "../sftp/session-manager";
-
-function join(dir: string, name: string): string {
-  return dir === "/" ? `/${name}` : `${dir}/${name}`;
-}
 
 export function smbEntry(path: string, stats: SmbStats): Entry {
   const name = path === "/" ? "/" : path.slice(path.lastIndexOf("/") + 1);
@@ -26,7 +31,7 @@ const ROOT_ENTRY: Entry = { name: "/", path: "/", kind: "dir", size: 0, mtimeMs:
 export async function listSmb(connection: SmbConnection, dirPath: string): Promise<Entry[]> {
   const dir = normalizePath(dirPath);
   const raw = await connection.run((client) => client.readdir(connection.path(dir), { withFileTypes: true }));
-  return raw.map((dirent) => smbEntry(join(dir, dirent.name), dirent));
+  return raw.map((dirent) => smbEntry(joinRemote(dir, dirent.name), dirent));
 }
 
 export async function statSmb(connection: SmbConnection, p: string): Promise<Entry> {
@@ -56,24 +61,12 @@ export async function removeSmb(connection: SmbConnection, p: string): Promise<v
   }
 }
 
-export async function sumSmb(connection: SmbConnection, root: string): Promise<number> {
-  let total = 0;
-  const stack = [normalizePath(root)];
-  while (stack.length > 0) {
-    const dir = stack.pop()!;
-    let entries: Entry[];
-    try {
-      entries = await listSmb(connection, dir);
-    } catch (err) {
-      if (connection.closed) throw err;
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.kind === "dir") stack.push(entry.path);
-      else total += entry.size;
-    }
-  }
-  return total;
+export function sumSmb(connection: SmbConnection, root: string): Promise<number> {
+  return sumFolder(
+    normalizePath(root),
+    (dir) => listSmb(connection, dir),
+    (err) => connection.closed || isConnectivityError(err),
+  );
 }
 
 export async function readSmbBytes(connection: SmbConnection, p: string, maxBytes: number): Promise<Buffer> {

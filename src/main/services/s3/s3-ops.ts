@@ -292,23 +292,24 @@ async function deleteKeys(client: S3Like, bucket: string, keys: string[]): Promi
 }
 
 /**
- * Recursive delete of exactly the selected prefix. Deletion is idempotent, so
- * staging cleanup can call it for a key that may never have been written.
+ * Recursive delete of exactly the selected prefix. Deletion is idempotent;
+ * resolves false when there was nothing at the path.
  */
-export async function removePath(client: S3Like, target: S3Target, path: string): Promise<void> {
+export async function removePath(client: S3Like, target: S3Target, path: string): Promise<boolean> {
   const normalized = normalizePath(path);
   if (normalized === "/") throw s3Error("EINVAL", "The connection root cannot be deleted");
   const stat = await statPathOrNull(client, target, normalized);
-  if (!stat) return;
+  if (!stat) return false;
   const key = keyForPath(target.location, normalized);
   if (stat.kind === "file") {
     await deleteKeys(client, target.bucket, [key]);
-    return;
+    return true;
   }
   const prefix = prefixForPath(target.location, normalized);
   const keys = (await listAllKeys(client, target.bucket, prefix)).map((object) => object.key);
-  if (keys.length === 0) return;
+  if (keys.length === 0) return false;
   await deleteKeys(client, target.bucket, keys);
+  return true;
 }
 
 export interface CopyOptions {

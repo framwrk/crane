@@ -25,8 +25,9 @@ export function quotePath(path: string): string {
   return shQuote(path);
 }
 
-function statFormat(dialect: StatDialect): string {
-  return dialect === "gnu" ? "stat -c '%f %s %Y %n' --" : "stat -f '%p %z %m %N' --";
+function statFormat(dialect: StatDialect, follow = false): string {
+  const stat = follow ? "stat -L" : "stat";
+  return dialect === "gnu" ? `${stat} -c '%f %s %Y %n' --` : `${stat} -f '%p %z %m %N' --`;
 }
 
 const EXISTS = (q: string): string => `{ [ -e ${q} ] || [ -L ${q} ]; }`;
@@ -59,7 +60,8 @@ export function parseProbe(output: Buffer): ProbeResult {
 /**
  * List one directory without forking per entry. Output: `<kind><name>\0` per
  * entry (kind d/f/u is the followed target: dir, other, dangling), an empty
- * record, then one `stat` line per entry in the same order.
+ * record, one `stat` line per entry in the same order, a NUL, then one line
+ * for the target of each link that has one.
  */
 export function listScript(dir: string, dialect: StatDialect): string {
   const q = quotePath(dir);
@@ -68,23 +70,27 @@ export function listScript(dir: string, dialect: StatDialect): string {
     `[ -d ${q} ] || exit 45`,
     `cd -- ${q} || exit 1`,
     "set -- * .[!.]* ..?*",
-    "n=0",
-    `for f do if [ -e "$f" ] || [ -L "$f" ]; then n=$((n + 1)); if [ -d "$f" ]; then k=d; elif [ -e "$f" ]; then k=f; else k=u; fi; printf '%s%s\\0' "$k" "$f"; fi; done`,
+    "n=0 links=0",
+    `for f do if [ -e "$f" ] || [ -L "$f" ]; then n=$((n + 1)); if [ -d "$f" ]; then k=d; elif [ -e "$f" ]; then k=f; else k=u; fi; if [ -L "$f" ] && [ "$k" != u ]; then links=1; fi; printf '%s%s\\0' "$k" "$f"; fi; done`,
     "printf '\\0'",
     `[ "$n" -eq 0 ] || for f do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\\0' "$f"; fi; done | xargs -0 ${statFormat(dialect)}`,
+    "printf '\\0'",
+    `[ "$links" -eq 0 ] || for f do if [ -L "$f" ] && [ -e "$f" ]; then printf '%s\\0' "$f"; fi; done | xargs -0 ${statFormat(dialect, true)}`,
     "exit 0",
     "",
   ].join("\n");
 }
 
-/** Output: `<kind>\0` then one stat line named exactly as the path. */
+/** Output: `<kind>\0`, one stat line named exactly as the path, `\0`, then the same for a link's target. */
 export function statScript(path: string, dialect: StatDialect): string {
   const q = quotePath(path);
   return [
     `${EXISTS(q)} || exit 44`,
     `if [ -d ${q} ]; then k=d; elif [ -e ${q} ]; then k=f; else k=u; fi`,
     "printf '%s\\0' \"$k\"",
-    `${statFormat(dialect)} ${q}`,
+    `${statFormat(dialect)} ${q} || exit 1`,
+    "printf '\\0'",
+    `if [ -L ${q} ] && [ -e ${q} ]; then ${statFormat(dialect, true)} ${q}; fi`,
     "",
   ].join("\n");
 }
@@ -95,15 +101,19 @@ export interface RawStat {
   mode: number;
   size: number;
   mtimeMs: number;
+  /** The target's own size and time, for a link that has one. */
+  followed?: { size: number; mtimeMs: number };
 }
+
+type StatRecord = Pick<RawStat, "mode" | "size" | "mtimeMs">;
 
 /**
  * Read `mode size mtime name\n` records whose names are known in advance.
  * Matching each record against its expected name keeps a newline inside a
  * name from shifting the join; a name with no record vanished mid-listing.
  */
-function parseStatRecords(text: string, names: string[], dialect: StatDialect): Map<string, Omit<RawStat, "target">> {
-  const out = new Map<string, Omit<RawStat, "target">>();
+function parseStatRecords(text: string, names: string[], dialect: StatDialect): Map<string, StatRecord> {
+  const out = new Map<string, StatRecord>();
   const header = dialect === "gnu" ? /([0-9a-f]+) (\d+) (\d+) /y : /([0-7]+) (\d+) (\d+) /y;
   let pos = 0;
   let index = 0;
@@ -131,6 +141,18 @@ function parseStatRecords(text: string, names: string[], dialect: StatDialect): 
   return out;
 }
 
+/** The lstat records, a NUL, then the records of the links' targets. */
+function parseStatSections(text: string, names: string[], dialect: StatDialect): Map<string, Omit<RawStat, "target">> {
+  const end = text.indexOf("\0");
+  if (end === -1) throw scpError("EPROTO", "Truncated stat output from the server");
+  const out = new Map<string, Omit<RawStat, "target">>(parseStatRecords(text.slice(0, end), names, dialect));
+  for (const [name, { size, mtimeMs }] of parseStatRecords(text.slice(end + 1), names, dialect)) {
+    const link = out.get(name);
+    if (link) out.set(name, { ...link, followed: { size, mtimeMs } });
+  }
+  return out;
+}
+
 export function parseListing(stdout: Buffer, dialect: StatDialect): { name: string; stat: RawStat }[] {
   const text = stdout.toString("utf8");
   const records: { name: string; target: RawStat["target"] }[] = [];
@@ -145,7 +167,7 @@ export function parseListing(stdout: Buffer, dialect: StatDialect): { name: stri
     if (target !== "d" && target !== "f" && target !== "u") throw scpError("EPROTO", "Unexpected listing output");
     records.push({ name: record.slice(1), target });
   }
-  const stats = parseStatRecords(
+  const stats = parseStatSections(
     text.slice(pos),
     records.map((r) => r.name),
     dialect,
@@ -162,13 +184,15 @@ export function parseStat(stdout: Buffer, path: string, dialect: StatDialect): R
   if (text[1] !== "\0" || (target !== "d" && target !== "f" && target !== "u")) {
     throw scpError("EPROTO", "Unexpected stat output from the server");
   }
-  const stat = parseStatRecords(text.slice(2), [path], dialect).get(path);
+  const stat = parseStatSections(text.slice(2), [path], dialect).get(path);
   if (!stat) throw scpError("ENOENT", `Remote path not found: ${path}`);
   return { ...stat, target };
 }
 
+/** A browsing entry. Links show their target's size and time, as over SFTP. */
 export function entryFrom(dir: string, name: string, stat: RawStat): Entry {
   const kind = kindFromMode(stat.mode);
+  const { size, mtimeMs } = stat.followed ?? stat;
   return {
     name,
     path: dir === "/" ? `/${name}` : `${dir}/${name}`,
@@ -176,8 +200,8 @@ export function entryFrom(dir: string, name: string, stat: RawStat): Entry {
     ...(kind === "symlink"
       ? { targetKind: stat.target === "d" ? ("dir" as const) : stat.target === "f" ? ("file" as const) : ("unknown" as const) }
       : {}),
-    size: stat.size,
-    mtimeMs: stat.mtimeMs,
+    size,
+    mtimeMs,
     mode: stat.mode,
     hidden: name.startsWith("."),
   };
@@ -271,5 +295,6 @@ export function exitError(code: number | null, stderr: string, fallback: string)
   if (errno === "EISDIR") return scpError(errno, `${fallback}: a folder is in the way`);
   if (errno === "EINVAL") return scpError(errno, `${fallback}: not a regular file`);
   if (/permission denied/i.test(detail ?? "")) return scpError("EACCES", `${fallback}: ${detail}`);
+  if (/no such file or directory/i.test(detail ?? "")) return scpError("ENOENT", `${fallback}: ${detail}`);
   return scpError(code === null ? "ECONNABORTED" : "EIO", detail ? `${fallback}: ${detail}` : fallback);
 }

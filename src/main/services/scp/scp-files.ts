@@ -12,11 +12,17 @@ import {
   scpError,
   statScript,
 } from "./scp-shell";
+import { alreadyExists, isTimeout, joinRemote, sumFolder } from "../remote-files/remote-files.utils";
 import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
 import type { ScpConnection } from "./scp-client";
 import type { SessionManager } from "../sftp/session-manager";
+import { kindFromMode } from "../../utils/file-mode";
 
-export async function listScp(connection: ScpConnection, dir: string, timeoutMs?: number): Promise<Entry[]> {
+export async function listScp(
+  connection: ScpConnection,
+  dir: string,
+  timeoutMs?: number,
+): Promise<{ name: string; stat: RawStat }[]> {
   const { stdout, stderr } = await connection.run(listScript(dir, connection.dialect), "Could not list the folder", timeoutMs);
   const entries = parseListing(stdout, connection.dialect);
   const expected = stdout.toString("utf8").split("\0").indexOf("");
@@ -24,7 +30,7 @@ export async function listScp(connection: ScpConnection, dir: string, timeoutMs?
   if (entries.length < expected && stderr.trim() && !/no such file/i.test(stderr)) {
     throw scpError("EIO", `Could not list the folder: ${stderr.trim().split("\n").at(-1)}`);
   }
-  return entries.map(({ name, stat }) => entryFrom(dir, name, stat));
+  return entries;
 }
 
 export async function statScpOrNull(connection: ScpConnection, path: string, timeoutMs?: number): Promise<RawStat | null> {
@@ -37,25 +43,15 @@ export async function statScpOrNull(connection: ScpConnection, path: string, tim
   }
 }
 
-/** Sum file sizes below root. Symlinks are listed by lstat and never descended into. */
-export async function sumScp(connection: ScpConnection, root: string, timeoutMs?: number): Promise<number> {
-  let total = 0;
-  const stack = [root];
-  while (stack.length > 0) {
-    const dir = stack.pop()!;
-    let entries: Entry[];
-    try {
-      entries = await listScp(connection, dir, timeoutMs);
-    } catch (err) {
-      if (connection.closed || (err as NodeJS.ErrnoException).code === "ETIMEDOUT") throw err;
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.kind === "dir") stack.push(entry.path);
-      else if (entry.kind === "file") total += entry.size;
-    }
-  }
-  return total;
+/** Links count at their own size, so this needs the raw lstat values rather than browsing entries. */
+export function sumScp(connection: ScpConnection, root: string, timeoutMs?: number): Promise<number> {
+  const list = async (dir: string): Promise<Pick<Entry, "kind" | "path" | "size">[]> =>
+    (await listScp(connection, dir, timeoutMs)).map(({ name, stat }) => ({
+      kind: kindFromMode(stat.mode),
+      path: joinRemote(dir, name),
+      size: stat.size,
+    }));
+  return sumFolder(root, list, (err) => connection.closed || isTimeout(err));
 }
 
 export class ScpFiles implements RemoteFileAdapter {
@@ -70,7 +66,8 @@ export class ScpFiles implements RemoteFileAdapter {
   }
 
   async list(dirPath: string): Promise<DirListing> {
-    return { path: dirPath, entries: await listScp(this.connection(), dirPath), availBytes: null };
+    const entries = (await listScp(this.connection(), dirPath)).map(({ name, stat }) => entryFrom(dirPath, name, stat));
+    return { path: dirPath, entries, availBytes: null };
   }
 
   async stat(p: string): Promise<Entry> {
@@ -90,7 +87,7 @@ export class ScpFiles implements RemoteFileAdapter {
       await this.connection().run(renameScript(from, to), "Could not rename");
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "EEXIST") {
-        throw scpError("EEXIST", `"${to.slice(to.lastIndexOf("/") + 1)}" already exists`);
+        throw alreadyExists(to);
       }
       throw err;
     }

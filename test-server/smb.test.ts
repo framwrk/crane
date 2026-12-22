@@ -1,8 +1,6 @@
-import { PassThrough, type Readable, Writable } from "node:stream";
+import { FakeSmb, statusError } from "./stand-ins/smb-share";
 import {
   SmbConnection,
-  type SmbDirent,
-  type SmbLike,
   isConnectivityError,
   normalizeSmbError,
   sharePath,
@@ -15,102 +13,8 @@ import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { SmbEndpoint } from "../src/main/services/smb/smb-endpoint";
 
-function statusError(code: string): Error {
-  return Object.assign(new Error(code), { code });
-}
-
 function smbLibraryError(statusName: string, name = "SmbError", message = statusName): Error {
   return Object.assign(new Error(message), { name, statusName, status: 1 });
-}
-
-class FakeSmb implements SmbLike {
-  readonly dirs = new Set<string>(["Public"]);
-  readonly files = new Map<string, Buffer>();
-  readonly calls: string[] = [];
-
-  private parent(path: string): string {
-    return path.slice(0, path.lastIndexOf("/"));
-  }
-
-  private exists(path: string): boolean {
-    return this.dirs.has(path) || this.files.has(path);
-  }
-
-  private children(path: string): string[] {
-    return [...this.dirs, ...this.files.keys()].filter((child) => child.includes("/") && this.parent(child) === path);
-  }
-
-  async readdir(path: string): Promise<SmbDirent[]> {
-    this.calls.push(`readdir ${path}`);
-    if (!this.dirs.has(path)) throw statusError("ENOENT");
-    return this.children(path).map((child) => {
-      const isDir = this.dirs.has(child);
-      return {
-        name: child.slice(child.lastIndexOf("/") + 1),
-        size: this.files.get(child)?.length ?? 0,
-        mtime: new Date(1_700_000_000_000),
-        isDirectory: () => isDir,
-      };
-    });
-  }
-
-  async stat(path: string): Promise<{ size: number; mtime: Date; isDirectory: boolean }> {
-    if (!this.exists(path)) throw statusError("ENOENT");
-    return { size: this.files.get(path)?.length ?? 0, mtime: new Date(1_700_000_000_000), isDirectory: this.dirs.has(path) };
-  }
-
-  async mkdir(path: string): Promise<void> {
-    this.calls.push(`mkdir ${path}`);
-    if (this.exists(path)) throw statusError("EEXIST");
-    if (!this.dirs.has(this.parent(path))) throw statusError("ENOENT");
-    this.dirs.add(path);
-  }
-
-  async rmdir(path: string): Promise<void> {
-    this.calls.push(`rmdir ${path}`);
-    if (this.children(path).length > 0) throw statusError("ENOTEMPTY");
-    this.dirs.delete(path);
-  }
-
-  async rm(path: string): Promise<void> {
-    this.calls.push(`rm ${path}`);
-    if (!this.files.delete(path)) throw statusError("ENOENT");
-  }
-
-  async rename(from: string, to: string, options?: { replace?: boolean }): Promise<void> {
-    this.calls.push(`rename ${from} ${to}${options?.replace ? " replace" : ""}`);
-    if (this.exists(to) && !options?.replace) throw statusError("EEXIST");
-    const body = this.files.get(from);
-    if (body === undefined) throw statusError("ENOENT");
-    this.files.delete(from);
-    this.files.set(to, body);
-  }
-
-  createReadStream(path: string): Readable {
-    const stream = new PassThrough();
-    const body = this.files.get(path);
-    if (body === undefined) queueMicrotask(() => stream.destroy(statusError("ENOENT")));
-    else stream.end(body);
-    return stream;
-  }
-
-  createWriteStream(path: string): Writable {
-    const chunks: Buffer[] = [];
-    return new Writable({
-      write: (chunk: Buffer, _encoding, callback) => {
-        chunks.push(chunk);
-        callback();
-      },
-      final: (callback) => {
-        this.files.set(path, Buffer.concat(chunks));
-        callback();
-      },
-    });
-  }
-
-  async close(): Promise<void> {
-    this.calls.push("close");
-  }
 }
 
 function harness(): {
@@ -208,38 +112,22 @@ describe("SmbConnection", () => {
   });
 });
 
-describe("RemoteFiles", () => {
-  test("lists, stats, and previews files", async () => {
-    const { fake, sessions } = harness();
-    fake.dirs.add("Public/docs");
-    fake.files.set("Public/docs/a.txt", Buffer.from("hello world"));
-    const service = new RemoteFiles(sessions);
-    const listing = await service.list("s1", "/docs");
-    expect(listing.entries.map((entry) => [entry.path, entry.kind, entry.size])).toEqual([["/docs/a.txt", "file", 11]]);
-    expect((await service.stat("s1", "/")).kind).toBe("dir");
-    expect((await service.stat("s1", "/docs")).kind).toBe("dir");
-    expect((await service.readBytes("s1", "/docs/a.txt", 5)).toString()).toBe("hello");
-    await expect(service.stat("s1", "/missing")).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
-  test("rename refuses to overwrite and recursive delete empties folders first", async () => {
+describe("SMB file operations", () => {
+  test("delete empties folders first, and a refused operation is reported to the session", async () => {
     const { fake, sessions, failures } = harness();
     fake.dirs.add("Public/d");
     fake.dirs.add("Public/d/e");
     fake.files.set("Public/d/e/f.txt", Buffer.from("x"));
-    fake.files.set("Public/g.txt", Buffer.from("y"));
     const service = new RemoteFiles(sessions);
-    await expect(service.rename("s1", "/g.txt", "/d")).rejects.toMatchObject({ code: "EEXIST" });
     await service.remove("s1", "/d");
-    expect(fake.dirs.has("Public/d")).toBe(false);
     expect(fake.calls.filter((call) => /^(rm|rmdir) /.test(call))).toEqual([
       "rm Public/d/e/f.txt",
       "rmdir Public/d/e",
       "rmdir Public/d",
     ]);
-    expect(await service.folderSize("s1", "/")).toBe(1);
+    expect(failures).toHaveLength(0);
+    await expect(service.stat("s1", "/d")).rejects.toMatchObject({ code: "ENOENT" });
     expect(failures).toHaveLength(1);
-    await expect(service.chmod("s1", "/g.txt", 0o644)).rejects.toMatchObject({ code: "ENOTSUP" });
   });
 });
 

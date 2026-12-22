@@ -1,12 +1,27 @@
 import type { DirListing, Entry } from "@shared/fs/fs.types";
 import type { FileEntryWithStats, SFTPWrapper, Stats } from "ssh2";
-import { alreadyExists, isTimeout, joinRemote, remoteError, sumFolder } from "../remote-files/remote-files.utils";
+import { alreadyExists, joinRemote, remoteError, sumFolder } from "../remote-files/remote-files.utils";
 import { isDirMode, kindFromMode } from "../../utils/file-mode";
 import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
 import type { SessionManager } from "./session-manager";
 import { mapLimit } from "../../utils/concurrency";
 
 const SYMLINK_STAT_CONCURRENCY = 8;
+
+/** SFTP status codes that name a cause. ssh2 reports the number as `code`. */
+const STATUS_CODES: Record<number, string> = { 2: "ENOENT", 3: "EACCES", 8: "ENOTSUP" };
+const STATUS_FAILURE = 4;
+
+function sftpError(err: Error): Error {
+  const code = STATUS_CODES[(err as { code?: unknown }).code as number];
+  return code ? Object.assign(err, { code }) : err;
+}
+
+/** The server answered about this one folder, so the connection is fine and a walk can go on. */
+function isFolderFailure(err: unknown): boolean {
+  const code = (err as { code?: unknown }).code;
+  return code === "ENOENT" || code === "EACCES" || code === STATUS_FAILURE;
+}
 
 type Reply<T> = (err: Error | null | undefined, value: T) => void;
 
@@ -38,7 +53,7 @@ export class SftpFiles implements RemoteFileAdapter {
       try {
         send((err, value) => {
           clearTimeout(timer);
-          if (err) reject(err);
+          if (err) reject(sftpError(err));
           else resolve(value);
         });
       } catch (err) {
@@ -54,6 +69,10 @@ export class SftpFiles implements RemoteFileAdapter {
 
   private lstat(sftp: SFTPWrapper, p: string): Promise<Stats> {
     return this.request<Stats>(sftp, "lstat", (reply) => sftp.lstat(p, reply));
+  }
+
+  private exists(sftp: SFTPWrapper, p: string): Promise<boolean> {
+    return this.request<boolean>(sftp, "lstat", (reply) => sftp.lstat(p, (err) => reply(null, !err)));
   }
 
   async list(dirPath: string): Promise<DirListing> {
@@ -116,13 +135,18 @@ export class SftpFiles implements RemoteFileAdapter {
 
   async mkdir(p: string): Promise<void> {
     const sftp = await this.channel();
-    await this.request<void>(sftp, "mkdir", (reply) => sftp.mkdir(p, (err) => reply(err, undefined)));
+    try {
+      await this.request<void>(sftp, "mkdir", (reply) => sftp.mkdir(p, (err) => reply(err, undefined)));
+    } catch (err) {
+      // SFTP has no status for "already exists"; servers answer with a plain failure.
+      if ((err as { code?: unknown }).code === STATUS_FAILURE && (await this.exists(sftp, p))) throw alreadyExists(p);
+      throw err;
+    }
   }
 
   async rename(from: string, to: string): Promise<void> {
     const sftp = await this.channel();
-    const exists = await this.request<boolean>(sftp, "lstat", (reply) => sftp.lstat(to, (err) => reply(null, !err)));
-    if (exists) throw alreadyExists(to);
+    if (await this.exists(sftp, to)) throw alreadyExists(to);
     await this.request<void>(sftp, "rename", (reply) => sftp.rename(from, to, (err) => reply(err, undefined)));
   }
 
@@ -188,9 +212,9 @@ export class SftpFiles implements RemoteFileAdapter {
     };
     let broken = false;
     try {
-      return await sumFolder(p, list, isTimeout);
+      return await sumFolder(p, list, (err) => !isFolderFailure(err));
     } catch (err) {
-      broken = isTimeout(err);
+      broken = !isFolderFailure(err);
       throw err;
     } finally {
       release(broken);

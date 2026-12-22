@@ -14,6 +14,7 @@ import { S3_DIR_MODE, S3_FILE_MODE, normalizePath } from "./s3-path";
 import { normalizeS3Error, publicS3Error } from "./s3-client";
 import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
 import type { SessionManager } from "../sftp/session-manager";
+import { remoteError } from "../remote-files/remote-files.utils";
 
 function dirEntry(path: string): Entry {
   const name = path === "/" ? "/" : path.slice(path.lastIndexOf("/") + 1);
@@ -75,7 +76,8 @@ export class S3Files implements RemoteFileAdapter {
   }
 
   async remove(p: string): Promise<void> {
-    await this.run((client, target) => removePath(client, target, p));
+    const removed = await this.run((client, target) => removePath(client, target, p));
+    if (!removed) throw remoteError("ENOENT", `Remote path not found: ${p}`);
   }
 
   async readBytes(p: string, maxBytes: number): Promise<Buffer> {

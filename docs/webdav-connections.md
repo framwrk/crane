@@ -68,6 +68,6 @@ reporting; and redirects other than the trailing-slash retry.
 
 ## Tests
 
-`test-server/webdav.test.ts` runs the client, service, endpoint, and `SessionManager` against an
+`test-server/webdav.test.ts` runs the client, file operations, endpoint, and `SessionManager` against an
 in-process WebDAV server, and `test-server/webdav-favorite.test.ts` covers favorite storage. Both
 are part of `bun run test:offline`.

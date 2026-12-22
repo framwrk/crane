@@ -1,5 +1,5 @@
 import type { DirListing, Entry } from "@shared/fs/fs.types";
-import { type FileInfo, FileType, type Client as FtpClient } from "basic-ftp";
+import { FTPError, type FileInfo, FileType, type Client as FtpClient } from "basic-ftp";
 import { alreadyExists, isTimeout, joinRemote, remoteError, sumFolder, withTimeout } from "../remote-files/remote-files.utils";
 import { PassThrough } from "stream";
 import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
@@ -31,6 +31,34 @@ function assertSafeFtpPath(path: string): void {
   if (/[\r\n]/.test(path)) throw new Error("Invalid FTP path");
 }
 
+/** Reply codes for a command the server doesn't know, or won't take in this form. */
+const UNSUPPORTED_REPLIES = new Set([500, 502, 504]);
+
+/** FTP gives the cause only as text, so an unfamiliar wording keeps its numeric reply code. */
+function ftpError(err: unknown): unknown {
+  if (!(err instanceof FTPError)) return err;
+  const code = /permission denied|access is denied/i.test(err.message)
+    ? "EACCES"
+    : /no such file|not found|cannot find|does(n't| not) exist/i.test(err.message)
+      ? "ENOENT"
+      : /not a directory/i.test(err.message)
+        ? "ENOTDIR"
+        : /file exists|already exists/i.test(err.message)
+          ? "EEXIST"
+          : null;
+  return code ? remoteError(code, err.message) : err;
+}
+
+/**
+ * Servers may answer LIST for a missing or unreadable folder with an empty
+ * listing, and for a file with that file. Entering the folder tells them apart.
+ */
+async function listFtp(ftp: FtpClient, dir: string): Promise<Entry[]> {
+  const infos = await ftp.list(dir);
+  if (infos.length === 0 || (infos.length === 1 && infos[0].name.includes("/"))) await ftp.cd(dir);
+  return infos.map((info) => ftpEntry(dir, info));
+}
+
 /** Browsing over the Session's one browse connection, which runs a single command at a time. */
 export class FtpFiles implements RemoteFileAdapter {
   private tail: Promise<unknown> = Promise.resolve();
@@ -45,7 +73,9 @@ export class FtpFiles implements RemoteFileAdapter {
   private run<T>(label: string, fn: (client: FtpClient) => Promise<T>): Promise<T> {
     const operation = this.tail.then(() => {
       const ftp = this.sessions.browseFtpClient(this.sessionId);
-      return withTimeout(fn(ftp), this.timeoutMs, `FTP ${label} timed out`, () => ftp.close());
+      return withTimeout(fn(ftp), this.timeoutMs, `FTP ${label} timed out`, () => ftp.close()).catch((err: unknown) => {
+        throw ftpError(err);
+      });
     });
     this.tail = operation.catch(() => {});
     return operation;
@@ -53,8 +83,7 @@ export class FtpFiles implements RemoteFileAdapter {
 
   async list(dirPath: string): Promise<DirListing> {
     assertSafeFtpPath(dirPath);
-    const entries = await this.run("list", (ftp) => ftp.list(dirPath));
-    return { path: dirPath, entries: entries.map((entry) => ftpEntry(dirPath, entry)), availBytes: null };
+    return { path: dirPath, entries: await this.run("list", (ftp) => listFtp(ftp, dirPath)), availBytes: null };
   }
 
   async stat(p: string): Promise<Entry> {
@@ -65,9 +94,9 @@ export class FtpFiles implements RemoteFileAdapter {
     const slash = p.lastIndexOf("/");
     const parent = slash <= 0 ? "/" : p.slice(0, slash);
     const name = p.slice(slash + 1);
-    const found = await this.run("stat", async (ftp) => (await ftp.list(parent)).find((entry) => entry.name === name));
+    const found = await this.run("stat", async (ftp) => (await listFtp(ftp, parent)).find((entry) => entry.name === name));
     if (!found) throw remoteError("ENOENT", `Remote path not found: ${p}`);
-    return ftpEntry(parent, found);
+    return found;
   }
 
   private async exists(p: string): Promise<boolean> {
@@ -82,7 +111,13 @@ export class FtpFiles implements RemoteFileAdapter {
 
   async mkdir(p: string): Promise<void> {
     assertSafeFtpPath(p);
-    await this.run("mkdir", (ftp) => ftp.ensureDir(p));
+    try {
+      await this.run("mkdir", (ftp) => ftp.send(`MKD ${p}`));
+    } catch (err) {
+      // Some servers refuse without saying why.
+      if (err instanceof FTPError && (await this.exists(p).catch(() => false))) throw alreadyExists(p);
+      throw (err as NodeJS.ErrnoException).code === "EEXIST" ? alreadyExists(p) : err;
+    }
   }
 
   async rename(from: string, to: string): Promise<void> {
@@ -102,7 +137,14 @@ export class FtpFiles implements RemoteFileAdapter {
 
   async chmod(p: string, mode: number): Promise<void> {
     assertSafeFtpPath(p);
-    await this.run("chmod", (ftp) => ftp.send(`SITE CHMOD ${(mode & 0o7777).toString(8)} ${p}`));
+    try {
+      await this.run("chmod", (ftp) => ftp.send(`SITE CHMOD ${(mode & 0o7777).toString(8)} ${p}`));
+    } catch (err) {
+      if (err instanceof FTPError && UNSUPPORTED_REPLIES.has(err.code)) {
+        throw remoteError("ENOTSUP", "This FTP server cannot change permissions.");
+      }
+      throw err;
+    }
   }
 
   async readBytes(p: string, maxBytes: number): Promise<Buffer> {
@@ -135,7 +177,7 @@ export class FtpFiles implements RemoteFileAdapter {
     } catch (err) {
       if (!reachedLimit) {
         broken = true;
-        throw err;
+        throw ftpError(err);
       }
     } finally {
       lease.release(broken || reachedLimit);
@@ -148,17 +190,16 @@ export class FtpFiles implements RemoteFileAdapter {
     assertSafeFtpPath(p);
     const { client, release } = await this.sessions.acquireFtpClient(this.sessionId);
     const list = async (dir: string): Promise<Entry[]> => {
-      const entries = await withTimeout(client.list(dir), this.timeoutMs, `FTP list timed out for ${dir}`, () =>
-        client.close(),
-      );
-      return entries.map((info) => ftpEntry(dir, info));
+      // An empty subfolder needs no second look: unreadable ones add nothing anyway.
+      const entries = dir === p ? listFtp(client, dir) : client.list(dir).then((infos) => infos.map((i) => ftpEntry(dir, i)));
+      return withTimeout(entries, this.timeoutMs, `FTP list timed out for ${dir}`, () => client.close());
     };
     let broken = false;
     try {
       return await sumFolder(p, list, (err) => client.closed || isTimeout(err));
     } catch (err) {
       broken = client.closed || isTimeout(err);
-      throw err;
+      throw ftpError(err);
     } finally {
       release(broken);
     }
