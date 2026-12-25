@@ -1,14 +1,7 @@
 import type { ConflictAction, ConflictPrompt, EndpointRef, TransferJobSnapshot } from "@shared/transfer/transfer.types";
-import {
-  type PaneId,
-  getState,
-  isModalOpen,
-  isUsable,
-  pushToast,
-  requestAutoRefresh,
-  setConflictPromptCount,
-} from "./pane.store";
+import { type PaneId, getState, isUsable, pushToast, requestAutoRefresh } from "./pane.store";
 import { type TrackedItem, liveRefreshTargets } from "../lib/live-refresh.utils";
+import { defineDialog, isModalOpen } from "./modal.store";
 import { isBlockedPaneDrop, planFinderDrop } from "@/lib/drop-paths.utils";
 import type { LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
@@ -32,15 +25,17 @@ function set(patch: Partial<TransferUiState>): void {
   for (const l of listeners) l();
 }
 
-export function useTransfers(): TransferUiState {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => state,
-  );
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
+
+export function useTransfers(): TransferUiState {
+  return useSyncExternalStore(subscribe, () => state);
+}
+
+/** A job waits on the user's Replace / Skip / Keep Both answer. */
+export const conflictDialog = defineDialog(subscribe, () => state.prompts.length > 0);
 
 function nextAnnouncement(text: string): string {
   return state.announcement === text ? `${text}\u200b` : text;
@@ -88,7 +83,6 @@ export function handleTransferUpdate(snapshot: TransferJobSnapshot): void {
         announcement: nextAnnouncement(failed ? failure : `${snapshot.label} ${snapshot.state}`),
       }),
   });
-  if (promptsChanged) setConflictPromptCount(prompts.length);
   const panes = (["left", "right"] as const).map((id) => {
     const pane = getState().panes[id];
     return { id, backend: pane.backend, cwd: pane.cwd };
@@ -117,7 +111,6 @@ export function initTransferEvents(): void {
   window.crane.transfer.onUpdate(handleTransferUpdate);
   window.crane.transfer.onConflict((prompt) => {
     set({ prompts: [...state.prompts, prompt] });
-    setConflictPromptCount(state.prompts.length);
   });
   void window.crane.transfer
     .snapshots()
@@ -127,11 +120,6 @@ export function initTransferEvents(): void {
       if (missing.length > 0) set({ jobs: [...missing, ...state.jobs] });
     })
     .catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
-}
-
-function setPrompts(prompts: ConflictPrompt[]): void {
-  set({ prompts });
-  setConflictPromptCount(prompts.length);
 }
 
 export function setPanelExpanded(expanded: boolean): void {
@@ -144,7 +132,7 @@ export function answerConflict(action: ConflictAction, applyToAll: boolean): voi
   void window.crane.transfer
     .resolveConflict(prompt.jobId, action, applyToAll)
     .catch((err) => pushToast(err instanceof Error ? err.message : String(err), "error"));
-  setPrompts(applyToAll ? state.prompts.filter((p) => p.jobId !== prompt.jobId) : state.prompts.slice(1));
+  set({ prompts: applyToAll ? state.prompts.filter((p) => p.jobId !== prompt.jobId) : state.prompts.slice(1) });
 }
 
 export function jobAction(id: string, action: "pause" | "resume" | "cancel" | "retry"): void {
@@ -162,7 +150,6 @@ export function removeJob(id: string): void {
   const prompts = state.prompts.filter((p) => p.jobId !== id);
   const promptsChanged = prompts.length !== state.prompts.length;
   set({ jobs: state.jobs.filter((j) => j.id !== id), ...(promptsChanged && { prompts }), announcement: "" });
-  if (promptsChanged) setConflictPromptCount(prompts.length);
 }
 
 export function clearFinishedJobs(): void {

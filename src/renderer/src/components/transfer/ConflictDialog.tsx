@@ -1,9 +1,10 @@
 import type { ConflictAction, ConflictPrompt } from "@shared/transfer/transfer.types";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { answerConflict, useTransfers } from "@/store/transfer.store";
+import { DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { answerConflict, conflictDialog, useTransfers } from "@/store/transfer.store";
 import { formatBytes, formatModified } from "@/lib/format.utils";
 import { Button } from "@/components/ui/button";
 import { FileWarning } from "lucide-react";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { conflictPromptKey } from "@/lib/transfer-summary.utils";
 import { useState } from "react";
 
@@ -90,8 +91,8 @@ export function ConflictDialog(): React.JSX.Element | null {
   if (!prompt) return null;
 
   return (
-    <Dialog
-      open
+    <ModalDialog
+      dialog={conflictDialog}
       onOpenChange={(open) => !open && answerConflict("skip", false)}
     >
       <DialogContent
@@ -110,6 +111,6 @@ export function ConflictDialog(): React.JSX.Element | null {
           onAnswer={answerConflict}
         />
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

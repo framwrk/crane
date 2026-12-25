@@ -1,8 +1,14 @@
 import { ArrowDown, ArrowRight, ArrowUp, Ban } from "lucide-react";
 import { type ComparisonCopyPlan, planComparisonCopy } from "@shared/comparison/comparison-plan";
-import { type ComparisonDialogRequest, type ComparisonDialogSide, type PaneId, useAppState } from "@/store/pane.store";
+import {
+  type ComparisonDialogRequest,
+  type ComparisonDialogSide,
+  type PaneId,
+  comparisonDialog,
+  useAppState,
+} from "@/store/pane.store";
 import type { ComparisonEntry, ComparisonExecuteResult, ComparisonObservation } from "@shared/comparison/comparison.types";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   REVIEW_FILTERS,
   type ReviewFilter,
@@ -26,6 +32,7 @@ import { formatBytes, formatModified } from "@/lib/format.utils";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
 import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
 import { Radio } from "@base-ui/react/radio";
@@ -784,8 +791,8 @@ export function ComparisonDialog(): React.JSX.Element {
   const app = useAppState();
   const request = app.comparisonDialog;
   return (
-    <Dialog
-      open={request !== null}
+    <ModalDialog
+      dialog={comparisonDialog}
       onOpenChange={(open) => !open && closeComparisonDialog()}
     >
       <DialogContent
@@ -794,6 +801,6 @@ export function ComparisonDialog(): React.JSX.Element {
       >
         {request && <ComparisonSession request={request} />}
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

@@ -1,8 +1,9 @@
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { setAddingFavorite, setEditingFavorite, useAppState } from "@/store/pane.store";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { favoriteDialog, setAddingFavorite, setEditingFavorite, useAppState } from "@/store/pane.store";
 import { Button } from "@/components/ui/button";
 import { ConnectForm } from "./ConnectForm";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { XIcon } from "lucide-react";
 import { cn } from "@renderer/lib/utils";
 
@@ -19,8 +20,8 @@ export function FavoriteDialog(): React.JSX.Element {
   }
 
   return (
-    <Dialog
-      open={open}
+    <ModalDialog
+      dialog={favoriteDialog}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) close();
       }}
@@ -86,6 +87,6 @@ export function FavoriteDialog(): React.JSX.Element {
           <XIcon className="size-3.5" />
         </DialogPrimitive.Close>
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }
