@@ -1,13 +1,6 @@
 import * as closePrompt from "./services/close-prompt-state";
-import {
-  AppChannels,
-  PaneChannels,
-  SettingsChannels,
-  TerminalChannels,
-  UiChannels,
-  WindowChannels,
-} from "@shared/ipc/ipc.constants";
-import { BrowserWindow, Menu, app, dialog, ipcMain, session, shell } from "electron";
+import { AppChannels, PaneChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
+import { BrowserWindow, Menu, app, dialog, session, shell } from "electron";
 import { activationAction, closeWindowRoute } from "./services/window-lifecycle";
 import {
   applyNativeTheme,
@@ -28,6 +21,7 @@ import {
   stopWatchingKeybindings,
   watchKeybindings,
 } from "./services/keybindings-store";
+import { handleEnvelope, handleSend } from "./ipc/handle";
 import { installCrashHandlers, log, logFilePath } from "./services/logger";
 import { isAllowedExternalUrl, isAllowedNavigation } from "./utils/navigation-policy";
 import { isQuitExitReady, quitAction, quitAfterTransfers, setQuitBypass, setQuitCleanup } from "./services/quit";
@@ -36,11 +30,12 @@ import { restoreWindowState, trackWindowState } from "./services/window-state";
 import type { ClosePromptCounts } from "@shared/ipc/ipc-api.types";
 import type { ClosePromptMode } from "@shared/window/close-prompt";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
-import type { IpcResult } from "@shared/ipc/ipc.types";
+import type { IpcCall } from "@shared/ipc/ipc-definition";
 import { closeAllTerminals } from "./ipc/terminal";
 import { closePromptCopy } from "@shared/window/close-prompt";
 import { getPreferences } from "./services/prefs-store";
 import { initWhatsNew } from "./services/whats-new-state";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import { is } from "@electron-toolkit/utils";
 import { join } from "path";
 import { pathToFileURL } from "url";
@@ -450,24 +445,24 @@ function cleanupWork(mode: "close" | "quit"): Promise<{ timedOut: boolean; remai
   return cleanupRun;
 }
 
-function handleWindow<Args extends unknown[]>(channel: string, fn: (...args: Args) => void): void {
-  ipcMain.handle(channel, (_event, ...args): IpcResult<void> => {
+function handleWindow<Args extends unknown[]>(call: IpcCall<Args, void>, fn: (...args: Args) => void): void {
+  handleEnvelope(call, (_event, ...args) => {
     // Reply before closing/removing the frame; scheduling keeps the renderer
     // promise from rejecting as its window goes away.
-    setImmediate(() => fn(...(args as Args)));
+    setImmediate(() => fn(...args));
     return { ok: true, value: undefined };
   });
 }
 
 function registerWindowHandlers(): void {
-  ipcMain.on(UiChannels.setMenuState, (_event, state: unknown) => {
+  handleSend(ipcContract.ui.setMenuState, (state: unknown) => {
     if (state === null || typeof state !== "object") return;
     const next = state as { canOpenLocalPane?: unknown; closeLocalPane?: unknown };
     if (typeof next.canOpenLocalPane !== "boolean" || typeof next.closeLocalPane !== "boolean") return;
     setMenuState({ canOpenLocalPane: next.canOpenLocalPane, closeLocalPane: next.closeLocalPane });
   });
-  handleWindow(WindowChannels.close, () => mainWindow?.close());
-  handleWindow(WindowChannels.acknowledgePrompt, (requestId: string) => {
+  handleWindow(ipcContract.window.close, () => mainWindow?.close());
+  handleWindow(ipcContract.window.acknowledgePrompt, (requestId: string) => {
     if (requestId === prompts.closeId && closePromptTimer) {
       clearTimeout(closePromptTimer);
       closePromptTimer = null;
@@ -477,20 +472,20 @@ function registerWindowHandlers(): void {
       quitPromptTimer = null;
     }
   });
-  handleWindow(WindowChannels.cancelPrompt, (requestId: string) => {
+  handleWindow(ipcContract.window.cancelPrompt, (requestId: string) => {
     if (prompts.cancel(requestId)) {
       clearClosePrompt();
       clearQuitPrompt();
     }
   });
-  handleWindow(WindowChannels.confirmClose, (requestId: string) => {
+  handleWindow(ipcContract.window.confirmClose, (requestId: string) => {
     if (requestId !== prompts.closeId || !mainWindow || mainWindow.isDestroyed()) return;
     clearClosePrompt();
     beginShutdown();
     closeConfirmed = true;
     mainWindow.close();
   });
-  handleWindow(WindowChannels.confirmQuit, (requestId: string) => {
+  handleWindow(ipcContract.window.confirmQuit, (requestId: string) => {
     if (requestId !== prompts.quitId) return;
     clearQuitPrompt();
     beginShutdown();

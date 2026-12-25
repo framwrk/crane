@@ -1,4 +1,4 @@
-import type { CraneApi } from "@shared/ipc/ipc-api.types";
+import type { CraneApi } from "@shared/ipc/ipc-contract";
 
 declare global {
   interface Window {

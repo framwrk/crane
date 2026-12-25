@@ -1,7 +1,8 @@
-import { AppearanceChannels, WindowChannels } from "@shared/ipc/ipc.constants";
 import { BrowserWindow, nativeTheme, systemPreferences } from "electron";
 import { type GlassMaterial, glassMapping } from "@shared/appearance/glass.utils";
 import type { Preferences } from "@shared/prefs/prefs.types";
+import { ipcContract } from "@shared/ipc/ipc-contract";
+import { sendEvent } from "../utils/broadcast";
 
 const FALLBACK_ACCENT = "0A84FFFF";
 const ACCENT_NOTIFICATION = "AppleColorPreferencesChangedNotification";
@@ -34,12 +35,12 @@ export function applyWindowMaterial(win: BrowserWindow, prefs: Pick<Preferences,
 
 export function broadcastWindowFocus(win: BrowserWindow): void {
   if (win.isDestroyed()) return;
-  win.webContents.send(WindowChannels.focusChanged, win.isFocused());
+  sendEvent(win.webContents, ipcContract.window.onFocusChange, win.isFocused());
 }
 
 export function broadcastAccentColor(accent = getAccentColor()): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send(AppearanceChannels.accentColor, accent);
+    if (!win.isDestroyed()) sendEvent(win.webContents, ipcContract.appearance.onAccentColorChange, accent);
   }
 }
 

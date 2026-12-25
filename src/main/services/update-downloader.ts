@@ -23,7 +23,7 @@ import {
 import { type UpdateRelease, resolveUpdateRelease } from "./update-release";
 import { access, rename, rm } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
-import { AppChannels } from "@shared/ipc/ipc.constants";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { broadcast } from "../utils/broadcast";
 import { createHash } from "node:crypto";
@@ -53,7 +53,7 @@ function updateError(code: UpdateErrorCode, message: string): Error {
 }
 
 function emit(state: UpdateDownloadState): void {
-  broadcast(AppChannels.updateDownloadState, state);
+  broadcast(ipcContract.app.onUpdateDownloadState, state);
 }
 
 /**

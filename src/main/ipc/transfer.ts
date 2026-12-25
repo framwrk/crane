@@ -1,11 +1,11 @@
 import type { ConflictAction, TransferRequest } from "@shared/transfer/transfer.types";
 import { onSessionStatus, sessionManager } from "./sftp";
-import { TransferChannels } from "@shared/ipc/ipc.constants";
 import { TransferQueue } from "../services/transfer/transfer-queue";
 import { assessRecoverability } from "../services/transfer/transfer-recovery-endpoint";
 import { broadcast } from "../utils/broadcast";
 import { getPreferences } from "../services/prefs-store";
 import { handle } from "./handle";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import { lazyQueueJournal } from "./transfer-journal-store";
 import { listFavorites } from "../services/favorite-store.service";
 import { localDropIdentity } from "../services/transfer/local-drop-identity";
@@ -23,8 +23,8 @@ export function onTransferSettled(listener: (jobId: string) => void): void {
 export const transferQueue = new TransferQueue(
   sessionManager,
   {
-    onUpdate: (snapshot) => broadcast(TransferChannels.update, snapshot),
-    onConflict: (prompt) => broadcast(TransferChannels.conflict, prompt),
+    onUpdate: (snapshot) => broadcast(ipcContract.transfer.onUpdate, snapshot),
+    onConflict: (prompt) => broadcast(ipcContract.transfer.onConflict, prompt),
     record: (job, request) => recordTransferHistory(job, request),
     onSettled: (id) => {
       for (const listener of settledListeners) listener(id);
@@ -69,18 +69,18 @@ export function enqueueCopy(
 
 export function registerTransferHandlers(): void {
   transferRateLimiter.setRate(speedLimitBytesPerSecond(getPreferences()));
-  handle(TransferChannels.enqueue, (request: TransferRequest) => enqueueCopy(request));
-  handle(TransferChannels.pause, (id: string) => transferQueue.pause(id));
-  handle(TransferChannels.resume, (id: string) => transferQueue.resume(id));
-  handle(TransferChannels.cancel, (id: string) => transferQueue.cancel(id));
-  handle(TransferChannels.pauseItem, (id: string, name: string) => transferQueue.pauseItem(id, name));
-  handle(TransferChannels.resumeItem, (id: string, name: string) => transferQueue.resumeItem(id, name));
-  handle(TransferChannels.cancelItem, (id: string, name: string) => transferQueue.cancelItem(id, name));
-  handle(TransferChannels.retry, (id: string) => transferQueue.retry(id));
-  handle(TransferChannels.remove, (id: string) => transferQueue.remove(id));
-  handle(TransferChannels.resolveConflict, (id: string, action: ConflictAction, applyToAll: boolean) =>
+  handle(ipcContract.transfer.enqueue, (request: TransferRequest) => enqueueCopy(request));
+  handle(ipcContract.transfer.pause, (id: string) => transferQueue.pause(id));
+  handle(ipcContract.transfer.resume, (id: string) => transferQueue.resume(id));
+  handle(ipcContract.transfer.cancel, (id: string) => transferQueue.cancel(id));
+  handle(ipcContract.transfer.pauseItem, (id: string, name: string) => transferQueue.pauseItem(id, name));
+  handle(ipcContract.transfer.resumeItem, (id: string, name: string) => transferQueue.resumeItem(id, name));
+  handle(ipcContract.transfer.cancelItem, (id: string, name: string) => transferQueue.cancelItem(id, name));
+  handle(ipcContract.transfer.retry, (id: string) => transferQueue.retry(id));
+  handle(ipcContract.transfer.remove, (id: string) => transferQueue.remove(id));
+  handle(ipcContract.transfer.resolveConflict, (id: string, action: ConflictAction, applyToAll: boolean) =>
     transferQueue.resolveConflict(id, action, applyToAll),
   );
-  handle(TransferChannels.snapshots, () => transferQueue.snapshots());
-  handle(TransferChannels.localDropIdentity, (paths: string[], destDir: string) => localDropIdentity(paths, destDir));
+  handle(ipcContract.transfer.snapshots, () => transferQueue.snapshots());
+  handle(ipcContract.transfer.localDropIdentity, (paths: string[], destDir: string) => localDropIdentity(paths, destDir));
 }

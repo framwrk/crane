@@ -1,9 +1,9 @@
 import { Readable } from "node:stream";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
-import { TransferChannels } from "../src/shared/ipc/ipc.constants";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
+import { ipcContract } from "../src/shared/ipc/ipc-contract";
 import { join } from "node:path";
 import { mock } from "bun:test";
 import { tmpdir } from "node:os";
@@ -34,7 +34,7 @@ const { broadcast } = await import("../src/main/utils/broadcast");
 
 const mode = process.argv[2];
 if (mode === "destroyed" || mode === "send") {
-  const payload = { id: "transfer" };
+  const payload = { id: "transfer" } as TransferJobSnapshot;
   const deliveries: unknown[][] = [];
   const skippedCalls: string[] = [];
   const failedSends: string[] = [];
@@ -63,13 +63,13 @@ if (mode === "destroyed" || mode === "send") {
     });
     windows = [failed, closing, healthy];
   }
-  assert.doesNotThrow(() => broadcast(TransferChannels.update, payload));
+  assert.doesNotThrow(() => broadcast(ipcContract.transfer.onUpdate, payload));
   assert.deepEqual(skippedCalls, [], "destroyed recipients must be skipped before access or send");
   assert.deepEqual(failedSends, mode === "send" ? ["send failed", "window closed"] : []);
-  assert.deepEqual(deliveries, [[TransferChannels.update, payload]]);
+  assert.deepEqual(deliveries, [[ipcContract.transfer.onUpdate.channel, payload]]);
   assert.equal(deliveries[0][1], payload, "the payload must be forwarded unchanged");
   windows = [];
-  assert.doesNotThrow(() => broadcast(TransferChannels.update, payload));
+  assert.doesNotThrow(() => broadcast(ipcContract.transfer.onUpdate, payload));
 } else if (mode === "transfer") {
   const { TransferQueue } = await import("../src/main/services/transfer/transfer-queue");
   const { makeEndpoint } = await import("../src/main/services/transfer/transfer-endpoint");
@@ -86,7 +86,7 @@ if (mode === "destroyed" || mode === "send") {
   const completed = Promise.withResolvers<TransferJobSnapshot>();
   const gates = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
   const original = window((channel, payload) => {
-    if (channel === TransferChannels.conflict) {
+    if (channel === ipcContract.transfer.onConflict.channel) {
       conflictSends++;
       throw new Error("conflict delivery failed");
     }
@@ -106,7 +106,7 @@ if (mode === "destroyed" || mode === "send") {
     sessions,
     {
       onUpdate: (snapshot) => {
-        broadcast(TransferChannels.update, snapshot);
+        broadcast(ipcContract.transfer.onUpdate, snapshot);
         if (phase === "closing") {
           phase = "closed";
           gates[0].resolve();
@@ -120,7 +120,7 @@ if (mode === "destroyed" || mode === "send") {
         }
       },
       onConflict: (prompt) => {
-        broadcast(TransferChannels.conflict, prompt);
+        broadcast(ipcContract.transfer.onConflict, prompt);
         queue.resolveConflict(prompt.jobId, "replace", true);
       },
       record: (snapshot) => completed.resolve(snapshot),

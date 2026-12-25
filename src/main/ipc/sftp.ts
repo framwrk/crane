@@ -1,7 +1,6 @@
 import * as hostKeys from "../services/sftp/host-key-store";
 import { BrowserWindow, dialog } from "electron";
 import type { ConnectProfile, HostKeyPrompt } from "@shared/sftp/sftp.types";
-import { EditChannels, FolderSizeChannels, HostKeyChannels, SftpChannels, UiChannels } from "@shared/ipc/ipc.constants";
 import { type HostKeyDecisionInput, SessionManager } from "../services/sftp/session-manager";
 import type { PreviewData, SizeTarget } from "@shared/fs/fs.types";
 import { EditSessions } from "../services/edit-sessions";
@@ -12,12 +11,13 @@ import type { SessionStatusEvent } from "@shared/sftp/sftp.types";
 import { broadcast } from "../utils/broadcast";
 import { getPreferences } from "../services/prefs-store";
 import { handle } from "./handle";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import { log } from "../services/logger";
 import { randomUUID } from "crypto";
 
 const hostKeyPrompter = new HostKeyPrompter({
   getWindows: () => BrowserWindow.getAllWindows(),
-  channel: HostKeyChannels.verify,
+  channel: ipcContract.hostKeys.onVerify.channel,
   log: (message) => log("warn", message),
 });
 
@@ -54,7 +54,7 @@ export const sessionManager = new SessionManager(
   {
     verifyHostKey,
     onStatus: (event) => {
-      broadcast(SftpChannels.status, event);
+      broadcast(ipcContract.sftp.onStatus, event);
       for (const listener of statusListeners) listener(event);
     },
   },
@@ -73,7 +73,7 @@ onSessionStatus((event) => {
 
 export const editSessions = new EditSessions(
   sessionManager,
-  (event) => broadcast(EditChannels.event, event),
+  (event) => broadcast(ipcContract.edit.onEvent, event),
   () => {
     const prefs = getPreferences();
     return {
@@ -82,7 +82,7 @@ export const editSessions = new EditSessions(
       uploadTimeoutMs: prefs.editorUploadTimeoutMs,
     };
   },
-  (notice) => broadcast(EditChannels.recoveredNoticeChanged, notice),
+  (notice) => broadcast(ipcContract.edit.onRecoveredNotice, notice),
 );
 
 onSessionStatus((event) => {
@@ -90,24 +90,24 @@ onSessionStatus((event) => {
 });
 
 export function registerSftpHandlers(): void {
-  handle(SftpChannels.connect, (profile: ConnectProfile, attemptId?: string) => sessionManager.connect(profile, attemptId));
-  handle(SftpChannels.cancelConnect, (attemptId: string) => sessionManager.cancelConnect(attemptId));
-  handle(SftpChannels.disconnect, async (sessionId: string) => {
+  handle(ipcContract.sftp.connect, (profile: ConnectProfile, attemptId?: string) => sessionManager.connect(profile, attemptId));
+  handle(ipcContract.sftp.cancelConnect, (attemptId: string) => sessionManager.cancelConnect(attemptId));
+  handle(ipcContract.sftp.disconnect, async (sessionId: string) => {
     // Never upload on the way out: abort and keep the edited file instead.
     await editSessions.closeSession(sessionId);
     sessionManager.disconnect(sessionId);
   });
-  handle(SftpChannels.reconnect, (sessionId: string) => sessionManager.reconnectNow(sessionId));
-  handle(SftpChannels.list, (sessionId: string, dirPath: string) => remoteFiles.list(sessionId, dirPath));
-  handle(SftpChannels.mkdirUnique, (sessionId: string, dirPath: string) => remoteFiles.mkdirUnique(sessionId, dirPath));
-  handle(SftpChannels.rename, (sessionId: string, from: string, to: string) => remoteFiles.rename(sessionId, from, to));
-  handle(SftpChannels.remove, async (sessionId: string, paths: string[]) => {
+  handle(ipcContract.sftp.reconnect, (sessionId: string) => sessionManager.reconnectNow(sessionId));
+  handle(ipcContract.sftp.list, (sessionId: string, dirPath: string) => remoteFiles.list(sessionId, dirPath));
+  handle(ipcContract.sftp.mkdirUnique, (sessionId: string, dirPath: string) => remoteFiles.mkdirUnique(sessionId, dirPath));
+  handle(ipcContract.sftp.rename, (sessionId: string, from: string, to: string) => remoteFiles.rename(sessionId, from, to));
+  handle(ipcContract.sftp.remove, async (sessionId: string, paths: string[]) => {
     for (const p of paths) {
       await remoteFiles.remove(sessionId, p);
     }
   });
-  handle(SftpChannels.chmod, (sessionId: string, p: string, mode: number) => remoteFiles.chmod(sessionId, p, mode));
-  handle(SftpChannels.readPreview, async (sessionId: string, p: string, maxBytes: number): Promise<PreviewData> => {
+  handle(ipcContract.sftp.chmod, (sessionId: string, p: string, mode: number) => remoteFiles.chmod(sessionId, p, mode));
+  handle(ipcContract.sftp.readPreview, async (sessionId: string, p: string, maxBytes: number): Promise<PreviewData> => {
     const entry = await remoteFiles.stat(sessionId, p);
     const buf = await remoteFiles.readBytes(sessionId, p, maxBytes);
     return {
@@ -116,17 +116,17 @@ export function registerSftpHandlers(): void {
       truncated: buf.length < entry.size,
     };
   });
-  handle(FolderSizeChannels.get, (target: SizeTarget, p: string) => folderSizes.get(target, p));
-  handle(FolderSizeChannels.cancel, (target: SizeTarget, p: string) => folderSizes.cancel(target, p));
-  handle(FolderSizeChannels.invalidate, (target: SizeTarget, p: string) => folderSizes.invalidate(target, p));
-  handle(EditChannels.open, (sessionId: string, remotePath: string) => editSessions.open(sessionId, remotePath));
-  handle(EditChannels.recoveredNotice, () => editSessions.recoveredNotice());
-  handle(EditChannels.revealRecovered, () => editSessions.revealRecovered());
-  handle(EditChannels.dismissRecovered, (ids: string[]) => editSessions.dismissRecovered(ids));
-  handle(HostKeyChannels.respond, (requestId: string, trust: boolean) => {
+  handle(ipcContract.folderSize.get, (target: SizeTarget, p: string) => folderSizes.get(target, p));
+  handle(ipcContract.folderSize.cancel, (target: SizeTarget, p: string) => folderSizes.cancel(target, p));
+  handle(ipcContract.folderSize.invalidate, (target: SizeTarget, p: string) => folderSizes.invalidate(target, p));
+  handle(ipcContract.edit.open, (sessionId: string, remotePath: string) => editSessions.open(sessionId, remotePath));
+  handle(ipcContract.edit.recoveredNotice, () => editSessions.recoveredNotice());
+  handle(ipcContract.edit.revealRecovered, () => editSessions.revealRecovered());
+  handle(ipcContract.edit.dismissRecovered, (ids: string[]) => editSessions.dismissRecovered(ids));
+  handle(ipcContract.hostKeys.respond, (requestId: string, trust: boolean) => {
     hostKeyPrompter.respond(requestId, trust);
   });
-  handle(UiChannels.pickFile, async (title: string): Promise<string | null> => {
+  handle(ipcContract.ui.pickFile, async (title: string): Promise<string | null> => {
     const win = BrowserWindow.getAllWindows()[0];
     const result = await dialog.showOpenDialog(win, {
       title,
