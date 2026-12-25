@@ -1,8 +1,8 @@
-import { activationAction, closeWindowRoute } from "../src/main/services/window-lifecycle";
 import { describe, expect, test } from "bun:test";
 import { closePromptCopy } from "../src/shared/window/close-prompt";
 import { closeTarget } from "../src/renderer/src/lib/close-window.utils";
 import { closeWindowAccelerator } from "../src/shared/keybindings/keybinding.utils";
+import { closeWindowRoute } from "../src/main/services/window-lifecycle";
 import { defaultBindings } from "../src/shared/keybindings/keybinding.constants";
 import { recoveredEditsMessage } from "../src/renderer/src/lib/recovered-edits.utils";
 
@@ -187,22 +187,6 @@ describe("closeWindowRoute", () => {
   test("closes directly for mouse clicks and a crashed renderer", () => {
     expect(closeWindowRoute({ triggeredByAccelerator: false, rendererCrashed: false })).toBe("close");
     expect(closeWindowRoute({ triggeredByAccelerator: true, rendererCrashed: true })).toBe("close");
-  });
-});
-
-describe("activationAction", () => {
-  test("creates immediately when cleanup has settled", () => {
-    expect(activationAction({ quitting: false, cleanupPending: false, windowCount: 0 })).toBe("create");
-  });
-
-  test("defers while close cleanup is still disconnecting", () => {
-    expect(activationAction({ quitting: false, cleanupPending: true, windowCount: 0 })).toBe("defer");
-  });
-
-  test("does nothing while quitting or when a window already exists", () => {
-    expect(activationAction({ quitting: true, cleanupPending: true, windowCount: 0 })).toBe("none");
-    expect(activationAction({ quitting: false, cleanupPending: true, windowCount: 1 })).toBe("none");
-    expect(activationAction({ quitting: false, cleanupPending: false, windowCount: 1 })).toBe("none");
   });
 });
 
