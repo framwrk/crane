@@ -50,6 +50,10 @@ export async function statSmbOrNull(connection: SmbConnection, p: string): Promi
   }
 }
 
+export async function mkdirSmb(connection: SmbConnection, p: string): Promise<void> {
+  await connection.run((client) => client.mkdir(connection.path(p)));
+}
+
 export async function removeSmb(connection: SmbConnection, p: string): Promise<void> {
   const entry = await statSmb(connection, p);
   if (entry.path === "/") throw smbError("EINVAL", "Cannot delete the share root");
@@ -113,7 +117,7 @@ export class SmbFiles implements RemoteFileAdapter {
   }
 
   mkdir(p: string): Promise<void> {
-    return this.run((connection) => connection.run((client) => client.mkdir(connection.path(p))));
+    return this.run((connection) => mkdirSmb(connection, p));
   }
 
   rename(from: string, to: string): Promise<void> {

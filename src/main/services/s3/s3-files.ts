@@ -7,19 +7,15 @@ import {
   readObjectBytes,
   removePath,
   renamePath,
+  s3Entry,
   statKey,
   sumPrefixBytes,
 } from "./s3-ops";
-import { S3_DIR_MODE, S3_FILE_MODE, normalizePath } from "./s3-path";
 import { normalizeS3Error, publicS3Error } from "./s3-client";
 import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
 import type { SessionManager } from "../sftp/session-manager";
+import { normalizePath } from "./s3-path";
 import { remoteError } from "../remote-files/remote-files.utils";
-
-function dirEntry(path: string): Entry {
-  const name = path === "/" ? "/" : path.slice(path.lastIndexOf("/") + 1);
-  return { name, path, kind: "dir", size: 0, mtimeMs: 0, mode: S3_DIR_MODE, hidden: name.startsWith(".") };
-}
 
 export class S3Files implements RemoteFileAdapter {
   constructor(
@@ -50,21 +46,7 @@ export class S3Files implements RemoteFileAdapter {
   }
 
   async stat(p: string): Promise<Entry> {
-    return this.run(async (client, target) => {
-      const stat = await statKey(client, target, p);
-      const path = normalizePath(p);
-      if (stat.kind === "dir") return { ...dirEntry(path), mtimeMs: stat.mtimeMs };
-      const name = path.slice(path.lastIndexOf("/") + 1);
-      return {
-        name,
-        path,
-        kind: "file",
-        size: stat.size,
-        mtimeMs: stat.mtimeMs,
-        mode: S3_FILE_MODE,
-        hidden: name.startsWith("."),
-      };
-    });
+    return this.run(async (client, target) => s3Entry(normalizePath(p), await statKey(client, target, p)));
   }
 
   async mkdir(p: string): Promise<void> {

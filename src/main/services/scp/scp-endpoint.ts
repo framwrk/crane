@@ -7,7 +7,6 @@ import type {
   WriteOptions,
 } from "../transfer/transfer-endpoint";
 import {
-  type RawStat,
   chmodScript,
   copyFileScript,
   mkdirpScript,
@@ -16,24 +15,14 @@ import {
   scpError,
   touchScript,
 } from "./scp-shell";
-import { isDirMode, isSymlinkMode } from "../../utils/file-mode";
 import { listScp, statScpOrNull } from "./scp-files";
 import type { Readable } from "stream";
 import type { ScpConnection } from "./scp-client";
 import type { SessionManager } from "../sftp/session-manager";
+import { endpointStat } from "../transfer/transfer-endpoint.utils";
 
 const META_TIMEOUT_MS = 20_000;
 const COPY_TIMEOUT_MS = 120_000;
-
-function statFrom(stat: Pick<RawStat, "mode" | "size" | "mtimeMs">): EndpointStat {
-  return {
-    size: stat.size,
-    mtimeMs: stat.mtimeMs,
-    mode: stat.mode,
-    isDir: isDirMode(stat.mode),
-    isSymlink: isSymlinkMode(stat.mode),
-  };
-}
 
 /** SCP has no offsets: every transfer streams the whole file, so retries restart at byte 0. */
 export class ScpEndpoint implements TransferEndpoint {
@@ -56,11 +45,11 @@ export class ScpEndpoint implements TransferEndpoint {
 
   async statOrNull(p: string): Promise<EndpointStat | null> {
     const stat = await statScpOrNull(this.connection, p, META_TIMEOUT_MS);
-    return stat ? statFrom(stat) : null;
+    return stat && endpointStat(stat);
   }
 
   async listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]> {
-    return (await listScp(this.connection, dir, META_TIMEOUT_MS)).map(({ name, stat }) => ({ name, stat: statFrom(stat) }));
+    return (await listScp(this.connection, dir, META_TIMEOUT_MS)).map(({ name, stat }) => ({ name, stat: endpointStat(stat) }));
   }
 
   async mkdirp(p: string): Promise<void> {
