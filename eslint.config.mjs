@@ -82,6 +82,7 @@ export default defineConfig(
       "src/main/services/smb/smb-endpoint.ts",
       "src/main/services/smb/smb.service.ts",
       "src/main/services/ssh/terminal-sessions.ts",
+      "src/main/services/transfer/file-copy.ts",
       "src/main/services/transfer/transfer-queue.ts",
       "src/main/services/webdav/webdav-client.ts",
       "src/main/services/webdav/webdav-endpoint.ts",

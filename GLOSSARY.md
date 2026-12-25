@@ -26,6 +26,10 @@ _Avoid_: Panel, side, column
 The single list of copy jobs between this Mac and servers, or between two servers, shared by the user and every **Agent**.
 _Avoid_: Downloads, job list
 
+**Staging file**:
+The hidden `.crane-part` file a copy is written to, in the same folder as its destination, before it is renamed into place.
+_Avoid_: Temporary file, temp file
+
 ## Agents
 
 **Agent access**:
