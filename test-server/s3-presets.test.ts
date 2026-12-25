@@ -86,7 +86,7 @@ test("B2 uploads and copies send no optional checksum headers to the derived end
   const { client, sent } = recordingB2Client();
   const sessions = {
     s3Session: () => ({ client, target: { bucket: "backups", location: locationFor() } }),
-    noteS3Failure: () => {},
+    noteFailure: () => {},
   } as unknown as SessionManager;
   const stream = await new S3Endpoint(sessions, "session-1").createWriteStream("/a.txt");
   await new Promise<void>((resolve, reject) => {

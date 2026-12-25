@@ -50,7 +50,7 @@ const target = { bucket: config.bucket, location: locationFor("") };
 
 const sessions = {
   s3Session: () => ({ client, target }),
-  noteS3Failure: () => {},
+  noteFailure: () => {},
 } as unknown as SessionManager;
 const endpoint = new S3Endpoint(sessions, "s3-check");
 

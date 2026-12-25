@@ -152,9 +152,9 @@ try {
   step("rename refuses to overwrite, renames otherwise; chmod reports ENOTSUP");
 
   const internal = sessions as unknown as {
-    sessions: Map<string, { smb: { client: { conn: { transport: { socket: { destroy(): void } } } } } | null }>;
+    sessions: Map<string, { adapter: { smb: { client: { conn: { transport: { socket: { destroy(): void } } } } } } }>;
   };
-  internal.sessions.get(sessionId)!.smb!.client.conn.transport.socket.destroy();
+  internal.sessions.get(sessionId)!.adapter.smb.client.conn.transport.socket.destroy();
   const deadline = Date.now() + 15_000;
   while (sessions.status(sessionId) !== "connected" || !statuses.some((event) => event.status === "reconnecting")) {
     if (Date.now() > deadline) throw new Error(`No reconnect: ${JSON.stringify(statuses.slice(-3))}`);

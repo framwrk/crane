@@ -76,7 +76,7 @@ export class S3Endpoint implements TransferEndpoint {
       return await fn(client, target);
     } catch (err) {
       const normalized = normalizeS3Error(err);
-      this.sessions.noteS3Failure(this.sessionId, normalized);
+      this.sessions.noteFailure(this.sessionId, normalized);
       throw publicS3Error(normalized);
     }
   }
@@ -166,7 +166,7 @@ export class S3Endpoint implements TransferEndpoint {
       body.on("error", (err) => {
         if (output.destroyed) return;
         const normalized = normalizeS3Error(err);
-        this.sessions.noteS3Failure(this.sessionId, normalized);
+        this.sessions.noteFailure(this.sessionId, normalized);
         output.destroy(publicS3Error(normalized));
       });
       output.once("close", () => {
@@ -181,7 +181,7 @@ export class S3Endpoint implements TransferEndpoint {
       return output;
     } catch (err) {
       const normalized = normalizeS3Error(err);
-      this.sessions.noteS3Failure(this.sessionId, normalized);
+      this.sessions.noteFailure(this.sessionId, normalized);
       throw publicS3Error(normalized);
     }
   }
@@ -238,7 +238,7 @@ export class S3Endpoint implements TransferEndpoint {
             settled = true;
             options.signal?.removeEventListener("abort", abort);
             const normalized = normalizeS3Error(err);
-            sessions.noteS3Failure(sessionId, normalized);
+            sessions.noteFailure(sessionId, normalized);
             callback(publicS3Error(normalized));
           },
         );

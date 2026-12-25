@@ -33,7 +33,7 @@ export class S3Files implements RemoteFileAdapter {
       return await fn(client, target);
     } catch (err) {
       const normalized = normalizeS3Error(err);
-      this.sessions.noteS3Failure(this.sessionId, normalized);
+      this.sessions.noteFailure(this.sessionId, normalized);
       throw publicS3Error(normalized);
     }
   }

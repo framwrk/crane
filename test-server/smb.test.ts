@@ -31,7 +31,7 @@ function harness(): {
   const sessions = {
     protocol: () => "smb",
     smbConnection: () => connection,
-    noteSmbFailure: (_id: string, err: unknown) => failures.push(err),
+    noteFailure: (_id: string, err: unknown) => failures.push(err),
   } as unknown as SessionManager;
   return { fake, connection, socket, failures, sessions };
 }

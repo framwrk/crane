@@ -49,8 +49,8 @@ const queue = new TransferQueue(
           }
           await new Promise((resolve) => setTimeout(resolve, 2000));
           if (process.env.CRANE_TEST_DISCONNECT === "1") {
-            const internal = sessions as unknown as { sessions: Map<string, { client: { destroy(): void } }> };
-            internal.sessions.get(activeSessionId)!.client.destroy();
+            const internal = sessions as unknown as { sessions: Map<string, { adapter: { client: { destroy(): void } } }> };
+            internal.sessions.get(activeSessionId)!.adapter.client.destroy();
             await new Promise((resolve) => setTimeout(resolve, 50));
           }
           throw Object.assign(new Error("Injected connection reset after checkpoint"), { code: "ECONNRESET" });

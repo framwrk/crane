@@ -587,7 +587,7 @@ describe("S3 copyFile and bounded multipart UploadPartCopy", () => {
       protocol: () => "s3",
       transferConcurrency: () => 2,
       s3Session: () => ({ client, target: { bucket: "test-bucket", location: locationFor("") } }),
-      noteS3Failure: () => {},
+      noteFailure: () => {},
     } as unknown as SessionManager;
 
     const uploadCalls: string[] = [];
