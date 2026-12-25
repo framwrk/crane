@@ -1,10 +1,10 @@
+import { type CopyOutcome, CopyStoppedError, CopyTimeoutError, FileCopy } from "./transfer/file-copy";
 import { type TransferEndpoint, makeEndpoint } from "./transfer/transfer-endpoint";
 import { app, shell } from "electron";
 import { createHash, randomUUID } from "crypto";
 import { createReadStream, createWriteStream, promises as fs, linkSync, statSync, unlinkSync } from "fs";
 import { dirname, isAbsolute, join, relative, sep } from "path";
 import type { FileHandle } from "fs/promises";
-import { PART_SUFFIX } from "@shared/transfer/transfer.constants";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { SessionManager } from "./sftp/session-manager";
 import { Transform } from "stream";
@@ -189,6 +189,14 @@ function countingHash(): { transform: Transform; digest: () => { size: number; h
     transform,
     digest: () => ({ size, hash: hash.digest("hex") }),
   };
+}
+
+/** The message shown when an upload fails. */
+function uploadFailure(error: Error, signal: AbortSignal): string {
+  if (error instanceof CopyStoppedError) return error.commitIssued ? "Upload commit outcome unknown" : "Upload canceled";
+  if (error instanceof CopyTimeoutError) return "Edit upload timed out";
+  if (error === signal.reason) return "The operation was aborted";
+  return error.message;
 }
 
 function parseEntry(value: unknown): EditEntry | null {
@@ -494,53 +502,28 @@ export class EditSessions {
     }
     edit.uploading = true;
     const revision = edit.revision;
-    const remoteDir = edit.remotePath.slice(0, edit.remotePath.lastIndexOf("/") + 1);
-    const partPath = `${remoteDir}.crane-${randomUUID()}${PART_SUFFIX}`;
     const abort = new AbortController();
     edit.abort = abort;
-    let stallTimer: NodeJS.Timeout | undefined;
     const before = await this.statOf(edit.localPath);
     try {
-      // Race the pipeline as well as aborting it: a dead channel may never
-      // settle even after the signal is aborted.
-      const stalled = new Promise<never>((_, reject) => {
-        stallTimer = setTimeout(() => {
-          abort.abort();
-          reject(Object.assign(new Error("Edit upload timed out"), { code: "ETIMEDOUT" }));
-        }, this.uploadTimeoutMs);
-      });
-      const streamed = await Promise.race([this.streamUpload(edit, partPath, abort.signal), stalled]);
-      if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
-      await edit.endpoint.setMeta(partPath, { mtimeMs: Date.now(), mode: edit.remoteMode });
-      if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
-      // The commit may replace the server copy with bytes this file no longer
-      // holds. Clear the baseline first so a mismatch stays kept.
-      await this.setBaseline(edit.id, null);
-      if (edit.closed || abort.signal.aborted) throw new Error("Upload canceled");
-      await edit.endpoint.renameReplacing(partPath, edit.remotePath, { signal: abort.signal });
-      // The rename may already have landed when the abort raced it. Treat the
-      // result as unknown and keep the folder rather than claiming the save
-      // was uploaded.
-      if (edit.closed || abort.signal.aborted) throw new Error("Upload commit outcome unknown");
-      if (before) {
-        await this.recordCommittedBaseline(edit, before, streamed).catch((err) => {
-          log("edit upload", `could not record the baseline for ${edit.remotePath}: ${(err as Error).message}`);
-        });
-      }
-      edit.uploadedRevision = Math.max(edit.uploadedRevision, revision);
-      this.notify({ kind: "uploaded", remotePath: edit.remotePath, localPath: edit.localPath });
-    } catch (err) {
-      await edit.endpoint.removeFile(partPath).catch(() => {});
-      if (!edit.closed) {
+      const outcome = await this.copyToServer(edit, abort.signal);
+      if (outcome.status === "copied") {
+        if (before && outcome.content) {
+          await this.recordCommittedBaseline(edit, before, outcome.content).catch((err) => {
+            log("edit upload", `could not record the baseline for ${edit.remotePath}: ${(err as Error).message}`);
+          });
+        }
+        edit.uploadedRevision = Math.max(edit.uploadedRevision, revision);
+        this.notify({ kind: "uploaded", remotePath: edit.remotePath, localPath: edit.localPath });
+      } else if (outcome.status === "failed" && !edit.closed) {
         this.notify({
           kind: "error",
           remotePath: edit.remotePath,
           localPath: edit.localPath,
-          message: (err as Error).message,
+          message: uploadFailure(outcome.error, abort.signal),
         });
       }
     } finally {
-      if (stallTimer) clearTimeout(stallTimer);
       edit.abort = null;
       edit.uploading = false;
       for (const wake of edit.uploadWaiters.splice(0)) wake();
@@ -549,6 +532,39 @@ export class EditSessions {
         this.scheduleUpload(edit, edit.pendingSize, edit.pendingMtimeMs);
       }
     }
+  }
+
+  /**
+   * Closing an edit aborts the signal, so a closed edit is never committed. An
+   * abort that raced the final rename fails with an unknown outcome, which
+   * keeps the folder rather than claiming the save was uploaded.
+   */
+  private copyToServer(edit: EditSession, signal: AbortSignal): Promise<CopyOutcome> {
+    const { sessionId, localPath, remotePath, remoteMode } = edit;
+    const timeoutMs = this.uploadTimeoutMs;
+    const copy = new FileCopy({
+      label: edit.fileName,
+      from: { endpoint: makeEndpoint(this.sessions, { kind: "local" }), ref: { kind: "local" } },
+      to: { endpoint: edit.endpoint, ref: { kind: "sftp", sessionId } },
+      source: {
+        kind: "live",
+        path: localPath,
+        mode: remoteMode,
+        size: async () => {
+          const { size } = await fs.stat(localPath);
+          this.options().beforeUploadRead?.(localPath);
+          return size;
+        },
+      },
+      finalPath: remotePath,
+      timeoutMs: () => timeoutMs,
+      hooks: {
+        // The commit may replace the server copy with bytes this file no longer
+        // holds. Clear the baseline first so a mismatch stays kept.
+        beforeCommit: () => this.setBaseline(edit.id, null),
+      },
+    });
+    return copy.run(signal);
   }
 
   /**
@@ -573,20 +589,6 @@ export class EditSessions {
       const item = manifest.items.find((candidate) => candidate.id === id);
       if (item) item.baseline = baseline;
     });
-  }
-
-  private async streamUpload(
-    edit: EditSession,
-    partPath: string,
-    signal: AbortSignal,
-  ): Promise<{ size: number; hash: string }> {
-    const { size } = await fs.stat(edit.localPath);
-    this.options().beforeUploadRead?.(edit.localPath);
-    const src = createReadStream(edit.localPath);
-    const dst = await edit.endpoint.createWriteStream(partPath, edit.remoteMode, { signal, size });
-    const meter = countingHash();
-    await pipeline(src, meter.transform, dst, { signal });
-    return meter.digest();
   }
 
   /** Edited files whose latest local save has not reached the server yet. */
