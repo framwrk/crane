@@ -1,5 +1,6 @@
 import type { AgentPrompt, AgentPromptAnswer, AgentStatus, PaneReport } from "@shared/agent/agent.types";
 import type { PaneId, PaneState } from "./pane.store";
+import { defineDialog } from "./modal.store";
 import { loadFavorites } from "./favorite.store";
 import { useSyncExternalStore } from "react";
 
@@ -26,6 +27,9 @@ function subscribe(listener: () => void): () => void {
 export function useAgentState(): AgentUiState {
   return useSyncExternalStore(subscribe, () => state);
 }
+
+/** An agent waits on the user: allow a change, or enter a one-time password. */
+export const agentPromptDialog = defineDialog(subscribe, () => state.prompts.length > 0);
 
 export function getAgentState(): AgentUiState {
   return state;

@@ -1,6 +1,7 @@
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { setClosePrompt, useAppState } from "@/store/pane.store";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { closeWindowDialog, setClosePrompt, useAppState } from "@/store/pane.store";
 import { Button } from "@/components/ui/button";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { closePromptCopy } from "@shared/window/close-prompt";
 
 /**
@@ -27,8 +28,8 @@ export function CloseWindowDialog(): React.JSX.Element | null {
   };
 
   return (
-    <Dialog
-      open
+    <ModalDialog
+      dialog={closeWindowDialog}
       onOpenChange={(open) => !open && cancel()}
     >
       <DialogContent
@@ -61,6 +62,6 @@ export function CloseWindowDialog(): React.JSX.Element | null {
           </div>
         </div>
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

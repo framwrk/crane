@@ -1,8 +1,9 @@
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { closeQuickConnect, useAppState } from "@/store/pane.store";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { closeQuickConnect, connectDialog, useAppState } from "@/store/pane.store";
 import { Button } from "@/components/ui/button";
 import { ConnectForm } from "./ConnectForm";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { XIcon } from "lucide-react";
 
 /**
@@ -14,8 +15,8 @@ export function ConnectDialog(): React.JSX.Element {
   const prefill = app.quickConnectPrefill;
 
   return (
-    <Dialog
-      open={app.quickConnectOpen}
+    <ModalDialog
+      dialog={connectDialog}
       onOpenChange={(open) => {
         if (!open) closeQuickConnect();
       }}
@@ -53,6 +54,6 @@ export function ConnectDialog(): React.JSX.Element {
           <XIcon className="size-3.5" />
         </DialogPrimitive.Close>
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

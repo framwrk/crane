@@ -1,7 +1,8 @@
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cancelReplacePane, confirmReplacePane } from "@/store/local-pane.store";
+import { replacePaneDialog, useAppState } from "@/store/pane.store";
 import { Button } from "@/components/ui/button";
-import { useAppState } from "@/store/pane.store";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 
 /**
  * Ask before a Local pane replaces a connected server. Cancel is the default
@@ -13,8 +14,8 @@ export function ReplacePaneDialog(): React.JSX.Element | null {
   const location = replacePanePrompt.locationName ? `${replacePanePrompt.locationName} on this Mac` : "Home on this Mac";
 
   return (
-    <Dialog
-      open
+    <ModalDialog
+      dialog={replacePaneDialog}
       onOpenChange={(open) => !open && cancelReplacePane()}
     >
       <DialogContent
@@ -45,6 +46,6 @@ export function ReplacePaneDialog(): React.JSX.Element | null {
           </div>
         </div>
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

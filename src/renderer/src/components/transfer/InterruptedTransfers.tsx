@@ -1,4 +1,4 @@
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type {
   InterruptedTransfer,
   RecoveryDecision,
@@ -11,6 +11,7 @@ import {
   discardInterrupted,
   forgetInterrupted,
   recoveryDecisionsComplete,
+  recoveryDialog,
   recoveryProblemText,
   resumeReviewed,
   retryInterruptedCleanup,
@@ -23,6 +24,7 @@ import { endpointLabel, recordedProgressText } from "@/lib/transfer-recovery.uti
 import { Button } from "@/components/ui/button";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import { Input } from "@/components/ui/input";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { formatBytes } from "@/lib/format.utils";
 import { recoveryBlockMessage } from "@shared/transfer/transfer-recovery.utils";
 import { useAppState } from "@/store/pane.store";
@@ -473,8 +475,8 @@ export function RecoveryDialog(): React.JSX.Element | null {
         ? `Resume “${jobTitle(job.names)}”`
         : "Resume transfer";
   return (
-    <Dialog
-      open
+    <ModalDialog
+      dialog={recoveryDialog}
       onOpenChange={(open) => !open && dialog.phase.kind !== "resuming" && closeRecoveryDialog()}
     >
       <DialogContent
@@ -489,6 +491,6 @@ export function RecoveryDialog(): React.JSX.Element | null {
           job={job}
         />
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

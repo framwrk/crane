@@ -1,14 +1,15 @@
 import { AlertTriangle, Star } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { bookmarkConnectionName, bookmarkProblem, endpointText } from "@/lib/bookmark.utils";
+import { bookmarkDialog, setBookmarkDialog, useAppState } from "@/store/pane.store";
 import { saveBookmarkEdit, saveNewBookmark } from "@/store/bookmark.store";
-import { setBookmarkDialog, useAppState } from "@/store/pane.store";
 import { useId, useRef, useState } from "react";
 import { BOOKMARK_LABEL_MAX } from "@shared/bookmark/bookmark.utils";
 import { Button } from "@/components/ui/button";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import { Input } from "@/components/ui/input";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { cn } from "@/lib/utils";
 import { connectionIdentityFromFavorite } from "@shared/favorite/favorite.utils";
 import { paneHostLabel } from "@/lib/pane-host.utils";
@@ -282,8 +283,8 @@ export function BookmarkDialog(): React.JSX.Element {
   const key = request ? (request.mode === "edit" ? request.bookmarkId : `${request.paneId}:${request.path}`) : "closed";
 
   return (
-    <Dialog
-      open={request !== null}
+    <ModalDialog
+      dialog={bookmarkDialog}
       onOpenChange={(open) => {
         if (!open) close();
       }}
@@ -291,6 +292,6 @@ export function BookmarkDialog(): React.JSX.Element {
       <DialogContent className="gap-4 sm:max-w-[440px]">
         <BookmarkForm key={key} />
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }
