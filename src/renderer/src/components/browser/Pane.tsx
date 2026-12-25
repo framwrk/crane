@@ -44,6 +44,7 @@ import { requestComparePane } from "@/store/comparison.store";
 import { resolveGoToPath } from "@/lib/goto.utils";
 import { toggleTerminal } from "@/store/terminal.store";
 import { useKeybindings } from "@/store/keybinding.store";
+import { usePreferences } from "@/store/preferences.store";
 import { visibleEntries } from "@/lib/entry.utils";
 import { volumeNameFor } from "@/lib/volume.utils";
 
@@ -198,28 +199,6 @@ function PaneIconButton({
 }
 
 type CrumbItem = { kind: "segment"; name: string; path: string; index: number } | { kind: "more"; count: number; from: number };
-
-/**
- * The pref is read here rather than mirrored into pane.store: only the path
- * row needs it, and the pane store has no preference surface of its own.
- */
-function useShowFolderIconsInPath(): boolean {
-  const [show, setShow] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    void window.crane.prefs.get().then((prefs) => {
-      if (active) setShow(prefs.showFolderIconsInPath ?? false);
-    });
-    const off = window.crane.prefs.onChange((prefs) => setShow(prefs.showFolderIconsInPath ?? false));
-    return () => {
-      active = false;
-      off();
-    };
-  }, []);
-
-  return show;
-}
 
 function useBreadcrumbFit(
   segments: { name: string; path: string }[],
@@ -483,13 +462,13 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
   const volumeName = volumeNameFor(pane.cwd, app.volumes);
   const terminalKey = bindings.effective["panels.toggleTerminal"];
   const terminalShortcut = terminalKey ? displayParts(terminalKey).join("") : "";
-  const showFolderIcons = useShowFolderIconsInPath();
+  const { showHidden, foldersFirst, showFolderIconsInPath: showFolderIcons } = usePreferences();
   const starRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
 
   const visible = useMemo(
-    () => visibleEntries(pane.entries, pane.sortKey, pane.sortDir, app.showHidden, app.foldersFirst),
-    [pane.entries, pane.sortKey, pane.sortDir, app.showHidden, app.foldersFirst],
+    () => visibleEntries(pane.entries, pane.sortKey, pane.sortDir, showHidden, foldersFirst),
+    [pane.entries, pane.sortKey, pane.sortDir, showHidden, foldersFirst],
   );
 
   const counts = useMemo(() => {

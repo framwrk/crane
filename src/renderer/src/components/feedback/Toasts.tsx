@@ -3,6 +3,7 @@ import { type Toast, dismissToast, useAppState } from "@/store/pane.store";
 import { RecoveredEditsNotice } from "@/components/feedback/RecoveredEditsNotice";
 import type { TransferPanelSide } from "@shared/prefs/prefs.types";
 import { cn } from "@/lib/utils";
+import { usePreferences } from "@/store/preferences.store";
 
 const TOAST_BOTTOM = "min(calc(0.75rem + var(--transfer-panel-clearance, 2rem)), calc(100% - 3.5rem - 10rem))";
 
@@ -71,7 +72,8 @@ export function ToastsView({
 }
 
 export function Toasts(): React.JSX.Element {
-  const { toasts, transferPanelSide } = useAppState();
+  const { toasts } = useAppState();
+  const { transferPanelSide } = usePreferences();
   return (
     <ToastsView
       side={transferPanelSide}

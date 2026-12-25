@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { isDirLike } from "@/lib/entry.utils";
 import { localPath } from "@shared/path/path.utils";
 import { permissionsNote } from "@shared/sftp/sftp.utils";
+import { usePreferences } from "@/store/preferences.store";
 
 const TEXT_EXTS = new Set([
   ".txt",
@@ -188,6 +189,7 @@ function Preview({
 
 export function Inspector(): React.JSX.Element | null {
   const app = useAppState();
+  const { previewMaxBytes } = usePreferences();
   const pane = app.panes[app.active];
   const entry = useMemo(() => {
     if (pane.view === "terminal") return null;
@@ -283,10 +285,10 @@ export function Inspector(): React.JSX.Element | null {
 
             {open && (
               <Preview
-                key={entry.path + entry.mtimeMs + app.previewMaxBytes}
+                key={entry.path + entry.mtimeMs + previewMaxBytes}
                 entry={entry}
                 backend={pane.backend}
-                maxBytes={app.previewMaxBytes}
+                maxBytes={previewMaxBytes}
               />
             )}
 

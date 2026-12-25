@@ -56,6 +56,7 @@ import { TransferPanel } from "@/components/transfer/TransferPanel";
 import { WhatsNewSheet } from "@/components/feedback/WhatsNewSheet";
 import { closeTarget } from "@/lib/close-window.utils";
 import { eventToKey } from "@shared/keybindings/keybinding.utils";
+import { getPreferences } from "@/store/preferences.store";
 import { initTerminalEvents } from "@/store/terminal.store";
 import { initTransferEvents } from "@/store/transfer.store";
 import { loadFavorites } from "@/store/favorite.store";
@@ -112,7 +113,8 @@ function handleKeyDown(e: KeyboardEvent): void {
   const id = state.active;
   const pane = state.panes[id];
   if (pane.view === "terminal") return;
-  const visible = visibleEntries(pane.entries, pane.sortKey, pane.sortDir, state.showHidden, state.foldersFirst);
+  const { showHidden, foldersFirst } = getPreferences();
+  const visible = visibleEntries(pane.entries, pane.sortKey, pane.sortDir, showHidden, foldersFirst);
 
   if (key === "up" || key === "down" || key === "shift+up" || key === "shift+down") {
     const extend = key.startsWith("shift+");
@@ -150,7 +152,7 @@ function handleKeyDown(e: KeyboardEvent): void {
       return;
     case "navigation.toggleHidden":
       e.preventDefault();
-      setShowHidden(!state.showHidden);
+      setShowHidden(!showHidden);
       return;
     case "files.rename":
       if (!key.split("+").includes("cmd") && pane.selected.size === 1) {

@@ -11,6 +11,7 @@ import {
 import { DEFAULT_PREFERENCES } from "../src/shared/prefs/prefs.constants";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import { favoriteContextMenu } from "../src/renderer/src/store/favorite.store";
+import { getPreferences } from "../src/renderer/src/store/preferences.store";
 
 let homeDirImpl: () => Promise<string> = async () => "/Users/tester";
 let knownFoldersImpl: () => Promise<Record<string, string>> = async () => ({
@@ -136,7 +137,7 @@ describe("Q25: Renderer IPC rejection handling", () => {
       throw new Error("prefs write failed");
     };
 
-    setShowHidden(!getState().showHidden);
+    setShowHidden(!getPreferences().showHidden);
     await flushMicrotasks();
 
     expect(getState().toasts.some((t) => t.kind === "error" && t.message.includes("prefs write failed"))).toBe(true);
