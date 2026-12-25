@@ -1,6 +1,6 @@
 import type { DirListing, Entry } from "@shared/fs/fs.types";
 import type { FileEntryWithStats, SFTPWrapper, Stats } from "ssh2";
-import { alreadyExists, joinRemote, remoteError, sumFolder } from "../remote-files/remote-files.utils";
+import { alreadyExists, joinRemote, sumFolder, withTimeout } from "../remote-files/remote-files.utils";
 import { isDirMode, kindFromMode } from "../../utils/file-mode";
 import type { RemoteFileAdapter } from "../remote-files/remote-file-adapter";
 import type { SessionManager } from "./session-manager";
@@ -12,9 +12,9 @@ const SYMLINK_STAT_CONCURRENCY = 8;
 const STATUS_CODES: Record<number, string> = { 2: "ENOENT", 3: "EACCES", 8: "ENOTSUP" };
 const STATUS_FAILURE = 4;
 
-function sftpError(err: Error): Error {
+export function sftpError(err: unknown): unknown {
   const code = STATUS_CODES[(err as { code?: unknown }).code as number];
-  return code ? Object.assign(err, { code }) : err;
+  return code ? Object.assign(err as Error, { code }) : err;
 }
 
 /** The server answered about this one folder, so the connection is fine and a walk can go on. */
@@ -24,6 +24,42 @@ function isFolderFailure(err: unknown): boolean {
 }
 
 type Reply<T> = (err: Error | null | undefined, value: T) => void;
+
+/** One request as a promise, with the server's status turned into a standard code. */
+function ask<T>(send: (reply: Reply<T>) => void): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    send((err, value) => (err ? reject(sftpError(err)) : resolve(value)));
+  });
+}
+
+/** Attributes of the path itself: a link's own, not its target's. Servers may leave any of them out. */
+export interface SftpStat {
+  size: number;
+  mtimeMs: number;
+  mode: number;
+}
+
+function sftpStat(attrs: Partial<Stats>): SftpStat {
+  return { size: attrs.size ?? 0, mtimeMs: (attrs.mtime ?? 0) * 1000, mode: attrs.mode ?? 0 };
+}
+
+export async function listSftp(sftp: SFTPWrapper, dir: string): Promise<{ name: string; stat: SftpStat }[]> {
+  const entries = await ask<FileEntryWithStats[]>((reply) => sftp.readdir(dir, reply));
+  return entries.map((entry) => ({ name: entry.filename, stat: sftpStat(entry.attrs) }));
+}
+
+export async function lstatSftp(sftp: SFTPWrapper, p: string): Promise<SftpStat> {
+  return sftpStat(await ask<Stats>((reply) => sftp.lstat(p, reply)));
+}
+
+export async function lstatSftpOrNull(sftp: SFTPWrapper, p: string): Promise<SftpStat | null> {
+  try {
+    return await lstatSftp(sftp, p);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
 
 /** Browsing over the Session's one browse channel, which multiplexes requests. */
 export class SftpFiles implements RemoteFileAdapter {
@@ -37,38 +73,26 @@ export class SftpFiles implements RemoteFileAdapter {
     return this.sessions.ensureBrowseChannel(this.sessionId);
   }
 
-  /** One request with a deadline. A channel that stops answering is dropped. */
-  private request<T>(
+  /** A request's answer within the deadline. A channel that stops answering is dropped. */
+  private within<T>(
     sftp: SFTPWrapper,
     label: string,
-    send: (reply: Reply<T>) => void,
+    answer: Promise<T>,
     onTimeout: () => void = () => this.sessions.invalidateBrowseChannel(this.sessionId, sftp),
   ): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        onTimeout();
-        reject(remoteError("ETIMEDOUT", `SFTP ${label} timed out`));
-      }, this.timeoutMs);
-      timer.unref?.();
-      try {
-        send((err, value) => {
-          clearTimeout(timer);
-          if (err) reject(sftpError(err));
-          else resolve(value);
-        });
-      } catch (err) {
-        clearTimeout(timer);
-        reject(err as Error);
-      }
-    });
+    return withTimeout(answer, this.timeoutMs, `SFTP ${label} timed out`, onTimeout);
   }
 
-  private statTarget(sftp: SFTPWrapper, p: string): Promise<Stats> {
-    return this.request<Stats>(sftp, "stat", (reply) => sftp.stat(p, reply));
+  private request<T>(sftp: SFTPWrapper, label: string, send: (reply: Reply<T>) => void, onTimeout?: () => void): Promise<T> {
+    return this.within(sftp, label, ask(send), onTimeout);
   }
 
-  private lstat(sftp: SFTPWrapper, p: string): Promise<Stats> {
-    return this.request<Stats>(sftp, "lstat", (reply) => sftp.lstat(p, reply));
+  private async statTarget(sftp: SFTPWrapper, p: string): Promise<SftpStat> {
+    return sftpStat(await this.request<Stats>(sftp, "stat", (reply) => sftp.stat(p, reply)));
+  }
+
+  private lstat(sftp: SFTPWrapper, p: string): Promise<SftpStat> {
+    return this.within(sftp, "lstat", lstatSftp(sftp, p));
   }
 
   private exists(sftp: SFTPWrapper, p: string): Promise<boolean> {
@@ -77,18 +101,16 @@ export class SftpFiles implements RemoteFileAdapter {
 
   async list(dirPath: string): Promise<DirListing> {
     const sftp = await this.channel();
-    const raw = await this.request<FileEntryWithStats[]>(sftp, "readdir", (reply) => sftp.readdir(dirPath, reply));
-    const entries: Entry[] = raw.map((r) => {
-      const kind = kindFromMode(r.attrs.mode);
+    const raw = await this.within(sftp, "readdir", listSftp(sftp, dirPath));
+    const entries: Entry[] = raw.map(({ name, stat }) => {
+      const kind = kindFromMode(stat.mode);
       return {
-        name: r.filename,
-        path: joinRemote(dirPath, r.filename),
+        name,
+        path: joinRemote(dirPath, name),
         kind,
         ...(kind === "symlink" ? { targetKind: "unknown" as const } : {}),
-        size: r.attrs.size ?? 0,
-        mtimeMs: (r.attrs.mtime ?? 0) * 1000,
-        mode: r.attrs.mode ?? 0,
-        hidden: r.filename.startsWith("."),
+        ...stat,
+        hidden: name.startsWith("."),
       };
     });
 
@@ -98,7 +120,7 @@ export class SftpFiles implements RemoteFileAdapter {
         const stats = await this.statTarget(sftp, entry.path);
         entry.targetKind = kindFromMode(stats.mode) === "dir" ? "dir" : "file";
         entry.size = stats.size;
-        entry.mtimeMs = stats.mtime * 1000;
+        entry.mtimeMs = stats.mtimeMs;
       } catch {
         entry.targetKind = "unknown";
       }
@@ -126,9 +148,7 @@ export class SftpFiles implements RemoteFileAdapter {
       path: p,
       kind,
       ...(kind === "symlink" ? { targetKind } : {}),
-      size: stats.size ?? 0,
-      mtimeMs: (stats.mtime ?? 0) * 1000,
-      mode: stats.mode ?? 0,
+      ...stats,
       hidden: name.startsWith("."),
     };
   }
@@ -157,8 +177,8 @@ export class SftpFiles implements RemoteFileAdapter {
       await this.request<void>(sftp, "unlink", (reply) => sftp.unlink(p, (err) => reply(err, undefined)));
       return;
     }
-    const entries = await this.request<FileEntryWithStats[]>(sftp, "readdir", (reply) => sftp.readdir(p, reply));
-    for (const entry of entries) await this.remove(joinRemote(p, entry.filename));
+    const entries = await this.within(sftp, "readdir", listSftp(sftp, p));
+    for (const { name } of entries) await this.remove(joinRemote(p, name));
     await this.request<void>(sftp, "rmdir", (reply) => sftp.rmdir(p, (err) => reply(err, undefined)));
   }
 
@@ -198,16 +218,11 @@ export class SftpFiles implements RemoteFileAdapter {
   async folderSize(p: string): Promise<number> {
     const { sftp, release } = await this.sessions.acquireTransferChannel(this.sessionId);
     const list = async (dir: string): Promise<Pick<Entry, "kind" | "path" | "size">[]> => {
-      const entries = await this.request<FileEntryWithStats[]>(
-        sftp,
-        `readdir for ${dir}`,
-        (reply) => sftp.readdir(dir, reply),
-        () => {},
-      );
-      return entries.map((e) => ({
-        kind: kindFromMode(e.attrs.mode ?? 0),
-        path: joinRemote(dir, e.filename),
-        size: e.attrs.size ?? 0,
+      const entries = await this.within(sftp, `readdir for ${dir}`, listSftp(sftp, dir), () => {});
+      return entries.map(({ name, stat }) => ({
+        kind: kindFromMode(stat.mode),
+        path: joinRemote(dir, name),
+        size: stat.size,
       }));
     };
     let broken = false;

@@ -124,7 +124,9 @@ export async function statPathOrNull(client: S3Like, target: S3Target, path: str
   }
 }
 
-function entryFrom(path: string, name: string, kind: "file" | "dir", size: number, mtimeMs: number): Entry {
+/** S3 has no modes or folder dates of its own, so these are stand-ins. `path` is already normalized. */
+export function s3Entry(path: string, { kind, size, mtimeMs }: S3Stat): Entry {
+  const name = path === "/" ? "/" : path.slice(path.lastIndexOf("/") + 1);
   return {
     name,
     path,
@@ -184,7 +186,7 @@ export async function listDirectory(client: S3Like, target: S3Target, dirPath: s
       assertEntryName(relative);
       if (seen.has(`d\0${relative}`)) continue;
       seen.add(`d\0${relative}`);
-      dirs.push(entryFrom(joinPath(path, relative), relative, "dir", 0, 0));
+      dirs.push(s3Entry(joinPath(path, relative), { kind: "dir", size: 0, mtimeMs: 0 }));
     }
 
     for (const object of out.Contents ?? []) {
@@ -201,7 +203,8 @@ export async function listDirectory(client: S3Like, target: S3Target, dirPath: s
       assertEntryName(relative);
       if (seen.has(`f\0${relative}`)) continue;
       seen.add(`f\0${relative}`);
-      files.push(entryFrom(joinPath(path, relative), relative, "file", object.Size ?? 0, lastModifiedMs(object.LastModified)));
+      const mtimeMs = lastModifiedMs(object.LastModified);
+      files.push(s3Entry(joinPath(path, relative), { kind: "file", size: object.Size ?? 0, mtimeMs }));
     }
 
     token = out.IsTruncated ? out.NextContinuationToken : undefined;

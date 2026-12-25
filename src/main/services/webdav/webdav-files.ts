@@ -48,6 +48,16 @@ export async function statWebDavOrNull(connection: WebDavConnection, p: string):
   }
 }
 
+export async function mkdirWebDav(connection: WebDavConnection, p: string): Promise<void> {
+  try {
+    await connection.expectOk("MKCOL", p, { dir: true });
+  } catch (err) {
+    // 405 is MKCOL's answer for a path that is taken, or a server that never allows it.
+    if ((err as { status?: number }).status === 405 && (await statWebDavOrNull(connection, p))) throw alreadyExists(p);
+    throw err;
+  }
+}
+
 export async function moveWebDav(
   connection: WebDavConnection,
   from: string,
@@ -132,15 +142,7 @@ export class WebDavFiles implements RemoteFileAdapter {
   }
 
   mkdir(p: string): Promise<void> {
-    return this.run(async (connection) => {
-      try {
-        await connection.expectOk("MKCOL", p, { dir: true });
-      } catch (err) {
-        // 405 is MKCOL's answer for a path that is taken, or a server that never allows it.
-        if ((err as { status?: number }).status === 405 && (await statWebDavOrNull(connection, p))) throw alreadyExists(p);
-        throw err;
-      }
-    });
+    return this.run((connection) => mkdirWebDav(connection, p));
   }
 
   rename(from: string, to: string): Promise<void> {
