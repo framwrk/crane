@@ -136,7 +136,7 @@ function setup(factory?: S3UploadFactory): {
   const uploads: { bucket: string; key: string; body: Readable }[] = [];
   const sessions = {
     s3Session: () => ({ client, target: { bucket: "bucket", location: locationFor() } }),
-    noteS3Failure: (_sessionId: string, err: NodeJS.ErrnoException) => failures.push(err),
+    noteFailure: (_sessionId: string, err: NodeJS.ErrnoException) => failures.push(err),
   } as unknown as SessionManager;
   const recordingFactory: S3UploadFactory = (input) => {
     uploads.push(input);

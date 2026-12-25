@@ -1,62 +1,37 @@
-import { type BaseAgent, type ConnectConfig, type SFTPWrapper, Client as SshClient, createAgent } from "ssh2";
-import type {
-  ConnectProfile,
-  ConnectResult,
-  ConnectionProtocol,
-  SessionStatus,
-  SessionStatusEvent,
-} from "@shared/sftp/sftp.types";
+import {
+  type ConnectionAdapter,
+  type ConnectionAdapterFactory,
+  type ConnectionContext,
+  type VerifyHostKey,
+  notConnected,
+  poolSizeFor,
+  protocolOf,
+} from "./connection-adapter";
 import {
   ConnectionCancelledError,
   SSH_AUTH_EXHAUSTED_CODE,
   SSH_AUTH_EXHAUSTED_MESSAGE,
   isConnectionCancelledError,
 } from "@shared/sftp/sftp-errors";
-import { DEFAULT_CONCURRENCY, MAX_CONCURRENCY } from "@shared/prefs/prefs.constants";
-import { ListObjectsV2Command, type S3Client } from "@aws-sdk/client-s3";
-import { type S3Like, type S3Target } from "../s3/s3-ops";
-import {
-  type SmbConnection,
-  isConnectivityError as isSmbConnectivityError,
-  normalizePath as normalizeSmbPath,
-  openSmbConnection,
-} from "../smb/smb-client";
-import {
-  type WebDavConnection,
-  isConnectivityError as isWebDavConnectivityError,
-  normalizePath as normalizeWebDavPath,
-  openWebDavConnection,
-} from "../webdav/webdav-client";
-import {
-  createS3Client,
-  credentialsFromProfile,
-  isConnectivityError,
-  normalizeS3Error,
-  publicS3Error,
-  s3ConfigFromProfile,
-} from "../s3/s3-client";
-import { ftpTlsMode, isSsh, isWebDav } from "@shared/sftp/sftp.utils";
-import { locationFor, prefixForPath } from "../s3/s3-path";
-import { Client as FtpClient } from "basic-ftp";
-import { LeasePool } from "./lease-pool";
-import { ScpConnection } from "../scp/scp-client";
-import { boundedAcquire } from "../../utils/concurrency";
-import { createHash } from "crypto";
-import { expandHome } from "@shared/path/path.utils";
-import { promises as fs } from "fs";
-import { homedir } from "os";
-import { realpathScript } from "../scp/scp-shell";
-
-export interface HostKeyDecisionInput {
-  host: string;
-  port: number;
-  keyType: string;
-  fingerprint: string;
-}
+import type { S3Like, S3Target } from "../s3/s3-ops";
+import type { SFTPWrapper, Client as SshClient } from "ssh2";
+import { ftpTlsMode, isSsh } from "@shared/sftp/sftp.utils";
+import type { Client as FtpClient } from "basic-ftp";
+import { FtpConnectionAdapter } from "../ftp/ftp-connection";
+import { S3ConnectionAdapter } from "../s3/s3-connection";
+import type { ScpConnection } from "../scp/scp-client";
+import { ScpConnectionAdapter } from "../scp/scp-connection";
+import { Session } from "./session";
+import { SftpConnectionAdapter } from "./sftp-connection";
+import type { SmbConnection } from "../smb/smb-client";
+import { SmbConnectionAdapter } from "../smb/smb-connection";
+import type { WebDavConnection } from "../webdav/webdav-client";
+import { WebDavConnectionAdapter } from "../webdav/webdav-connection";
+import { openSshClient } from "../ssh/ssh-connection";
+import { publicS3Error } from "../s3/s3-client";
 
 export interface SessionManagerHooks {
-  /** Resolve true to trust the presented host key. */
-  verifyHostKey(input: HostKeyDecisionInput): Promise<boolean>;
+  verifyHostKey: VerifyHostKey;
   onStatus(event: SessionStatusEvent): void;
 }
 
@@ -65,77 +40,17 @@ export interface SessionManagerOptions {
   autoReconnect?: boolean;
 }
 
-interface Session {
-  id: string;
-  profile: ConnectProfile;
-  generation: number;
-  client: SshClient | null;
-  ftp: FtpClient | null;
-  s3: S3Client | null;
-  s3Target: S3Target | null;
-  smb: SmbConnection | null;
-  webdav: WebDavConnection | null;
-  scp: ScpConnection | null;
-  sftp: SFTPWrapper | null;
-  browseOpening?: Promise<SFTPWrapper> | null;
-  /** Transfer leases for the live connection; made on first use and closed with it. */
-  channels: LeasePool<SFTPWrapper> | null;
-  ftpClients: LeasePool<FtpClient> | null;
-  status: SessionStatus;
-  closing: boolean;
-  reconnectAttempt: number;
-  reconnectTimer: NodeJS.Timeout | null;
-  dropNotified: boolean;
-}
-
-const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
-
-export function parseKeyType(keyBlob: Buffer): string {
-  try {
-    const len = keyBlob.readUInt32BE(0);
-    return keyBlob.subarray(4, 4 + len).toString("ascii");
-  } catch {
-    return "unknown";
-  }
-}
-
-export function protocolOf(profile: ConnectProfile): ConnectionProtocol {
-  if (
-    profile.protocol === "scp" ||
-    profile.protocol === "ftp" ||
-    profile.protocol === "ftps" ||
-    profile.protocol === "ftps-implicit" ||
-    profile.protocol === "s3" ||
-    profile.protocol === "smb" ||
-    profile.protocol === "webdav" ||
-    profile.protocol === "webdavs"
-  ) {
-    return profile.protocol;
-  }
-  return "sftp";
-}
-
-function poolSizeFor(profile: ConnectProfile): number {
-  const requested = profile.concurrency ?? DEFAULT_CONCURRENCY;
-  const streams = Number.isFinite(requested)
-    ? Math.min(MAX_CONCURRENCY, Math.max(1, Math.floor(requested)))
-    : DEFAULT_CONCURRENCY;
-  return streams + 1;
-}
-
-export function fingerprintOf(keyBlob: Buffer): string {
-  return "SHA256:" + createHash("sha256").update(keyBlob).digest("base64").replace(/=+$/, "");
-}
-
-/**
- * ssh2 reports exhausted credentials as "All configured authentication
- * methods failed", which reads like an internal fault rather than a failed
- * connection attempt. Replace it with a stable app-owned code and wording.
- */
-export function connectionError(err: Error): Error {
-  if (!/All configured authentication methods failed/i.test(err.message)) return err;
-  return Object.assign(new Error(SSH_AUTH_EXHAUSTED_MESSAGE), { code: SSH_AUTH_EXHAUSTED_CODE });
-}
+const ADAPTERS: Record<ConnectionProtocol, new (profile: ConnectProfile, context: ConnectionContext) => ConnectionAdapter> = {
+  sftp: SftpConnectionAdapter,
+  scp: ScpConnectionAdapter,
+  ftp: FtpConnectionAdapter,
+  ftps: FtpConnectionAdapter,
+  "ftps-implicit": FtpConnectionAdapter,
+  s3: S3ConnectionAdapter,
+  smb: SmbConnectionAdapter,
+  webdav: WebDavConnectionAdapter,
+  webdavs: WebDavConnectionAdapter,
+};
 
 const REDACTED = "[redacted]";
 
@@ -161,41 +76,10 @@ export function redactConnectError(err: unknown, profile: ConnectProfile): unkno
   return err;
 }
 
-/** ssh2's subsystem refusal hides the useful next step. */
-function sftpError(err: Error): Error {
-  if (!/Unable to start subsystem: sftp/i.test(err.message)) return err;
-  return Object.assign(new Error("This server doesn't offer SFTP. Connect with SCP instead."), { code: "ENOSFTP" });
-}
-
-async function resolveSshAgent(): Promise<BaseAgent> {
-  const socketPath = process.env.SSH_AUTH_SOCK;
-  if (!socketPath?.trim()) {
-    const err: NodeJS.ErrnoException = new Error("SSH agent authentication is unavailable: SSH_AUTH_SOCK is not set");
-    err.code = "ENOAGENT";
-    throw err;
-  }
-  const agent = createAgent(socketPath);
-  const keys = await new Promise<unknown[]>((resolve, reject) => {
-    agent.getIdentities((error, identities) => {
-      if (error) {
-        const err: NodeJS.ErrnoException = new Error(`Unable to connect to the SSH agent at ${socketPath}: ${error.message}`);
-        err.code = "ENOAGENT";
-        reject(err);
-        return;
-      }
-      resolve(identities ?? []);
-    });
-  });
-  if (keys.length === 0) {
-    const err: NodeJS.ErrnoException = new Error(
-      `The SSH agent at ${socketPath} has no usable keys. Add a key to the agent and try again.`,
-    );
-    err.code = "ENOAGENT";
-    throw err;
-  }
-  return agent;
-}
-
+/**
+ * Every open Session, by ID. `Session` runs each one's lifecycle and its
+ * adapter holds the live connection; callers reach both through here.
+ */
 export class SessionManager {
   private sessions = new Map<string, Session>();
   private seq = 0;
@@ -204,54 +88,8 @@ export class SessionManager {
   constructor(
     private hooks: SessionManagerHooks,
     private getOptions: () => SessionManagerOptions = () => ({}),
+    private createAdapter: ConnectionAdapterFactory = (profile, context) => new ADAPTERS[protocolOf(profile)](profile, context),
   ) {}
-
-  private setStatus(session: Session, status: SessionStatus, detail?: string): void {
-    // A late handshake can finish after its session left the map. Do not emit
-    // a connected status for work the user already disconnected.
-    if (status === "connected" && (session.closing || !this.sessions.has(session.id))) return;
-    session.status = status;
-    this.hooks.onStatus({ sessionId: session.id, status, detail });
-  }
-
-  private async buildConnectConfig(profile: ConnectProfile): Promise<Parameters<SshClient["connect"]>[0]> {
-    const base: ConnectConfig = {
-      host: profile.host,
-      port: profile.port,
-      username: profile.username,
-      keepaliveInterval: profile.keepaliveIntervalMs ?? 15000,
-      keepaliveCountMax: 3,
-      readyTimeout: 20000,
-      // ssh2 offers compression only when asked; 'none' stays in the list so a
-      // server that refuses zlib can still complete the handshake.
-      ...(profile.compression ? { algorithms: { compress: ["zlib@openssh.com", "zlib", "none"] } } : {}),
-      hostVerifier: (key: Buffer, verify: (valid: boolean) => void): void => {
-        this.hooks
-          .verifyHostKey({
-            host: profile.host,
-            port: profile.port,
-            keyType: parseKeyType(key),
-            fingerprint: fingerprintOf(key),
-          })
-          .then(verify, () => verify(false));
-      },
-    };
-    if (profile.auth.method === "password") {
-      return { ...base, password: profile.auth.password };
-    }
-    if (profile.auth.method === "agent") {
-      return { ...base, agent: await resolveSshAgent() };
-    }
-    if (profile.auth.method !== "key") {
-      throw new Error("S3 sessions do not use SSH authentication");
-    }
-    const privateKey = await fs.readFile(expandHome(profile.auth.keyPath.trim(), homedir()));
-    return {
-      ...base,
-      privateKey,
-      ...(profile.auth.passphrase ? { passphrase: profile.auth.passphrase } : {}),
-    };
-  }
 
   /**
    * Dial a second, independent SSH connection for an interactive terminal.
@@ -265,36 +103,11 @@ export class SessionManager {
       err.code = "ENOTSSH";
       throw err;
     }
-    if (session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    const config = await this.buildConnectConfig(session.profile);
-    const client = new SshClient();
-    await new Promise<void>((resolve, reject) => {
-      const onError = (err: Error): void => {
-        cleanup();
-        reject(connectionError(err));
-      };
-      const onReady = (): void => {
-        cleanup();
-        resolve();
-      };
-      const cleanup = (): void => {
-        client.removeListener("ready", onReady);
-        client.removeListener("error", onError);
-      };
-      client.once("ready", onReady);
-      client.once("error", onError);
-      client.connect(config);
-    });
-    // Post-handshake errors must not become uncaught exceptions.
-    client.on("error", () => {});
-    return client;
+    if (session.status !== "connected") throw notConnected();
+    return openSshClient(session.profile, (input) => this.hooks.verifyHostKey(input));
   }
 
-  /** Open the connection and the dedicated browse channel. */
+  /** Open a Session and find the folder it starts in. */
   async connect(profile: ConnectProfile, attemptId?: string): Promise<ConnectResult> {
     try {
       return await this.openConnection(profile, attemptId);
@@ -306,69 +119,25 @@ export class SessionManager {
 
   private async openConnection(profile: ConnectProfile, attemptId?: string): Promise<ConnectResult> {
     const id = `s${++this.seq}`;
-    const session: Session = {
-      id,
-      profile,
-      generation: 0,
-      client: isSsh(protocolOf(profile)) ? new SshClient() : null,
-      ftp: null,
-      s3: null,
-      s3Target: null,
-      smb: null,
-      webdav: null,
-      scp: null,
-      sftp: null,
-      channels: null,
-      ftpClients: null,
-      status: "connecting",
-      closing: false,
-      reconnectAttempt: 0,
-      reconnectTimer: null,
-      dropNotified: false,
-    };
+    const session = new Session(id, profile, {
+      createAdapter: (onDrop) =>
+        this.createAdapter(profile, { verifyHostKey: (input) => this.hooks.verifyHostKey(input), onDrop }),
+      autoReconnect: () => this.getOptions().autoReconnect !== false,
+      onStatus: (status, detail) => this.hooks.onStatus({ sessionId: id, status, detail }),
+      onEnd: () => this.sessions.delete(id),
+    });
     this.sessions.set(id, session);
-    this.setStatus(session, "connecting");
+    const opening = session.start().then((initialPath) => ({ sessionId: id, initialPath }));
+    if (!attemptId) return opening;
 
-    const open = async (): Promise<ConnectResult> => {
-      try {
-        await this.dial(session);
-        // A disconnect during a late handshake must dispose the result instead
-        // of leaving an untracked live client behind.
-        if (session.closing || !this.sessions.has(id)) {
-          this.disposeSession(session);
-          throw new ConnectionCancelledError();
-        }
-        session.client?.on("close", () => this.handleDrop(session));
-        this.watchFtpDrop(session);
-        const initialPath = await this.resolveInitialPath(session);
-        if (session.closing || !this.sessions.has(id)) {
-          this.disposeSession(session);
-          throw new ConnectionCancelledError();
-        }
-        return { sessionId: id, initialPath };
-      } catch (err) {
-        this.disposeSession(session);
-        this.sessions.delete(id);
-        throw err;
-      }
-    };
-    if (!attemptId) return open();
-
-    let cancelled = false;
-    const aborted = new Promise<never>((_, reject) => {
+    const cancelled = new Promise<never>((_, reject) => {
       this.attempts.set(attemptId, () => {
-        cancelled = true;
-        this.abandon(session);
+        session.cancel();
         reject(new ConnectionCancelledError());
       });
     });
-    const opening = open();
-    opening.then(
-      () => cancelled && this.abandon(session),
-      () => {},
-    );
     try {
-      return await Promise.race([opening, aborted]);
+      return await Promise.race([opening, cancelled]);
     } finally {
       this.attempts.delete(attemptId);
     }
@@ -379,447 +148,18 @@ export class SessionManager {
     this.attempts.get(attemptId)?.();
   }
 
-  private abandon(session: Session): void {
-    this.disposeSession(session);
-    if (this.sessions.delete(session.id)) this.setStatus(session, "disconnected", "Connection cancelled");
-  }
-
-  /** Release a session's clients and pools without emitting a status event. */
-  private disposeSession(session: Session): void {
-    session.closing = true;
-    session.sftp = null;
-    session.browseOpening = null;
-    session.client?.destroy();
-    session.ftp?.close();
-    session.s3?.destroy();
-    session.s3 = null;
-    this.closeSmb(session);
-    this.closeWebDav(session);
-    this.closeScp(session);
-    session.generation++;
-    this.closePools(session, new Error("Connection cancelled"));
-  }
-
-  private async dial(session: Session): Promise<void> {
-    if (session.closing || !this.sessions.has(session.id)) throw new ConnectionCancelledError();
-    const protocol = protocolOf(session.profile);
-    if (protocol === "s3") {
-      await this.dialS3(session);
-      return;
-    }
-    if (protocol === "smb") {
-      await this.dialSmb(session);
-      return;
-    }
-    if (isWebDav(protocol)) {
-      await this.dialWebDav(session);
-      return;
-    }
-    if (!isSsh(protocol)) {
-      await this.dialFtp(session);
-      return;
-    }
-    const expectedGeneration = session.generation;
-    const config = await this.buildConnectConfig(session.profile);
-    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
-      throw new ConnectionCancelledError();
-    }
-    const client = session.client;
-    if (!client) throw new Error("No SSH client");
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const onError = (err: Error): void => {
-          cleanup();
-          reject(connectionError(err));
-        };
-        const onReady = (): void => {
-          cleanup();
-          resolve();
-        };
-        const cleanup = (): void => {
-          client.removeListener("ready", onReady);
-          client.removeListener("error", onError);
-        };
-        client.once("ready", onReady);
-        client.once("error", onError);
-        client.connect(config);
-      });
-    } catch (err) {
-      client.destroy();
-      throw err;
-    }
-    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
-      client.destroy();
-      return;
-    }
-    try {
-      if (protocol === "scp") {
-        const scp = await ScpConnection.open(client, poolSizeFor(session.profile));
-        if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
-          scp.close();
-          client.destroy();
-          return;
-        }
-        this.closeScp(session);
-        session.scp = scp;
-      } else {
-        const sftp = await new Promise<SFTPWrapper>((resolve, reject) => {
-          client.sftp((err, ch) => (err ? reject(sftpError(err)) : resolve(ch)));
-        });
-        if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
-          try {
-            sftp.end();
-          } catch {
-            // already closed
-          }
-          client.destroy();
-          return;
-        }
-        session.sftp = sftp;
-      }
-    } catch (err) {
-      client.end();
-      throw err;
-    }
-    // Post-handshake errors must not become uncaught exceptions.
-    client.on("error", () => {});
-    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
-      client.destroy();
-      return;
-    }
-    session.reconnectAttempt = 0;
-    session.dropNotified = false;
-    this.closePools(session, new Error("Connection replaced"));
-    session.generation++;
-    this.setStatus(session, "connected");
-  }
-
-  private async openFtpClient(profile: ConnectProfile, onClient?: (client: FtpClient) => void): Promise<FtpClient> {
-    if (profile.auth.method !== "password") {
-      throw new Error("FTP and FTPS require password authentication");
-    }
-    const tls = ftpTlsMode(protocolOf(profile));
-    const client = new FtpClient(20_000);
-    onClient?.(client);
-    try {
-      await client.access({
-        host: profile.host,
-        port: profile.port,
-        user: profile.username,
-        password: profile.auth.password,
-        secure: tls === "explicit" ? true : tls === "implicit" ? "implicit" : false,
-        ...(tls ? { secureOptions: { rejectUnauthorized: profile.tlsRejectUnauthorized !== false } } : {}),
-      });
-      return client;
-    } catch (err) {
-      client.close();
-      throw err;
-    }
-  }
-
-  private async dialFtp(session: Session): Promise<void> {
-    const expectedGeneration = session.generation;
-    // Publish the client before the greeting so a bulk disconnect can close a
-    // handshake that has no tracked client yet.
-    let pending: FtpClient | null = null;
-    const client = await this.openFtpClient(session.profile, (created) => {
-      pending = created;
-      session.ftp = created;
-    }).catch((err) => {
-      if (session.ftp === pending) session.ftp = null;
-      throw err;
-    });
-    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
-      client.close();
-      if (session.ftp === client) session.ftp = null;
-      return;
-    }
-    session.ftp = client;
-    session.reconnectAttempt = 0;
-    session.dropNotified = false;
-    this.closePools(session, new Error("Connection replaced"));
-    session.generation++;
-    this.setStatus(session, "connected");
-  }
-
-  private async dialS3(session: Session): Promise<void> {
-    const expectedGeneration = session.generation;
-    const config = s3ConfigFromProfile(session.profile);
-    const credentials = credentialsFromProfile(session.profile);
-    const client = createS3Client(config, credentials);
-    const target: S3Target = {
-      bucket: config.bucket,
-      location: locationFor(session.profile.remotePath),
-      ...(config.preset ? { preset: config.preset } : {}),
-    };
-    try {
-      await client.send(
-        new ListObjectsV2Command({
-          Bucket: config.bucket,
-          Prefix: prefixForPath(target.location, "/"),
-          MaxKeys: 1,
-        }),
-      );
-    } catch (err) {
-      client.destroy();
-      throw normalizeS3Error(err);
-    }
-    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
-      client.destroy();
-      return;
-    }
-    session.s3?.destroy();
-    session.s3 = client;
-    session.s3Target = target;
-    session.reconnectAttempt = 0;
-    session.dropNotified = false;
-    this.closePools(session, new Error("Connection replaced"));
-    session.generation++;
-    this.setStatus(session, "connected");
-  }
-
-  private async dialSmb(session: Session): Promise<void> {
-    const expectedGeneration = session.generation;
-    const connection = await openSmbConnection(session.profile);
-    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
-      connection.close();
-      return;
-    }
-    this.closeSmb(session);
-    session.smb = connection;
-    connection.onClose(() => {
-      if (session.smb !== connection) return;
-      session.smb = null;
-      this.handleDrop(session);
-    });
-    session.reconnectAttempt = 0;
-    session.dropNotified = false;
-    session.generation++;
-    this.setStatus(session, "connected");
-  }
-
-  private closeSmb(session: Session): void {
-    const connection = session.smb;
-    session.smb = null;
-    connection?.close();
-  }
-
-  private async dialWebDav(session: Session): Promise<void> {
-    const expectedGeneration = session.generation;
-    const connection = await openWebDavConnection(session.profile);
-    if (session.closing || !this.sessions.has(session.id) || session.generation !== expectedGeneration) {
-      connection.close();
-      return;
-    }
-    this.closeWebDav(session);
-    session.webdav = connection;
-    session.reconnectAttempt = 0;
-    session.dropNotified = false;
-    session.generation++;
-    this.setStatus(session, "connected");
-  }
-
-  private closeScp(session: Session): void {
-    const connection = session.scp;
-    session.scp = null;
-    connection?.close();
-  }
-
-  private closeWebDav(session: Session): void {
-    const connection = session.webdav;
-    session.webdav = null;
-    connection?.close();
-  }
-
-  private watchFtpDrop(session: Session): void {
-    const ftp = session.ftp;
-    if (!ftp) return;
-    const socket = ftp.ftp.socket;
-    socket.once("close", () => {
-      if (session.ftp === ftp) {
-        session.ftp = null;
-        this.handleDrop(session);
-      }
-    });
-    // The library handles its own connection errors; this listener prevents
-    // a late socket error from becoming uncaught while close drives recovery.
-    socket.on("error", () => {});
-  }
-
-  private async resolveInitialPath(session: Session): Promise<string> {
-    const want = session.profile.remotePath?.trim();
-    if (protocolOf(session.profile) === "s3") {
-      return "/";
-    }
-    if (protocolOf(session.profile) === "smb") {
-      const smb = session.smb;
-      if (!smb) throw new Error("No SMB connection");
-      if (!want) return "/";
-      const path = normalizeSmbPath(want);
-      const stats = await smb.run((client) => client.stat(smb.path(path))).catch(() => null);
-      return stats?.isDirectory ? path : "/";
-    }
-    if (isWebDav(protocolOf(session.profile))) {
-      const webdav = session.webdav;
-      if (!webdav) throw new Error("No WebDAV connection");
-      if (!want) return "/";
-      const path = normalizeWebDavPath(want);
-      const [resource] = await webdav.propfind(path, 0, true).catch(() => []);
-      return resource?.isDir ? path : "/";
-    }
-    if (protocolOf(session.profile) === "scp") {
-      const scp = session.scp;
-      if (!scp) throw new Error("No SCP connection");
-      if (!want) return scp.home;
-      const relative = want.replace(/^~(\/|$)/, "");
-      const path = want.startsWith("/") ? want : `${scp.home.replace(/\/$/, "")}/${relative}`;
-      return (await this.scpRealpath(scp, path)) ?? scp.home;
-    }
-    if (protocolOf(session.profile) !== "sftp") {
-      const ftp = session.ftp;
-      if (!ftp) throw new Error("No FTP client");
-      if (want) {
-        try {
-          await ftp.cd(want);
-          return await ftp.pwd();
-        } catch {
-          // Fall through to the login directory.
-        }
-      }
-      return ftp.pwd();
-    }
-    const sftp = session.sftp;
-    if (!sftp) throw new Error("No SFTP channel");
-    const realpath = (p: string): Promise<string> =>
-      new Promise((resolve, reject) => sftp.realpath(p, (err, resolved) => (err ? reject(err) : resolve(resolved))));
-    if (want) {
-      try {
-        return await realpath(want);
-      } catch {
-        // Fall through to home if the requested path is bad.
-      }
-    }
-    return realpath(".");
-  }
-
-  private handleDrop(session: Session): void {
-    if (session.closing || !this.sessions.has(session.id)) return;
-    if (session.dropNotified) return;
-    session.dropNotified = true;
-    session.sftp = null;
-    session.browseOpening = null;
-    session.s3?.destroy();
-    session.s3 = null;
-    this.closeSmb(session);
-    this.closeWebDav(session);
-    this.closeScp(session);
-    session.generation++;
-    this.closePools(session, new Error("Connection lost"));
-    this.scheduleReconnect(session);
-  }
-
-  /** Called by S3 operations: only connectivity failures schedule a reconnect. */
-  noteS3Failure(sessionId: string, err: unknown): void {
-    const session = this.sessions.get(sessionId);
-    if (!session || protocolOf(session.profile) !== "s3") return;
-    if (session.status !== "connected" || !isConnectivityError(err)) return;
-    this.handleDrop(session);
-  }
-
-  /** Called by SMB operations: only connectivity failures schedule a reconnect. */
-  noteSmbFailure(sessionId: string, err: unknown): void {
-    const session = this.sessions.get(sessionId);
-    if (!session || protocolOf(session.profile) !== "smb") return;
-    if (session.status !== "connected" || !isSmbConnectivityError(err)) return;
-    this.handleDrop(session);
-  }
-
-  /** Called by WebDAV operations: only connectivity failures schedule a reconnect. */
-  noteWebDavFailure(sessionId: string, err: unknown): void {
-    const session = this.sessions.get(sessionId);
-    if (!session || !isWebDav(protocolOf(session.profile))) return;
-    if (session.status !== "connected" || !isWebDavConnectivityError(err)) return;
-    this.handleDrop(session);
-  }
-
-  private closePools(session: Session, err: Error): void {
-    session.channels?.close(err);
-    session.channels = null;
-    session.ftpClients?.close(err);
-    session.ftpClients = null;
-  }
-
-  private scheduleReconnect(session: Session): void {
-    if (this.getOptions().autoReconnect === false) {
-      this.setStatus(session, "disconnected", "Automatic reconnect is off");
-      return;
-    }
-    const attempt = session.reconnectAttempt;
-    if (attempt >= RECONNECT_DELAYS_MS.length) {
-      this.setStatus(session, "disconnected", "Reconnect attempts exhausted");
-      return;
-    }
-    session.reconnectAttempt = attempt + 1;
-    this.setStatus(session, "reconnecting", `Attempt ${attempt + 1}`);
-    session.reconnectTimer = setTimeout(() => {
-      session.reconnectTimer = null;
-      void this.tryReconnect(session);
-    }, RECONNECT_DELAYS_MS[attempt]);
-  }
-
-  private async tryReconnect(session: Session): Promise<void> {
-    if (session.closing || !this.sessions.has(session.id)) return;
-    session.client?.removeAllListeners();
-    session.client = isSsh(protocolOf(session.profile)) ? new SshClient() : null;
-    session.ftp?.close();
-    session.ftp = null;
-    this.closeSmb(session);
-    this.closeWebDav(session);
-    this.closeScp(session);
-    try {
-      await this.dial(session);
-      if (session.closing || !this.sessions.has(session.id)) {
-        this.disposeSession(session);
-        return;
-      }
-      session.client?.on("close", () => this.handleDrop(session));
-      this.watchFtpDrop(session);
-    } catch {
-      if (session.closing || !this.sessions.has(session.id)) {
-        this.disposeSession(session);
-        return;
-      }
-      this.scheduleReconnect(session);
-    }
+  /** Report a failed operation. The Session's adapter decides whether the connection dropped. */
+  noteFailure(sessionId: string, err: unknown): void {
+    this.sessions.get(sessionId)?.noteFailure(err);
   }
 
   /** User-triggered retry after reconnects were exhausted. */
   reconnectNow(sessionId: string): void {
-    const session = this.mustGet(sessionId);
-    if (session.status !== "disconnected") return;
-    session.reconnectAttempt = 0;
-    this.setStatus(session, "reconnecting", "Manual retry");
-    void this.tryReconnect(session);
+    this.mustGet(sessionId).reconnectNow();
   }
 
   disconnect(sessionId: string): void {
-    const session = this.sessions.get(sessionId);
-    if (!session) return;
-    session.closing = true;
-    session.sftp = null;
-    session.browseOpening = null;
-    if (session.reconnectTimer) clearTimeout(session.reconnectTimer);
-    session.client?.end();
-    session.ftp?.close();
-    session.s3?.destroy();
-    session.s3 = null;
-    this.closeSmb(session);
-    this.closeWebDav(session);
-    this.closeScp(session);
-    session.generation++;
-    this.closePools(session, new Error("Disconnected"));
-    this.sessions.delete(sessionId);
-    this.setStatus(session, "disconnected", "Disconnected");
+    this.sessions.get(sessionId)?.disconnect();
   }
 
   disconnectAll(): void {
@@ -840,14 +180,11 @@ export class SessionManager {
     return session;
   }
 
-  private mustGetConnected(sessionId: string): Session {
-    const session = this.mustGet(sessionId);
-    if (session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    return session;
+  /** The Session's adapter while it is connected over the given protocol. */
+  private connected<A extends ConnectionAdapter>(sessionId: string, kind: new (...args: never[]) => A): A {
+    const { adapter, status } = this.mustGet(sessionId);
+    if (status !== "connected" || !(adapter instanceof kind)) throw notConnected();
+    return adapter;
   }
 
   status(sessionId: string): SessionStatus {
@@ -879,143 +216,38 @@ export class SessionManager {
    * a fresh one on the existing SSH transport.
    */
   invalidateBrowseChannel(sessionId: string, expected?: SFTPWrapper): void {
-    const session = this.sessions.get(sessionId);
-    if (!session || !session.sftp) return;
-    if (expected && session.sftp !== expected) return;
-    const stale = session.sftp;
-    session.sftp = null;
-    try {
-      stale.end();
-    } catch {
-      // already closed
-    }
+    const adapter = this.sessions.get(sessionId)?.adapter;
+    if (adapter instanceof SftpConnectionAdapter) adapter.invalidateBrowseChannel(expected);
   }
 
   /** Return the dedicated browse channel, reopening it if previously invalidated. */
   async ensureBrowseChannel(sessionId: string): Promise<SFTPWrapper> {
-    const session = this.mustGet(sessionId);
-    if (session.status !== "connected" || session.closing) {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    if (session.sftp) return session.sftp;
-    if (session.browseOpening) return session.browseOpening;
-    const client = session.client;
-    if (!client) {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    const generation = session.generation;
-    const opening = boundedAcquire(
-      new Promise<SFTPWrapper>((resolve, reject) => client.sftp((err, ch) => (err ? reject(err) : resolve(ch)))),
-      (channel) => {
-        try {
-          channel.end();
-        } catch {
-          // already closed
-        }
-      },
-    ).then((sftp) => {
-      if (session.generation !== generation || session.status !== "connected" || session.closing) {
-        try {
-          sftp.end();
-        } catch {
-          // already closed
-        }
-        const err: NodeJS.ErrnoException = new Error("Not connected");
-        err.code = "ENOTCONN";
-        throw err;
-      }
-      sftp.on("error", () => {});
-      session.sftp = sftp;
-      return sftp;
-    });
-    session.browseOpening = opening;
-    try {
-      return await opening;
-    } finally {
-      if (session.browseOpening === opening) session.browseOpening = null;
-    }
+    return this.connected(sessionId, SftpConnectionAdapter).browseChannel();
   }
 
   /** Dedicated FTP client. Callers must serialize operations on it. */
   browseFtpClient(sessionId: string): FtpClient {
-    const session = this.mustGet(sessionId);
-    if (!session.ftp || session.ftp.closed || session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    return session.ftp;
+    return this.connected(sessionId, FtpConnectionAdapter).browseClient();
   }
 
   /** Checked S3 request surface; the SDK client is shareable and stateless. */
   s3Session(sessionId: string): { client: S3Like; target: S3Target } {
-    const session = this.mustGet(sessionId);
-    if (!session.s3 || !session.s3Target || session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    return { client: session.s3 as unknown as S3Like, target: session.s3Target };
+    return this.connected(sessionId, S3ConnectionAdapter).current();
   }
 
   /** The session's SMB connection; shared by browsing and transfers. */
   smbConnection(sessionId: string): SmbConnection {
-    const session = this.mustGet(sessionId);
-    if (!session.smb || session.smb.closed || session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    return session.smb;
+    return this.connected(sessionId, SmbConnectionAdapter).current();
   }
 
   /** The session's SCP exec-channel gate; shared by browsing and transfers. */
   scpConnection(sessionId: string): ScpConnection {
-    const session = this.mustGet(sessionId);
-    if (!session.scp || session.scp.closed || session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    return session.scp;
-  }
-
-  private async scpRealpath(scp: ScpConnection, path: string): Promise<string | null> {
-    try {
-      const { stdout } = await scp.run(realpathScript(path), "Could not open the folder");
-      return stdout.toString("utf8").replace(/\n$/, "");
-    } catch {
-      return null;
-    }
+    return this.connected(sessionId, ScpConnectionAdapter).current();
   }
 
   /** The session's WebDAV connection; shared by browsing and transfers. */
   webdavConnection(sessionId: string): WebDavConnection {
-    const session = this.mustGet(sessionId);
-    if (!session.webdav || session.webdav.closed || session.status !== "connected") {
-      const err: NodeJS.ErrnoException = new Error("Not connected");
-      err.code = "ENOTCONN";
-      throw err;
-    }
-    return session.webdav;
-  }
-
-  private channelPool(sessionId: string): LeasePool<SFTPWrapper> {
-    const session = this.mustGetConnected(sessionId);
-    const client = session.client!;
-    return (session.channels ??= new LeasePool<SFTPWrapper>({
-      size: poolSizeFor(session.profile),
-      open: () => new Promise((resolve, reject) => client.sftp((err, channel) => (err ? reject(err) : resolve(channel)))),
-      close: (channel) => channel.end(),
-      onClosed: (channel, closed) => {
-        channel.on("error", () => {});
-        channel.once("close", closed);
-      },
-    }));
+    return this.connected(sessionId, WebDavConnectionAdapter).current();
   }
 
   /**
@@ -1029,7 +261,7 @@ export class SessionManager {
     signal?: AbortSignal,
   ): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
     signal?.throwIfAborted();
-    const { resource, release } = await this.channelPool(sessionId).acquireShared(signal);
+    const { resource, release } = await this.connected(sessionId, SftpConnectionAdapter).channels.acquireShared(signal);
     return { sftp: resource, release };
   }
 
@@ -1042,7 +274,7 @@ export class SessionManager {
     signal?: AbortSignal,
   ): Promise<{ sftp: SFTPWrapper; release: (broken?: boolean) => void }> {
     signal?.throwIfAborted();
-    const { resource, release } = await this.channelPool(sessionId).acquire(signal);
+    const { resource, release } = await this.connected(sessionId, SftpConnectionAdapter).channels.acquire(signal);
     return { sftp: resource, release };
   }
 
@@ -1056,14 +288,7 @@ export class SessionManager {
     if (protocolOf(profile) !== "ftp" && !ftpTlsMode(protocolOf(profile))) {
       throw new Error("Not an FTP session");
     }
-    const session = this.mustGetConnected(sessionId);
-    session.ftpClients ??= new LeasePool<FtpClient>({
-      size: poolSizeFor(profile),
-      open: () => this.openFtpClient(profile),
-      close: (client) => client.close(),
-      isClosed: (client) => client.closed,
-    });
-    const { resource, release } = await session.ftpClients.acquire(signal);
+    const { resource, release } = await this.connected(sessionId, FtpConnectionAdapter).clients.acquire(signal);
     return { client: resource, release };
   }
 }

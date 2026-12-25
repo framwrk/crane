@@ -94,7 +94,7 @@ export class SmbFiles implements RemoteFileAdapter {
     try {
       return await fn(connection);
     } catch (err) {
-      this.sessions.noteSmbFailure(this.sessionId, err);
+      this.sessions.noteFailure(this.sessionId, err);
       throw err;
     }
   }

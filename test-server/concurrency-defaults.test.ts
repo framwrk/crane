@@ -6,7 +6,8 @@ import {
 } from "../src/shared/prefs/prefs.constants";
 import { describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { SessionManager } from "../src/main/services/sftp/session-manager";
+import type { SFTPWrapper } from "ssh2";
+import { connectFakeSftp } from "./stand-ins/ssh-client";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
 
@@ -17,40 +18,18 @@ describe("concurrency defaults (Q30)", () => {
   });
 
   test("a ConnectProfile without concurrency uses the same pool size as the default preference", async () => {
-    const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
-    let opened = 0;
-    const session = {
-      id: "default-concurrency",
-      generation: 1,
-      status: "connected",
-      closing: false,
-      profile: {
-        protocol: "sftp" as const,
-        host: "example.test",
-        port: 22,
-        username: "alice",
-        auth: { method: "agent" as const },
-      },
-      client: {
-        sftp(callback: (err: Error | null, channel: unknown) => void) {
-          opened++;
-          const channel = Object.assign(new EventEmitter(), { end: () => {} });
-          callback(null, channel);
-        },
-      },
-    };
-    (manager as unknown as { sessions: Map<string, unknown> }).sessions.set(session.id, session);
+    const { manager, sessionId, opened } = await connectFakeSftp({
+      openChannel: () => Object.assign(new EventEmitter(), { end: () => {} }) as unknown as SFTPWrapper,
+    });
 
-    expect(manager.transferConcurrency(session.id)).toBe(DEFAULT_PREFERENCES.defaultConcurrency);
+    expect(manager.transferConcurrency(sessionId)).toBe(DEFAULT_PREFERENCES.defaultConcurrency);
 
     // Pool holds `concurrency` transfer streams + 1 reserved metadata channel.
     const expectedPoolSize = DEFAULT_PREFERENCES.defaultConcurrency + 1;
-    const leases = await Promise.all(
-      Array.from({ length: expectedPoolSize }, () => manager.acquireTransferChannel(session.id)),
-    );
-    const extra = manager.acquireTransferChannel(session.id);
+    const leases = await Promise.all(Array.from({ length: expectedPoolSize }, () => manager.acquireTransferChannel(sessionId)));
+    const extra = manager.acquireTransferChannel(sessionId);
     await Bun.sleep(5);
-    expect(opened).toBe(expectedPoolSize);
+    expect(opened).toHaveLength(expectedPoolSize);
     for (const lease of leases) lease.release();
     (await extra).release();
   });

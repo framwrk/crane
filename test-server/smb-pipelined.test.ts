@@ -618,7 +618,7 @@ describe("SMB wire & credit window safety", () => {
     const { connection, transport } = makeWireClient({ maxCredits: 128, delayMs: 1 });
     const sessions = {
       smbConnection: () => connection,
-      noteSmbFailure: () => {},
+      noteFailure: () => {},
     } as unknown as SessionManager;
     const endpoint = new SmbEndpoint(sessions, "s1");
 
