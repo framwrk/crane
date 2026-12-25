@@ -1,7 +1,14 @@
-import { DEFAULT_PREFERENCES, MAX_SPEED_LIMIT_MBPS, MIN_SPEED_LIMIT_MBPS } from "../src/shared/prefs/prefs.constants";
-import { clampSpeedLimit, speedLimitBytesPerSecond } from "../src/shared/prefs/prefs.utils";
+import {
+  DEFAULT_PREFERENCES,
+  MAX_SPEED_LIMIT_MBPS,
+  MIN_SPEED_LIMIT_MBPS,
+  PREFERENCE_DEFINITIONS,
+} from "../src/shared/prefs/prefs.constants";
 import { describe, expect, test } from "bun:test";
+import { speedLimitBytesPerSecond } from "../src/shared/prefs/prefs.utils";
 import { syncSpeedLimit } from "../src/main/services/transfer/speed-limit-sync";
+
+const clampSpeedLimit = PREFERENCE_DEFINITIONS.speedLimitMBps.coerce;
 
 describe("speed limit preferences", () => {
   test("defaults to off at 12.5 MB/s (100 Mbps) in bits", () => {

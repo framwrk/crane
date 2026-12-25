@@ -9,7 +9,6 @@ import {
   selectOnly,
   setActive,
   toggleSelect,
-  useAppState,
 } from "@/store/pane.store";
 import { cancelRename, commitRename, openEntry, showBackgroundContextMenu, showRowContextMenu } from "@/store/ops.store";
 import { enqueueLocalPaths, enqueuePaneCopy } from "@/store/transfer.store";
@@ -21,6 +20,7 @@ import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
 import { canAcceptFinderDrop } from "@/lib/drop-paths.utils";
 import { cn } from "@/lib/utils";
 import { isDirLike } from "@/lib/entry.utils";
+import { usePreferences } from "@/store/preferences.store";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
 const DND_MIME = "application/x-crane-items";
@@ -91,7 +91,7 @@ interface FileListProps {
 }
 
 export function FileList({ paneId, pane, visible, isActive }: FileListProps): React.JSX.Element {
-  const { rowDensity } = useAppState();
+  const { rowDensity } = usePreferences();
   const rowHeight = ROW_HEIGHTS[rowDensity];
   const scrollRef = useRef<HTMLDivElement>(null);
   const [dropTarget, setDropTarget] = useState<"pane" | string | null>(null);

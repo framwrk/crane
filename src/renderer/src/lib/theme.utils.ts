@@ -7,20 +7,17 @@ import {
   accentTextFor,
   normalizeAccent,
 } from "@shared/appearance/appearance.utils";
-import type { Appearance } from "@shared/prefs/prefs.types";
+import { getPreferences, loadPreferences, onPreferencesChange } from "@/store/preferences.store";
 
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 const FALLBACK_ACCENT = "#0A84FF";
-let appearance: Appearance = "system";
 let accent = FALLBACK_ACCENT;
-let glassEnabled = true;
-let glassStrength = 50;
-let glassColor = 0;
 let glassDraft: { strength?: number; color?: number } | null = null;
 const reducedTransparency = window.matchMedia("(prefers-reduced-transparency: reduce)");
 let reduceTransparency = reducedTransparency.matches;
 
 function apply(): void {
+  const { appearance } = getPreferences();
   const dark = appearance === "dark" || (appearance === "system" && darkQuery.matches);
   document.documentElement.classList.toggle("dark", dark);
   applyAccent(accent);
@@ -28,6 +25,7 @@ function apply(): void {
 }
 
 function applyGlass(): void {
+  const { glassEnabled, glassStrength, glassColor } = getPreferences();
   const theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
   const committedMaterial: GlassMaterial = glassColor > 0 ? "menu" : "sidebar";
   const mapping = glassMapping({
@@ -70,18 +68,11 @@ export function setGlassDraft(patch: { strength?: number; color?: number } | nul
 }
 
 /**
- * A committed slider value replaces only its own draft field. The other slider
- * can keep previewing until its own commit.
+ * Ends one slider's preview once its save settles, showing the Preference
+ * again. The other slider can keep previewing until its own commit.
  */
-export function commitGlassDraft(patch: { strength?: number; color?: number }): void {
-  if (patch.strength !== undefined) {
-    glassStrength = patch.strength;
-    if (glassDraft) glassDraft.strength = undefined;
-  }
-  if (patch.color !== undefined) {
-    glassColor = patch.color;
-    if (glassDraft) glassDraft.color = undefined;
-  }
+export function clearGlassDraft(field: "strength" | "color"): void {
+  if (glassDraft) glassDraft[field] = undefined;
   if (glassDraft && glassDraft.strength === undefined && glassDraft.color === undefined) glassDraft = null;
   applyGlass();
 }
@@ -115,22 +106,12 @@ export function initTheme(): void {
     glassDraft = null;
     applyGlass();
   });
-  window.crane.prefs.onChange((prefs) => {
-    appearance = prefs.appearance;
-    glassEnabled = prefs.glassEnabled;
-    glassStrength = prefs.glassStrength;
-    glassColor = prefs.glassColor;
+  onPreferencesChange((prefs) => {
     if (!prefs.glassEnabled || reduceTransparency) glassDraft = null;
     apply();
   });
-  void window.crane.prefs.get().then((prefs) => {
-    appearance = prefs.appearance;
-    glassEnabled = prefs.glassEnabled;
-    glassStrength = prefs.glassStrength;
-    glassColor = prefs.glassColor;
-    glassDraft = null;
-    apply();
-  });
+  // Until this lands the system appearance stands; initApp reports a failure.
+  void loadPreferences().catch(() => {});
   void window.crane.appearance
     .accentColor()
     .then(applyAccent)

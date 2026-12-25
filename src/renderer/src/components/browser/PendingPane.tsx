@@ -1,10 +1,11 @@
-import { type ConnectionAttempt, useAppState } from "@/store/pane.store";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import type { ConnectionAttempt } from "@/store/pane.store";
 import { ProtocolBadge } from "./ProtocolBadge";
 import { ROW_HEIGHTS } from "@shared/prefs/prefs.constants";
 import { cancelConnection } from "@/store/sftp.store";
 import { cn } from "@/lib/utils";
+import { usePreferences } from "@/store/preferences.store";
 
 const NAME_WIDTHS = [72, 54, 88, 63, 79, 45, 95, 58, 70, 84, 50, 67, 91, 61, 77, 56];
 
@@ -24,7 +25,7 @@ export function PendingPane({
   isActive: boolean;
   leaving: boolean;
 }): React.JSX.Element {
-  const { rowDensity } = useAppState();
+  const { rowDensity } = usePreferences();
   const rowHeight = ROW_HEIGHTS[rowDensity];
   const bodyRef = useRef<HTMLDivElement>(null);
   const [bodyHeight, setBodyHeight] = useState(0);

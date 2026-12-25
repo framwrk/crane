@@ -1,9 +1,10 @@
 import type { DirListing, Entry } from "../src/shared/fs/fs.types";
 import { afterEach, expect, test } from "bun:test";
-import { applyPreferences, dismissToast, getState, navigate, setBackend } from "../src/renderer/src/store/pane.store";
+import { dismissToast, getState, navigate, setBackend } from "../src/renderer/src/store/pane.store";
 import { openEntry, showRowContextMenu } from "../src/renderer/src/store/ops.store";
 import type { ContextMenuItem } from "../src/shared/ipc/ipc.types";
 import { DEFAULT_PREFERENCES } from "../src/shared/prefs/prefs.constants";
+import { applyPreferences } from "../src/renderer/src/store/preferences.store";
 import { trashButtonLabel } from "../src/renderer/src/lib/toolbar.utils";
 
 const originalWindow = globalThis.window;

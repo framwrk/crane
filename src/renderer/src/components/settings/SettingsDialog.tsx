@@ -86,10 +86,11 @@ import {
   settleGlassSave,
 } from "@shared/appearance/glass-save.utils";
 import { activateUpdateButton, useUpdateState } from "@/store/update.store";
-import { commitGlassDraft, setGlassDraft } from "@/lib/theme.utils";
+import { clearGlassDraft, setGlassDraft } from "@/lib/theme.utils";
 import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
 import { findRelease, parseReleaseNotes } from "@shared/changelog/changelog.utils";
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
+import { loadPreferences, savePreferences, useLoadedPreferences } from "@/store/preferences.store";
 import { removeFavorite, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
 import {
   speedLimitBounds,
@@ -1460,13 +1461,13 @@ function AppearancePanel({
         const result = settleGlassSave(saves.current, "strength", revision, value, "failure");
         if (!mounted.current || !result.clearDraft || result.rollback === null) return;
         setDraftStrength(null);
-        commitGlassDraft({ strength: result.rollback });
+        clearGlassDraft("strength");
         return;
       }
       const result = settleGlassSave(saves.current, "strength", revision, value, "success");
       if (!mounted.current || !result.clearDraft) return;
       setDraftStrength(null);
-      commitGlassDraft({ strength: value });
+      clearGlassDraft("strength");
     });
   }
 
@@ -1484,13 +1485,13 @@ function AppearancePanel({
         const result = settleGlassSave(saves.current, "color", revision, value, "failure");
         if (!mounted.current || !result.clearDraft || result.rollback === null) return;
         setDraftColor(null);
-        commitGlassDraft({ color: result.rollback });
+        clearGlassDraft("color");
         return;
       }
       const result = settleGlassSave(saves.current, "color", revision, value, "success");
       if (!mounted.current || !result.clearDraft) return;
       setDraftColor(null);
-      commitGlassDraft({ color: value });
+      clearGlassDraft("color");
     });
   }
 
@@ -3700,7 +3701,7 @@ export function SettingsDialog(): React.JSX.Element {
   const [searchQuery, setSearchQuery] = useState("");
   const [history, setHistory] = useState<TabId[]>(["general"]);
   const [historyIndex, setHistoryIndex] = useState(0);
-  const [prefs, setPrefs] = useState<Preferences | null>(null);
+  const prefs = useLoadedPreferences();
   const [dbPath, setDbPath] = useState<string | null>(null);
   const [dbPathFailed, setDbPathFailed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -3715,12 +3716,7 @@ export function SettingsDialog(): React.JSX.Element {
   const escapeLayers = useRef<EscapeHandler[]>([]);
 
   useEffect(() => {
-    function adopt(next: Preferences): void {
-      setPrefs(next);
-    }
-    void invokeOrToast(window.crane.prefs.get(), "Couldn't load settings").then((next) => {
-      if (next) adopt(next);
-    });
+    void invokeOrToast(loadPreferences(), "Couldn't load settings");
     void window.crane.app
       .databasePath()
       .then(setDbPath)
@@ -3729,10 +3725,6 @@ export function SettingsDialog(): React.JSX.Element {
       .info()
       .then(setAppInfo)
       .catch(() => setAppInfo(null));
-    const offPrefs = window.crane.prefs.onChange(adopt);
-    return () => {
-      offPrefs();
-    };
   }, []);
 
   useEffect(() => {
@@ -3823,10 +3815,8 @@ export function SettingsDialog(): React.JSX.Element {
     }
   }
 
-  async function save(patch: Partial<Preferences>): Promise<Preferences | null> {
-    const next = await invokeOrToast(window.crane.prefs.set(patch), "Couldn't save setting");
-    if (next) setPrefs(next);
-    return next;
+  function save(patch: Partial<Preferences>): Promise<Preferences | null> {
+    return invokeOrToast(savePreferences(patch), "Couldn't save setting");
   }
 
   function copyDbPath(): void {
