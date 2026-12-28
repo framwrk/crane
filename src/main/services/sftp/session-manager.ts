@@ -1,3 +1,10 @@
+import type {
+  ConnectProfile,
+  ConnectResult,
+  ConnectionProtocol,
+  SessionStatus,
+  SessionStatusEvent,
+} from "@shared/sftp/sftp.types";
 import {
   type ConnectionAdapter,
   type ConnectionAdapterFactory,
