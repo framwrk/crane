@@ -23,11 +23,11 @@ import {
 import { type UpdateRelease, resolveUpdateRelease } from "./update-release";
 import { access, rename, rm } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
-import { ipcContract } from "@shared/ipc/ipc-contract";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { broadcast } from "../utils/broadcast";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import { join } from "node:path";
 import { log } from "./logger";
 import { pipeline } from "node:stream/promises";
