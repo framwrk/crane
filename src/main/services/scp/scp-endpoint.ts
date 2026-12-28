@@ -6,15 +6,7 @@ import type {
   TransferWriteStream,
   WriteOptions,
 } from "../transfer/transfer-endpoint";
-import {
-  chmodScript,
-  copyFileScript,
-  mkdirpScript,
-  removeFileScript,
-  replaceScript,
-  scpError,
-  touchScript,
-} from "./scp-shell";
+import { chmodScript, copyFileScript, mkdirpScript, removeFileScript, replaceScript, scpError, touchScript } from "./scp-shell";
 import { listScp, statScpOrNull } from "./scp-files";
 import type { Readable } from "stream";
 import type { ScpConnection } from "./scp-client";

@@ -47,7 +47,11 @@ export class WebDavEndpoint implements TransferEndpoint {
 
   mkdirp(p: string): Promise<void> {
     return this.run((connection) =>
-      makeFolders(normalizePath(p), (path) => statWebDavOrNull(connection, path), (path) => mkdirWebDav(connection, path)),
+      makeFolders(
+        normalizePath(p),
+        (path) => statWebDavOrNull(connection, path),
+        (path) => mkdirWebDav(connection, path),
+      ),
     );
   }
 

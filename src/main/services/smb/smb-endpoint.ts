@@ -50,7 +50,11 @@ export class SmbEndpoint implements TransferEndpoint {
 
   mkdirp(p: string): Promise<void> {
     return this.run((connection) =>
-      makeFolders(normalizePath(p), (path) => statSmbOrNull(connection, path), (path) => mkdirSmb(connection, path)),
+      makeFolders(
+        normalizePath(p),
+        (path) => statSmbOrNull(connection, path),
+        (path) => mkdirSmb(connection, path),
+      ),
     );
   }
 
