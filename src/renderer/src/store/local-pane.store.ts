@@ -1,12 +1,4 @@
-import {
-  type PaneId,
-  getState,
-  navigate,
-  pushToast,
-  setActive,
-  setBackend,
-  setReplacePanePrompt,
-} from "./pane.store";
+import { type PaneId, getState, navigate, pushToast, setActive, setBackend, setReplacePanePrompt } from "./pane.store";
 import { type PaneLayout, type SidebarClickTarget, localPanePlacement, sidebarClickTarget } from "../lib/local-pane.utils";
 import { endPaneSession } from "./sftp.store";
 import { focusPaneFiles } from "../lib/pane-focus.utils";
