@@ -26,7 +26,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { addPaneToFavorites, focusAfterFavoriteSave, paneAddFavoriteVisible } from "@/store/favorite.store";
 import { disconnectPane, reconnectPane } from "@/store/sftp.store";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FileList } from "./FileList";
 import { ProtocolBadge } from "./ProtocolBadge";
