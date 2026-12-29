@@ -123,7 +123,7 @@ export class WebDavFiles implements RemoteFileAdapter {
     try {
       return await fn(connection);
     } catch (err) {
-      this.sessions.noteWebDavFailure(this.sessionId, err);
+      this.sessions.noteFailure(this.sessionId, err);
       throw err;
     }
   }

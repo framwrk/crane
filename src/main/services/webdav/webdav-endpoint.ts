@@ -27,7 +27,7 @@ export class WebDavEndpoint implements TransferEndpoint {
     try {
       return await fn(connection);
     } catch (err) {
-      this.sessions.noteWebDavFailure(this.sessionId, err);
+      this.sessions.noteFailure(this.sessionId, err);
       throw err;
     }
   }
@@ -69,7 +69,7 @@ export class WebDavEndpoint implements TransferEndpoint {
     options.signal?.throwIfAborted();
     if (options.start) throw webdavError("ENOTSUP", "WebDAV transfers do not resume mid-file");
     const stream = this.sessions.webdavConnection(this.sessionId).openWrite(p);
-    stream.once("error", (err) => this.sessions.noteWebDavFailure(this.sessionId, err));
+    stream.once("error", (err) => this.sessions.noteFailure(this.sessionId, err));
     abortWith(stream, options.signal);
     return stream;
   }

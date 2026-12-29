@@ -122,7 +122,7 @@ async function smb(): Promise<Server> {
   const sessions = {
     protocol: () => "smb",
     smbConnection: () => connection,
-    noteSmbFailure: () => {},
+    noteFailure: () => {},
   } as unknown as SessionManager;
   return {
     sessions,
@@ -139,7 +139,7 @@ async function s3(): Promise<Server> {
   const sessions = {
     protocol: () => "s3",
     s3Session: () => ({ client, target: { bucket: "bucket", location: locationFor() } }),
-    noteS3Failure: () => {},
+    noteFailure: () => {},
   } as unknown as SessionManager;
   return {
     sessions,

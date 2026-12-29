@@ -6,6 +6,7 @@ import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import type { SFTPWrapper } from "ssh2";
 import { ScpConnection } from "../src/main/services/scp/scp-client";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
+import { connectFakeSftp } from "./stand-ins/ssh-client";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { startFtpServer } from "./stand-ins/ftp-server";
@@ -94,32 +95,16 @@ describe("Q15: Time-bounded SFTP browse, FTP browse, folder sizing, and SCP exec
   });
 
   test("SessionManager.invalidateBrowseChannel ends stale channel and ensureBrowseChannel reopens a fresh one", async () => {
-    const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
     const first = hangingSftp();
     const second = hangingSftp();
-    let opens = 0;
-    const session = {
-      id: "s1",
-      generation: 1,
-      status: "connected",
-      closing: false,
-      profile: { protocol: "sftp", concurrency: 1 },
-      sftp: first,
-      client: {
-        sftp(cb: (err: Error | null, ch: SFTPWrapper) => void) {
-          opens++;
-          cb(null, second);
-        },
-      },
-    };
-    (manager as unknown as { sessions: Map<string, unknown> }).sessions.set("s1", session);
+    const { manager, sessionId, opened } = await connectFakeSftp({ browse: first, openChannel: () => second });
 
-    manager.invalidateBrowseChannel("s1", first);
+    manager.invalidateBrowseChannel(sessionId, first);
     expect(first.ended).toBe(true);
 
-    const reopened = await manager.ensureBrowseChannel("s1");
+    const reopened = await manager.ensureBrowseChannel(sessionId);
     expect(reopened).toBe(second);
-    expect(opens).toBe(1);
+    expect(opened).toHaveLength(1);
   });
 
   test("hanging FTP browse rejects with ETIMEDOUT and closes the FTP client", async () => {
