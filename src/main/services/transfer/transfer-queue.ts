@@ -1720,17 +1720,24 @@ export class TransferQueue {
     this.emit(job);
   }
 
-  private async transferFile(job: Job, file: PlanFile): Promise<void> {
-    if (job.canceled) return;
+  /** Whether the file must not start now. A canceled file is skipped, and a paused one goes back in its queue. */
+  private heldBack(job: Job, file: PlanFile): boolean {
     const item = file.item;
+    if (job.canceled || job.journalFailed) return true;
     if (item.canceled) {
       this.skipCanceledFile(job, file);
-      return;
+      return true;
     }
-    if (item.userPaused) {
+    if (job.userPaused || job.autoPaused || item.userPaused) {
       item.queue.unshift(file);
-      return;
+      return true;
     }
+    return false;
+  }
+
+  private async transferFile(job: Job, file: PlanFile): Promise<void> {
+    if (this.heldBack(job, file)) return;
+    const item = file.item;
     const copy = this.copyFor(job, file);
     if (!copy) {
       job.skippedFiles++;
@@ -1743,7 +1750,8 @@ export class TransferQueue {
     const isLarge = file.size > SMALL_FILE_THRESHOLD;
     if (isLarge) {
       await this.acquireLargeSlot(job);
-      if (job.canceled || job.journalFailed) {
+      // A pause or cancel aborts files in flight, so it does not reach one that waits here.
+      if (this.heldBack(job, file)) {
         this.releaseLargeSlot(job);
         return;
       }
