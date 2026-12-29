@@ -139,8 +139,8 @@ try {
   assert.equal((await service.stat(sessionId, `${remote}/copy/renamed.txt`)).mode & 0o777, 0o600);
   step("rename refuses to overwrite; chmod works");
 
-  const internal = sessions as unknown as { sessions: Map<string, { client: { destroy(): void } }> };
-  internal.sessions.get(sessionId)!.client.destroy();
+  const internal = sessions as unknown as { sessions: Map<string, { adapter: { client: { destroy(): void } } }> };
+  internal.sessions.get(sessionId)!.adapter.client.destroy();
   const deadline = Date.now() + 15_000;
   while (sessions.status(sessionId) !== "connected" || !statuses.some((event) => event.status === "reconnecting")) {
     if (Date.now() > deadline) throw new Error(`No reconnect: ${JSON.stringify(statuses.slice(-3))}`);

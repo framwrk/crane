@@ -483,12 +483,14 @@ describe("ordering", () => {
 // ---------------------------------------------------------------------------
 
 type PaneStore = typeof import("../src/renderer/src/store/pane.store");
+type ModalStore = typeof import("../src/renderer/src/store/modal.store");
 type BookmarkStore = typeof import("../src/renderer/src/store/bookmark.store");
 type FavoriteUtils = typeof import("../src/shared/favorite/favorite.utils");
 type BookmarkDialogRequest = import("../src/renderer/src/store/pane.store").BookmarkDialogRequest;
 
 describe("bookmark navigation", () => {
   let pane: PaneStore;
+  let modal: ModalStore;
   let nav: BookmarkStore;
   let favUtils: FavoriteUtils;
   const originalWindow = globalThis.window;
@@ -660,6 +662,7 @@ describe("bookmark navigation", () => {
 
   beforeAll(async () => {
     pane = await import("../src/renderer/src/store/pane.store");
+    modal = await import("../src/renderer/src/store/modal.store");
     nav = await import("../src/renderer/src/store/bookmark.store");
     favUtils = await import("../src/shared/favorite/favorite.utils");
   });
@@ -932,11 +935,11 @@ describe("bookmark navigation", () => {
     await seedLocal("left", "/Users/crane");
     nav.requestBookmarkPane("left");
     expect(pane.getState().bookmarkDialog).toMatchObject({ mode: "create", location: "local" });
-    expect(pane.isModalOpen()).toBe(true);
+    expect(modal.isModalOpen()).toBe(true);
     expect(await nav.openBookmark(remoteBookmark(alice, "/srv"))).toBe(false);
     expect(calls.connects).toEqual([]);
     pane.setBookmarkDialog(null);
-    expect(pane.isModalOpen()).toBe(false);
+    expect(modal.isModalOpen()).toBe(false);
   });
 
   test("saving a local bookmark adds it and reports a duplicate by its existing name", async () => {

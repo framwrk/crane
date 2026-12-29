@@ -151,6 +151,8 @@ longer need them.
 
 ## Tests
 
+- `test-server/file-copy.test.ts` covers copying one file: when its staging file and commit are
+  recorded, and what a stop, a stall, a checksum mismatch, or a failed rename leaves behind.
 - `test-server/transfer-journal.test.ts` and `test-server/transfer-recovery-queue.test.ts` cover
   the journal and reconciliation, with database failures injected at each write.
 - `test-server/transfer-recovery.test.ts` restarts for real. It runs a child process against a

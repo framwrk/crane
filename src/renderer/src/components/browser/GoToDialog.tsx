@@ -1,8 +1,9 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { getState, navigate, setGoToOpen, useAppState } from "@/store/pane.store";
+import { DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { getState, goToDialog, navigate, setGoToOpen, useAppState } from "@/store/pane.store";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { resolveGoToPath } from "@/lib/goto.utils";
 
 /** ⌘⇧G "Go to Folder" dialog, navigating the active pane. */
@@ -33,8 +34,8 @@ export function GoToDialog(): React.JSX.Element {
   }
 
   return (
-    <Dialog
-      open={app.goToOpen}
+    <ModalDialog
+      dialog={goToDialog}
       onOpenChange={(open) => {
         setGoToOpen(open);
         if (open) setError(null);
@@ -81,6 +82,6 @@ export function GoToDialog(): React.JSX.Element {
           </div>
         </form>
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

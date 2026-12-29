@@ -1,6 +1,7 @@
 import type { ConnectionIdentity, ConnectionProtocol, HostKeyPrompt, SessionStatus } from "@shared/sftp/sftp.types";
 import type { DirListing, Entry, KnownFolders, SizeTarget, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
 import type { Preferences, RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
+import { defineDialog, isModalOpen } from "./modal.store";
 import { focusPaneFiles, focusPaneTerminal } from "../lib/pane-focus.utils";
 import { localPath, remotePath } from "@shared/path/path.utils";
 import { pruneSelectionToVisible, visibleEntries } from "../lib/entry.utils";
@@ -240,13 +241,6 @@ export interface AppState {
   replacePanePrompt: ReplacePanePrompt | null;
   /** Unseen edited files kept when an edit upload could not finish. */
   recoveredEditsNotice: RecoveredEditsNotice | null;
-  /**
-   * Conflict decisions are modal: a job waits on the user, so file shortcuts
-   * must idle. Mirrored from transfer.store so one guard covers every dialog.
-   */
-  conflictPrompts: number;
-  /** The interrupted-transfer review or cleanup dialog is open. */
-  recoveryDialogOpen: boolean;
 }
 
 function initialPane(backend: PaneBackend, sort?: { sortKey: SortKey; sortDir: SortDir }): PaneState {
@@ -313,8 +307,6 @@ let state: AppState = {
   closePrompt: null,
   replacePanePrompt: null,
   recoveredEditsNotice: null,
-  conflictPrompts: 0,
-  recoveryDialogOpen: false,
 };
 
 const listeners = new Set<() => void>();
@@ -675,26 +667,17 @@ export function switchPane(): void {
   setApp({ active: otherPane(state.active) });
 }
 
-/** True while a dialog owns the interaction and file shortcuts must idle. */
-export function isModalOpen(): boolean {
-  const s = state;
-  return (
-    s.goToOpen ||
-    s.quickConnectOpen ||
-    s.settingsOpen ||
-    s.whatsNew !== null ||
-    s.editingFavorite !== null ||
-    s.addingFavorite ||
-    s.bookmarkDialog !== null ||
-    s.comparisonDialog !== null ||
-    s.hostKeyPrompts.length > 0 ||
-    s.confirmDelete !== null ||
-    s.closePrompt !== null ||
-    s.replacePanePrompt !== null ||
-    s.conflictPrompts > 0 ||
-    s.recoveryDialogOpen
-  );
-}
+export const goToDialog = defineDialog(subscribe, () => state.goToOpen);
+export const connectDialog = defineDialog(subscribe, () => state.quickConnectOpen);
+export const settingsDialog = defineDialog(subscribe, () => state.settingsOpen);
+export const whatsNewDialog = defineDialog(subscribe, () => state.whatsNew !== null);
+export const favoriteDialog = defineDialog(subscribe, () => state.editingFavorite !== null || state.addingFavorite);
+export const bookmarkDialog = defineDialog(subscribe, () => state.bookmarkDialog !== null);
+export const comparisonDialog = defineDialog(subscribe, () => state.comparisonDialog !== null);
+export const hostKeyDialog = defineDialog(subscribe, () => state.hostKeyPrompts.length > 0);
+export const confirmDeleteDialog = defineDialog(subscribe, () => state.confirmDelete !== null);
+export const closeWindowDialog = defineDialog(subscribe, () => state.closePrompt !== null);
+export const replacePaneDialog = defineDialog(subscribe, () => state.replacePanePrompt !== null);
 
 export function setSort(id: PaneId, key: SortKey): void {
   const pane = state.panes[id];
@@ -890,15 +873,6 @@ export function setReplacePanePrompt(prompt: ReplacePanePrompt | null): void {
 
 export function setRecoveredEditsNotice(notice: RecoveredEditsNotice | null): void {
   setApp({ recoveredEditsNotice: notice });
-}
-
-/** transfer.store mirrors its live conflict-prompt count here. */
-export function setRecoveryDialogOpen(open: boolean): void {
-  if (state.recoveryDialogOpen !== open) setApp({ recoveryDialogOpen: open });
-}
-
-export function setConflictPromptCount(count: number): void {
-  if (state.conflictPrompts !== count) setApp({ conflictPrompts: count });
 }
 
 /**

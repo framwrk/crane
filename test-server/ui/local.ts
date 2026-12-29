@@ -250,6 +250,9 @@ export function localCases(root: string): Case[] {
           }
         }
         await ui.click(`${pane()}.querySelector('[aria-label^="Sort by Name"]')`);
+        // Rows move when the sort lands, so a click aimed before then would hit another file.
+        const byName = ["folderA", "folderZ", "file1.txt", "file2.txt", "file10.txt"];
+        await ui.wait(`JSON.stringify(${names})===${JSON.stringify(JSON.stringify(byName))}`, "Name ordering before selecting");
         // Selection updates after the click returns, so wait for each count as below.
         await ui.select("file1.txt");
         await ui.wait(`${selected}===1`);

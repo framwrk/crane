@@ -74,6 +74,7 @@ import {
   setAddingFavorite,
   setEditingFavorite,
   setSettingsOpen,
+  settingsDialog,
   useAppState,
 } from "@/store/pane.store";
 import type { SortDir, SortKey } from "@shared/fs/fs.types";
@@ -109,6 +110,7 @@ import { Input } from "@renderer/components/ui/input";
 import { LABEL_COLOR_CLASSES } from "@shared/favorite/favorite.constants";
 import type { LucideIcon } from "lucide-react";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { ModalDialog } from "@renderer/components/feedback/ModalDialog";
 import { ReleaseSections } from "@renderer/components/feedback/ReleaseNotes";
 import { Switch as SettingsSwitchPrimitive } from "@base-ui/react/switch";
 import type { UpdateInfo } from "@shared/update/update.types";
@@ -3922,8 +3924,8 @@ export function SettingsDialog(): React.JSX.Element {
   const updateDisabled = update.status === "checking" || update.status === "downloading" || update.status === "installing";
 
   return (
-    <DialogPrimitive.Root
-      open={settingsOpen}
+    <ModalDialog
+      dialog={settingsDialog}
       disablePointerDismissal
       onOpenChange={(open) => {
         if (!open) requestSettingsClose();
@@ -4091,6 +4093,6 @@ export function SettingsDialog(): React.JSX.Element {
           </DialogPrimitive.Popup>
         </DialogPrimitive.Viewport>
       </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
+    </ModalDialog>
   );
 }
