@@ -16,6 +16,7 @@ import type { EndpointRef } from "@shared/transfer/transfer.types";
 import type { Entry } from "@shared/fs/fs.types";
 import { compareFoldersMenuItem } from "../lib/comparison-review.utils";
 import { enqueuePaneCopy } from "./transfer.store";
+import { getPreferences } from "./preferences.store";
 import { localPath } from "@shared/path/path.utils";
 import { requestBookmarkPane } from "./bookmark.store";
 import { requestComparePane } from "./comparison.store";
@@ -45,9 +46,9 @@ function refreshBoth(): void {
 }
 
 function selectedEntries(id: PaneId): Entry[] {
-  const app = getState();
-  const pane = app.panes[id];
-  const visible = visibleEntries(pane.entries, pane.sortKey, pane.sortDir, app.showHidden, app.foldersFirst);
+  const pane = getState().panes[id];
+  const { showHidden, foldersFirst } = getPreferences();
+  const visible = visibleEntries(pane.entries, pane.sortKey, pane.sortDir, showHidden, foldersFirst);
   return visible.filter((e) => pane.selected.has(e.name));
 }
 

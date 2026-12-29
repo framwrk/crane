@@ -48,7 +48,7 @@ import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { cn } from "@/lib/utils";
 import { compareAgainForJob } from "@/store/comparison.store";
 import { notRecoverableMessage } from "@shared/transfer/transfer-recovery.utils";
-import { useAppState } from "@/store/pane.store";
+import { usePreferences } from "@/store/preferences.store";
 import { useTransferRecovery } from "@/store/transfer-recovery.store";
 
 const LIST_ID = "transfer-panel-jobs";
@@ -464,7 +464,7 @@ function AdvancedStats({
   skippedSymlinks,
   verifying,
 }: AdvancedStatsProps): React.JSX.Element {
-  const { speedStatsWindowSeconds, speedUnit } = useAppState();
+  const { speedStatsWindowSeconds, speedUnit } = usePreferences();
   const recentSpeedLabel = `Last ${speedStatsWindowSeconds}s`;
   const now = useNow();
   const elapsedMs = Math.max(0, (finishedAt ?? now) - startedAt);
@@ -1115,7 +1115,7 @@ function useToastClearance(ref: React.RefObject<HTMLElement | null>, active: boo
 export function TransferPanel(): React.JSX.Element {
   const { jobs, panelExpanded, announcement } = useTransfers();
   const { interrupted } = useTransferRecovery();
-  const { transferPanelSide, speedLimitEnabled, speedLimitMBps, speedUnit } = useAppState();
+  const { transferPanelSide, speedLimitEnabled, speedLimitMBps, speedUnit } = usePreferences();
   const panelRef = useRef<HTMLElement>(null);
   useToastClearance(panelRef, toastsClearTransferPanel(jobs.length + interrupted.length));
   // Keep this mounted even before the queue has jobs: a failure can be the

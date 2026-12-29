@@ -6,10 +6,12 @@ import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { XIcon } from "lucide-react";
 import { cn } from "@renderer/lib/utils";
+import { usePreferences } from "@/store/preferences.store";
 
 /** Editing a saved favorite, and creating one from Settings → Favorites. */
 export function FavoriteDialog(): React.JSX.Element {
   const app = useAppState();
+  const prefs = usePreferences();
   const editing = app.editingFavorite;
   const adding = app.addingFavorite;
   const open = editing !== null || adding;
@@ -68,8 +70,8 @@ export function FavoriteDialog(): React.JSX.Element {
             editing={editing}
             creating={adding}
             prefill={null}
-            defaultConcurrency={app.defaultConcurrency}
-            defaultKeepaliveSeconds={app.defaultKeepaliveSeconds}
+            defaultConcurrency={prefs.defaultConcurrency}
+            defaultKeepaliveSeconds={prefs.defaultKeepaliveSeconds}
             autoFocus
             onClose={close}
           />

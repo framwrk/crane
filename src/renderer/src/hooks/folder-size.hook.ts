@@ -1,6 +1,7 @@
-import { type PaneBackend, sizeTarget, useAppState } from "@/store/pane.store";
+import { type PaneBackend, sizeTarget } from "@/store/pane.store";
 import { useEffect, useState } from "react";
 import type { Entry } from "@shared/fs/fs.types";
+import { usePreferences } from "@/store/preferences.store";
 
 const SETTLE_MS = 150;
 
@@ -27,8 +28,8 @@ function useDebounced<T>(value: T, ms: number): T {
  * cancelled when the paths change or the component unmounts.
  */
 export function useFolderSizes(paths: readonly string[], backend: PaneBackend): ReadonlyMap<string, number> {
-  const app = useAppState();
-  const enabled = app.calculateFolderSizes && (backend.kind === "local" || app.calculateRemoteFolderSizes);
+  const prefs = usePreferences();
+  const enabled = prefs.calculateFolderSizes && (backend.kind === "local" || prefs.calculateRemoteFolderSizes);
   const [sizes, setSizes] = useState<{ backendKey: string; map: ReadonlyMap<string, number> }>({
     backendKey: "",
     map: EMPTY,

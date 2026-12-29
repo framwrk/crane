@@ -40,6 +40,7 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 import type { RowDensity } from "@shared/prefs/prefs.types";
 import { cn } from "@/lib/utils";
 import { setPanelExpanded } from "@/store/transfer.store";
+import { usePreferences } from "@/store/preferences.store";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
 // Fixed-maximum tracks fill first, then the path takes the rest; the minimums
@@ -727,6 +728,7 @@ function ComparisonReview({
   onRetry: () => void;
 }): React.JSX.Element {
   const app = useAppState();
+  const { rowDensity } = usePreferences();
   const start = useMemo(() => comparisonStartRequest(request, source), [request, source]);
   const { scan, toggle, cancel, execute, release } = useComparisonScan(start);
   const sides = comparisonSides(request, source);
@@ -745,7 +747,7 @@ function ComparisonReview({
       onCancel={cancel}
       onRetry={onRetry}
       onClose={closeComparisonDialog}
-      rowDensity={app.rowDensity}
+      rowDensity={rowDensity}
       onExecute={execute}
       onExecuted={(result) => {
         rememberComparisonJob(result.jobId, request, source);

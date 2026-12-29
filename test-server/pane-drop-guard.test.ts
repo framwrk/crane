@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { applyPreferences, dismissToast, getState, navigate, setBackend } from "../src/renderer/src/store/pane.store";
+import { dismissToast, getState, navigate, setBackend } from "../src/renderer/src/store/pane.store";
 import { DEFAULT_PREFERENCES } from "../src/shared/prefs/prefs.constants";
 import type { DirListing } from "../src/shared/fs/fs.types";
+import { applyPreferences } from "../src/renderer/src/store/preferences.store";
 import { enqueuePaneCopy } from "../src/renderer/src/store/transfer.store";
 import { isBlockedPaneDrop } from "../src/renderer/src/lib/drop-paths.utils";
 

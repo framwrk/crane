@@ -1,17 +1,10 @@
 import type { DirListing, Entry } from "../src/shared/fs/fs.types";
 import { afterEach, expect, test } from "bun:test";
-import {
-  applyPreferences,
-  dismissToast,
-  getState,
-  navigate,
-  selectNames,
-  setBackend,
-  setShowHidden,
-} from "../src/renderer/src/store/pane.store";
 import { copyToOther, trashSelection } from "../src/renderer/src/store/ops.store";
+import { dismissToast, getState, navigate, selectNames, setBackend, setShowHidden } from "../src/renderer/src/store/pane.store";
 import { pruneSelectionToVisible, visibleEntries } from "../src/renderer/src/lib/entry.utils";
 import { DEFAULT_PREFERENCES } from "../src/shared/prefs/prefs.constants";
+import { applyPreferences } from "../src/renderer/src/store/preferences.store";
 
 const originalWindow = globalThis.window;
 

@@ -1,6 +1,8 @@
-import { clampGlassColor, clampGlassStrength } from "../src/shared/prefs/prefs.utils";
+import { DEFAULT_PREFERENCES, PREFERENCE_DEFINITIONS } from "../src/shared/prefs/prefs.constants";
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_PREFERENCES } from "../src/shared/prefs/prefs.constants";
+
+const clampGlassStrength = PREFERENCE_DEFINITIONS.glassStrength.coerce;
+const clampGlassColor = PREFERENCE_DEFINITIONS.glassColor.coerce;
 
 describe("stored liquid glass preferences", () => {
   test("clamps out-of-range values and rounds numbers", () => {

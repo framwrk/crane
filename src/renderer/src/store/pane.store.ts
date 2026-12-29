@@ -1,15 +1,15 @@
 import type { ConnectionProtocol, HostKeyPrompt } from "@shared/sftp/sftp.types";
-import type { KnownFolders, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.types";
+import type { KnownFolders, VolumeInfo } from "@shared/fs/fs.types";
 import type { PaneId, PaneState } from "./pane-browsing";
-import type { Preferences, RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
 import { createPaneBrowsing, initialPane, prunePaneForVisibility } from "./pane-browsing";
 import { defineDialog, isModalOpen } from "./modal.store";
 import { focusPaneFiles, focusPaneTerminal } from "../lib/pane-focus.utils";
+import { getPreferences, loadPreferences, onPreferencesChange, patchPreferences } from "./preferences.store";
 import type { Bookmark } from "@shared/bookmark/bookmark.types";
 import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
-import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { EndpointRef } from "@shared/transfer/transfer.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
+import type { Preferences } from "@shared/prefs/prefs.types";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { WhatsNewPending } from "@shared/changelog/changelog.types";
 import { closeLocalPaneTarget } from "../lib/local-pane.utils";
@@ -103,34 +103,6 @@ export interface ReplacePanePrompt {
 export interface AppState {
   active: PaneId;
   panes: Record<PaneId, PaneState>;
-  showHidden: boolean;
-  /** Preference seeding the connect dialog's concurrency field. */
-  defaultConcurrency: number;
-  /** Preference: total folder contents instead of showing "--" for size. */
-  calculateFolderSizes: boolean;
-  /** Preference: extend the above to remote panes. */
-  calculateRemoteFolderSizes: boolean;
-  /** Preference: sort applied to new listings and when the default changes. */
-  defaultSortKey: SortKey;
-  defaultSortDir: SortDir;
-  /** Preference: keep folders above files regardless of the sort key. */
-  foldersFirst: boolean;
-  /** Preference: file-list row spacing. */
-  rowDensity: RowDensity;
-  /** Preference: largest file the inspector previews inline. */
-  previewMaxBytes: number;
-  /** Preference: unit used to display transfer speeds and the speed limit. */
-  speedUnit: SpeedUnit;
-  /** Preference: trailing window for the transfer panel's recent speed stats. */
-  speedStatsWindowSeconds: number;
-  /** Preference: cap the combined network rate of all running transfers. */
-  speedLimitEnabled: boolean;
-  /** Preference: decimal MB/s budget while speedLimitEnabled is on. */
-  speedLimitMBps: number;
-  /** Preference: bottom corner the floating transfer panel sits in. */
-  transferPanelSide: TransferPanelSide;
-  /** Preference: keepalive field seeded in the connect dialog. */
-  defaultKeepaliveSeconds: number;
   volumes: VolumeInfo[];
   knownFolders: KnownFolders | null;
   goToOpen: boolean;
@@ -182,21 +154,6 @@ export interface AppState {
 let state: AppState = {
   active: "left",
   panes: { left: initialPane({ kind: "local" }), right: initialPane({ kind: "none" }) },
-  showHidden: DEFAULT_PREFERENCES.showHidden,
-  defaultConcurrency: DEFAULT_PREFERENCES.defaultConcurrency,
-  calculateFolderSizes: DEFAULT_PREFERENCES.calculateFolderSizes,
-  calculateRemoteFolderSizes: DEFAULT_PREFERENCES.calculateRemoteFolderSizes,
-  defaultSortKey: DEFAULT_PREFERENCES.defaultSortKey,
-  defaultSortDir: DEFAULT_PREFERENCES.defaultSortDir,
-  foldersFirst: DEFAULT_PREFERENCES.foldersFirst,
-  rowDensity: DEFAULT_PREFERENCES.rowDensity,
-  previewMaxBytes: DEFAULT_PREFERENCES.previewMaxBytes,
-  speedUnit: DEFAULT_PREFERENCES.speedUnit,
-  speedStatsWindowSeconds: DEFAULT_PREFERENCES.speedStatsWindowSeconds,
-  speedLimitEnabled: DEFAULT_PREFERENCES.speedLimitEnabled,
-  speedLimitMBps: DEFAULT_PREFERENCES.speedLimitMBps,
-  transferPanelSide: DEFAULT_PREFERENCES.transferPanelSide,
-  defaultKeepaliveSeconds: DEFAULT_PREFERENCES.defaultKeepaliveSeconds,
   volumes: [],
   knownFolders: null,
   goToOpen: false,
@@ -261,7 +218,7 @@ function setApp(patch: Partial<AppState>): void {
 const paneBrowsing = createPaneBrowsing({
   panes: () => state.panes,
   publish: (panes, active) => setApp(active ? { panes, active } : { panes }),
-  preferences: () => state,
+  preferences: getPreferences,
 });
 
 export const {
@@ -313,13 +270,7 @@ export const closeWindowDialog = defineDialog(subscribe, () => state.closePrompt
 export const replacePaneDialog = defineDialog(subscribe, () => state.replacePanePrompt !== null);
 
 export function setShowHidden(show: boolean): void {
-  setApp({
-    showHidden: show,
-    panes: {
-      left: prunePaneForVisibility(state.panes.left, show, state.foldersFirst),
-      right: prunePaneForVisibility(state.panes.right, show, state.foldersFirst),
-    },
-  });
+  patchPreferences({ showHidden: show });
   void invokeOrToast(window.crane.prefs.set({ showHidden: show }), "Couldn't save preference");
 }
 
@@ -563,39 +514,23 @@ export function dismissToast(id: number): void {
   setTimeout(() => removeToast(id), 145);
 }
 
-/** Adopt preferences from main at launch and on every prefs:changed event. */
-export function applyPreferences(next: Preferences): void {
-  const sortChanged = next.defaultSortKey !== state.defaultSortKey || next.defaultSortDir !== state.defaultSortDir;
-  const hiddenChanged = next.showHidden !== state.showHidden;
-  const panes = hiddenChanged
-    ? {
+/** Prune newly hidden names and re-sort both Panes when their Preferences change. */
+function followPreferences(next: Preferences, previous: Preferences): void {
+  if (next.showHidden !== previous.showHidden) {
+    setApp({
+      panes: {
         left: prunePaneForVisibility(state.panes.left, next.showHidden, next.foldersFirst),
         right: prunePaneForVisibility(state.panes.right, next.showHidden, next.foldersFirst),
-      }
-    : state.panes;
-  setApp({
-    panes,
-    showHidden: next.showHidden,
-    defaultConcurrency: next.defaultConcurrency,
-    calculateFolderSizes: next.calculateFolderSizes,
-    calculateRemoteFolderSizes: next.calculateRemoteFolderSizes,
-    defaultSortKey: next.defaultSortKey,
-    defaultSortDir: next.defaultSortDir,
-    foldersFirst: next.foldersFirst,
-    rowDensity: next.rowDensity,
-    previewMaxBytes: next.previewMaxBytes,
-    speedUnit: next.speedUnit,
-    speedStatsWindowSeconds: next.speedStatsWindowSeconds,
-    speedLimitEnabled: next.speedLimitEnabled,
-    speedLimitMBps: next.speedLimitMBps,
-    transferPanelSide: next.transferPanelSide,
-    defaultKeepaliveSeconds: next.defaultKeepaliveSeconds,
-  });
-  if (sortChanged) {
+      },
+    });
+  }
+  if (next.defaultSortKey !== previous.defaultSortKey || next.defaultSortDir !== previous.defaultSortDir) {
     setPane("left", { sortKey: next.defaultSortKey, sortDir: next.defaultSortDir });
     setPane("right", { sortKey: next.defaultSortKey, sortDir: next.defaultSortDir });
   }
 }
+
+onPreferencesChange(followPreferences);
 
 export async function initApp(): Promise<void> {
   initLiveRefresh();
@@ -604,7 +539,7 @@ export async function initApp(): Promise<void> {
       window.crane.fs.homeDir(),
       window.crane.fs.knownFolders(),
       window.crane.fs.volumes(),
-      window.crane.prefs.get(),
+      loadPreferences(),
     ]);
 
     if (foldersRes.status === "fulfilled" || volsRes.status === "fulfilled") {
@@ -620,12 +555,9 @@ export async function initApp(): Promise<void> {
       pushToast(`Couldn't load volumes: ${ipcErrorMessage(volsRes.reason)}`, "error");
     }
 
-    if (prefsRes.status === "fulfilled") {
-      applyPreferences(prefsRes.value);
-    } else {
+    if (prefsRes.status === "rejected") {
       pushToast(`Couldn't load preferences: ${ipcErrorMessage(prefsRes.reason)}`, "error");
     }
-    window.crane.prefs.onChange(applyPreferences);
 
     if (homeRes.status === "fulfilled") {
       await navigate("left", homeRes.value, "replace");

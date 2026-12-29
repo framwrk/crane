@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { applyPreferences, getPreferences } from "../src/renderer/src/store/preferences.store";
 import {
-  applyPreferences,
   beginConnection,
   closeLocalPane,
   closeQuickConnect,
@@ -182,7 +182,7 @@ test("U8: closing the left Local pane moves the right pane's state into the left
   // A changed Default Sort reaches the store through applyPreferences; the
   // emptied right slot must inherit it, not the built-in one.
   applyPreferences({ ...DEFAULT_PREFERENCES, defaultSortKey: "size", defaultSortDir: "desc" });
-  expect(getState().defaultSortKey).toBe("size");
+  expect(getPreferences().defaultSortKey).toBe("size");
   setBackend("left", { kind: "local" });
   setBackend("right", { kind: "local" });
   await navigate("left", "/tmp/old-left");

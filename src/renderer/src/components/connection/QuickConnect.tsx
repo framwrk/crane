@@ -5,6 +5,7 @@ import { ConnectForm } from "./ConnectForm";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { XIcon } from "lucide-react";
+import { usePreferences } from "@/store/preferences.store";
 
 /**
  * Opens over the workspace from Connect to Server, Command-K, or a favorite
@@ -12,6 +13,7 @@ import { XIcon } from "lucide-react";
  */
 export function ConnectDialog(): React.JSX.Element {
   const app = useAppState();
+  const prefs = usePreferences();
   const prefill = app.quickConnectPrefill;
 
   return (
@@ -35,8 +37,8 @@ export function ConnectDialog(): React.JSX.Element {
           key={prefill?.id ?? "new"}
           editing={null}
           prefill={prefill}
-          defaultConcurrency={app.defaultConcurrency}
-          defaultKeepaliveSeconds={app.defaultKeepaliveSeconds}
+          defaultConcurrency={prefs.defaultConcurrency}
+          defaultKeepaliveSeconds={prefs.defaultKeepaliveSeconds}
           autoFocus
           onClose={closeQuickConnect}
           targetPane={app.quickConnectPane}
