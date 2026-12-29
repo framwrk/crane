@@ -74,6 +74,7 @@ export default defineConfig(
   },
   {
     files: [
+      "src/main/services/close-and-quit.ts",
       "src/main/services/directory-comparison.ts",
       "src/main/services/ftp/ftp-connection.ts",
       "src/main/services/s3/s3-connection.ts",

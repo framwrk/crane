@@ -15,9 +15,19 @@ export interface CleanupResult {
 
 export const CLEANUP_TIMEOUT_MS = 15_000;
 
-async function settlesWithin(promise: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+/** Run `fn` after `ms`; returns a cancel function. */
+export type After = (ms: number, fn: () => void) => () => void;
+
+/** The real timer. It never keeps the process alive on its own. */
+export const afterDelay: After = (ms, fn) => {
+  const timer = setTimeout(fn, ms);
+  timer.unref?.();
+  return () => clearTimeout(timer);
+};
+
+async function settlesWithin(promise: Promise<unknown>, timeoutMs: number, after: After): Promise<boolean> {
   if (timeoutMs <= 0) return false;
-  let timer: NodeJS.Timeout | undefined;
+  let cancel: (() => void) | undefined;
   try {
     return await Promise.race([
       promise.then(
@@ -25,12 +35,11 @@ async function settlesWithin(promise: Promise<unknown>, timeoutMs: number): Prom
         () => true,
       ),
       new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), timeoutMs);
-        timer.unref?.();
+        cancel = after(timeoutMs, () => resolve(false));
       }),
     ]);
   } finally {
-    if (timer) clearTimeout(timer);
+    cancel?.();
   }
 }
 
@@ -40,7 +49,11 @@ async function settlesWithin(promise: Promise<unknown>, timeoutMs: number): Prom
  * begin an upload while transfers are still being cancelled. Both share the
  * same total budget; disconnect still runs after the wait.
  */
-export async function runCleanup(steps: CleanupSteps, budgetMs = CLEANUP_TIMEOUT_MS): Promise<CleanupResult> {
+export async function runCleanup(
+  steps: CleanupSteps,
+  budgetMs = CLEANUP_TIMEOUT_MS,
+  after: After = afterDelay,
+): Promise<CleanupResult> {
   const startedAt = Date.now();
   const pendingEdits = steps.pendingEdits();
   const closingEdits = steps.closeEdits();
@@ -48,7 +61,7 @@ export async function runCleanup(steps: CleanupSteps, budgetMs = CLEANUP_TIMEOUT
   const transfersPromise = steps.shutdownTransfers();
   steps.closeTerminals();
 
-  const [transfers, editsFinished] = await Promise.all([transfersPromise, settlesWithin(closingEdits, editBudget)]);
+  const [transfers, editsFinished] = await Promise.all([transfersPromise, settlesWithin(closingEdits, editBudget, after)]);
   if (!editsFinished) {
     steps.log(
       "window close",
