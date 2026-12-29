@@ -1,5 +1,6 @@
-import { type ComparisonDialogRequest, type PaneId, getState, isModalOpen, pushToast, setComparisonDialog } from "./pane.store";
+import { type ComparisonDialogRequest, type PaneId, getState, pushToast, setComparisonDialog } from "./pane.store";
 import { comparisonPanesMatch, comparisonRequestForPane } from "../lib/comparison-review.utils";
+import { isModalOpen } from "./modal.store";
 
 /** The dialog each comparison copy came from, so its row can offer Compare Again. */
 const comparisonJobs = new Map<string, ComparisonDialogRequest>();

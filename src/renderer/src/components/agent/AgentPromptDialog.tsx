@@ -1,9 +1,10 @@
 import type { AgentApprovePrompt, AgentSecretPrompt } from "@shared/agent/agent.types";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { KeyRound, Sparkles } from "lucide-react";
-import { answerAgentPrompt, useAgentState } from "@/store/agent.store";
+import { agentPromptDialog, answerAgentPrompt, useAgentState } from "@/store/agent.store";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { useState } from "react";
 
 function ApproveBody({ prompt }: { prompt: AgentApprovePrompt }): React.JSX.Element {
@@ -108,8 +109,8 @@ export function AgentPromptDialog(): React.JSX.Element | null {
       prompt.kind === "approve" ? { kind: "approve", approval: "deny" } : { kind: "secret", secret: null },
     );
   return (
-    <Dialog
-      open
+    <ModalDialog
+      dialog={agentPromptDialog}
       onOpenChange={(open) => !open && dismiss()}
     >
       <DialogContent
@@ -129,6 +130,6 @@ export function AgentPromptDialog(): React.JSX.Element | null {
         </DialogHeader>
         {prompt.kind === "approve" ? <ApproveBody prompt={prompt} /> : <SecretBody prompt={prompt} />}
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

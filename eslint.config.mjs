@@ -53,6 +53,20 @@ export default defineConfig(
             name,
             message: "Renderer code must use localPath/remotePath from @shared/path/path.utils instead.",
           })),
+          patterns: [
+            {
+              group: ["**/components/ui/dialog"],
+              importNames: ["Dialog"],
+              message: "Open modals with ModalDialog, so file shortcuts idle behind them.",
+            },
+          ],
+        },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXOpeningElement > JSXMemberExpression[object.name='DialogPrimitive'][property.name='Root']",
+          message: "Open modals with ModalDialog, so file shortcuts idle behind them.",
         },
       ],
     },

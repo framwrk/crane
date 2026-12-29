@@ -10,7 +10,6 @@ import {
   getState,
   ipcErrorMessage,
   isCurrentConnection,
-  isModalOpen,
   loadBookmarks,
   navigate,
   openQuickConnect,
@@ -28,6 +27,7 @@ import { sidebarClickTarget, sidebarHighlightPane } from "../lib/local-pane.util
 import type { Bookmark } from "@shared/bookmark/bookmark.types";
 import type { DirListing } from "@shared/fs/fs.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
+import { isModalOpen } from "./modal.store";
 import { openSidebarLocation } from "./local-pane.store";
 import { paneHostLabel } from "../lib/pane-host.utils";
 import { sameS3StartPrefix } from "@shared/bookmark/bookmark.utils";

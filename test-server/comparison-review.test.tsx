@@ -32,8 +32,8 @@ import { describe, expect, test } from "bun:test";
 import { planComparisonCopy } from "../src/shared/comparison/comparison-plan";
 import { renderToStaticMarkup } from "react-dom/server";
 
-const { getState, isModalOpen, setBackend, setComparisonDialog, setGoToOpen } =
-  await import("../src/renderer/src/store/pane.store");
+const { isModalOpen } = await import("../src/renderer/src/store/modal.store");
+const { getState, setBackend, setComparisonDialog, setGoToOpen } = await import("../src/renderer/src/store/pane.store");
 const { requestComparePane, closeComparisonDialog } = await import("../src/renderer/src/store/comparison.store");
 
 // ── Fixtures ─────────────────────────────────────────────────────────────

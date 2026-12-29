@@ -1,7 +1,8 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ShieldAlert, ShieldQuestion } from "lucide-react";
-import { invokeOrToast, shiftHostKeyPrompt, useAppState } from "@/store/pane.store";
+import { hostKeyDialog, invokeOrToast, shiftHostKeyPrompt, useAppState } from "@/store/pane.store";
 import { Button } from "@/components/ui/button";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 
 /**
  * TOFU verification (§2.1 Host keys): first contact shows the fingerprint;
@@ -20,8 +21,8 @@ export function HostKeyDialog(): React.JSX.Element | null {
   }
 
   return (
-    <Dialog
-      open
+    <ModalDialog
+      dialog={hostKeyDialog}
       onOpenChange={(open) => !open && respond(false)}
     >
       <DialogContent
@@ -82,6 +83,6 @@ export function HostKeyDialog(): React.JSX.Element | null {
           </div>
         </div>
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

@@ -1,5 +1,6 @@
-import { type PaneId, getState, isModalOpen, pushToast, setPaneTerminal } from "./pane.store";
+import { type PaneId, getState, pushToast, setPaneTerminal } from "./pane.store";
 import { focusPaneFiles } from "../lib/pane-focus.utils";
+import { isModalOpen } from "./modal.store";
 import { isSsh } from "@shared/sftp/sftp.utils";
 
 type Sink = (data: Uint8Array) => void;
