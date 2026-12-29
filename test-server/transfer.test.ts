@@ -1241,6 +1241,103 @@ test("canceling one item stops its files without canceling the job", async () =>
   }
 });
 
+/** One slot for large files, held by `a` until `release`, so the next large file waits for it. */
+async function heldLargeSlot(names: string[]): Promise<{
+  f: Awaited<ReturnType<typeof fixture>>;
+  h: ReturnType<typeof harness>;
+  payload: (name: string) => Buffer;
+  /** Names in the order the queue opened them for reading. */
+  opened: string[];
+  release: () => void;
+}> {
+  const f = await fixture();
+  const payload = (name: string): Buffer => Buffer.alloc(1024 * 1024, name);
+  for (const name of names) await fs.writeFile(`${f.source}/${name}`, payload(name));
+  let release = (): void => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const opened: string[] = [];
+  const source = wrap(f.local, {
+    createReadStream: async (p, options) => {
+      const name = p.slice(p.lastIndexOf("/") + 1);
+      opened.push(name);
+      if (name === "a") await held;
+      return f.local.createReadStream(p, options);
+    },
+  });
+  return { f, h: harness(source, f.local, "replace", undefined, 1), payload, opened, release };
+}
+
+test("canceling an item that waits for a large-file slot leaves its destination alone", async () => {
+  const { f, h, payload, opened, release } = await heldLargeSlot(["a", "b"]);
+  try {
+    await fs.writeFile(`${f.dest}/b`, "existing");
+    const done = h.run(f.source, f.dest, ["a", "b"]);
+    await waitUntil(() => opened.length === 1, "a holds the slot");
+    h.queue.cancelItem(h.queue.snapshots()[0].id, "b");
+    release();
+    const result = await done;
+    assert.equal(result.state, "completed", JSON.stringify(result.errors));
+    assert.deepEqual(opened, ["a"], "the canceled file must never be read");
+    assert.equal(await fs.readFile(`${f.dest}/b`, "utf8"), "existing");
+    assert.deepEqual(await fs.readFile(`${f.dest}/a`), payload("a"));
+    assert.deepEqual((await fs.readdir(f.dest)).sort(), ["a", "b"]);
+    const b = result.items.find((item) => item.name === "b");
+    assert.equal(b?.state, "canceled");
+    assert.deepEqual([b?.doneFiles, b?.skippedFiles, b?.doneBytes], [0, 1, 0]);
+    assert.deepEqual([result.doneFiles, result.skippedFiles], [1, 1]);
+  } finally {
+    release();
+    await f.cleanup();
+  }
+});
+
+test("pausing an item that waits for a large-file slot gives the slot to the next file", async () => {
+  const { f, h, payload, opened, release } = await heldLargeSlot(["a", "b", "c"]);
+  try {
+    const done = h.run(f.source, f.dest, ["a", "b", "c"]);
+    await waitUntil(() => opened.length === 1, "a holds the slot");
+    const { id } = h.queue.snapshots()[0];
+    const stateOf = (name: string): string | undefined =>
+      h.queue.snapshots()[0].items.find((item) => item.name === name)?.state;
+    h.queue.pauseItem(id, "b");
+    release();
+    await waitUntil(() => stateOf("c") === "completed", "c finishes while b is paused");
+    assert.deepEqual(opened, ["a", "c"], "the paused file must not be read");
+    assert.equal(stateOf("b"), "paused");
+    h.queue.resumeItem(id, "b");
+    const result = await done;
+    assert.equal(result.state, "completed", JSON.stringify(result.errors));
+    assert.deepEqual([result.doneFiles, result.skippedFiles], [3, 0]);
+    for (const name of ["a", "b", "c"]) assert.deepEqual(await fs.readFile(`${f.dest}/${name}`), payload(name));
+  } finally {
+    release();
+    await f.cleanup();
+  }
+});
+
+test("pausing a job holds the files that wait for a large-file slot", async () => {
+  const { f, h, payload, opened, release } = await heldLargeSlot(["a", "b"]);
+  try {
+    const done = h.run(f.source, f.dest, ["a", "b"]);
+    await waitUntil(() => opened.length === 1, "a holds the slot");
+    const { id } = h.queue.snapshots()[0];
+    h.queue.pause(id);
+    release();
+    // The pause frees the slot; give a file that wrongly takes it time to start.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual(opened, ["a"], "nothing may be read while the job is paused");
+    assert.equal(await f.local.statOrNull(`${f.dest}/b`), null);
+    h.queue.resume(id);
+    const result = await done;
+    assert.equal(result.state, "completed", JSON.stringify(result.errors));
+    assert.deepEqual([result.doneFiles, result.skippedFiles], [2, 0]);
+    for (const name of ["a", "b"]) assert.deepEqual(await fs.readFile(`${f.dest}/${name}`), payload(name));
+  } finally {
+    release();
+    await f.cleanup();
+  }
+});
+
 test("reports a separate snapshot with its own stats for each selected item", async () => {
   const f = await fixture();
   try {

@@ -17,6 +17,7 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 ### Fixed
 
+- Canceling or pausing a large file while it waits for its turn to copy now stops it. It used to copy anyway, and could replace the file at the destination.
 - A transfer waiting for a free SFTP channel no longer waits up to 20 seconds after another channel fails, and one failed channel no longer interrupts the others waiting.
 - FTP: deleting a large folder no longer fails after 20 seconds and drops the connection. You can keep browsing while it runs.
 - FTP: opening a missing or unreadable folder shows an error instead of an empty folder.
