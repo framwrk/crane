@@ -15,13 +15,15 @@ import {
   copyOptionsFor,
   createFolder,
   listDirectory,
+  s3Entry,
   statKey,
   statPathOrNull,
 } from "./s3-ops";
-import { S3_DIR_MODE, S3_FILE_MODE, keyForPath, normalizePath } from "./s3-path";
+import { keyForPath, normalizePath } from "./s3-path";
 import { normalizeS3Error, publicS3Error, s3Call, s3Error } from "./s3-client";
 import type { SessionManager } from "../sftp/session-manager";
 import { Upload } from "@aws-sdk/lib-storage";
+import { endpointStat } from "../transfer/transfer-endpoint.utils";
 
 const UPLOAD_PART_SIZE = 8 * 1024 * 1024;
 const UPLOAD_QUEUE_SIZE = 2;
@@ -41,17 +43,6 @@ function createUpload(input: { client: S3Client; bucket: string; key: string; bo
     queueSize: UPLOAD_QUEUE_SIZE,
     leavePartsOnError: false,
   });
-}
-
-function statFrom(isDir: boolean, size: number, mtimeMs: number, etag?: string): EndpointStat {
-  return {
-    size,
-    mtimeMs,
-    mode: isDir ? S3_DIR_MODE : S3_FILE_MODE,
-    isDir,
-    isSymlink: false,
-    ...(etag ? { etag } : {}),
-  };
 }
 
 export class S3Endpoint implements TransferEndpoint {
@@ -85,7 +76,7 @@ export class S3Endpoint implements TransferEndpoint {
     return this.run(async (client, target) => {
       const stat = await statPathOrNull(client, target, p);
       if (!stat) return null;
-      return statFrom(stat.kind === "dir", stat.size, stat.mtimeMs, stat.etag);
+      return { ...endpointStat(s3Entry(normalizePath(p), stat)), ...(stat.etag ? { etag: stat.etag } : {}) };
     });
   }
 
@@ -105,13 +96,7 @@ export class S3Endpoint implements TransferEndpoint {
   listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]> {
     return this.run(async (client, target) => {
       const listing = await listDirectory(client, target, dir);
-      return [
-        ...listing.dirs.map((entry) => ({ name: entry.name, stat: statFrom(true, 0, entry.mtimeMs) })),
-        ...listing.files.map((entry) => ({
-          name: entry.name,
-          stat: statFrom(false, entry.size, entry.mtimeMs),
-        })),
-      ];
+      return [...listing.dirs, ...listing.files].map((entry) => ({ name: entry.name, stat: endpointStat(entry) }));
     });
   }
 

@@ -27,15 +27,21 @@ function ftpEntry(dir: string, info: FileInfo): Entry {
   };
 }
 
-function assertSafeFtpPath(path: string): void {
+export const FTP_ROOT: Entry = { name: "/", path: "/", kind: "dir", size: 0, mtimeMs: 0, mode: 0o040755, hidden: false };
+
+export function assertSafeFtpPath(path: string): void {
   if (/[\r\n]/.test(path)) throw new Error("Invalid FTP path");
 }
 
 /** Reply codes for a command the server doesn't know, or won't take in this form. */
 const UNSUPPORTED_REPLIES = new Set([500, 502, 504]);
 
+export function isUnsupportedReply(err: unknown): boolean {
+  return err instanceof FTPError && UNSUPPORTED_REPLIES.has(err.code);
+}
+
 /** FTP gives the cause only as text, so an unfamiliar wording keeps its numeric reply code. */
-function ftpError(err: unknown): unknown {
+export function ftpError(err: unknown): unknown {
   // 421 means the server hung up, whatever the reason it gives.
   if (!(err instanceof FTPError) || err.code === 421) return err;
   const code = /permission denied|access is denied/i.test(err.message)
@@ -50,18 +56,50 @@ function ftpError(err: unknown): unknown {
   return code ? remoteError(code, err.message) : err;
 }
 
+/** The server turned down this one path and said so, so the connection is fine to use again. */
+export function isFtpRefusal(err: unknown): boolean {
+  // 530 is about the login, not the path.
+  if (err instanceof FTPError) return err.code >= 500 && err.code !== 530;
+  return ["EACCES", "ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");
+}
+
+/** pure-ftpd hangs up when the current folder is deleted, so never stay in one. */
+export async function leaveFtpFolder(ftp: FtpClient): Promise<void> {
+  await ftp.sendIgnoringError("CWD /");
+}
+
 /**
  * Servers may answer LIST for a missing or unreadable folder with an empty
  * listing, and for a file with that file. Entering the folder tells them apart.
- * Then leave it again: pure-ftpd hangs up when the current folder is deleted.
  */
-async function listFtp(ftp: FtpClient, dir: string): Promise<Entry[]> {
-  const infos = await ftp.list(dir);
-  if (infos.length === 0 || (infos.length === 1 && infos[0].name.includes("/"))) {
-    await ftp.cd(dir);
-    await ftp.sendIgnoringError("CWD /");
+export async function listFtp(ftp: FtpClient, dir: string): Promise<Entry[]> {
+  try {
+    const infos = await ftp.list(dir);
+    if (infos.length === 0 || (infos.length === 1 && infos[0].name.includes("/"))) {
+      await ftp.cd(dir);
+      await leaveFtpFolder(ftp);
+    }
+    return infos.map((info) => ftpEntry(dir, info));
+  } catch (err) {
+    throw ftpError(err);
   }
-  return infos.map((info) => ftpEntry(dir, info));
+}
+
+/** FTP has no stat of its own, so this looks for `p` in its parent's listing. */
+export async function statFtpOrNull(ftp: FtpClient, p: string): Promise<Entry | null> {
+  if (p === "/") return FTP_ROOT;
+  const slash = p.lastIndexOf("/");
+  const parent = p.slice(0, slash) || "/";
+  const name = p.slice(slash + 1);
+  try {
+    return (await listFtp(ftp, parent)).find((entry) => entry.name === name) ?? null;
+  } catch (err) {
+    const { code } = err as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    // Some servers refuse without saying why. A parent that isn't there means p isn't either.
+    if (err instanceof FTPError && isFtpRefusal(err) && (await statFtpOrNull(ftp, parent)) === null) return null;
+    throw err;
+  }
 }
 
 /** Browsing over the Session's one browse connection, which runs a single command at a time. */
@@ -93,13 +131,8 @@ export class FtpFiles implements RemoteFileAdapter {
 
   async stat(p: string): Promise<Entry> {
     assertSafeFtpPath(p);
-    if (p === "/") {
-      return { name: "/", path: "/", kind: "dir", size: 0, mtimeMs: 0, mode: 0o040755, hidden: false };
-    }
-    const slash = p.lastIndexOf("/");
-    const parent = slash <= 0 ? "/" : p.slice(0, slash);
-    const name = p.slice(slash + 1);
-    const found = await this.run("stat", async (ftp) => (await listFtp(ftp, parent)).find((entry) => entry.name === name));
+    if (p === "/") return FTP_ROOT;
+    const found = await this.run("stat", (ftp) => statFtpOrNull(ftp, p));
     if (!found) throw remoteError("ENOENT", `Remote path not found: ${p}`);
     return found;
   }
@@ -157,9 +190,7 @@ export class FtpFiles implements RemoteFileAdapter {
     try {
       await this.run("chmod", (ftp) => ftp.send(`SITE CHMOD ${(mode & 0o7777).toString(8)} ${p}`));
     } catch (err) {
-      if (err instanceof FTPError && UNSUPPORTED_REPLIES.has(err.code)) {
-        throw remoteError("ENOTSUP", "This FTP server cannot change permissions.");
-      }
+      if (isUnsupportedReply(err)) throw remoteError("ENOTSUP", "This FTP server cannot change permissions.");
       throw err;
     }
   }

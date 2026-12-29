@@ -1,12 +1,18 @@
 import type { ConnectProfile, ConnectionProtocol } from "../src/shared/sftp/sftp.types";
 import { DAV_ROOT, FakeDav, davProfile } from "./stand-ins/webdav-server";
+import { DirectoryComparisons, sessionSideResolver } from "../src/main/services/directory-comparison";
+import { FTPError, FileType, type Client as FtpClient } from "basic-ftp";
 import { LOCAL_SFTP_SERVER, startSshServer } from "./stand-ins/ssh-server";
+import { type TransferEndpoint, makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { isFtpRefusal, statFtpOrNull } from "../src/main/services/ftp/ftp-files";
 import { FakeS3 } from "./stand-ins/s3-bucket";
 import { FakeSmb } from "./stand-ins/smb-share";
 import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import { SmbConnection } from "../src/main/services/smb/smb-client";
+import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
+import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { locationFor } from "../src/main/services/s3/s3-path";
@@ -16,7 +22,8 @@ import { startFtpServer } from "./stand-ins/ftp-server";
 import { tmpdir } from "node:os";
 
 /**
- * The RemoteFiles contract (docs/remote-files.md), run against every protocol.
+ * The remote file contract (docs/remote-files.md), run against every protocol,
+ * for browsing and for the endpoint transfers and Compare Folders read through.
  * With CRANE_TEST_SERVERS=1 and the Docker servers running it also runs against
  * real SFTP, SCP, FTP and FTPS servers.
  */
@@ -233,6 +240,7 @@ for (const subject of subjects) {
   describe(`RemoteFiles over ${subject.name}`, () => {
     let server: Server;
     let files: RemoteFiles;
+    let endpoint: TransferEndpoint;
     let id: string;
     let folders = 0;
 
@@ -240,8 +248,12 @@ for (const subject of subjects) {
       server = await subject.start();
       files = new RemoteFiles(server.sessions);
       id = server.sessionId;
+      endpoint = makeEndpoint(server.sessions, { kind: "sftp", sessionId: id });
     });
-    afterAll(() => server?.close());
+    afterAll(async () => {
+      endpoint?.dispose();
+      await server?.close();
+    });
 
     /** A fresh folder for one test. */
     const folder = async (): Promise<string> => {
@@ -397,7 +409,66 @@ for (const subject of subjects) {
       expect(await files.folderSize(id, dir)).toBe(4);
     });
 
+    test("transfers see the same files and folders as browsing", async () => {
+      const dir = await folder();
+      expect(await endpoint.listEntries(dir)).toEqual([]);
+      await server.write(`${dir}/note.txt`, "hello");
+      await files.mkdir(id, `${dir}/sub`);
+
+      const seen = (await endpoint.listEntries(dir)).map(({ name, stat }) => ({ name, ...stat }));
+      const shown = (await files.list(id, dir)).entries.map(({ name, kind, size, mtimeMs, mode }) => ({
+        name,
+        size,
+        mtimeMs,
+        mode,
+        isDir: kind === "dir",
+        isSymlink: false,
+      }));
+      const byName = (a: { name: string }, b: { name: string }): number => a.name.localeCompare(b.name);
+      expect(seen.sort(byName)).toEqual(shown.sort(byName));
+      expect(await endpoint.statOrNull(`${dir}/note.txt`)).toMatchObject({ size: 5, isDir: false, isSymlink: false });
+      expect(await endpoint.statOrNull(`${dir}/sub`)).toMatchObject({ isDir: true, isSymlink: false });
+      expect(await endpoint.statOrNull("/")).toMatchObject({ isDir: true });
+    });
+
+    test("transfers tell a missing path from an empty one", async () => {
+      const dir = await folder();
+      expect(await endpoint.statOrNull(`${dir}/missing`)).toBeNull();
+      expect(await endpoint.statOrNull(`${dir}/missing/deeper/file`)).toBeNull();
+      if (subject.prefixFolders) expect(await endpoint.listEntries(`${dir}/missing`)).toEqual([]);
+      else expect(await code(endpoint.listEntries(`${dir}/missing`))).toBe("ENOENT");
+    });
+
+    test.skipIf(!!subject.prefixFolders)("transfers fail on an unreadable folder", async () => {
+      const dir = await folder();
+      await files.mkdir(id, `${dir}/locked`);
+      await server.write(`${dir}/locked/unseen`, "12345678");
+      await server.lock!(`${dir}/locked`);
+      expect(await code(endpoint.listEntries(`${dir}/locked`))).toBe("EACCES");
+      expect((await endpoint.listEntries(dir)).map((entry) => entry.name)).toEqual(["locked"]);
+    });
+
+    test("transfers create missing parents, and survive the folder being deleted", async () => {
+      const dir = await folder();
+      await endpoint.mkdirp(`${dir}/a/b`);
+      await endpoint.mkdirp(`${dir}/a/b`);
+      expect(await names(`${dir}/a`)).toEqual(["b"]);
+      expect(await endpoint.listEntries(`${dir}/a/b`)).toEqual([]);
+      await files.remove(id, `${dir}/a`);
+      expect(await endpoint.statOrNull(`${dir}/a`)).toBeNull();
+      expect(await endpoint.listEntries(dir)).toEqual([]);
+    });
+
     if (!subject.links) return;
+
+    test("transfers see links as links, at their own size", async () => {
+      const dir = await folder();
+      await server.write(`${dir}/file`, "0123456789".repeat(5));
+      await server.link!(`${dir}/link`, "file");
+      const own = { isSymlink: true, isDir: false, size: "file".length };
+      expect((await endpoint.listEntries(dir)).find((entry) => entry.name === "link")?.stat).toMatchObject(own);
+      expect(await endpoint.statOrNull(`${dir}/link`)).toMatchObject(own);
+    });
 
     test("links show what they point to, and are never followed when sizing or deleting", async () => {
       const dir = await folder();
@@ -426,3 +497,99 @@ for (const subject of subjects) {
     });
   });
 }
+
+describe("an unreadable folder over FTP", () => {
+  /** `site/` with a page and a folder the server can't read, beside an empty local folder. */
+  async function withSite(
+    fn: (site: { sessions: SessionManager; sessionId: string; dest: string; commands: string[] }) => Promise<void>,
+  ): Promise<void> {
+    const home = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "crane-ftp-site-")));
+    const dest = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "crane-ftp-dest-")));
+    const locked = join(home, "site/private");
+    await fs.mkdir(locked, { recursive: true });
+    await fs.writeFile(join(home, "site/index.html"), "<h1>Hello</h1>");
+    await fs.writeFile(join(locked, "secret.txt"), "hidden");
+    await fs.chmod(locked, 0o000);
+    const server = await startFtpServer(home);
+    const { sessions, sessionId } = await connect({
+      protocol: "ftp",
+      host: "127.0.0.1",
+      port: server.port,
+      username: "crane",
+      auth: { method: "password", password: "secret" },
+      concurrency: 1,
+    });
+    try {
+      await fn({ sessions, sessionId, dest, commands: server.commands });
+    } finally {
+      sessions.disconnectAll();
+      await server.close();
+      await fs.chmod(locked, 0o755);
+      await fs.rm(home, { recursive: true, force: true });
+      await fs.rm(dest, { recursive: true, force: true });
+    }
+  }
+
+  test("fails the copy instead of arriving empty", async () => {
+    await withSite(async ({ sessions, sessionId, dest }) => {
+      const job = await new Promise<TransferJobSnapshot>((resolve) => {
+        const queue = new TransferQueue(sessions, { onUpdate: () => {}, onConflict: () => {}, record: resolve });
+        queue.enqueue({
+          from: { kind: "sftp", sessionId },
+          to: { kind: "local" },
+          sourceBase: "/",
+          destDir: dest,
+          names: ["site"],
+        });
+      });
+      expect(job.state).toBe("failed");
+      expect(job.errors.map((error) => error.message).join()).toContain("Permission denied");
+      expect(await fs.readdir(dest)).toEqual([]);
+    });
+  });
+
+  test("shows as not allowed in Compare Folders", async () => {
+    await withSite(async ({ sessions, sessionId, dest }) => {
+      const comparisons = new DirectoryComparisons(sessionSideResolver(sessions));
+      const started = await comparisons.start({
+        source: { ref: { kind: "sftp", sessionId }, path: "/site" },
+        destination: { ref: { kind: "local" }, path: dest },
+      });
+      if (!started.ok) throw new Error(started.message);
+      const { comparisonId } = started.summary;
+      while (comparisons.summary(comparisonId).status === "scanning") await Bun.sleep(5);
+      const { entries } = comparisons.page(comparisonId, 0, 100);
+      expect(entries.some((entry) => entry.reason === "permission-denied")).toBe(true);
+    });
+  });
+
+  test("doesn't cost a new login", async () => {
+    await withSite(async ({ sessions, sessionId, commands }) => {
+      const endpoint = makeEndpoint(sessions, { kind: "sftp", sessionId });
+      await endpoint.listEntries("/site");
+      const logins = (): number => commands.filter((command) => command.startsWith("PASS")).length;
+      const before = logins();
+      for (let i = 0; i < 3; i++) expect(await code(endpoint.listEntries("/site/private"))).toBe("EACCES");
+      expect((await endpoint.listEntries("/site")).map((entry) => entry.name).sort()).toEqual(["index.html", "private"]);
+      expect(logins()).toBe(before);
+    });
+  });
+});
+
+test("an FTP refusal without a cause means missing only when a parent is missing", async () => {
+  const refusal = new FTPError({ code: 550, message: "550 Failed to change directory." });
+  const folder = (name: string): object => ({ name, type: FileType.Directory, isDirectory: true });
+  const ftp = {
+    list: async (path: string) => (path === "/" ? [folder("closed")] : []),
+    cd: async () => {
+      throw refusal;
+    },
+    sendIgnoringError: async () => {},
+  } as unknown as FtpClient;
+  expect(await statFtpOrNull(ftp, "/missing/file")).toBeNull();
+  expect(await statFtpOrNull(ftp, "/missing/deeper/file")).toBeNull();
+  expect(await code(statFtpOrNull(ftp, "/closed/file"))).toBe(550);
+  expect(isFtpRefusal(refusal)).toBe(true);
+  expect(isFtpRefusal(new FTPError({ code: 530, message: "530 Please login" }))).toBe(false);
+  expect(isFtpRefusal(new FTPError({ code: 421, message: "421 Timeout" }))).toBe(false);
+});
