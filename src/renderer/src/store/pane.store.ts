@@ -3,6 +3,7 @@ import type { KnownFolders, SortDir, SortKey, VolumeInfo } from "@shared/fs/fs.t
 import type { PaneId, PaneState } from "./pane-browsing";
 import type { Preferences, RowDensity, SpeedUnit, TransferPanelSide } from "@shared/prefs/prefs.types";
 import { createPaneBrowsing, initialPane, prunePaneForVisibility } from "./pane-browsing";
+import { defineDialog, isModalOpen } from "./modal.store";
 import { focusPaneFiles, focusPaneTerminal } from "../lib/pane-focus.utils";
 import type { Bookmark } from "@shared/bookmark/bookmark.types";
 import type { ClosePromptRequest } from "@shared/ipc/ipc-api.types";
@@ -176,13 +177,6 @@ export interface AppState {
   replacePanePrompt: ReplacePanePrompt | null;
   /** Unseen edited files kept when an edit upload could not finish. */
   recoveredEditsNotice: RecoveredEditsNotice | null;
-  /**
-   * Conflict decisions are modal: a job waits on the user, so file shortcuts
-   * must idle. Mirrored from transfer.store so one guard covers every dialog.
-   */
-  conflictPrompts: number;
-  /** The interrupted-transfer review or cleanup dialog is open. */
-  recoveryDialogOpen: boolean;
 }
 
 let state: AppState = {
@@ -228,8 +222,6 @@ let state: AppState = {
   closePrompt: null,
   replacePanePrompt: null,
   recoveredEditsNotice: null,
-  conflictPrompts: 0,
-  recoveryDialogOpen: false,
 };
 
 const listeners = new Set<() => void>();
@@ -308,26 +300,17 @@ export function switchPane(): void {
   setApp({ active: otherPane(state.active) });
 }
 
-/** True while a dialog owns the interaction and file shortcuts must idle. */
-export function isModalOpen(): boolean {
-  const s = state;
-  return (
-    s.goToOpen ||
-    s.quickConnectOpen ||
-    s.settingsOpen ||
-    s.whatsNew !== null ||
-    s.editingFavorite !== null ||
-    s.addingFavorite ||
-    s.bookmarkDialog !== null ||
-    s.comparisonDialog !== null ||
-    s.hostKeyPrompts.length > 0 ||
-    s.confirmDelete !== null ||
-    s.closePrompt !== null ||
-    s.replacePanePrompt !== null ||
-    s.conflictPrompts > 0 ||
-    s.recoveryDialogOpen
-  );
-}
+export const goToDialog = defineDialog(subscribe, () => state.goToOpen);
+export const connectDialog = defineDialog(subscribe, () => state.quickConnectOpen);
+export const settingsDialog = defineDialog(subscribe, () => state.settingsOpen);
+export const whatsNewDialog = defineDialog(subscribe, () => state.whatsNew !== null);
+export const favoriteDialog = defineDialog(subscribe, () => state.editingFavorite !== null || state.addingFavorite);
+export const bookmarkDialog = defineDialog(subscribe, () => state.bookmarkDialog !== null);
+export const comparisonDialog = defineDialog(subscribe, () => state.comparisonDialog !== null);
+export const hostKeyDialog = defineDialog(subscribe, () => state.hostKeyPrompts.length > 0);
+export const confirmDeleteDialog = defineDialog(subscribe, () => state.confirmDelete !== null);
+export const closeWindowDialog = defineDialog(subscribe, () => state.closePrompt !== null);
+export const replacePaneDialog = defineDialog(subscribe, () => state.replacePanePrompt !== null);
 
 export function setShowHidden(show: boolean): void {
   setApp({
@@ -492,15 +475,6 @@ export function setReplacePanePrompt(prompt: ReplacePanePrompt | null): void {
 
 export function setRecoveredEditsNotice(notice: RecoveredEditsNotice | null): void {
   setApp({ recoveredEditsNotice: notice });
-}
-
-/** transfer.store mirrors its live conflict-prompt count here. */
-export function setRecoveryDialogOpen(open: boolean): void {
-  if (state.recoveryDialogOpen !== open) setApp({ recoveryDialogOpen: open });
-}
-
-export function setConflictPromptCount(count: number): void {
-  if (state.conflictPrompts !== count) setApp({ conflictPrompts: count });
 }
 
 /**

@@ -1,6 +1,7 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { setConfirmDelete, useAppState } from "@/store/pane.store";
+import { DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { confirmDeleteDialog, setConfirmDelete, useAppState } from "@/store/pane.store";
 import { Button } from "@/components/ui/button";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { Trash2 } from "lucide-react";
 import { confirmedRemoteDelete } from "@/store/ops.store";
 
@@ -11,8 +12,8 @@ export function ConfirmDeleteDialog(): React.JSX.Element | null {
   const { paneId, names } = confirmDelete;
 
   return (
-    <Dialog
-      open
+    <ModalDialog
+      dialog={confirmDeleteDialog}
       onOpenChange={(open) => !open && setConfirmDelete(null)}
     >
       <DialogContent
@@ -48,6 +49,6 @@ export function ConfirmDeleteDialog(): React.JSX.Element | null {
           </div>
         </div>
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

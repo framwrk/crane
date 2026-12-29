@@ -7,7 +7,8 @@ import type {
   RecoverySecrets,
   RecoverySide,
 } from "@shared/transfer/transfer-recovery.types";
-import { pushToast, setRecoveryDialogOpen } from "./pane.store";
+import { defineDialog } from "./modal.store";
+import { pushToast } from "./pane.store";
 import { useSyncExternalStore } from "react";
 
 /**
@@ -54,19 +55,20 @@ const listeners = new Set<() => void>();
 
 function set(patch: Partial<RecoveryUiState>): void {
   state = { ...state, ...patch };
-  if ("dialog" in patch) setRecoveryDialogOpen(state.dialog !== null);
   for (const l of listeners) l();
 }
 
-export function useTransferRecovery(): RecoveryUiState {
-  return useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => state,
-  );
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
+
+export function useTransferRecovery(): RecoveryUiState {
+  return useSyncExternalStore(subscribe, () => state);
+}
+
+/** The interrupted-transfer review or cleanup dialog. */
+export const recoveryDialog = defineDialog(subscribe, () => state.dialog !== null);
 
 /** The current state, exposed for tests. */
 export function getTransferRecoveryState(): RecoveryUiState {

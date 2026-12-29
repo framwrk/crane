@@ -1,10 +1,11 @@
 import { CHANGELOG, kindLabel } from "@/lib/changelog";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { findRelease, releasesBetween } from "@shared/changelog/changelog.utils";
-import { openSettingsTab, setWhatsNew, useAppState } from "@/store/pane.store";
+import { openSettingsTab, setWhatsNew, useAppState, whatsNewDialog } from "@/store/pane.store";
 import { useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { ChangeText } from "./ReleaseNotes";
+import { ModalDialog } from "@/components/feedback/ModalDialog";
 import appIcon from "@renderer/assets/crane-icon.png";
 
 const HIGHLIGHT_LIMIT = 3;
@@ -53,8 +54,8 @@ export function WhatsNewSheet(): React.JSX.Element | null {
   };
 
   return (
-    <Dialog
-      open
+    <ModalDialog
+      dialog={whatsNewDialog}
       onOpenChange={(open) => !open && dismiss()}
     >
       <DialogContent
@@ -119,6 +120,6 @@ export function WhatsNewSheet(): React.JSX.Element | null {
           </Button>
         </div>
       </DialogContent>
-    </Dialog>
+    </ModalDialog>
   );
 }

@@ -19,7 +19,25 @@ disconnects. Each adapter lives beside its protocol:
 
 `RemoteFiles` itself names new folders ("untitled folder 2"), refuses to rename or delete the top
 folder, and answers for protocols that can't change permissions. `FolderSizes` adds the cache and
-the queue on top of its totals. Transfers use the separate `TransferEndpoint` interface.
+the queue on top of its totals.
+
+## Transfers and Compare Folders
+
+The transfer queue and Compare Folders use the separate `TransferEndpoint` interface, which adds
+streams, ranges, staging, and server-side copies. Endpoints lease their own connections; browsing
+keeps to the Session's one browse connection.
+
+How a protocol lists a folder, describes a path, checks it, and names its errors is written once, in
+its `*-files.ts` (SCP and S3 keep some of it in `scp/scp-shell.ts` and `s3/s3-ops.ts`). The endpoint
+calls the same functions, so the rules for **Errors** and **List** below hold for transfers too: an
+unreadable subfolder fails the copy, and Compare Folders reports it as not allowed. The parts
+endpoints share with each other are in `transfer/transfer-endpoint.utils.ts`.
+
+Endpoints differ from browsing in three ways:
+
+- A missing path is `null` from `statOrNull`, not an error.
+- Links keep their own size and date, because transfers never follow them.
+- `mkdirp` creates missing parents and accepts a folder that already exists.
 
 ## What every protocol does
 
@@ -45,14 +63,16 @@ the queue on top of its totals. Transfers use the separate `TransferEndpoint` in
   a new folder needs no parent.
 - **FTP** listings don't say what a link points to, so links show their own size and an unknown
   target. Servers may also answer a listing of a missing or unreadable folder with an empty one, so
-  when a listing comes back empty Crane tries to enter the folder and then leaves it, two extra round trips. Changing
+  when a listing comes back empty Crane tries to enter the folder and then leaves it, two extra round
+  trips. It never stays in a folder, because some servers hang up when the current one is deleted. A
+  folder that can be entered but not read still lists as empty, as it does over SCP. Changing
   permissions uses `SITE CHMOD`, which some servers don't have; that reports `ENOTSUP`. Error codes
   come from the wording of the server's reply, so an unfamiliar wording keeps its numeric code.
 
 ## Tests
 
-`test-server/remote-files.test.ts` runs one suite against every adapter, as part of
-`bun run test:offline`. SFTP and SCP run against an in-process SSH server that uses this Mac's own
+`test-server/remote-files.test.ts` runs one suite against every adapter and its transfer endpoint, as
+part of `bun run test:offline`. SFTP and SCP run against an in-process SSH server that uses this Mac's own
 `sftp-server`, `sh`, and `scp`. FTP and WebDAV run against small in-process servers, and S3 and SMB
 against in-memory clients, all in `test-server/stand-ins/`. A new adapter needs an entry there.
 

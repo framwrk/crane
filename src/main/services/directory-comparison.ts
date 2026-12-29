@@ -156,12 +156,11 @@ function errorMessage(err: unknown): string {
 /** Map an adapter error to a reason, keeping not-found apart from access and network failures. */
 export function comparisonErrorReason(err: unknown): ComparisonUnknownReason {
   const code = (err as { code?: unknown } | null)?.code;
-  // Local errno names, and SFTP status codes 2 (no such file) and 3 (permission denied).
-  if (code === "ENOENT" || code === 2) return "not-found";
-  if (code === "EACCES" || code === "EPERM" || code === 3) return "permission-denied";
+  if (code === "ENOENT") return "not-found";
+  if (code === "EACCES" || code === "EPERM") return "permission-denied";
   // LocalEndpoint.listEntries throws this when a child vanishes between readdir and lstat.
   if (/^Source disappeared:/.test(errorMessage(err))) return "changed-during-scan";
-  // Anything else, FTP's ambiguous 550 included, is a failed read, never proof of absence.
+  // Anything else, an FTP refusal that doesn't say why included, is a failed read, never proof of absence.
   return "read-failed";
 }
 
