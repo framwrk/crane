@@ -23,15 +23,14 @@ import {
 import { type UpdateRelease, resolveUpdateRelease } from "./update-release";
 import { access, rename, rm } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
-import { AppChannels } from "@shared/ipc/ipc.constants";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { broadcast } from "../utils/broadcast";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import { join } from "node:path";
 import { log } from "./logger";
 import { pipeline } from "node:stream/promises";
-import { quitAfterTransfers } from "./quit";
 import { shell } from "electron";
 
 const BROADCAST_INTERVAL_MS = 100;
@@ -42,9 +41,16 @@ const OPEN_TIMEOUT_MS = 10_000;
 
 let active: { version: string; promise: Promise<string> } | null = null;
 let installing = false;
+const installerOpenListeners = new Set<() => void>();
 
 /** The last download that passed verification and can be opened by install. */
 let verified: { version: string; path: string; checksum: string } | null = null;
+
+/** Called once the installer is open and Crane has to quit to be replaced. */
+export function onInstallerOpen(listener: () => void): () => void {
+  installerOpenListeners.add(listener);
+  return () => installerOpenListeners.delete(listener);
+}
 
 function updateError(code: UpdateErrorCode, message: string): Error {
   const error = new Error(message) as NodeJS.ErrnoException;
@@ -53,7 +59,7 @@ function updateError(code: UpdateErrorCode, message: string): Error {
 }
 
 function emit(state: UpdateDownloadState): void {
-  broadcast(AppChannels.updateDownloadState, state);
+  broadcast(ipcContract.app.onUpdateDownloadState, state);
 }
 
 /**
@@ -88,8 +94,8 @@ export function downloadUpdate(info: UpdateInfo): Promise<string> {
 }
 
 /**
- * Mount the disk image in Finder and quit Crane, but only once the open
- * request succeeds. `shell.openPath` resolves with an error string instead of
+ * Mount the disk image in Finder and report it so Crane quits, but only once
+ * the open request succeeds. `shell.openPath` resolves with an error string instead of
  * rejecting, so an empty string is the only success. A request that fails,
  * rejects, or never settles leaves Crane running: quitting there would strand
  * the user without a window to retry from, so the failure is surfaced instead.
@@ -117,7 +123,9 @@ async function openDiskImage(dest: string): Promise<void> {
   if ("error" in result) throw new Error(`Could not open the disk image: ${result.error}`);
   if (result.failure) throw new Error(`Could not open the disk image: ${result.failure}`);
 
-  setTimeout(() => void quitAfterTransfers(), QUIT_DELAY_MS);
+  setTimeout(() => {
+    for (const listener of installerOpenListeners) listener();
+  }, QUIT_DELAY_MS);
 }
 
 async function exists(path: string): Promise<boolean> {

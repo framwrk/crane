@@ -1,7 +1,8 @@
+import { type FakeSftpSession, connectFakeSftp } from "./stand-ins/ssh-client";
 import { PassThrough, Readable } from "node:stream";
 import { EventEmitter } from "node:events";
 import type { SFTPWrapper } from "ssh2";
-import { SessionManager } from "../src/main/services/sftp/session-manager";
+import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { Socket } from "node:net";
 import { TLSSocket } from "node:tls";
 import assert from "node:assert/strict";
@@ -11,33 +12,21 @@ import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { pipeline } from "node:stream/promises";
 import { test } from "bun:test";
 
-function poolFixture(): { manager: SessionManager; opened: SFTPWrapper[] } {
-  const manager = new SessionManager({ verifyHostKey: async () => true, onStatus: () => {} });
-  const opened: SFTPWrapper[] = [];
-  const session = {
-    id: "test",
-    generation: 1,
-    status: "connected",
-    closing: false,
-    profile: { concurrency: 1, protocol: "sftp" },
-    client: {
-      end: () => {},
-      sftp(callback: (err: Error | null, channel: unknown) => void) {
-        const channel = Object.assign(new EventEmitter(), { end: () => channel.emit("close") });
-        opened.push(channel as unknown as SFTPWrapper);
-        callback(null, channel);
-      },
+async function poolFixture(): Promise<FakeSftpSession> {
+  return connectFakeSftp({
+    concurrency: 1,
+    openChannel: () => {
+      const channel: EventEmitter = Object.assign(new EventEmitter(), { end: () => channel.emit("close") });
+      return channel as unknown as SFTPWrapper;
     },
-  };
-  (manager as unknown as { sessions: Map<string, unknown> }).sessions.set("test", session);
-  return { manager, opened };
+  });
 }
 
 test("a broken shared channel frees its slot for a queued exclusive caller", async () => {
-  const { manager } = poolFixture();
-  const shared = await manager.acquireSharedTransferChannel("test");
-  const exclusive = await manager.acquireTransferChannel("test");
-  const waiting = manager.acquireTransferChannel("test");
+  const { manager, sessionId } = await poolFixture();
+  const shared = await manager.acquireSharedTransferChannel(sessionId);
+  const exclusive = await manager.acquireTransferChannel(sessionId);
+  const waiting = manager.acquireTransferChannel(sessionId);
   shared.release(true);
   const served = await Promise.race([waiting, new Promise<null>((resolve) => setTimeout(() => resolve(null), 200))]);
   assert(served, "the queued caller was left waiting beside a free slot");
@@ -47,22 +36,22 @@ test("a broken shared channel frees its slot for a queued exclusive caller", asy
 });
 
 test("a channel the server closes is replaced for the next caller", async () => {
-  const { manager, opened } = poolFixture();
-  const first = await manager.acquireTransferChannel("test");
+  const { manager, sessionId, opened } = await poolFixture();
+  const first = await manager.acquireTransferChannel(sessionId);
   first.release();
   (first.sftp as unknown as EventEmitter).emit("close");
-  const next = await manager.acquireTransferChannel("test");
+  const next = await manager.acquireTransferChannel(sessionId);
   assert.notEqual(next.sftp, first.sftp);
   assert.equal(opened.length, 2);
   next.release();
 });
 
 test("disconnecting rejects queued callers", async () => {
-  const { manager } = poolFixture();
-  await manager.acquireTransferChannel("test");
-  await manager.acquireTransferChannel("test");
-  const rejected = assert.rejects(manager.acquireTransferChannel("test"), /Disconnected/);
-  manager.disconnect("test");
+  const { manager, sessionId } = await poolFixture();
+  await manager.acquireTransferChannel(sessionId);
+  await manager.acquireTransferChannel(sessionId);
+  const rejected = assert.rejects(manager.acquireTransferChannel(sessionId), /Disconnected/);
+  manager.disconnect(sessionId);
   await rejected;
 });
 

@@ -3,8 +3,8 @@ import { ADD_TO_FAVORITES_MESSAGES, MISSING_SECRET_MESSAGES } from "@shared/favo
 import type { ConnectProfile, ConnectResult } from "@shared/sftp/sftp.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
 import { isSsh, isWebDav, verifiesTls } from "@shared/sftp/sftp.utils";
-import { FavoriteChannels } from "@shared/ipc/ipc.constants";
 import { handle } from "./handle";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import { parseS3Secret } from "../services/s3/s3-secret";
 import { readSecret } from "../services/secrets";
 import { saveSessionAsFavorite } from "../services/favorite-from-session";
@@ -145,11 +145,13 @@ function saveLiveSession(sessionId: string, localPath?: string): { favorite: Fav
 }
 
 export function registerFavoriteHandlers(): void {
-  handle(FavoriteChannels.list, () => store.listFavorites());
-  handle(FavoriteChannels.save, (input: FavoriteInput, secret?: FavoriteSecret | null) => store.saveFavorite(input, secret));
-  handle(FavoriteChannels.remove, (id: string) => store.removeFavorite(id));
-  handle(FavoriteChannels.reorder, (ids: string[]) => store.reorderFavorites(ids));
-  handle(FavoriteChannels.connect, connectFavorite);
-  handle(FavoriteChannels.test, testConnection);
-  handle(FavoriteChannels.saveSession, saveLiveSession);
+  handle(ipcContract.favorites.list, () => store.listFavorites());
+  handle(ipcContract.favorites.save, (input: FavoriteInput, secret?: FavoriteSecret | null) =>
+    store.saveFavorite(input, secret),
+  );
+  handle(ipcContract.favorites.remove, (id: string) => store.removeFavorite(id));
+  handle(ipcContract.favorites.reorder, (ids: string[]) => store.reorderFavorites(ids));
+  handle(ipcContract.favorites.connect, connectFavorite);
+  handle(ipcContract.favorites.test, testConnection);
+  handle(ipcContract.favorites.saveSession, saveLiveSession);
 }

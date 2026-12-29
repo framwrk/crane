@@ -1,4 +1,5 @@
 import type { Entry } from "@shared/fs/fs.types";
+import { joinRemote } from "../remote-files/remote-files.utils";
 import { kindFromMode } from "../../utils/file-mode";
 
 /** `stat` flavour found on the server: GNU coreutils and BusyBox share `-c`, BSD uses `-f`. */
@@ -195,7 +196,7 @@ export function entryFrom(dir: string, name: string, stat: RawStat): Entry {
   const { size, mtimeMs } = stat.followed ?? stat;
   return {
     name,
-    path: dir === "/" ? `/${name}` : `${dir}/${name}`,
+    path: joinRemote(dir, name),
     kind,
     ...(kind === "symlink"
       ? { targetKind: stat.target === "d" ? ("dir" as const) : stat.target === "f" ? ("file" as const) : ("unknown" as const) }

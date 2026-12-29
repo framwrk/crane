@@ -372,8 +372,8 @@ describe("unreadable and changing trees", () => {
       "/src",
       dir({
         locked: dir({ "secret.txt": file(1) }, codeError("EACCES", "permission denied")),
-        "sftp-locked": dir({}, codeError(3, "Permission denied")),
-        gone: dir({}, codeError(2, "No such file")),
+        "both-locked": dir({}, codeError("EACCES", "Permission denied")),
+        gone: dir({}, codeError("ENOENT", "No such file")),
         "ftp-550": dir({}, codeError(550, "550 Failed to change directory")),
         "flaky-net": dir({}, codeError("ECONNRESET", "socket hang up")),
         "ok.txt": file(1),
@@ -381,7 +381,7 @@ describe("unreadable and changing trees", () => {
     );
     const dst = new FakeEndpoint(
       "/dst",
-      dir({ "dest-locked": dir(), "dest-locked-match": dir({}, codeError("EPERM")), "sftp-locked": dir() }),
+      dir({ "dest-locked": dir(), "dest-locked-match": dir({}, codeError("EPERM")), "both-locked": dir() }),
     );
     // A destination folder that the source also has, but whose listing fails.
     (src as unknown as { tree: { children: Record<string, FakeNode> } }).tree.children["dest-locked-match"] = dir({
@@ -390,7 +390,7 @@ describe("unreadable and changing trees", () => {
     const { summary, rows: result } = await compare(side(src, "/src"), side(dst, "/dst"));
     expect(classes(result)).toEqual({
       locked: "unknown:permission-denied",
-      "sftp-locked": "unknown:permission-denied",
+      "both-locked": "unknown:permission-denied",
       gone: "unknown:not-found",
       "ftp-550": "unknown:read-failed",
       "flaky-net": "unknown:read-failed",

@@ -47,7 +47,9 @@ Menu accelerators keep the canonical order.
 - **files** — skipped while a modal is open, an editable target has focus, or the event was already
   handled. A binding with ⌘, ⌃, or ⌥ fires even when a button, link, menu, or checkbox has focus;
   a bare or ⇧-only binding yields to that widget. A terminal-view pane never receives file commands.
-  Command-specific conditions stay: Rename needs exactly one selection and no ⌘.
+  Command-specific conditions stay: Rename needs exactly one selection and no ⌘. A new modal declares
+  itself with `defineDialog` (`src/renderer/src/store/modal.store.ts`) in the store that opens it, and
+  renders through `ModalDialog`; `isModalOpen` then covers it.
 - **pane-switch** — Switch Active Pane fires anywhere outside dialogs and text fields while a right
   pane exists and is not connecting; otherwise Tab falls through to native focus traversal.
 - **menu** — The command's single binding is the Electron menu accelerator, which fires from any

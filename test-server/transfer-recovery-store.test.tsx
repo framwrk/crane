@@ -18,7 +18,7 @@ import {
   setRecoveryDecision,
   submitRecoverySecret,
 } from "../src/renderer/src/store/transfer-recovery.store";
-import { isModalOpen } from "../src/renderer/src/store/pane.store";
+import { isModalOpen } from "../src/renderer/src/store/modal.store";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const JOB: InterruptedTransfer = {

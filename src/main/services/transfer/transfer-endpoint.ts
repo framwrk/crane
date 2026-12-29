@@ -1,4 +1,13 @@
-import { type FileInfo, FileType, type Client as FtpClient } from "basic-ftp";
+import {
+  FTP_ROOT,
+  assertSafeFtpPath,
+  ftpError,
+  isFtpRefusal,
+  isUnsupportedReply,
+  leaveFtpFolder,
+  listFtp,
+  statFtpOrNull,
+} from "../ftp/ftp-files";
 import { PassThrough, type Readable, Writable } from "stream";
 import {
   createPipelinedReadStream,
@@ -9,7 +18,9 @@ import {
 } from "../sftp/pipelined-streams";
 import { createReadStream, createWriteStream, promises as fs, constants as fsConstants } from "fs";
 import { ftpTlsMode, isWebDav } from "@shared/sftp/sftp.utils";
-import { isDirMode, isSymlinkMode } from "../../utils/file-mode";
+import { joinRemote, withTimeout } from "../remote-files/remote-files.utils";
+import { listSftp, lstatSftpOrNull, sftpError } from "../sftp/sftp-files";
+import type { Client as FtpClient } from "basic-ftp";
 import { S3Endpoint } from "../s3/s3-endpoint";
 import type { SFTPWrapper } from "ssh2";
 import { ScpEndpoint } from "../scp/scp-endpoint";
@@ -17,7 +28,11 @@ import type { SessionManager } from "../sftp/session-manager";
 import { SmbEndpoint } from "../smb/smb-endpoint";
 import { TLSSocket } from "tls";
 import { WebDavEndpoint } from "../webdav/webdav-endpoint";
+import { endpointStat } from "./transfer-endpoint.utils";
+import { isDirMode } from "../../utils/file-mode";
 import { transferRateLimiter } from "./transfer-rate-limiter";
+
+export { joinRemote as joinPath };
 
 export interface EndpointStat {
   size: number;
@@ -74,7 +89,7 @@ export interface TransferEndpoint {
   statOrNull(p: string): Promise<EndpointStat | null>;
   fileVersion?(p: string): Promise<{ size: number; mtimeMs: number; etag?: string }>;
   fileSize?(p: string): Promise<number>;
-  /** Names + kinds, for enumeration. */
+  /** Names + kinds, for enumeration. Fails for a missing or unreadable folder (S3 lists a missing one as empty). */
   listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]>;
   mkdirp(p: string): Promise<void>;
   createReadStream(p: string, options?: ReadOptions): Promise<Readable>;
@@ -94,11 +109,6 @@ export interface TransferEndpoint {
   /** Called when the queue is done with this endpoint. */
   dispose(): void;
 }
-
-function join(dir: string, name: string): string {
-  return dir === "/" ? `/${name}` : `${dir}/${name}`;
-}
-export const joinPath = join;
 
 class LocalEndpoint implements TransferEndpoint {
   supportsRanges = true;
@@ -122,8 +132,8 @@ class LocalEndpoint implements TransferEndpoint {
   async listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]> {
     const out: { name: string; stat: EndpointStat }[] = [];
     for (const name of await fs.readdir(dir)) {
-      const stat = await this.statOrNull(join(dir, name));
-      if (!stat) throw new Error(`Source disappeared: ${join(dir, name)}`);
+      const stat = await this.statOrNull(joinRemote(dir, name));
+      if (!stat) throw new Error(`Source disappeared: ${joinRemote(dir, name)}`);
       out.push({ name, stat });
     }
     return out;
@@ -203,26 +213,6 @@ export function activePacedReadCount(): number {
   return activePacedReads;
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      const err: NodeJS.ErrnoException = new Error("SFTP request timed out");
-      err.code = "ETIMEDOUT";
-      reject(err);
-    }, ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
-}
-
 class SftpEndpoint implements TransferEndpoint {
   supportsRanges = true;
   supportsMultiplexing = true;
@@ -251,54 +241,26 @@ class SftpEndpoint implements TransferEndpoint {
     const lease = await this.acquireChannel(true, signal);
     try {
       signal?.throwIfAborted();
-      const result = await withTimeout(fn(lease.sftp), META_TIMEOUT_MS);
+      const result = await withTimeout(fn(lease.sftp), META_TIMEOUT_MS, "SFTP request timed out");
       lease.release();
       return result;
     } catch (err) {
       // A queued lease cancelled before use leaves the channel healthy.
       lease.release((err as Error)?.name === "AbortError" ? false : true);
-      throw err;
+      throw sftpError(err);
     }
   }
 
   statOrNull(p: string): Promise<EndpointStat | null> {
-    return this.withMeta(
-      (sftp) =>
-        new Promise((resolve, reject) => {
-          sftp.lstat(p, (err, stats) => {
-            if (err) return (err as { code?: number }).code === 2 ? resolve(null) : reject(err);
-            resolve({
-              size: stats.size ?? 0,
-              mtimeMs: (stats.mtime ?? 0) * 1000,
-              mode: stats.mode ?? 0,
-              isDir: isDirMode(stats.mode),
-              isSymlink: isSymlinkMode(stats.mode),
-            });
-          });
-        }),
-    );
+    return this.withMeta(async (sftp) => {
+      const stat = await lstatSftpOrNull(sftp, p);
+      return stat && endpointStat(stat);
+    });
   }
 
   listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]> {
-    return this.withMeta(
-      (sftp) =>
-        new Promise((resolve, reject) => {
-          sftp.readdir(dir, (err, entries) => {
-            if (err) return reject(err);
-            resolve(
-              entries.map((e) => ({
-                name: e.filename,
-                stat: {
-                  size: e.attrs.size ?? 0,
-                  mtimeMs: (e.attrs.mtime ?? 0) * 1000,
-                  mode: e.attrs.mode ?? 0,
-                  isDir: isDirMode(e.attrs.mode),
-                  isSymlink: isSymlinkMode(e.attrs.mode),
-                },
-              })),
-            );
-          });
-        }),
+    return this.withMeta(async (sftp) =>
+      (await listSftp(sftp, dir)).map(({ name, stat }) => ({ name, stat: endpointStat(stat) })),
     );
   }
 
@@ -406,7 +368,7 @@ class SftpEndpoint implements TransferEndpoint {
       return stream;
     } catch (err) {
       lease.release(true);
-      throw err;
+      throw sftpError(err);
     } finally {
       options.signal?.removeEventListener("abort", abortOpen);
     }
@@ -440,7 +402,7 @@ class SftpEndpoint implements TransferEndpoint {
       return stream;
     } catch (err) {
       lease.release(true);
-      throw err;
+      throw sftpError(err);
     } finally {
       options.signal?.removeEventListener("abort", abortOpen);
     }
@@ -525,7 +487,7 @@ class SftpEndpoint implements TransferEndpoint {
       if (srcHandle) sftp.close(srcHandle, () => {});
       if (dstHandle) sftp.close(dstHandle, () => {});
       release(used || (err as Error)?.name !== "AbortError");
-      throw err;
+      throw sftpError(err);
     }
   }
 
@@ -574,102 +536,88 @@ class SftpEndpoint implements TransferEndpoint {
   }
 }
 
-function ftpEndpointStat(info: FileInfo): EndpointStat {
-  const type = info.type === FileType.Directory ? 0o040000 : info.type === FileType.SymbolicLink ? 0o120000 : 0o100000;
-  const permissions = info.permissions;
-  const mode =
-    type |
-    (permissions ? (permissions.user << 6) | (permissions.group << 3) | permissions.world : info.isDirectory ? 0o755 : 0o644);
-  return {
-    size: info.size ?? 0,
-    mtimeMs: info.modifiedAt?.getTime() ?? 0,
-    mode,
-    isDir: info.isDirectory,
-    isSymlink: info.isSymbolicLink,
-  };
-}
-
-function checkFtpPath(path: string): void {
-  if (/[\r\n]/.test(path)) throw new Error("Invalid FTP path");
-}
-
 class FtpEndpoint implements TransferEndpoint {
   constructor(
     private sessions: SessionManager,
     private sessionId: string,
   ) {}
 
-  private async withMeta<T>(fn: (client: FtpClient) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  private async withMeta<T>(
+    fn: (client: FtpClient) => Promise<T>,
+    signal?: AbortSignal,
+    reusable: (err: unknown) => boolean = () => false,
+  ): Promise<T> {
     signal?.throwIfAborted();
     const lease = await this.sessions.acquireFtpClient(this.sessionId, signal);
     try {
       signal?.throwIfAborted();
-      const result = await withTimeout(fn(lease.client), META_TIMEOUT_MS);
+      const result = await withTimeout(fn(lease.client), META_TIMEOUT_MS, "FTP request timed out");
       lease.release();
       return result;
     } catch (err) {
       // An abort after RNFR leaves the control connection mid-rename.
-      lease.release(true);
-      throw err;
+      lease.release(!reusable(err));
+      throw ftpError(err);
     }
   }
 
+  /** Listings. A folder that can't be read costs no new login, however many a tree has. */
+  private look<T>(fn: (client: FtpClient) => Promise<T>): Promise<T> {
+    return this.withMeta(fn, undefined, isFtpRefusal);
+  }
+
   async statOrNull(p: string): Promise<EndpointStat | null> {
-    checkFtpPath(p);
-    if (p === "/") return { size: 0, mtimeMs: 0, mode: 0o040755, isDir: true, isSymlink: false };
-    const slash = p.lastIndexOf("/");
-    const parent = slash <= 0 ? "/" : p.slice(0, slash);
-    const name = p.slice(slash + 1);
-    return this.withMeta(async (ftp) => {
-      const info = (await ftp.list(parent)).find((entry) => entry.name === name);
-      return info ? ftpEndpointStat(info) : null;
-    });
+    assertSafeFtpPath(p);
+    const entry = p === "/" ? FTP_ROOT : await this.look((ftp) => statFtpOrNull(ftp, p));
+    return entry && endpointStat(entry);
   }
 
   fileVersion(p: string): Promise<{ size: number; mtimeMs: number }> {
-    checkFtpPath(p);
+    assertSafeFtpPath(p);
     return this.withMeta(async (ftp) => {
       try {
         return { size: await ftp.size(p), mtimeMs: (await ftp.lastMod(p)).getTime() };
       } catch (err) {
-        if (![500, 502, 504].includes(Number((err as { code?: number }).code))) throw err;
-        const slash = p.lastIndexOf("/");
-        const info = (await ftp.list(p.slice(0, slash) || "/")).find((entry) => entry.name === p.slice(slash + 1));
-        if (!info) throw new Error(`Source disappeared: ${p}`);
-        return { size: info.size, mtimeMs: info.modifiedAt?.getTime() ?? 0 };
+        if (!isUnsupportedReply(err)) throw err;
+        const entry = await statFtpOrNull(ftp, p);
+        if (!entry) throw new Error(`Source disappeared: ${p}`);
+        return { size: entry.size, mtimeMs: entry.mtimeMs };
       }
     });
   }
 
   fileSize(p: string): Promise<number> {
-    checkFtpPath(p);
+    assertSafeFtpPath(p);
     return this.withMeta(async (ftp) => {
       try {
         return await ftp.size(p);
       } catch (err) {
-        if (![500, 502, 504].includes(Number((err as { code?: number }).code))) throw err;
-        const slash = p.lastIndexOf("/");
-        const info = (await ftp.list(p.slice(0, slash) || "/")).find((entry) => entry.name === p.slice(slash + 1));
-        if (!info) throw new Error(`Staged file disappeared: ${p}`);
-        return info.size;
+        if (!isUnsupportedReply(err)) throw err;
+        const entry = await statFtpOrNull(ftp, p);
+        if (!entry) throw new Error(`Staged file disappeared: ${p}`);
+        return entry.size;
       }
     });
   }
 
   listEntries(dir: string): Promise<{ name: string; stat: EndpointStat }[]> {
-    checkFtpPath(dir);
-    return this.withMeta(async (ftp) =>
-      (await ftp.list(dir)).map((entry) => ({ name: entry.name, stat: ftpEndpointStat(entry) })),
+    assertSafeFtpPath(dir);
+    return this.look(async (ftp) =>
+      (await listFtp(ftp, dir)).map((entry) => ({ name: entry.name, stat: endpointStat(entry) })),
     );
   }
 
   async mkdirp(p: string): Promise<void> {
-    checkFtpPath(p);
-    await this.withMeta((ftp) => ftp.ensureDir(p));
+    assertSafeFtpPath(p);
+    await this.withMeta(async (ftp) => {
+      // ensureDir enters every folder it makes.
+      await ftp.ensureDir(p);
+      await leaveFtpFolder(ftp);
+    });
   }
 
   async createReadStream(p: string, options: ReadOptions = {}): Promise<Readable> {
-    checkFtpPath(p);
+    assertSafeFtpPath(p);
     const lease = await this.sessions.acquireFtpClient(this.sessionId, options.signal);
     if (options.signal?.aborted) {
       lease.release();
@@ -706,14 +654,14 @@ class FtpEndpoint implements TransferEndpoint {
       (err) => {
         settled = true;
         lease.release(true);
-        output.destroy(err as Error);
+        output.destroy(ftpError(err) as Error);
       },
     );
     return output;
   }
 
   async createWriteStream(p: string, _mode?: number, options: WriteOptions = {}): Promise<Writable> {
-    checkFtpPath(p);
+    assertSafeFtpPath(p);
     const lease = await this.sessions.acquireFtpClient(this.sessionId, options.signal);
     if (options.signal?.aborted) {
       lease.release();
@@ -755,7 +703,7 @@ class FtpEndpoint implements TransferEndpoint {
           input.end();
           uploaded.then(
             () => callback(),
-            (err) => callback(err as Error),
+            (err) => callback(ftpError(err) as Error),
           );
         });
       },
@@ -779,14 +727,14 @@ class FtpEndpoint implements TransferEndpoint {
       (err) => {
         settled = true;
         lease.release(true);
-        output.destroy(err as Error);
+        output.destroy(ftpError(err) as Error);
       },
     );
     return output;
   }
 
   setMeta(p: string, meta: { mtimeMs: number; mode?: number }): Promise<void> {
-    checkFtpPath(p);
+    assertSafeFtpPath(p);
     return this.withMeta(async (ftp) => {
       const stamp = new Date(meta.mtimeMs).toISOString().replace(/[-:T]/g, "").slice(0, 14);
       await ftp.sendIgnoringError(`MFMT ${stamp} ${p}`);
@@ -795,8 +743,8 @@ class FtpEndpoint implements TransferEndpoint {
   }
 
   renameReplacing(from: string, to: string, options: { signal?: AbortSignal } = {}): Promise<void> {
-    checkFtpPath(from);
-    checkFtpPath(to);
+    assertSafeFtpPath(from);
+    assertSafeFtpPath(to);
     const signal = options.signal;
     return this.withMeta(async (ftp) => {
       signal?.throwIfAborted();
@@ -810,7 +758,7 @@ class FtpEndpoint implements TransferEndpoint {
   }
 
   removeFile(p: string): Promise<void> {
-    checkFtpPath(p);
+    assertSafeFtpPath(p);
     return this.withMeta(async (ftp) => {
       await ftp.remove(p, true);
     });

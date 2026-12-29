@@ -1,9 +1,10 @@
 import { ConnectionCancelledError, SSH_AUTH_EXHAUSTED_CODE, SSH_AUTH_EXHAUSTED_MESSAGE } from "../src/shared/sftp/sftp-errors";
 import { S3_PUBLIC_MESSAGES, publicS3Error, s3Error } from "../src/main/services/s3/s3-client";
-import { SessionManager, connectionError, redactConnectError } from "../src/main/services/sftp/session-manager";
+import { SessionManager, redactConnectError } from "../src/main/services/sftp/session-manager";
 import { describe, expect, test } from "bun:test";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
 import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
+import { connectionError } from "../src/main/services/ssh/ssh-connection";
 
 const ACCESS_KEY = "AKIAIOSFODNN7EXAMPLE";
 const SECRET = "SYNTHETIC-SECRET";
@@ -162,7 +163,7 @@ describe("S3 listing errors after a successful connect", () => {
         },
         target: { bucket: "my-bucket", location: "/" },
       }),
-      noteS3Failure: (_sessionId: string, err: NodeJS.ErrnoException) => {
+      noteFailure: (_sessionId: string, err: NodeJS.ErrnoException) => {
         noted = err;
       },
     } as unknown as SessionManager;
@@ -187,7 +188,7 @@ describe("S3 listing errors after a successful connect", () => {
         },
         target: { bucket: "my-bucket", location: "/" },
       }),
-      noteS3Failure: () => {},
+      noteFailure: () => {},
     } as unknown as SessionManager;
 
     const error = await caught(new RemoteFiles(manager).list("s1", "/"));

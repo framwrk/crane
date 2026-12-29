@@ -25,7 +25,7 @@ function setup(): { service: S3Files; failures: NodeJS.ErrnoException[] } {
   const failures: NodeJS.ErrnoException[] = [];
   const sessions = {
     s3Session: () => ({ client: new FailingClient(), target: { bucket: "bucket", location: locationFor() } }),
-    noteS3Failure: (_sessionId: string, err: NodeJS.ErrnoException) => failures.push(err),
+    noteFailure: (_sessionId: string, err: NodeJS.ErrnoException) => failures.push(err),
   } as unknown as SessionManager;
   return { service: new S3Files(sessions, "session-1"), failures };
 }

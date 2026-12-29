@@ -16,7 +16,6 @@ import {
   getState,
   goUp,
   initApp,
-  isModalOpen,
   moveFocus,
   openQuickConnect,
   refresh,
@@ -59,6 +58,7 @@ import { eventToKey } from "@shared/keybindings/keybinding.utils";
 import { getPreferences } from "@/store/preferences.store";
 import { initTerminalEvents } from "@/store/terminal.store";
 import { initTransferEvents } from "@/store/transfer.store";
+import { isModalOpen } from "@/store/modal.store";
 import { loadFavorites } from "@/store/favorite.store";
 import { loadInterruptedTransfers } from "@/store/transfer-recovery.store";
 import { openNewLocalPane } from "@/store/local-pane.store";
