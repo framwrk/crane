@@ -5,7 +5,6 @@ import { BrowserWindow, app } from "electron";
 import { enqueueCopy, onTransferSettled, transferQueue } from "./transfer";
 import { folderSizes, onSessionStatus, remoteFiles, sessionManager } from "./sftp";
 import { mkdtemp, rm, stat, writeFile } from "fs/promises";
-import { AgentChannels } from "@shared/ipc/ipc.constants";
 import { AgentHub } from "../services/agent/agent-hub";
 import { AgentPrompter } from "../services/agent/agent-prompter";
 import { AgentSocketServer } from "../services/agent/agent-socket";
@@ -15,6 +14,7 @@ import { favoriteMatchesProfile } from "@shared/favorite/favorite.utils";
 import { favoriteProfile } from "./favorite";
 import { getPreferences } from "../services/prefs-store";
 import { handle } from "./handle";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import { join } from "path";
 import { log } from "../services/logger";
 import { registerAgentTools } from "../services/agent/agent-tools";
@@ -36,7 +36,7 @@ function statusChanged(): void {
   changeQueued = true;
   setImmediate(() => {
     changeQueued = false;
-    broadcast(AgentChannels.changed, agentStatus());
+    broadcast(ipcContract.agent.onChange, agentStatus());
   });
 }
 
@@ -52,11 +52,11 @@ const prompter = new AgentPrompter({
   deliver: (prompt) => {
     const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && !w.webContents.isDestroyed());
     if (windows.length === 0) return false;
-    broadcast(AgentChannels.prompt, prompt);
+    broadcast(ipcContract.agent.onPrompt, prompt);
     bringForward();
     return true;
   },
-  dismiss: (requestId) => broadcast(AgentChannels.promptClosed, requestId),
+  dismiss: (requestId) => broadcast(ipcContract.agent.onPromptClosed, requestId),
 });
 
 function sessionStatusOrNull(sessionId: string): ReturnType<typeof sessionManager.status> | null {
@@ -178,7 +178,7 @@ const socketServer = new AgentSocketServer({
         },
         unstage: (dir) => rm(dir, { recursive: true, force: true }),
       },
-      libraryChanged: () => broadcast(AgentChannels.libraryChanged, null),
+      libraryChanged: () => broadcast(ipcContract.agent.onLibraryChanged),
     }),
 });
 
@@ -245,10 +245,10 @@ export function agentSetup(): AgentSetup {
 }
 
 export function registerAgentHandlers(): void {
-  handle(AgentChannels.status, () => agentStatus());
-  handle(AgentChannels.setup, () => agentSetup());
-  handle(AgentChannels.prompts, () => prompter.open());
-  handle(AgentChannels.respond, (requestId: unknown, answer: unknown) => {
+  handle(ipcContract.agent.status, () => agentStatus());
+  handle(ipcContract.agent.setup, () => agentSetup());
+  handle(ipcContract.agent.prompts, () => prompter.open());
+  handle(ipcContract.agent.respond, (requestId: unknown, answer: unknown) => {
     if (typeof requestId !== "string" || answer === null || typeof answer !== "object") return;
     const a = answer as Record<string, unknown>;
     if (a.kind === "approve" && (a.approval === "deny" || a.approval === "once" || a.approval === "agent")) {
@@ -257,10 +257,10 @@ export function registerAgentHandlers(): void {
       prompter.respond(requestId, { kind: "secret", secret: a.secret });
     }
   });
-  handle(AgentChannels.disconnect, (agentId: unknown) => {
+  handle(ipcContract.agent.disconnect, (agentId: unknown) => {
     if (typeof agentId === "string") agentHub.disconnect(agentId);
   });
-  handle(AgentChannels.reportPanes, (reports: unknown) => {
+  handle(ipcContract.agent.reportPanes, (reports: unknown) => {
     paneReports = validPaneReports(reports);
   });
 

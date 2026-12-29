@@ -1,10 +1,10 @@
 import type { RecoveryDecision, RecoverySecrets } from "@shared/transfer/transfer-recovery.types";
 import { getFavorite, listFavorites } from "../services/favorite-store.service";
 import { onTransferSettled, transferQueue } from "./transfer";
-import { TransferRecoveryChannels } from "@shared/ipc/ipc.constants";
 import { TransferRecoveryService } from "../services/transfer/transfer-recovery-service";
 import { favoriteProfile } from "./favorite";
 import { handle } from "./handle";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import { makeEndpoint } from "../services/transfer/transfer-endpoint";
 import { randomUUID } from "crypto";
 import { sessionManager } from "./sftp";
@@ -81,19 +81,19 @@ export function registerTransferRecoveryHandlers(): void {
     if (!transferQueue.isUnfinished(id)) service?.jobSettled(id);
   });
   // Read-only: reads the local database and nothing else.
-  handle(TransferRecoveryChannels.list, () => transferJournal().listInterrupted());
-  handle(TransferRecoveryChannels.review, (id: unknown, secrets: unknown) =>
+  handle(ipcContract.transferRecovery.list, () => transferJournal().listInterrupted());
+  handle(ipcContract.transferRecovery.review, (id: unknown, secrets: unknown) =>
     transferRecovery().review(parseJobId(id), parseSecrets(secrets)),
   );
-  handle(TransferRecoveryChannels.cancelReview, (id: unknown) => transferRecovery().cancelReview(parseJobId(id)));
-  handle(TransferRecoveryChannels.resume, (id: unknown, decisions: unknown) =>
+  handle(ipcContract.transferRecovery.cancelReview, (id: unknown) => transferRecovery().cancelReview(parseJobId(id)));
+  handle(ipcContract.transferRecovery.resume, (id: unknown, decisions: unknown) =>
     transferRecovery().resume(parseJobId(id), parseDecisions(decisions)),
   );
-  handle(TransferRecoveryChannels.discard, (id: unknown, secrets: unknown) =>
+  handle(ipcContract.transferRecovery.discard, (id: unknown, secrets: unknown) =>
     transferRecovery().discard(parseJobId(id), parseSecrets(secrets)),
   );
-  handle(TransferRecoveryChannels.retryCleanup, (id: unknown, secrets: unknown) =>
+  handle(ipcContract.transferRecovery.retryCleanup, (id: unknown, secrets: unknown) =>
     transferRecovery().cleanup(parseJobId(id), parseSecrets(secrets)),
   );
-  handle(TransferRecoveryChannels.forget, (id: unknown) => transferRecovery().forget(parseJobId(id)));
+  handle(ipcContract.transferRecovery.forget, (id: unknown) => transferRecovery().forget(parseJobId(id)));
 }

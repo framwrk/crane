@@ -1,12 +1,5 @@
-import {
-  AppChannels,
-  PaneChannels,
-  SettingsChannels,
-  TerminalChannels,
-  UiChannels,
-  WindowChannels,
-} from "@shared/ipc/ipc.constants";
-import { BrowserWindow, Menu, app, dialog, ipcMain, session, shell } from "electron";
+import { AppChannels, PaneChannels, SettingsChannels, TerminalChannels, WindowChannels } from "@shared/ipc/ipc.constants";
+import { BrowserWindow, Menu, app, dialog, session, shell } from "electron";
 import { CloseAndQuit, type GuardedWindow } from "./services/close-and-quit";
 import {
   applyNativeTheme,
@@ -27,17 +20,19 @@ import {
   stopWatchingKeybindings,
   watchKeybindings,
 } from "./services/keybindings-store";
+import { handleEnvelope, handleSend } from "./ipc/handle";
 import { installCrashHandlers, log, logFilePath } from "./services/logger";
 import { isAllowedExternalUrl, isAllowedNavigation } from "./utils/navigation-policy";
 import { rememberAvailableUpdate, replayAvailableUpdate } from "./services/update-replay";
 import { restoreWindowState, trackWindowState } from "./services/window-state";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
-import type { IpcResult } from "@shared/ipc/ipc.types";
+import type { IpcCall } from "@shared/ipc/ipc-definition";
 import { afterDelay } from "./services/cleanup";
 import { closeAllTerminals } from "./ipc/terminal";
 import { closeWindowRoute } from "./services/window-lifecycle";
 import { getPreferences } from "./services/prefs-store";
 import { initWhatsNew } from "./services/whats-new-state";
+import { ipcContract } from "@shared/ipc/ipc-contract";
 import { is } from "@electron-toolkit/utils";
 import { join } from "path";
 import { onInstallerOpen } from "./services/update-downloader";
@@ -332,27 +327,27 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function handleWindow<Args extends unknown[]>(channel: string, fn: (...args: Args) => void): void {
-  ipcMain.handle(channel, (_event, ...args): IpcResult<void> => {
+function handleWindow<Args extends unknown[]>(call: IpcCall<Args, void>, fn: (...args: Args) => void): void {
+  handleEnvelope(call, (_event, ...args) => {
     // Reply before closing/removing the frame; scheduling keeps the renderer
     // promise from rejecting as its window goes away.
-    setImmediate(() => fn(...(args as Args)));
+    setImmediate(() => fn(...args));
     return { ok: true, value: undefined };
   });
 }
 
 function registerWindowHandlers(): void {
-  ipcMain.on(UiChannels.setMenuState, (_event, state: unknown) => {
+  handleSend(ipcContract.ui.setMenuState, (state: unknown) => {
     if (state === null || typeof state !== "object") return;
     const next = state as { canOpenLocalPane?: unknown; closeLocalPane?: unknown };
     if (typeof next.canOpenLocalPane !== "boolean" || typeof next.closeLocalPane !== "boolean") return;
     setMenuState({ canOpenLocalPane: next.canOpenLocalPane, closeLocalPane: next.closeLocalPane });
   });
-  handleWindow(WindowChannels.close, () => mainWindow?.close());
-  handleWindow(WindowChannels.acknowledgePrompt, (requestId: string) => closeAndQuit.promptAcknowledged(requestId));
-  handleWindow(WindowChannels.cancelPrompt, (requestId: string) => closeAndQuit.promptCanceled(requestId));
-  handleWindow(WindowChannels.confirmClose, (requestId: string) => closeAndQuit.promptConfirmed("close", requestId));
-  handleWindow(WindowChannels.confirmQuit, (requestId: string) => closeAndQuit.promptConfirmed("quit", requestId));
+  handleWindow(ipcContract.window.close, () => mainWindow?.close());
+  handleWindow(ipcContract.window.acknowledgePrompt, (requestId) => closeAndQuit.promptAcknowledged(requestId));
+  handleWindow(ipcContract.window.cancelPrompt, (requestId) => closeAndQuit.promptCanceled(requestId));
+  handleWindow(ipcContract.window.confirmClose, (requestId) => closeAndQuit.promptConfirmed("close", requestId));
+  handleWindow(ipcContract.window.confirmQuit, (requestId) => closeAndQuit.promptConfirmed("quit", requestId));
 }
 
 app.whenReady().then(() => {
