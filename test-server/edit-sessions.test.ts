@@ -161,7 +161,7 @@ let fakeEndpoints = true;
 mock.module("../src/main/services/transfer/transfer-endpoint", () => ({
   ...realTransferEndpoint,
   makeEndpoint: (...args: Parameters<typeof realTransferEndpoint.makeEndpoint>) =>
-    fakeEndpoints ? endpoint : realTransferEndpoint.makeEndpoint(...args),
+    fakeEndpoints && args[1].kind !== "local" ? endpoint : realTransferEndpoint.makeEndpoint(...args),
 }));
 
 function delay(ms: number): Promise<void> {
