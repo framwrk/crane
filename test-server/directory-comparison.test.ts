@@ -394,11 +394,11 @@ describe.skipIf(!enabled)("directory comparison against live servers", () => {
         const { sessionId } = remoteSessions.get(protocol)!;
         inFlight.delete(sessionId);
         const internal = sessions as unknown as {
-          sessions: Map<string, { adapter: { channels: { size: number }; clients: { size: number } } }>;
+          sessions: Map<string, { adapter: { channels?: { size: number }; clients?: { size: number } } }>;
         };
         const pooledNow = (): number => {
           const { adapter } = internal.sessions.get(sessionId)!;
-          return (protocol === "sftp" ? adapter.channels : adapter.clients).size;
+          return (protocol === "sftp" ? adapter.channels : adapter.clients)?.size ?? 0;
         };
         const pooled = pooledNow();
 

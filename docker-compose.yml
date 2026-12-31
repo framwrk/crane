@@ -62,7 +62,7 @@ services:
       CRANE_TEST_PROTOCOL: ftp
     ports:
       - "127.0.0.1:${CRANE_TEST_FTP_PORT:-2121}:21"
-      - "127.0.0.1:30000-30009:30000-30009"
+      - "127.0.0.1:30000-30031:30000-30031"
     healthcheck:
       test: ["CMD", "pidof", "pure-ftpd"]
       interval: 2s
@@ -80,7 +80,7 @@ services:
       CRANE_TEST_PROTOCOL: ftps
     ports:
       - "127.0.0.1:${CRANE_TEST_FTPS_PORT:-2122}:21"
-      - "127.0.0.1:30100-30109:30100-30109"
+      - "127.0.0.1:30100-30131:30100-30131"
     volumes:
       - test-server-ftps-certificate:/etc/pure-ftpd/certs
     healthcheck:

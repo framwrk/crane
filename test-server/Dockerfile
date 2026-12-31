@@ -13,6 +13,6 @@ COPY fixtures/ /home/crane/
 RUN chmod 0755 /usr/local/bin/test-server-entrypoint /usr/local/bin/test-server-network \
   && chown -R crane:crane /home/crane
 
-EXPOSE 21 22 30000-30009 30100-30109
+EXPOSE 21 22 30000-30031 30100-30131
 
 ENTRYPOINT ["/usr/local/bin/test-server-entrypoint"]

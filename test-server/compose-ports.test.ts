@@ -29,6 +29,6 @@ test("test servers publish every host port on loopback", () => {
 
 test("passive FTP and FTPS ranges are published on loopback", () => {
   const ports = publishedPorts();
-  expect(ports).toContain("127.0.0.1:30000-30009:30000-30009");
-  expect(ports).toContain("127.0.0.1:30100-30109:30100-30109");
+  expect(ports).toContain("127.0.0.1:30000-30031:30000-30031");
+  expect(ports).toContain("127.0.0.1:30100-30131:30100-30131");
 });
