@@ -276,7 +276,7 @@ browsing, rename, delete, and folder sizes behave the same on all four. See
 The SSH host keys persist across container rebuilds, so Crane's trusted-host entry remains valid.
 FTPS generates a self-signed certificate for `localhost` on first start and persists it in a Docker
 volume, so its fingerprint remains stable across rebuilds. It is for local testing only. The FTP
-server uses passive ports `30000-30009`, and the FTPS server uses `30100-30109`. Disable certificate
+server uses passive ports `30000-30031`, and the FTPS server uses `30100-30131`. Disable certificate
 verification in the connection dialog's Options section when connecting to this local FTPS server,
 and keep verification enabled for production servers.
 

@@ -30,7 +30,9 @@ case "${CRANE_TEST_PROTOCOL:-sftp}" in
       -E \
       -H \
       -l unix \
-      -p 30000:30009 \
+      -c 64 \
+      -C 64 \
+      -p 30000:30031 \
       -P 127.0.0.1 \
       -S 0.0.0.0,21 \
       -Y 0
@@ -51,7 +53,9 @@ case "${CRANE_TEST_PROTOCOL:-sftp}" in
       -E \
       -H \
       -l unix \
-      -p 30100:30109 \
+      -c 64 \
+      -C 64 \
+      -p 30100:30131 \
       -P 127.0.0.1 \
       -S 0.0.0.0,21 \
       -Y 2 \
