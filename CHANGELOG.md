@@ -9,6 +9,8 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-31
+
 ### Added
 
 - Agent access: Claude Code, T3 Code, Claude Desktop, and other MCP apps can browse, read, and transfer files on your favorites and manage favorites and bookmarks while Crane is open. Turn it on in Settings → Agent Access. It is Read-only by default, with Ask for changes and Full access levels.
@@ -422,7 +424,8 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 - First release: a macOS file manager for SFTP connections.
 
-[Unreleased]: https://github.com/framwrk/crane/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/framwrk/crane/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/framwrk/crane/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/framwrk/crane/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/framwrk/crane/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/framwrk/crane/compare/v0.17.0...v0.17.1
