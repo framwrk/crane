@@ -2,6 +2,7 @@ import { compareVersions, parseVersion } from "@shared/version/version.utils";
 import type { UpdateInfo } from "@shared/update/update.types";
 import { app } from "electron";
 import { getPreferences } from "./prefs-store";
+import { isUpdateAsset } from "./update-download.utils";
 import { log } from "./logger";
 
 const REPO = "framwrk/crane";
@@ -17,7 +18,7 @@ interface FakeUpdateCheck {
 /**
  * Test-only seam for the UI suites: CRANE_TEST_UPDATE_FAKE as
  * {"result":"current","delayMs":5000} replaces the GitHub request with a
- * deterministic delayed answer. "available" carries dmgUrl null, so a UI test
+ * deterministic delayed answer. "available" carries downloadUrl null, so a UI test
  * must not click the Download state (it would open the release page).
  * Packaged apps never honour the variable: an inherited value there would
  * bypass GitHub, hiding or inventing real updates.
@@ -74,7 +75,7 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
         version: "999.0.0",
         url: "https://github.com/framwrk/crane/releases/tag/v999.0.0",
         prerelease: false,
-        dmgUrl: null,
+        downloadUrl: null,
         notes: "### Added\n\n- A test release used by the UI suites.\n",
       };
     }
@@ -129,7 +130,7 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
     version: best.version,
     url: best.release.html_url,
     prerelease: best.release.prerelease,
-    dmgUrl: best.release.assets?.find((a) => a.name.endsWith(".dmg"))?.browser_download_url ?? null,
+    downloadUrl: best.release.assets?.find((a) => isUpdateAsset(a.name))?.browser_download_url ?? null,
     notes: typeof best.release.body === "string" ? best.release.body.slice(0, MAX_NOTES_LENGTH) : null,
   };
 }

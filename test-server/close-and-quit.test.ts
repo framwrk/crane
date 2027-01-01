@@ -47,8 +47,9 @@ class FakeApp {
   private transferStops: Array<(result: TransferStop) => void> = [];
   private window: GuardedWindow | null = null;
 
-  constructor() {
+  constructor(closeQuits = false) {
     this.guard = new CloseAndQuit({
+      closeQuits,
       work: {
         counts: () => this.counts,
         seal: () => {
@@ -239,6 +240,49 @@ describe("closing the window", () => {
     app.close();
     expect(app.windowOpen).toBe(true);
     expect(app.prompts).toHaveLength(2);
+  });
+});
+
+describe("closing the window on Windows", () => {
+  test("quits Crane, keeping recoverable transfers", async () => {
+    const app = new FakeApp(true);
+    app.close();
+    await app.flush();
+    expect(app.windowOpen).toBe(true);
+    expect(app.lastPrompt().mode).toBe("quit");
+
+    app.confirmLastPrompt();
+    await app.finishTransfers({ suspended: 1 });
+    expect(app.calls).toEqual(["stopWatching", "suspend", "terminals", "disconnect"]);
+    expect(app.exited).toBe(true);
+    // Electron closes the window itself as it exits, so nothing may hold it then.
+    app.close();
+    expect(app.windowOpen).toBe(false);
+  });
+
+  test("asks once, and only when something is running", async () => {
+    const busy = new FakeApp(true);
+    busy.close();
+    busy.close();
+    await busy.flush();
+    expect(busy.prompts).toHaveLength(1);
+
+    const idle = new FakeApp(true);
+    idle.counts = IDLE;
+    idle.close();
+    await idle.flush();
+    await idle.finishTransfers();
+    expect(idle.prompts).toEqual([]);
+    expect(idle.exited).toBe(true);
+  });
+
+  test("a crashed renderer never traps the window open", async () => {
+    const app = new FakeApp(true);
+    app.rendererAlive = false;
+    app.close();
+    await app.flush();
+    await app.finishTransfers();
+    expect(app.exited).toBe(true);
   });
 });
 

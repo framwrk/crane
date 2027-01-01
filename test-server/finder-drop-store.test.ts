@@ -4,10 +4,11 @@ import type { DirListing } from "../src/shared/fs/fs.types";
 import type { LocalDropIdentity } from "../src/shared/ipc/ipc-api.types";
 import type { TransferRequest } from "../src/shared/transfer/transfer.types";
 import { enqueueLocalPaths } from "../src/renderer/src/store/transfer.store";
+import { platform } from "../src/shared/platform/platform.utils";
 
 const originalWindow = (globalThis as { window?: unknown }).window;
 const dest = "/tmp/finder-dest";
-const infoToast = "Only files and folders from Finder can be dropped here";
+const infoToast = `Only files and folders from ${platform.fileManager} can be dropped here`;
 const selfToast = "Can't copy a folder into itself";
 const unreadableToast = "Couldn't read the destination folder";
 

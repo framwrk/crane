@@ -1,5 +1,5 @@
 /**
- * Resolve the DMG URL and published SHA-256 for a version from GitHub.
+ * Resolve the download URL and published SHA-256 for a version from GitHub.
  *
  * The renderer supplies only a version; main looks the release up itself, so a
  * compromised renderer cannot redirect the download or skip verification.
@@ -11,6 +11,7 @@ import {
   normalizeSha256,
   parseChecksums,
   updateAssetName,
+  updateFileKind,
   validateAssetUrl,
 } from "./update-download.utils";
 
@@ -32,7 +33,7 @@ interface GithubRelease {
 
 export interface UpdateRelease {
   version: string;
-  dmgUrl: string;
+  downloadUrl: string;
   checksum: string;
 }
 
@@ -48,9 +49,9 @@ async function fetchText(url: string, accept?: string): Promise<string> {
   return res.text();
 }
 
-export async function resolveUpdateRelease(versionInput: unknown): Promise<UpdateRelease> {
+export async function resolveUpdateRelease(versionInput: unknown, windows: boolean): Promise<UpdateRelease> {
   const version = canonicalUpdateVersion(versionInput);
-  const filename = updateAssetName(version);
+  const filename = updateAssetName(version, windows);
 
   const body = await fetchText(`https://api.github.com/repos/${REPO}/releases/tags/v${version}`, "application/vnd.github+json");
   const release = JSON.parse(body) as GithubRelease;
@@ -62,15 +63,15 @@ export async function resolveUpdateRelease(versionInput: unknown): Promise<Updat
 
   const asset = release.assets?.find((candidate) => candidate.name === filename);
   if (!asset) throw new Error(`The release has no ${filename} asset`);
-  const dmgUrl = validateAssetUrl(asset.browser_download_url);
+  const downloadUrl = validateAssetUrl(asset.browser_download_url);
 
   const digest = normalizeSha256(asset.digest);
-  if (digest) return { version, dmgUrl, checksum: digest };
+  if (digest) return { version, downloadUrl, checksum: digest };
 
   const checksums = release.assets?.find((candidate) => candidate.name === CHECKSUMS_ASSET);
-  if (!checksums) throw new Error("The release publishes no checksum for its disk image");
+  if (!checksums) throw new Error(`The release publishes no checksum for its ${updateFileKind(windows)}`);
   const text = await fetchText(validateAssetUrl(checksums.browser_download_url));
   const checksum = parseChecksums(text, filename);
-  if (!checksum) throw new Error("The release checksum does not cover its disk image");
-  return { version, dmgUrl, checksum };
+  if (!checksum) throw new Error(`The release checksum does not cover its ${updateFileKind(windows)}`);
+  return { version, downloadUrl, checksum };
 }

@@ -3,8 +3,10 @@ import { type Dirent, type Stats, promises as fs } from "fs";
 import { join, resolve } from "path";
 import { execFile } from "child_process";
 import { homedir } from "os";
+import { isWindows } from "@shared/platform/platform.utils";
 import { localPath } from "@shared/path/path.utils";
 import { mapLimit } from "../utils/concurrency";
+import { windowsDrives } from "./windows-drives";
 
 const STAT_CONCURRENCY = 64;
 
@@ -58,7 +60,7 @@ function entryFromStats(name: string, path: string, dirent: Dirent, stats: Stats
  * a path without a drive, such as `/`, to the drive it means right now.
  */
 function appPath(p: string): string {
-  return process.platform === "win32" ? localPath.fromNative(resolve(p)) : p;
+  return isWindows ? localPath.fromNative(resolve(p)) : p;
 }
 
 export async function listDir(path: string): Promise<DirListing> {
@@ -134,21 +136,33 @@ export function homeDir(): string {
   return localPath.fromNative(homedir());
 }
 
-export function knownFolders(): KnownFolders {
+/** `locate` gives the real place of a folder that can be moved, as OneDrive does with Desktop and Documents. */
+export function knownFolders(
+  locate?: (folder: "desktop" | "documents" | "downloads" | "videos" | "music" | "pictures") => string,
+): KnownFolders {
   const home = homeDir();
-  const inHome = (name: string): string => localPath.fromNative(join(home, name));
+  const find = (folder: Parameters<NonNullable<typeof locate>>[0], name: string): string => {
+    let path = join(home, name);
+    try {
+      path = locate?.(folder) || path;
+    } catch {
+      // The system does not know this folder; it is usually in the home folder.
+    }
+    return localPath.fromNative(path);
+  };
   return {
     home,
-    desktop: inHome("Desktop"),
-    documents: inHome("Documents"),
-    downloads: inHome("Downloads"),
-    movies: inHome("Movies"),
-    music: inHome("Music"),
-    pictures: inHome("Pictures"),
+    desktop: find("desktop", "Desktop"),
+    documents: find("documents", "Documents"),
+    downloads: find("downloads", "Downloads"),
+    movies: find("videos", isWindows ? "Videos" : "Movies"),
+    music: find("music", "Music"),
+    pictures: find("pictures", "Pictures"),
   };
 }
 
 export async function volumes(): Promise<VolumeInfo[]> {
+  if (isWindows) return windowsDrives();
   const out: VolumeInfo[] = [];
   let names: string[] = [];
   try {

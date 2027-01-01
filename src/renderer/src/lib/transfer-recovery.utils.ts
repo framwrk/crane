@@ -1,6 +1,7 @@
 import type { InterruptedTransferDetails, JournalEndpoint } from "@shared/transfer/transfer-recovery.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import { formatBytes } from "@/lib/format.utils";
+import { platform } from "@shared/platform/platform.utils";
 
 const PROTOCOL_LABELS: Record<string, string> = {
   sftp: "SFTP",
@@ -12,7 +13,7 @@ const PROTOCOL_LABELS: Record<string, string> = {
 
 /** "This Mac", or the favorite's name with the identity the job was saved against. */
 export function endpointLabel(endpoint: JournalEndpoint, favorites: readonly Favorite[]): string {
-  if (endpoint.kind === "local") return "This Mac";
+  if (endpoint.kind === "local") return platform.computerLabel;
   const favorite = favorites.find((f) => f.id === endpoint.favoriteId);
   const identity = `${endpoint.username}@${endpoint.host}${endpoint.port ? `:${endpoint.port}` : ""}`;
   const protocol = PROTOCOL_LABELS[endpoint.protocol] ?? endpoint.protocol.toUpperCase();

@@ -4,20 +4,14 @@ import { goBack, goForward, isUsable, pathLib, refresh, setInspectorOpen, useApp
 import { newFolder, trashSelection } from "@/store/ops.store";
 import { AgentIndicator } from "@/components/agent/AgentIndicator";
 import type { CommandId } from "@shared/keybindings/keybinding.types";
-import type { VolumeInfo } from "@shared/fs/fs.types";
 import { cn } from "@/lib/utils";
-import { displayParts } from "@shared/keybindings/keybinding.utils";
+import { formatKey } from "@shared/keybindings/keybinding.utils";
 import { openNewLocalPane } from "@/store/local-pane.store";
+import { platform } from "@shared/platform/platform.utils";
 import { showOpenLocalPaneButton } from "@/lib/local-pane.utils";
 import { trashButtonLabel } from "@/lib/toolbar.utils";
 import { useKeybindings } from "@/store/keybinding.store";
-
-function volumeNameFor(cwd: string, volumes: VolumeInfo[]): string {
-  const match = volumes
-    .filter((v) => v.path === "/" || cwd === v.path || cwd.startsWith(`${v.path}/`))
-    .sort((a, b) => b.path.length - a.path.length)[0];
-  return match?.name ?? "Macintosh HD";
-}
+import { volumeNameFor } from "@/lib/volume.utils";
 
 function ToolButton({
   icon: Icon,
@@ -108,16 +102,16 @@ export function Toolbar(): React.JSX.Element {
   const pane = app.panes[app.active];
   const terminalView = pane.view === "terminal";
   const inspectorKey = bindings.effective["panels.toggleInspector"];
-  const inspectorLabel = inspectorKey ? `Get Info (${displayParts(inspectorKey).join("")})` : "Get Info";
+  const inspectorLabel = inspectorKey ? `Get Info (${formatKey(inspectorKey)})` : "Get Info";
   const key = (id: CommandId): string | undefined => {
     const binding = bindings.effective[id];
-    return binding ? displayParts(binding).join("") : undefined;
+    return binding ? formatKey(binding) : undefined;
   };
 
   const volumeName = volumeNameFor(pane.cwd, app.volumes);
   const folderTitle = terminalView
     ? "Terminal"
-    : pane.cwd === "/" || pane.cwd === ""
+    : pane.cwd === "" || pathLib(pane.backend).isRoot(pane.cwd)
       ? pane.backend.kind === "sftp"
         ? "/"
         : volumeName
@@ -126,7 +120,7 @@ export function Toolbar(): React.JSX.Element {
     ? pane.backend.kind === "sftp"
       ? `${pane.backend.username}@${pane.backend.host}`
       : pane.backend.kind === "local"
-        ? "This Mac"
+        ? platform.computerLabel
         : ""
     : pane.backend.kind === "sftp"
       ? pane.backend.s3

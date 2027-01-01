@@ -44,6 +44,14 @@ mac:
     NSPicturesFolderUsageDescription: Crane browses and transfers files in your Pictures folder.
     NSLocalNetworkUsageDescription: Crane connects to file servers on your local network.
   notarize: false
+win:
+  extraResources:
+    # Agent access: the relay agents start with Crane's own binary.
+    - from: resources/agent/crane-mcp.cjs
+      to: crane-mcp.cjs
+nsis:
+  # The updater looks for this exact name in a release.
+  artifactName: ${name}-${version}-setup.${ext}
 dmg:
   artifactName: ${name}-${version}.${ext}
 npmRebuild: false

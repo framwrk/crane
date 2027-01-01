@@ -8,6 +8,7 @@ import { mkdtemp, rm, stat, writeFile } from "fs/promises";
 import { AgentHub } from "../services/agent/agent-hub";
 import { AgentPrompter } from "../services/agent/agent-prompter";
 import { AgentSocketServer } from "../services/agent/agent-socket";
+import { agentSetupFor } from "../services/agent/agent-setup";
 import { broadcast } from "../utils/broadcast";
 import { directoryComparisons } from "./comparison";
 import { favoriteMatchesProfile } from "@shared/favorite/favorite.utils";
@@ -15,6 +16,7 @@ import { favoriteProfile } from "./favorite";
 import { getPreferences } from "../services/prefs-store";
 import { handle } from "./handle";
 import { ipcContract } from "@shared/ipc/ipc-contract";
+import { isWindows } from "@shared/platform/platform.utils";
 import { join } from "path";
 import { localPath } from "@shared/path/path.utils";
 import { log } from "../services/logger";
@@ -28,7 +30,7 @@ export function agentSocketPath(): string {
 
 /** Where the relay looks when CRANE_AGENT_SOCKET isn't set. */
 function defaultSocketPath(): string {
-  return join(app.getPath("home"), "Library", "Application Support", "Crane", "agent", "crane.sock");
+  return join(app.getPath("appData"), "Crane", "agent", "crane.sock");
 }
 
 let changeQueued = false;
@@ -226,25 +228,21 @@ export function stopAgentAccess(): Promise<void> {
 }
 
 export function agentSetup(): AgentSetup {
-  const socketPath = agentSocketPath();
   const packaged = app.isPackaged;
-  const command = packaged ? join(process.resourcesPath, "crane-mcp") : process.execPath;
-  const args = packaged ? [] : [join(app.getAppPath(), "resources", "agent", "crane-mcp.cjs")];
-  const env: Record<string, string> = {
-    ...(packaged ? {} : { ELECTRON_RUN_AS_NODE: "1" }),
-    ...(socketPath !== defaultSocketPath() ? { CRANE_AGENT_SOCKET: socketPath } : {}),
-  };
-  const hasEnv = Object.keys(env).length > 0;
-  const quote = (value: string): string => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`);
-  const claudeCode = [
-    "claude mcp add --scope user",
-    ...Object.entries(env).map(([key, value]) => `-e ${key}=${quote(value)}`),
-    "crane --",
-    quote(command),
-    ...args.map(quote),
-  ].join(" ");
-  const claudeDesktop = JSON.stringify({ mcpServers: { crane: { command, args, ...(hasEnv ? { env } : {}) } } }, null, 2);
-  return { command, args, ...(hasEnv ? { env } : {}), socketPath, claudeCode, claudeDesktop };
+  const relay = packaged ? process.resourcesPath : join(app.getAppPath(), "resources", "agent");
+  // The packaged Mac app ships a script that starts the relay; Windows agents
+  // can only start a program, so there and in development Crane runs it as Node.
+  const wrapped = packaged && !isWindows;
+  const socketPath = agentSocketPath();
+  return agentSetupFor({
+    command: wrapped ? join(relay, "crane-mcp") : process.execPath,
+    args: wrapped ? [] : [join(relay, "crane-mcp.cjs")],
+    env: {
+      ...(wrapped ? {} : { ELECTRON_RUN_AS_NODE: "1" }),
+      ...(socketPath !== defaultSocketPath() ? { CRANE_AGENT_SOCKET: socketPath } : {}),
+    },
+    socketPath,
+  });
 }
 
 export function registerAgentHandlers(): void {

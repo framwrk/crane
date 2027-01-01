@@ -1,6 +1,7 @@
 import { basename, dirname, join } from "path";
 import { execFile } from "node:child_process";
 import { promises as fs } from "fs";
+import { isWindows } from "@shared/platform/platform.utils";
 import { localPath } from "@shared/path/path.utils";
 import { rename } from "./local-rename";
 import { shell } from "electron";
@@ -93,9 +94,11 @@ function diskutil(...args: string[]): Promise<void> {
  * diskutil.
  */
 export async function ejectVolume(mountPath: string): Promise<void> {
-  const volume = (await volumes()).find((v) => v.path === mountPath);
+  const volume = isWindows ? undefined : (await volumes()).find((v) => v.path === mountPath);
   if (!volume || volume.isRoot) {
-    const err: NodeJS.ErrnoException = new Error("Only mounted volumes can be ejected");
+    const err: NodeJS.ErrnoException = new Error(
+      isWindows ? "Eject this drive from File Explorer or the taskbar" : "Only mounted volumes can be ejected",
+    );
     err.code = "EINVAL";
     throw err;
   }

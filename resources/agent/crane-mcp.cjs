@@ -1,14 +1,38 @@
 // Relays an agent's stdio to the socket Crane listens on while Agent access is
 // on. It never starts Crane: with Crane closed, the agent gets an error.
 "use strict";
+const fs = require("fs");
 const net = require("net");
 const os = require("os");
 const path = require("path");
 
-const socketPath =
-  process.env.CRANE_AGENT_SOCKET || path.join(os.homedir(), "Library", "Application Support", "Crane", "agent", "crane.sock");
+const isWindows = process.platform === "win32";
+const appData = isWindows
+  ? process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming")
+  : path.join(os.homedir(), "Library", "Application Support");
+const socketPath = process.env.CRANE_AGENT_SOCKET || path.join(appData, "Crane", "agent", "crane.sock");
 
-const socket = net.connect(socketPath);
+const NOT_RUNNING = "Crane isn't running, or Agent access is off. Open Crane and turn on Settings → Agent access.";
+
+/** On Windows the file at the socket path holds the name of the pipe Crane listens on. */
+function address() {
+  if (!isWindows) return socketPath;
+  let pipe;
+  try {
+    pipe = fs.readFileSync(socketPath, "utf8").trim();
+  } catch (err) {
+    fail(err.code === "ENOENT" ? NOT_RUNNING : `Couldn't reach Crane: ${err.message}`);
+  }
+  if (!pipe.startsWith("\\\\.\\pipe\\crane-agent-")) fail(`Couldn't reach Crane: ${socketPath} doesn't name its pipe.`);
+  return pipe;
+}
+
+function fail(reason) {
+  process.stderr.write(`${reason}\n`);
+  process.exit(1);
+}
+
+const socket = net.connect(address());
 let connected = false;
 
 socket.on("connect", () => {
@@ -19,12 +43,7 @@ socket.on("connect", () => {
 
 socket.on("error", (err) => {
   if (!connected) {
-    const reason =
-      err.code === "ENOENT" || err.code === "ECONNREFUSED"
-        ? "Crane isn't running, or Agent access is off. Open Crane and turn on Settings → Agent access."
-        : `Couldn't reach Crane: ${err.message}`;
-    process.stderr.write(`${reason}\n`);
-    process.exit(1);
+    fail(err.code === "ENOENT" || err.code === "ECONNREFUSED" ? NOT_RUNNING : `Couldn't reach Crane: ${err.message}`);
   }
   process.exit(0);
 });

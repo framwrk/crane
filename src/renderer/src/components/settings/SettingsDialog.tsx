@@ -88,8 +88,9 @@ import {
 } from "@shared/appearance/glass-save.utils";
 import { activateUpdateButton, useUpdateState } from "@/store/update.store";
 import { clearGlassDraft, setGlassDraft } from "@/lib/theme.utils";
-import { displayParts, eventToKey, findConflict, validateKey } from "@shared/keybindings/keybinding.utils";
+import { displayParts, eventToKey, findConflict, formatKey, validateKey } from "@shared/keybindings/keybinding.utils";
 import { findRelease, parseReleaseNotes } from "@shared/changelog/changelog.utils";
+import { hasPrimaryModifier, isWindows, platform } from "@shared/platform/platform.utils";
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
 import { loadPreferences, savePreferences, useLoadedPreferences } from "@/store/preferences.store";
 import { removeFavorite, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
@@ -676,7 +677,7 @@ function GeneralPanel({ prefs, save }: { prefs: Preferences; save: (patch: Parti
       <Section title="File list">
         <Row
           label="Show hidden files"
-          description="Also toggled with ⇧⌘. in the file browser."
+          description={`Also toggled with ${formatKey("cmd+shift+.")} in the file browser.`}
           htmlFor="pref-show-hidden"
         >
           <SettingsSwitch
@@ -919,7 +920,7 @@ function DensityPreview({ density }: { density: RowDensity }): React.JSX.Element
 }
 
 function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
-  const segments = ["Macintosh HD", "Users", "Shared", "Projects"];
+  const segments = [isWindows ? "Local Disk (C:)" : "Macintosh HD", "Users", "Shared", "Projects"];
   return (
     <div
       aria-hidden="true"
@@ -1357,7 +1358,7 @@ function GlassPreview({
           <div className="text-text-secondary mt-1.5 mb-0.5 px-1 text-[8px] font-semibold">Devices</div>
           <div className="flex h-4 items-center gap-1 rounded-[4px] px-1">
             <HardDrive className="size-[9px] shrink-0 text-[var(--text-secondary)]" />
-            <span className="truncate">Macintosh HD</span>
+            <span className="truncate">{isWindows ? "Local Disk (C:)" : "Macintosh HD"}</span>
           </div>
           <div className="text-text-secondary mt-1.5 mb-0.5 px-1 text-[8px] font-semibold">Favorites</div>
           {["Staging — web-01", "Production site"].map((item, index) => (
@@ -1521,11 +1522,13 @@ function AppearancePanel({
             onChange={(appearance) => save({ appearance })}
           />
         </div>
-        <p className="text-text-secondary px-3 pb-3 text-[12px] leading-4">System follows the macOS appearance setting.</p>
+        <p className="text-text-secondary px-3 pb-3 text-[12px] leading-4">
+          System follows the {platform.os} appearance setting.
+        </p>
         <Row
           label="Row density"
           labelId="pref-row-density-label"
-          description="Compact matches Finder’s default density; comfortable adds breathing room to every row."
+          description={`Compact matches ${platform.fileManager}’s ${isWindows ? "compact view" : "default density"}; comfortable adds breathing room to every row.`}
           separated
         >
           <Segmented
@@ -2612,9 +2615,15 @@ function AgentsPanel({ prefs, save }: { prefs: Preferences; save: (patch: Partia
       live = false;
     };
   }, []);
+  const quoted = (part: string): string => (isWindows && part.includes(" ") ? `"${part}"` : part);
+  // Windows has no way to write the variables in front of the command, so they go in the hint.
   const commandLine = setup
-    ? [...Object.entries(setup.env ?? {}).map(([key, value]) => `${key}=${value}`), setup.command, ...setup.args].join(" ")
+    ? [
+        ...(isWindows ? [] : Object.entries(setup.env ?? {}).map(([key, value]) => `${key}=${value}`)),
+        ...[setup.command, ...setup.args].map(quoted),
+      ].join(" ")
     : "";
+  const commandEnv = Object.entries(setup?.env ?? {}).map(([key, value]) => `${key}=${value}`);
   const connected = status?.agents.length ?? 0;
   const state = !prefs.agentAccessEnabled
     ? "Off"
@@ -2628,7 +2637,9 @@ function AgentsPanel({ prefs, save }: { prefs: Preferences; save: (patch: Partia
 
   return (
     <div className="flex flex-col">
-      <Section footnote="Agents connect only while Crane is open, through a private connection on this Mac. Turning Agent access off disconnects every agent; transfers they started keep running as yours.">
+      <Section
+        footnote={`Agents connect only while Crane is open, through a private connection on ${platform.computer}. Turning Agent access off disconnects every agent; transfers they started keep running as yours.`}
+      >
         <Row
           label="Agent access"
           description="Let AI agents such as Claude Code, Claude Desktop, and T3 Code use Crane through its built-in MCP server."
@@ -2691,7 +2702,7 @@ function AgentsPanel({ prefs, save }: { prefs: Preferences; save: (patch: Partia
           />
           <SetupBlock
             label="T3 Code and other apps"
-            hint="Add a stdio MCP server named crane with this command."
+            hint={`Add a stdio MCP server named crane with this command${isWindows && commandEnv.length > 0 ? ` and the environment variable${commandEnv.length === 1 ? "" : "s"} ${commandEnv.join(" and ")}` : ""}.`}
             text={commandLine}
             separated
           />
@@ -2892,7 +2903,7 @@ function AboutPanel({
         <p className="text-foreground mt-2.5 text-[15px] leading-5 font-semibold">Crane</p>
         {appInfo && <p className="text-text-secondary mt-0.5 text-[12px] tabular-nums">Version {appInfo.version}</p>}
         <p className="text-text-secondary mt-1 max-w-[300px] text-[12px] leading-4 text-balance">
-          A free and open-source macOS SFTP, FTP, and FTPS file manager.
+          A free and open-source {platform.os} SFTP, FTP, and FTPS file manager.
         </p>
       </div>
 
@@ -2938,12 +2949,12 @@ function AboutPanel({
             aria-describedby="note-log-file-desc"
             onClick={() => void invokeOrToast(window.crane.app.revealLog(), "Couldn't open log folder")}
           >
-            Reveal in Finder
+            {platform.reveal}
           </Button>
         </Row>
         <Row
           label="Version info"
-          description="Copies Crane, Electron, macOS, and architecture for a bug report."
+          description={`Copies Crane, Electron, ${platform.os}, and architecture for a bug report.`}
           separated
           descriptionId="note-version-info-desc"
         >
@@ -3026,6 +3037,12 @@ function KeyChips({ keys }: { keys: string[] }): React.JSX.Element {
 
 function modifierPreview(event: KeyboardEvent): string | null {
   const parts: string[] = [];
+  if (isWindows) {
+    if (event.ctrlKey) parts.push("Ctrl");
+    if (event.altKey) parts.push("Alt");
+    if (event.shiftKey) parts.push("Shift");
+    return parts.length > 0 ? `${parts.join("+")}+` : null;
+  }
   if (event.ctrlKey) parts.push("⌃");
   if (event.altKey) parts.push("⌥");
   if (event.shiftKey) parts.push("⇧");
@@ -3098,7 +3115,7 @@ function KeybindingsPanel(): React.JSX.Element {
       const conflict = findConflict(effective, commandId, key);
       if (conflict !== null) {
         const title = KEYBINDING_COMMANDS.find((command) => command.id === conflict)?.title ?? conflict;
-        setError(`${displayParts(key).join("")} is already used by ${title}`);
+        setError(`${formatKey(key)} is already used by ${title}`);
         return;
       }
 
@@ -3139,7 +3156,7 @@ function KeybindingsPanel(): React.JSX.Element {
     return (
       command.title.toLowerCase().includes(term) ||
       command.group.toLowerCase().includes(term) ||
-      (key !== null && (displayParts(key).join("").toLowerCase().includes(term) || key.toLowerCase().includes(term)))
+      (key !== null && (formatKey(key).toLowerCase().includes(term) || key.toLowerCase().includes(term)))
     );
   };
   const lockedMatches = (title: string, group: string, key: string): boolean => {
@@ -3147,7 +3164,7 @@ function KeybindingsPanel(): React.JSX.Element {
     return (
       title.toLowerCase().includes(term) ||
       group.toLowerCase().includes(term) ||
-      displayParts(key).join("").toLowerCase().includes(term) ||
+      formatKey(key).toLowerCase().includes(term) ||
       key.toLowerCase().includes(term)
     );
   };
@@ -3484,7 +3501,7 @@ function SettingsSidebarNav({
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent): void {
       if (event.defaultPrevented || event.isComposing) return;
-      const isFind = event.key.toLowerCase() === "f" && event.metaKey && !event.altKey && !event.shiftKey;
+      const isFind = event.key.toLowerCase() === "f" && hasPrimaryModifier(event) && !event.altKey && !event.shiftKey;
       const isSlash = event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey;
       if (!isFind && !isSlash) return;
       const target = event.target;
@@ -3764,7 +3781,7 @@ export function SettingsDialog(): React.JSX.Element {
   useEffect(() => {
     if (!settingsOpen) return;
     function onHistoryKey(event: KeyboardEvent): void {
-      if (!event.metaKey || event.altKey || event.shiftKey) return;
+      if (!hasPrimaryModifier(event) || event.altKey || event.shiftKey) return;
       if (event.key !== "[" && event.key !== "]") return;
       event.preventDefault();
       if (event.key === "[") {
@@ -3831,7 +3848,7 @@ export function SettingsDialog(): React.JSX.Element {
 
   function copyVersionInfo(): void {
     if (appInfo === null) return;
-    const text = `Crane ${appInfo.version} · Electron ${appInfo.electron} · macOS ${appInfo.systemVersion} · ${appInfo.arch}`;
+    const text = `Crane ${appInfo.version} · Electron ${appInfo.electron} · ${platform.os} ${appInfo.systemVersion} · ${appInfo.arch}`;
     void navigator.clipboard.writeText(text).then(() => {
       setCopiedInfo(true);
       setTimeout(() => setCopiedInfo(false), 1500);
@@ -3883,7 +3900,7 @@ export function SettingsDialog(): React.JSX.Element {
         : update.status === "available"
           ? updateError
             ? "Try Again"
-            : update.info.dmgUrl
+            : update.info.downloadUrl
               ? "Update"
               : "View Release"
           : update.status === "downloading"

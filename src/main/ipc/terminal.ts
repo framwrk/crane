@@ -16,7 +16,8 @@ export const terminalSessions = new TerminalSessions(sessionManager, terminalHoo
 
 /**
  * The real node-pty spawn keeps the service Electron-free for tests. node-pty
- * types its data events as string; with `encoding: null` they are Buffers.
+ * types its data events as string; with `encoding: null` they are Buffers,
+ * except on Windows, which always decodes whole UTF-8 characters itself.
  */
 export const localTerminals = new LocalTerminalSessions((file, args, options): PtyProcess => {
   const proc = pty.spawn(file, args, options);
@@ -25,7 +26,7 @@ export const localTerminals = new LocalTerminalSessions((file, args, options): P
     kill: (signal?: string): void => proc.kill(signal),
     resize: (cols: number, rows: number): void => proc.resize(cols, rows),
     onData: (listener: (chunk: Buffer) => void): { dispose(): void } =>
-      proc.onData((chunk) => listener(chunk as unknown as Buffer)),
+      proc.onData((chunk: string | Buffer) => listener(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk)),
     onExit: (listener: (event: { exitCode: number }) => void): { dispose(): void } => proc.onExit((event) => listener(event)),
   };
 }, terminalHooks);

@@ -1,3 +1,5 @@
+import { isWindows } from "../platform/platform.utils";
+
 export interface PathSegment {
   name: string;
   path: string;
@@ -200,17 +202,11 @@ export function createLocalPath(windows: boolean): PathLib {
   return windows ? createWindowsPath() : createPosixPath();
 }
 
-/** The sandboxed renderer has no `process`, so it asks the browser instead. */
-function isWindows(): boolean {
-  if (typeof process !== "undefined" && process.platform) return process.platform === "win32";
-  return typeof navigator !== "undefined" && /windows/i.test(navigator.userAgent);
-}
-
 /** Paths on a server: always POSIX, whatever Crane runs on. */
 export const remotePath: PathLib = createPosixPath();
 
 /** Paths on this computer. */
-export const localPath: PathLib = createLocalPath(isWindows());
+export const localPath: PathLib = createLocalPath(isWindows);
 
 /**
  * Expand a leading `~` to the user's home directory. Local paths only: the

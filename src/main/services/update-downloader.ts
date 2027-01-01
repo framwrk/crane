@@ -1,8 +1,10 @@
 /**
- * In-app update download: streams the release DMG into ~/Downloads and verifies
- * its SHA-256. Downloading no longer opens the image or quits; `installUpdate`
- * opens the already-verified file and then quits, so the user reaches the
- * drag-to-Applications window only after the explicit apply step.
+ * In-app update download: streams the release file into Downloads and verifies
+ * its SHA-256. Downloading never opens the file or quits; `installUpdate` does
+ * that with the already-verified file. On macOS it opens the disk image and then
+ * quits, so the user reaches the drag-to-Applications window only after the
+ * explicit apply step. On Windows it quits first: the installer force-closes a
+ * Crane that is still running, which would cut its cleanup short.
  *
  * The renderer is not trusted: it supplies a version only, and main derives the
  * release, the destination, and the expected SHA-256 itself.
@@ -12,6 +14,7 @@ import {
   UPDATE_DOWNLOAD_TIMEOUT_MS,
   canonicalUpdateVersion,
   updateDownloadPath,
+  updateFileKind,
 } from "./update-download.utils";
 import { Readable, Transform } from "node:stream";
 import {
@@ -22,16 +25,18 @@ import {
 } from "@shared/update/update.types";
 import { type UpdateRelease, resolveUpdateRelease } from "./update-release";
 import { access, rename, rm } from "node:fs/promises";
+import { app, dialog, shell } from "electron";
 import { createReadStream, createWriteStream } from "node:fs";
+import { dirname, join } from "node:path";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
 import { broadcast } from "../utils/broadcast";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { ipcContract } from "@shared/ipc/ipc-contract";
-import { join } from "node:path";
+import { isWindows } from "@shared/platform/platform.utils";
 import { log } from "./logger";
 import { pipeline } from "node:stream/promises";
-import { shell } from "electron";
+import { spawn } from "node:child_process";
 
 const BROADCAST_INTERVAL_MS = 100;
 
@@ -46,7 +51,10 @@ const installerOpenListeners = new Set<() => void>();
 /** The last download that passed verification and can be opened by install. */
 let verified: { version: string; path: string; checksum: string } | null = null;
 
-/** Called once the installer is open and Crane has to quit to be replaced. */
+/** The verified Windows installer to start once Crane has finished quitting. */
+let pendingInstaller: string | null = null;
+
+/** Called once Crane has to quit to be replaced. */
 export function onInstallerOpen(listener: () => void): () => void {
   installerOpenListeners.add(listener);
   return () => installerOpenListeners.delete(listener);
@@ -63,11 +71,11 @@ function emit(state: UpdateDownloadState): void {
 }
 
 /**
- * Download and verify the DMG for `info.version`; resolves with the final path
+ * Download and verify the file for `info.version`; resolves with the final path
  * but does not open it. The same version joins the in-flight download; a
  * different version is rejected while it runs.
  */
-export function downloadUpdate(info: UpdateInfo): Promise<string> {
+export function downloadUpdate(info: UpdateInfo, windows = isWindows): Promise<string> {
   let version: string;
   try {
     version = canonicalUpdateVersion(info?.version);
@@ -86,7 +94,7 @@ export function downloadUpdate(info: UpdateInfo): Promise<string> {
       ),
     );
   }
-  const promise = run(info).finally(() => {
+  const promise = run(info, windows).finally(() => {
     active = null;
   });
   active = { version, promise };
@@ -123,9 +131,36 @@ async function openDiskImage(dest: string): Promise<void> {
   if ("error" in result) throw new Error(`Could not open the disk image: ${result.error}`);
   if (result.failure) throw new Error(`Could not open the disk image: ${result.failure}`);
 
+  quitForInstaller();
+}
+
+function quitForInstaller(): void {
   setTimeout(() => {
     for (const listener of installerOpenListeners) listener();
   }, QUIT_DELAY_MS);
+}
+
+/**
+ * Start the Windows installer, if an update is waiting for it. Runs as Crane's
+ * last step, so failing leaves no window to retry from: say where the file is.
+ */
+export function launchPendingInstaller(start: typeof spawn = spawn): void {
+  const installer = pendingInstaller;
+  pendingInstaller = null;
+  if (!installer) return;
+  const failed = (reason: string): void => {
+    log("update failed", `installer didn't start: ${reason}`);
+    dialog.showErrorBox("The update didn’t start", `Open the installer yourself to finish updating Crane:\n${installer}`);
+  };
+  try {
+    const child = start(installer, ["--updated"], { cwd: dirname(installer), detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    // Without a process id the start already failed, and its error event may come after Crane exits.
+    if (child.pid === undefined) failed("no process was created");
+    child.unref();
+  } catch (err) {
+    failed((err as Error).message);
+  }
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -160,7 +195,7 @@ async function downloadVerified(
 
   try {
     armTimeout();
-    const res = await fetch(release.dmgUrl, {
+    const res = await fetch(release.downloadUrl, {
       headers: { "User-Agent": "crane-update-download" },
       signal: controller.signal,
     });
@@ -205,16 +240,16 @@ async function downloadVerified(
   }
 }
 
-async function run(info: UpdateInfo): Promise<string> {
+async function run(info: UpdateInfo, windows: boolean): Promise<string> {
   let version = "";
   let part: string | null = null;
 
   try {
     version = canonicalUpdateVersion(info?.version);
-    const dest = updateDownloadPath(join(homedir(), "Downloads"), version);
+    const dest = updateDownloadPath(windows ? app.getPath("downloads") : join(homedir(), "Downloads"), version, windows);
     part = `${dest}.part`;
 
-    const release = await resolveUpdateRelease(version);
+    const release = await resolveUpdateRelease(version, windows);
 
     if (await exists(dest)) {
       let existingChecksum: string;
@@ -228,7 +263,7 @@ async function run(info: UpdateInfo): Promise<string> {
         emit({ status: "done", version, receivedBytes: 0, totalBytes: 0, path: dest });
         return dest;
       }
-      log("update download", "existing disk image failed verification; downloading again");
+      log("update download", `existing ${updateFileKind(windows)} failed verification; downloading again`);
     }
 
     emit({ status: "downloading", version, receivedBytes: 0, totalBytes: 0 });
@@ -252,12 +287,12 @@ async function run(info: UpdateInfo): Promise<string> {
 }
 
 /**
- * Open the installer for an already-verified download and quit after the open
- * succeeds. The renderer supplies only the version; the path and checksum come
- * from the verified record. The file is re-hashed here so tampering between
- * download and apply cannot reach LaunchServices.
+ * Hand an already-verified download to the system and quit to be replaced. The
+ * renderer supplies only the version; the path and checksum come from the
+ * verified record. The file is re-hashed here so tampering between download and
+ * apply cannot reach the system.
  */
-export async function installUpdate(versionInput: unknown): Promise<void> {
+export async function installUpdate(versionInput: unknown, windows = isWindows): Promise<void> {
   const version = canonicalUpdateVersion(versionInput);
   if (active) throw updateError(UPDATE_ERROR_CODES.busy, "An update download is still running");
   if (installing) throw updateError(UPDATE_ERROR_CODES.busy, "The installer is already opening");
@@ -293,7 +328,12 @@ export async function installUpdate(versionInput: unknown): Promise<void> {
     }
     // Accepted gap: openPath takes a path, so a same-user process could swap the
     // file between this hash and the open; such a process can already write here.
-    await openDiskImage(record.path);
+    if (windows) {
+      pendingInstaller = record.path;
+      quitForInstaller();
+    } else {
+      await openDiskImage(record.path);
+    }
     // Keep the reservation through the quit grace period. On failure, release.
     handedOff = true;
   } finally {

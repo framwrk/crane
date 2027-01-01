@@ -1,6 +1,7 @@
 import type { Bookmark } from "@shared/bookmark/bookmark.types";
 import type { ConnectionIdentity } from "@shared/sftp/sftp.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
+import { platform } from "@shared/platform/platform.utils";
 
 /** Non-secret endpoint text, such as "SFTP alice@example.test:22" or "S3 photos". */
 export function endpointText(identity: ConnectionIdentity): string {
@@ -16,7 +17,7 @@ export function endpointText(identity: ConnectionIdentity): string {
  * or the endpoint it was saved on when that favorite is gone.
  */
 export function bookmarkConnectionName(bookmark: Bookmark, favorites: readonly Favorite[]): string {
-  if (bookmark.location === "local") return "This Mac";
+  if (bookmark.location === "local") return platform.computerLabel;
   const favorite = favorites.find((f) => f.id === bookmark.favoriteId);
   if (favorite) return favorite.name;
   return bookmark.endpoint ? endpointText(bookmark.endpoint) : "Deleted favorite";

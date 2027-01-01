@@ -16,6 +16,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PaneReport } from "@shared/agent/agent.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
+import { platform } from "@shared/platform/platform.utils";
 import { posix } from "path";
 import { z } from "zod";
 
@@ -102,7 +103,7 @@ function remotePath(value: string, what = "path"): string {
 }
 
 function localPath(value: string, what: string): string {
-  if (!localLib.isAbsolute(value)) throw new AgentError(`${what} must be an absolute path on this Mac.`);
+  if (!localLib.isAbsolute(value)) throw new AgentError(`${what} must be an absolute path on ${platform.computer}.`);
   return localLib.normalize(value);
 }
 
@@ -445,7 +446,7 @@ export function registerAgentTools(server: McpServer, agentId: string, services:
         };
       } catch (err) {
         if (isNotTextError(err)) {
-          throw new AgentError(`${target} isn't UTF-8 text. Use download to copy it to this Mac instead.`);
+          throw new AgentError(`${target} isn't UTF-8 text. Use download to copy it to ${platform.computer} instead.`);
         }
         throw err;
       }
@@ -549,14 +550,13 @@ export function registerAgentTools(server: McpServer, agentId: string, services:
     "get_panes",
     {
       title: "See what Crane shows",
-      description:
-        "What each of Crane's panes is showing: this Mac or a favorite, and the folder. Connections that aren't saved favorites, and hidden ones, are reported without details. To browse a pane's folder, connect to its favorite yourself.",
+      description: `What each of Crane's panes is showing: ${platform.computer} or a favorite, and the folder. Connections that aren't saved favorites, and hidden ones, are reported without details. To browse a pane's folder, connect to its favorite yourself.`,
       input: {},
     },
     async () => ({
       panes: services.panes().map((pane) => {
         if (pane.kind === "none") return { side: pane.side, active: pane.active, showing: "nothing" };
-        if (pane.kind === "local") return { side: pane.side, active: pane.active, showing: "this Mac", path: pane.path };
+        if (pane.kind === "local") return { side: pane.side, active: pane.active, showing: platform.computer, path: pane.path };
         if (!pane.favoriteId) return { side: pane.side, active: pane.active, showing: "unsaved connection" };
         if (!hub.isVisibleFavorite(pane.favoriteId))
           return { side: pane.side, active: pane.active, showing: "hidden favorite" };
@@ -590,7 +590,7 @@ export function registerAgentTools(server: McpServer, agentId: string, services:
     "list_bookmarks",
     {
       title: "List bookmarks",
-      description: "List bookmarked folders, on this Mac or on a favorite.",
+      description: `List bookmarked folders, on ${platform.computer} or on a favorite.`,
       input: {},
     },
     async () => ({
@@ -630,13 +630,12 @@ export function registerAgentTools(server: McpServer, agentId: string, services:
   tool(
     "download",
     {
-      title: "Download to this Mac",
-      description:
-        "Copy remote files or folders into a folder on this Mac. Every path must be in the same remote folder. Returns a jobId at once; check it with transfer_status. The transfer keeps going if you disconnect.",
+      title: `Download to ${platform.computer}`,
+      description: `Copy remote files or folders into a folder on ${platform.computer}. Every path must be in the same remote folder. Returns a jobId at once; check it with transfer_status. The transfer keeps going if you disconnect.`,
       input: {
         sessionId: sessionIdSchema,
         remotePaths: z.array(z.string().min(1)).min(1).max(500),
-        localFolder: z.string().min(1).describe("Absolute path of an existing folder on this Mac."),
+        localFolder: z.string().min(1).describe(`Absolute path of an existing folder on ${platform.computer}.`),
         conflict: conflictSchema,
       },
       change: true,
@@ -649,7 +648,7 @@ export function registerAgentTools(server: McpServer, agentId: string, services:
       );
       const dest = localPath(localFolder, "localFolder");
       const st = await services.local.stat(dest);
-      if (!st?.isDir) throw new AgentError(`${dest} isn't a folder on this Mac.`);
+      if (!st?.isDir) throw new AgentError(`${dest} isn't a folder on ${platform.computer}.`);
       await hub.authorize(agentId, {
         action: `Download ${names.length} item${names.length === 1 ? "" : "s"} from ${owned.favoriteName} to ${dest}`,
         details: [
@@ -669,9 +668,8 @@ export function registerAgentTools(server: McpServer, agentId: string, services:
   tool(
     "upload",
     {
-      title: "Upload from this Mac",
-      description:
-        "Copy files or folders from this Mac into a remote folder. Every local path must be in the same folder. Returns a jobId at once.",
+      title: `Upload from ${platform.computer}`,
+      description: `Copy files or folders from ${platform.computer} into a remote folder. Every local path must be in the same folder. Returns a jobId at once.`,
       input: {
         localPaths: z.array(z.string().min(1)).min(1).max(500),
         sessionId: sessionIdSchema,
@@ -991,7 +989,7 @@ export function registerAgentTools(server: McpServer, agentId: string, services:
     "add_bookmark",
     {
       title: "Add a bookmark",
-      description: "Bookmark a folder on this Mac (location local) or on a favorite (location remote, with favoriteId).",
+      description: `Bookmark a folder on ${platform.computer} (location local) or on a favorite (location remote, with favoriteId).`,
       input: {
         label: z.string().min(1).max(200),
         location: z.enum(["local", "remote"]),

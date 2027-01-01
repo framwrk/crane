@@ -5,7 +5,7 @@ import { activateUpdateButton, useUpdateState } from "@/store/update.store";
 import { useEffect, useRef, useState } from "react";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
 import { cn } from "@/lib/utils";
-import { displayParts } from "@shared/keybindings/keybinding.utils";
+import { formatKey } from "@shared/keybindings/keybinding.utils";
 import { rememberSettingsOpener } from "@/lib/settings-focus.utils";
 import { setSettingsOpen } from "@/store/pane.store";
 import { useKeybindings } from "@/store/keybinding.store";
@@ -144,7 +144,7 @@ function UpdateFooterButton(): React.JSX.Element {
 export function SidebarFooter(): React.JSX.Element {
   const bindings = useKeybindings();
   const settingsKey = bindings.effective["panels.settings"];
-  const settingsShortcut = settingsKey ? displayParts(settingsKey).join("") : null;
+  const settingsShortcut = settingsKey ? formatKey(settingsKey) : null;
   const update = useUpdateState();
   const previousStatus = useRef(update.status);
   const [announcement, setAnnouncement] = useState("");

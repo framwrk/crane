@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import Database from "better-sqlite3";
 import type { DirListing } from "../src/shared/fs/fs.types";
 import { join } from "node:path";
+import { platform } from "../src/shared/platform/platform.utils";
 import { tmpdir } from "node:os";
 
 let dir: string;
@@ -1047,7 +1048,9 @@ describe("bookmark navigation", () => {
     expect(nav.isBookmarkCurrent(remoteBookmark(alice, "/home/alice"))).toBe(true);
     expect(nav.isBookmarkCurrent(remoteBookmark(bob, "/home/alice"))).toBe(false);
     await seedRemote("left", bob, "bob-live", "/home/bob");
-    expect(nav.bookmarkOpenHint(localBookmark("/Users/crane"))).toBe("Disconnect a server to open folders on this Mac");
+    expect(nav.bookmarkOpenHint(localBookmark("/Users/crane"))).toBe(
+      `Disconnect a server to open folders on ${platform.computer}`,
+    );
   });
 });
 
@@ -1076,7 +1079,7 @@ describe("bookmark row helpers", () => {
 
   test("connection names prefer the favorite, then the saved endpoint, and never show secrets", () => {
     const fav = { id: "fav", name: "Files" } as Favorite;
-    expect(utils.bookmarkConnectionName({ ...base, location: "local" }, [])).toBe("This Mac");
+    expect(utils.bookmarkConnectionName({ ...base, location: "local" }, [])).toBe(platform.computerLabel);
     expect(utils.bookmarkConnectionName(base, [fav])).toBe("Files");
     expect(utils.bookmarkConnectionName(base, [])).toBe("SFTP alice@files.example.test:2222");
     expect(

@@ -13,6 +13,12 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 - Windows: copying files on your computer, Compare Folders, and going up a folder now work with Windows paths.
 - Windows: a file name on a server can no longer place a file outside the folder you copy to. Names Windows can’t store are skipped and listed when the transfer ends, and the rest of the files still copy.
+- Windows: the terminal opens PowerShell. Ctrl+C copies selected text or stops the running command, and Ctrl+V pastes.
+- Windows: the sidebar lists your drives by name, and finds Desktop, Documents, and Videos when they have been moved, as OneDrive does.
+- Windows: menus and shortcuts use Ctrl and the usual Windows keys, such as F2 to rename and Delete to move to the Recycle Bin.
+- Windows: closing the window quits Crane, and opening Crane again brings its window forward instead of starting a second copy.
+- Windows: Agent access works.
+- Windows: updates download the Windows installer, and it starts once Crane has quit.
 
 ## [0.20.0] - 2026-12-31
 

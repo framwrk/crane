@@ -2,6 +2,7 @@ import { pushToast, setRecoveredEditsNotice, useAppState } from "@/store/pane.st
 import { Button } from "@/components/ui/button";
 import { HardDriveDownload } from "lucide-react";
 import type { RecoveredEditsNotice as RecoveredEditsNoticeData } from "@shared/edit/edit.types";
+import { platform } from "@shared/platform/platform.utils";
 import { recoveredEditsMessage } from "@/lib/recovered-edits.utils";
 
 interface RecoveredEditsNoticeViewProps {
@@ -41,7 +42,7 @@ export function RecoveredEditsNoticeView({ notice, onReveal, onDismiss }: Recove
                 size="xs"
                 onClick={onReveal}
               >
-                Reveal in Finder
+                {platform.reveal}
               </Button>
               <Button
                 variant="ghost"

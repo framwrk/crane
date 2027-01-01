@@ -15,7 +15,7 @@ const info = (version = "0.12.0"): UpdateInfo => ({
   version,
   url: `https://github.com/framwrk/crane/releases/tag/v${version}`,
   prerelease: false,
-  dmgUrl: `https://github.com/framwrk/crane/releases/download/v${version}/crane-${version}.dmg`,
+  downloadUrl: `https://github.com/framwrk/crane/releases/download/v${version}/crane-${version}.dmg`,
   notes: null,
 });
 
@@ -190,7 +190,7 @@ describe("updateButtonView", () => {
       spinning: false,
       ring: null,
     });
-    expect(updateButtonView({ status: "available", info: { ...info(), dmgUrl: null } }, context).label).toContain(
+    expect(updateButtonView({ status: "available", info: { ...info(), downloadUrl: null } }, context).label).toContain(
       "release page",
     );
     expect(updateButtonView({ status: "available", info: info(), error: "network" }, context).label).toContain("Update failed");

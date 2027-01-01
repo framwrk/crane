@@ -3,6 +3,7 @@ import type { Configuration } from "electron-builder";
 import { FileMatcher } from "app-builder-lib/out/fileMatcher";
 import { join } from "node:path";
 import { statSync } from "node:fs";
+import { updateAssetName } from "../src/main/services/update-download.utils";
 
 const root = join(import.meta.dir, "..");
 const config = Bun.YAML.parse(await Bun.file(join(root, "electron-builder.yml")).text()) as Configuration;
@@ -132,6 +133,15 @@ test("packaging includes runtime output and excludes project-only files", () => 
   ]) {
     expect(filter(join(root, file), fileStat), file).toBe(false);
   }
+});
+
+test("Windows ships the Agent access relay and an installer the updater can find", () => {
+  expect(config.win?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp.cjs", to: "crane-mcp.cjs" });
+  const installer = config.nsis?.artifactName
+    ?.replace("${name}", "crane")
+    .replace("${version}", "1.2.3")
+    .replace("${ext}", "exe");
+  expect(installer).toBe(updateAssetName("1.2.3", true));
 });
 
 test("macOS bundle ships the Agent access command and its relay", () => {

@@ -15,6 +15,10 @@ It listens on a Unix socket at `~/Library/Application Support/Crane/agent/crane.
 is mode `0700` and the socket is mode `0600`, so only your macOS user can reach it. Crane opens no
 network port.
 
+Windows has no socket files, so there Crane listens on a named pipe with a new random name each
+time. It writes that name to `%APPDATA%\Crane\agent\crane.sock`, inside your user profile, and the
+relay reads it from there.
+
 Agents start `Crane.app/Contents/Resources/crane-mcp` as a stdio MCP server. That script runs
 Crane's own binary as Node (`ELECTRON_RUN_AS_NODE=1`) with `crane-mcp.cjs`. The relay pipes stdio to
 the socket and does nothing else. It never launches Crane. If Crane is closed or Agent access is
@@ -24,9 +28,13 @@ off, it prints:
 
 and exits with status 1.
 
+On Windows, agents start `Crane.exe` itself with `ELECTRON_RUN_AS_NODE=1` and the path of
+`resources\crane-mcp.cjs`, because they can't start a script directly.
+
 **Settings → Agent Access** shows setup lines to copy: a `claude mcp add` command for Claude Code,
 JSON for Claude Desktop's `claude_desktop_config.json`, and a plain command for T3 Code and other
-apps. Crane never edits other apps' configuration.
+apps. Crane never edits other apps' configuration. On Windows the Claude Code line is written for
+PowerShell, which drops a bare `--`, so keep the quotes around it.
 
 In development (`bun run dev`) the setup lines run the dev Electron binary against
 `resources/agent/crane-mcp.cjs`. When the socket isn't at the default path, they add
@@ -63,21 +71,21 @@ request that isn't answered within 2 minutes is denied. A delete names the items
 
 Results are JSON text. Errors are returned as tool errors with a message.
 
-| Tool                                                                                           | Kind   | Notes                                                                                                                                       |
-| ---------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_connections`                                                                             | Read   | Favorites visible to agents. Never includes secrets.                                                                                        |
-| `connect`, `disconnect`, `list_sessions`                                                       | Read   | Agents connect only through favorites, and each agent has its own sessions.                                                                 |
-| `list_dir`, `stat`, `folder_size`                                                              | Read   | `list_dir` returns 1000 entries a page, with a cursor.                                                                                      |
-| `read_file`                                                                                    | Read   | UTF-8 text, up to 512 KB per call, or a byte range. Binary files return an error that suggests `download`.                                  |
-| `compare_folders`                                                                              | Read   | Waits up to 300 seconds and returns the differences.                                                                                        |
-| `get_panes`                                                                                    | Read   | What each pane shows: this Mac with its path, or a favorite's id, name, and path. Unsaved connections and hidden favorites give no details. |
-| `list_bookmarks`, `list_transfers`, `transfer_status`                                          | Read   | `transfer_status` can wait up to 300 seconds. Every agent can see every job.                                                                |
-| `download`, `upload`, `copy_remote`                                                            | Change | Returns a job id at once. Conflicts follow the agent's policy: `skip` (the default), `keepBoth`, or `replace`.                              |
-| `pause_transfer`, `resume_transfer`, `cancel_transfer`                                         | Change |                                                                                                                                             |
-| `mkdir`, `rename`, `delete`                                                                    | Change | `delete` removes folders with everything inside.                                                                                            |
-| `write_file`                                                                                   | Change | UTF-8, up to 512 KB. Fails if the file exists unless `replace` is set.                                                                      |
-| `save_favorite`, `delete_favorite`, `reorder_favorites`                                        | Change | Agents never read or set secrets or the hidden flag. Changing a favorite's server, port, user, or sign-in method clears its saved secret.   |
-| `add_bookmark`, `rename_bookmark`, `remove_bookmark`, `reorder_bookmarks`, `reassign_bookmark` | Change |                                                                                                                                             |
+| Tool                                                                                           | Kind   | Notes                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `list_connections`                                                                             | Read   | Favorites visible to agents. Never includes secrets.                                                                                             |
+| `connect`, `disconnect`, `list_sessions`                                                       | Read   | Agents connect only through favorites, and each agent has its own sessions.                                                                      |
+| `list_dir`, `stat`, `folder_size`                                                              | Read   | `list_dir` returns 1000 entries a page, with a cursor.                                                                                           |
+| `read_file`                                                                                    | Read   | UTF-8 text, up to 512 KB per call, or a byte range. Binary files return an error that suggests `download`.                                       |
+| `compare_folders`                                                                              | Read   | Waits up to 300 seconds and returns the differences.                                                                                             |
+| `get_panes`                                                                                    | Read   | What each pane shows: this computer with its path, or a favorite's id, name, and path. Unsaved connections and hidden favorites give no details. |
+| `list_bookmarks`, `list_transfers`, `transfer_status`                                          | Read   | `transfer_status` can wait up to 300 seconds. Every agent can see every job.                                                                     |
+| `download`, `upload`, `copy_remote`                                                            | Change | Returns a job id at once. Conflicts follow the agent's policy: `skip` (the default), `keepBoth`, or `replace`.                                   |
+| `pause_transfer`, `resume_transfer`, `cancel_transfer`                                         | Change |                                                                                                                                                  |
+| `mkdir`, `rename`, `delete`                                                                    | Change | `delete` removes folders with everything inside.                                                                                                 |
+| `write_file`                                                                                   | Change | UTF-8, up to 512 KB. Fails if the file exists unless `replace` is set.                                                                           |
+| `save_favorite`, `delete_favorite`, `reorder_favorites`                                        | Change | Agents never read or set secrets or the hidden flag. Changing a favorite's server, port, user, or sign-in method clears its saved secret.        |
+| `add_bookmark`, `rename_bookmark`, `remove_bookmark`, `reorder_bookmarks`, `reassign_bookmark` | Change |                                                                                                                                                  |
 
 ## Favorites hidden from agents
 
@@ -116,6 +124,6 @@ without their paths or names.
 ## Not in this version
 
 - Running commands over SSH
-- Browsing files on this Mac
+- Browsing files on this computer
 - Opening files in an external editor
 - Connecting over HTTP

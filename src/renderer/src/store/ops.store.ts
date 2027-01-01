@@ -19,6 +19,7 @@ import type { Entry } from "@shared/fs/fs.types";
 import { compareFoldersMenuItem } from "../lib/comparison-review.utils";
 import { enqueuePaneCopy } from "./transfer.store";
 import { getPreferences } from "./preferences.store";
+import { platform } from "@shared/platform/platform.utils";
 import { requestBookmarkPane } from "./bookmark.store";
 import { requestComparePane } from "./comparison.store";
 
@@ -347,7 +348,7 @@ export async function showRowContextMenu(id: PaneId, entry: Entry): Promise<void
   const other = getState().panes[otherPane(id)].backend;
   const items: ContextMenuItem[] = [
     { id: "open", label: "Open", enabled: usable },
-    { id: "reveal", label: "Reveal in Finder", enabled: usable },
+    { id: "reveal", label: platform.reveal, enabled: usable },
     { type: "separator" },
     ...(single ? [{ id: "rename", label: "Rename", enabled: usable }] : []),
     { id: "copy", label: "Copy", enabled: usable },
@@ -357,7 +358,7 @@ export async function showRowContextMenu(id: PaneId, entry: Entry): Promise<void
       enabled: usable && other.kind !== "none",
     },
     { type: "separator" },
-    { id: "trash", label: "Move to Trash", enabled: usable },
+    { id: "trash", label: platform.moveToTrash, enabled: usable },
   ];
   const choice = await window.crane.ui.contextMenu(items);
   switch (choice) {

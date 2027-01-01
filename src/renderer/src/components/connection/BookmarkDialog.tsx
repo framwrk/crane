@@ -13,6 +13,7 @@ import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { cn } from "@/lib/utils";
 import { connectionIdentityFromFavorite } from "@shared/favorite/favorite.utils";
 import { paneHostLabel } from "@/lib/pane-host.utils";
+import { platform } from "@shared/platform/platform.utils";
 
 const ROW = "grid grid-cols-[4.75rem_minmax(0,1fr)] items-baseline gap-x-3";
 const ROW_LABEL = "text-muted-foreground text-right text-[11px] leading-[14px] font-medium";
@@ -114,7 +115,7 @@ function BookmarkForm(): React.JSX.Element | null {
   const problem = editing ? bookmarkProblem(editing) : null;
   const path = create?.path ?? editing?.path ?? "";
 
-  let connectionName = "This Mac";
+  let connectionName = platform.computerLabel;
   let connectionDetail: string | undefined;
   if (createFavorite) {
     connectionName = createFavorite.name;

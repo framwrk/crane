@@ -30,6 +30,7 @@ import {
 } from "../src/renderer/src/components/comparison/comparison-scan";
 import { describe, expect, test } from "bun:test";
 import { planComparisonCopy } from "../src/shared/comparison/comparison-plan";
+import { platform } from "../src/shared/platform/platform.utils";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const { isModalOpen } = await import("../src/renderer/src/store/modal.store");
@@ -245,7 +246,7 @@ describe("Compare Folders availability", () => {
       paneId: "left",
       path: "/Users/crane/site",
       ref: { kind: "local" },
-      name: "This Mac",
+      name: platform.computerLabel,
     });
     expect(result.request.right).toMatchObject({
       path: "/srv/site",
@@ -338,7 +339,7 @@ describe("modal state", () => {
 // ── Dialog body ─────────────────────────────────────────────────────────
 
 const REQUEST: ComparisonDialogRequest = {
-  left: { paneId: "left", path: "/Users/crane/site", ref: { kind: "local" }, name: "This Mac" },
+  left: { paneId: "left", path: "/Users/crane/site", ref: { kind: "local" }, name: platform.computerLabel },
   right: {
     paneId: "right",
     path: "/srv/site",
@@ -424,7 +425,7 @@ describe("dialog body", () => {
     const markup = render(scanView(summary()));
     expect(markup).toContain("/Users/crane/site");
     expect(markup).toContain("/srv/site");
-    expect(markup).toContain("This Mac");
+    expect(markup).toContain(platform.computerLabel);
     expect(markup).toContain("Web Server");
     expect(markup).toContain("SFTP alice@files.example.test:22");
     expect(markup).toContain("Hidden files are included.");
@@ -437,12 +438,12 @@ describe("dialog body", () => {
     const destination = (markup: string): string =>
       /data-testid="comparison-destination"[\s\S]*?data-testid="comparison-connection"[^>]*>([^<]*)/.exec(markup)![1];
     const forward = render(scanView(summary()), "left");
-    expect(source(forward)).toBe("This Mac");
+    expect(source(forward)).toBe(platform.computerLabel);
     expect(destination(forward)).toBe("Web Server");
     expect(forward).toContain("Source · Left pane");
     const reversed = render(scanView(summary()), "right");
     expect(source(reversed)).toBe("Web Server");
-    expect(destination(reversed)).toBe("This Mac");
+    expect(destination(reversed)).toBe(platform.computerLabel);
     expect(reversed).toContain("Source · Right pane");
     expect(reversed).toContain("Destination · Left pane");
   });
