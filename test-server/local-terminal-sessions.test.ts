@@ -3,11 +3,13 @@ import {
   type PtyProcess,
   type PtySpawnOptions,
   loginShell,
+  windowsShell,
 } from "../src/main/services/local-terminal-sessions";
 import type { TerminalDataEvent, TerminalExitEvent } from "../src/shared/terminal/terminal.types";
 import { expect, test } from "bun:test";
 import { homedir, tmpdir } from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
+import { isWindows } from "../src/shared/platform/platform.utils";
 import { join } from "node:path";
 
 class FakePty implements PtyProcess {
@@ -83,20 +85,30 @@ function harness(): Harness {
   return { sessions, calls, ptys, data, raw, exits };
 }
 
-test("spawns the login shell with -l in the pane folder", async () => {
+test("spawns the platform's shell in the pane folder", async () => {
   const h = harness();
   const dir = mkdtempSync(join(tmpdir(), "crane-local-terminal-"));
   try {
     await h.sessions.open("t1", dir, 80, 24);
     expect(h.calls).toHaveLength(1);
-    expect(h.calls[0]?.file).toBe(loginShell());
-    expect(h.calls[0]?.args).toEqual(["-l"]);
+    expect(h.calls[0]?.file).toBe(isWindows ? windowsShell() : loginShell());
+    expect(h.calls[0]?.args).toEqual(isWindows ? ["-NoLogo"] : ["-l"]);
     expect(h.calls[0]?.options.cwd).toBe(dir);
     expect(h.calls[0]?.options.cols).toBe(80);
     expect(h.calls[0]?.options.rows).toBe(24);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Windows gets PowerShell 7 where it is installed, else Windows PowerShell", () => {
+  const env = { SystemRoot: "C:\\Windows", ProgramFiles: "C:\\Program Files", Path: "tools;.;D:\\pwsh" };
+  const builtIn = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+  expect(windowsShell(env, () => false)).toBe(builtIn);
+  expect(windowsShell(env, () => true)).toBe("C:\\Program Files\\PowerShell\\7\\pwsh.exe");
+  expect(windowsShell(env, (path) => path.startsWith("D:"))).toBe("D:\\pwsh\\pwsh.exe");
+  // A relative folder in PATH would run whatever sits next to where Crane started.
+  expect(windowsShell(env, (path) => path.startsWith("tools") || path === "pwsh.exe")).toBe(builtIn);
 });
 
 test("clamps dimensions to at least one", async () => {
@@ -108,7 +120,7 @@ test("clamps dimensions to at least one", async () => {
   expect(h.ptys[0]?.resized).toEqual([[1, 1]]);
 });
 
-test("the shell environment drops Electron keys and adds LANG only when missing", async () => {
+test("the shell environment drops Electron keys and adds LANG only when missing, and never on Windows", async () => {
   const previousLang = process.env.LANG;
   const previousElectron = process.env.ELECTRON_RUN_AS_NODE;
   try {
@@ -118,7 +130,7 @@ test("the shell environment drops Electron keys and adds LANG only when missing"
     await h.sessions.open("t1", tmpdir(), 80, 24);
     expect(h.calls[0]?.options.env.TERM).toBe("xterm-256color");
     expect(h.calls[0]?.options.env.COLORTERM).toBe("truecolor");
-    expect(h.calls[0]?.options.env.LANG).toBe("en_US.UTF-8");
+    expect(h.calls[0]?.options.env.LANG).toBe(isWindows ? undefined : "en_US.UTF-8");
     expect(h.calls[0]?.options.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
 
     process.env.LANG = "en_GB.UTF-8";
@@ -205,7 +217,7 @@ test("an unexpected resize failure takes the error path instead of escaping", as
   expect(h.exits).toHaveLength(1);
 });
 
-test("an unusable account shell falls back to plain zsh", () => {
+test.skipIf(isWindows)("an unusable account shell falls back to plain zsh", () => {
   expect(loginShell("/nonexistent-crane-shell")).toBe("/bin/zsh");
   // A usable account shell that is not zsh must be kept: on a machine whose
   // account shell IS zsh, the fallback assertions alone cannot catch a

@@ -4,7 +4,9 @@ Agent access is an MCP server that runs inside Crane's main process, so it exist
 
 ## Consequences
 
-The shim is a shell script that runs Crane's own binary with `ELECTRON_RUN_AS_NODE=1`, so it needs no Node install and never starts a second copy of the app. Crane has no single-instance lock. The script depends on Electron's `RunAsNode` fuse staying on. Turning that fuse off for hardening would break Agent access unless the shim is replaced, for example by a standalone compiled binary.
+The shim is a shell script that runs Crane's own binary with `ELECTRON_RUN_AS_NODE=1`, so it needs no Node install and never starts a second copy of the app. On macOS Crane has no single-instance lock. The script depends on Electron's `RunAsNode` fuse staying on. Turning that fuse off for hardening would break Agent access unless the shim is replaced, for example by a standalone compiled binary.
+
+On Windows there is no shell script: agents run Crane's binary with the same variable and the relay's path. There are no socket files either, so Crane listens on a named pipe. Every user can see pipe names and claim a free one, so the name is random each time, and a file at the socket's path in the user's profile says which pipe is Crane's. Windows does take a single-instance lock, because opening an app there starts a second copy; running the binary as Node never reaches it.
 
 ## Considered Options
 

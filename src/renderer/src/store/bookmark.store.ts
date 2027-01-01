@@ -28,10 +28,12 @@ import type { Bookmark } from "@shared/bookmark/bookmark.types";
 import type { DirListing } from "@shared/fs/fs.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import { isModalOpen } from "./modal.store";
+import { localPath } from "@shared/path/path.utils";
 import { openSidebarLocation } from "./local-pane.store";
 import { paneHostLabel } from "../lib/pane-host.utils";
+import { platform } from "@shared/platform/platform.utils";
+import { rootNameFor } from "../lib/volume.utils";
 import { sameS3StartPrefix } from "@shared/bookmark/bookmark.utils";
-import { volumeNameFor } from "../lib/volume.utils";
 
 const PANES: readonly PaneId[] = ["left", "right"];
 
@@ -114,7 +116,7 @@ export async function openBookmark(bookmark: Bookmark): Promise<boolean> {
 
 async function openLocalBookmark(bookmark: Bookmark): Promise<boolean> {
   if (!canOpenLocalBookmark()) {
-    pushToast(`Disconnect a server to open “${bookmark.label}” on this Mac`, "info");
+    pushToast(`Disconnect a server to open “${bookmark.label}” on ${platform.computer}`, "info");
     return false;
   }
   await openSidebarLocation(bookmark.path, bookmark.label);
@@ -258,7 +260,7 @@ export function bookmarkRequestForPane(
         paneId,
         location: "local",
         path: pane.cwd,
-        defaultLabel: defaultBookmarkLabel(pane.cwd, volumeNameFor("/", state.volumes)),
+        defaultLabel: localPath.isRoot(pane.cwd) ? rootNameFor(pane.cwd, state.volumes) : localPath.basename(pane.cwd),
       },
     };
   }
@@ -399,7 +401,7 @@ const SIDE: Record<PaneId, string> = { left: "left", right: "right" };
  */
 export function bookmarkOpenHint(bookmark: Bookmark, state: AppState = getState()): string | null {
   if (bookmark.location === "local") {
-    return canOpenLocalBookmark(state) ? null : "Disconnect a server to open folders on this Mac";
+    return canOpenLocalBookmark(state) ? null : `Disconnect a server to open folders on ${platform.computer}`;
   }
   if (bookmark.status !== "available") return null;
   const reuse = bookmarkReusePane(bookmark, state);

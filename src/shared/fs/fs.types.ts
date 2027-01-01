@@ -25,8 +25,10 @@ export interface DirListing {
 export interface VolumeInfo {
   name: string;
   path: string;
-  /** True for the boot volume ("/"). */
+  /** True for the boot volume: "/", or the drive Windows runs from. */
   isRoot: boolean;
+  /** True for a USB drive or disc, where the system says so. */
+  removable?: boolean;
 }
 
 export interface KnownFolders {

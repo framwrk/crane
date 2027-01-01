@@ -8,6 +8,7 @@ import type { FileHandle } from "fs/promises";
 import type { RecoveredEditsNotice } from "@shared/edit/edit.types";
 import type { SessionManager } from "./sftp/session-manager";
 import { Transform } from "stream";
+import { localPath } from "@shared/path/path.utils";
 import { log } from "./logger";
 import { pipeline } from "stream/promises";
 
@@ -121,6 +122,10 @@ function truncateBytes(value: string, maxBytes: number): string {
 }
 
 function safeSegment(value: string): string {
+  return localPath.safeName(withoutBadCharacters(value));
+}
+
+function withoutBadCharacters(value: string): string {
   const cleaned = [...value]
     .map((character) => (character < " " || '<>:"/\\|?*'.includes(character) ? "_" : character))
     .join("")
@@ -149,7 +154,7 @@ function folderTimestamp(date: Date): string {
 }
 
 function plainName(value: string): boolean {
-  return value.length > 0 && value !== "." && value !== ".." && !value.includes("/") && !value.includes("\0");
+  return localPath.isChildName(value) && localPath.nameProblem(value) === null;
 }
 
 function folderSegments(folder: string): [string, string] | null {
@@ -325,14 +330,15 @@ export class EditSessions {
       return existing.localPath;
     }
 
-    const name = remotePath.slice(remotePath.lastIndexOf("/") + 1);
+    // The upload goes back to remotePath, so the local copy may have a name this computer accepts.
+    const name = localPath.safeName(remotePath.slice(remotePath.lastIndexOf("/") + 1));
     if (!plainName(name)) throw new Error("Remote file has no usable name");
     const host = this.sessions.host?.(sessionId) || "unknown";
     const id = randomUUID();
     let folder = "";
     let folderPath = "";
     let createdFolder = false;
-    const localPath = (): string => join(folderPath, name);
+    const documentPath = (): string => join(folderPath, name);
     let remoteMode = 0;
     let pendingSize = 0;
     let pendingMtimeMs = 0;
@@ -377,14 +383,14 @@ export class EditSessions {
       // link never replaces an existing path, so a file that appeared in the
       // folder during the download survives and this open fails instead.
       if (this.shuttingDown) throw new Error("Crane is shutting down");
-      linkSync(stagedPath, localPath());
+      linkSync(stagedPath, documentPath());
       try {
         unlinkSync(stagedPath);
       } catch {
         // Not fatal: the launch sweep removes a leftover staged file.
       }
       stagedPath = "";
-      const localStat = statSync(localPath());
+      const localStat = statSync(documentPath());
       pendingSize = localStat.size;
       pendingMtimeMs = localStat.mtimeMs;
     } catch (err) {
@@ -406,7 +412,7 @@ export class EditSessions {
       host,
       remotePath,
       fileName: name,
-      localPath: localPath(),
+      localPath: documentPath(),
       folderPath,
       remoteMode,
       endpoint,

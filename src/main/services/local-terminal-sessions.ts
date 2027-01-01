@@ -1,6 +1,9 @@
 import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/terminal.types";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
+import { isWindows } from "@shared/platform/platform.utils";
+import { localPath } from "@shared/path/path.utils";
+import { win32 } from "node:path";
 
 export interface TerminalSessionsHooks {
   onData(event: TerminalDataEvent): void;
@@ -55,6 +58,15 @@ export function loginShell(accountShell?: string | null): string {
   return shell;
 }
 
+/** PowerShell 7 when it is installed, else the Windows PowerShell every PC has. */
+export function windowsShell(env: NodeJS.ProcessEnv = process.env, exists: (path: string) => boolean = existsSync): string {
+  // Only absolute folders: a relative PATH entry could run a file from wherever Crane started.
+  const folders = (env.PATH ?? env.Path ?? "").split(";").filter((dir) => win32.isAbsolute(dir));
+  if (env.ProgramFiles) folders.unshift(win32.join(env.ProgramFiles, "PowerShell", "7"));
+  const installed = folders.map((dir) => win32.join(dir, "pwsh.exe")).find(exists);
+  return installed ?? win32.join(env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+}
+
 function dimension(value: number): number {
   return Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 1;
 }
@@ -63,17 +75,17 @@ function codedError(code: string, message: string): NodeJS.ErrnoException {
   return Object.assign(new Error(message), { code });
 }
 
-/** node-pty reports a PTY fd that is already closed as a failed ioctl. */
+/** node-pty reports a PTY fd that is already closed as a failed ioctl, and says so in words on Windows. */
 function ptyClosing(err: unknown): boolean {
   const message = err instanceof Error ? err.message : String(err);
-  return message.includes("ioctl") || message.includes("EBADF");
+  return message.includes("ioctl") || message.includes("EBADF") || message.includes("already exited");
 }
 
 function existingDir(cwd: string): string {
   if (!cwd) return homedir();
   try {
     accessSync(cwd, constants.X_OK);
-    return cwd;
+    return localPath.toNative(cwd);
   } catch {
     return homedir();
   }
@@ -99,7 +111,8 @@ export class LocalTerminalSessions {
       if (existing.cwd === cwd) return;
       throw codedError("EEXIST", "A terminal is already open for this pane");
     }
-    const process = this.spawn(loginShell(), ["-l"], {
+    const [file, args] = isWindows ? [windowsShell(), ["-NoLogo"]] : [loginShell(), ["-l"]];
+    const process = this.spawn(file, args, {
       cwd: existingDir(cwd),
       env: shellEnv(),
       cols: dimension(cols),
@@ -192,6 +205,6 @@ function shellEnv(): Record<string, string> {
   }
   env.TERM = "xterm-256color";
   env.COLORTERM = "truecolor";
-  if (!env.LANG) env.LANG = "en_US.UTF-8";
+  if (!env.LANG && !isWindows) env.LANG = "en_US.UTF-8";
   return env;
 }

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import type { JournalEndpoint } from "../src/shared/transfer/transfer-recovery.types";
 import { Readable } from "node:stream";
@@ -11,9 +11,13 @@ import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types"
 import { TransferJournal } from "../src/main/services/transfer/transfer-journal";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { TransferRecoveryService } from "../src/main/services/transfer/transfer-recovery-service";
-import { join } from "node:path";
+import { localPath } from "../src/shared/path/path.utils";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
+import { openTestDatabase } from "./test-database";
 import { tmpdir } from "node:os";
+
+// Paths in the form the app uses, so they compare equal to what it reports on any OS.
+const { join } = localPath;
 
 const dir = mkdtempSync(join(tmpdir(), "crane-transfer-history-"));
 const databaseFile = join(dir, "crane.db");
@@ -25,7 +29,7 @@ let recordTransferHistory: typeof import("../src/main/services/transfer/transfer
 let transferDirection: typeof import("../src/main/services/transfer/transfer-history").transferDirection;
 
 beforeAll(async () => {
-  db = new Database(databaseFile);
+  db = openTestDatabase(databaseFile);
   const { initializeDatabase } = await import("../src/main/services/database-schema");
   initializeDatabase(db);
   mock.module("../src/main/services/database", () => ({ getDb: () => db }));

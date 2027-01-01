@@ -366,6 +366,30 @@ describe("classification with a write-refusing endpoint", () => {
   });
 });
 
+describe("names this computer cannot store", () => {
+  const WINDOWS = process.platform === "win32";
+
+  test("are blocked when copying to this computer only", async () => {
+    const tree = (): FakeEndpoint => new FakeEndpoint("/src", dir({ "..\\evil": file(1), "a:b": file(1), ok: file(1) }));
+    const local = { ref: { kind: "local" as const }, path: "/dst" };
+    const server = { ref: { kind: "sftp" as const, sessionId: "x" }, path: "/dst" };
+    const scan = async (destination: typeof local | typeof server): Promise<Record<string, string>> => {
+      const service = new DirectoryComparisons(async (_side, role) =>
+        role === "source" ? side(tree(), "/src") : side(new FakeEndpoint("/dst", dir()), "/dst", { identity: "other" }),
+      );
+      const source = { ref: { kind: "sftp" as const, sessionId: "s" }, path: "/src" };
+      const { comparisonId } = started(await service.start({ source, destination }));
+      await settle(service, comparisonId);
+      return classes(rows(service, comparisonId));
+    };
+    const copyable = { "..\\evil": "source-only", "a:b": "source-only", ok: "source-only" };
+    expect(await scan(server)).toEqual(copyable);
+    expect(await scan(local)).toEqual(
+      WINDOWS ? { ...copyable, "..\\evil": "unknown:invalid-name", "a:b": "unknown:invalid-name" } : copyable,
+    );
+  });
+});
+
 describe("unreadable and changing trees", () => {
   test("permission, not-found, and network failures stay distinct and never read as absent", async () => {
     const src = new FakeEndpoint(
@@ -660,7 +684,7 @@ describe("real local folders", () => {
       await writeFile(join(src, "nested", "a.txt"), "abc");
       await writeFile(join(src, "locked", "inside.txt"), "x");
       await writeFile(join(src, `copy${PART_SUFFIX}`), "partial");
-      await symlink(join(src, "nested"), join(src, "to-nested"));
+      await symlink(join(src, "nested"), join(src, "to-nested"), "junction");
       await writeFile(join(dst, "extra.txt"), "keep");
       await chmod(join(src, "locked"), 0o000);
 
@@ -710,14 +734,14 @@ describe("real local folders", () => {
       expect(result["to-nested/a.txt"]).toBeUndefined();
       expect(result["extra.txt"]).toBe("destination-only");
       expect(summary.excludedStaging.source).toBe(1);
-      // Root can read anything, so only assert the unreadable case when it applies.
-      if (process.getuid?.() !== 0) expect(result["locked"]).toBe("unknown:permission-denied");
+      // Root can read anything, and Windows has no such modes, so only assert the unreadable case when it applies.
+      if (process.platform !== "win32" && process.getuid?.() !== 0) expect(result["locked"]).toBe("unknown:permission-denied");
 
       await chmod(join(src, "locked"), 0o755);
       expect(await snapshot()).toEqual(before);
 
       // A symlinked alias of the same folder is refused as the same folder.
-      await symlink(src, join(base, "alias"));
+      await symlink(src, join(base, "alias"), "junction");
       expect(
         await service.start({
           source: { ref: { kind: "local" }, path: src },

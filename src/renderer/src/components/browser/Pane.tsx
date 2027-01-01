@@ -26,6 +26,7 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { addPaneToFavorites, focusAfterFavoriteSave, paneAddFavoriteVisible } from "@/store/favorite.store";
 import { disconnectPane, reconnectPane } from "@/store/sftp.store";
+import { rootNameFor, volumeNameFor } from "@/lib/volume.utils";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { FileList } from "./FileList";
@@ -34,11 +35,12 @@ import type { SortKey } from "@shared/fs/fs.types";
 import { TerminalView } from "./TerminalView";
 import { cn } from "@/lib/utils";
 import { compareFoldersMenuItem } from "@/lib/comparison-review.utils";
-import { displayParts } from "@shared/keybindings/keybinding.utils";
 import { formatBytes } from "@/lib/format.utils";
+import { formatKey } from "@shared/keybindings/keybinding.utils";
 import { isSsh } from "@shared/sftp/sftp.utils";
 import { localPaneCount } from "@/lib/local-pane.utils";
 import { paneHostLabel } from "@/lib/pane-host.utils";
+import { platform } from "@shared/platform/platform.utils";
 import { requestBookmarkPane } from "@/store/bookmark.store";
 import { requestComparePane } from "@/store/comparison.store";
 import { resolveGoToPath } from "@/lib/goto.utils";
@@ -46,7 +48,6 @@ import { toggleTerminal } from "@/store/terminal.store";
 import { useKeybindings } from "@/store/keybinding.store";
 import { usePreferences } from "@/store/preferences.store";
 import { visibleEntries } from "@/lib/entry.utils";
-import { volumeNameFor } from "@/lib/volume.utils";
 
 function endpointHost(endpoint: string): string {
   try {
@@ -379,7 +380,8 @@ function PathRow({
       >
         {items.map((item, index) => {
           const previous = items[index - 1];
-          const afterRoot = previous?.kind === "segment" && previous.index === 0;
+          // A root named "/" already ends in the slash; a Windows drive does not.
+          const afterRoot = previous?.kind === "segment" && previous.index === 0 && previous.name === "/";
           const separator = index > 0 && !(afterRoot && !showIcons);
           return (
             <span
@@ -442,7 +444,7 @@ function PathRow({
                     ) : (
                       <Folder className="text-primary/90 fill-primary/90 size-3 shrink-0" />
                     ))}
-                  <span className="min-w-0 truncate">{item.index === 0 ? (showIcons ? rootLabel : "/") : item.name}</span>
+                  <span className="min-w-0 truncate">{item.index === 0 ? (showIcons ? rootLabel : item.name) : item.name}</span>
                 </button>
               )}
             </span>
@@ -461,7 +463,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
   const local = pane.backend.kind === "local";
   const volumeName = volumeNameFor(pane.cwd, app.volumes);
   const terminalKey = bindings.effective["panels.toggleTerminal"];
-  const terminalShortcut = terminalKey ? displayParts(terminalKey).join("") : "";
+  const terminalShortcut = terminalKey ? formatKey(terminalKey) : "";
   const { showHidden, foldersFirst, showFolderIconsInPath: showFolderIcons } = usePreferences();
   const starRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -484,7 +486,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
     pane.view === "terminal" && pane.backend.kind === "sftp"
       ? `Terminal — ${pane.backend.username}@${pane.backend.host}`
       : pane.view === "terminal" && local
-        ? "Terminal — This Mac"
+        ? `Terminal — ${platform.computerLabel}`
         : pane.loading
           ? "Loading…"
           : counts;
@@ -562,7 +564,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                       setActive(paneId);
                       setGoToOpen(true);
                     }
-                    if (choice === "copy") void navigator.clipboard.writeText(pane.cwd);
+                    if (choice === "copy") void navigator.clipboard.writeText(pathLib(pane.backend).toNative(pane.cwd));
                     if (choice === "close") closeLocalPane(paneId);
                   })();
                 }}
@@ -634,7 +636,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                     setActive(paneId);
                     setGoToOpen(true);
                   }
-                  if (choice === "copy") void navigator.clipboard.writeText(pane.cwd);
+                  if (choice === "copy") void navigator.clipboard.writeText(pathLib(pane.backend).toNative(pane.cwd));
                   if (choice === "close") void disconnectPane(paneId);
                 })();
               }}
@@ -648,7 +650,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
           backend={pane.backend}
           isActive={isActive}
           showIcons={showFolderIcons}
-          rootLabel={local ? volumeNameFor("/", app.volumes) : "/"}
+          rootLabel={local ? rootNameFor(pane.cwd, app.volumes) : "/"}
         />
       </div>
 

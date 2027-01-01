@@ -41,7 +41,7 @@ export function planFinderDrop(paths: string[], destDir: string, destIsLocal: bo
 
   for (const raw of paths) {
     const path = localPath.normalize(raw);
-    if (!path || path === "." || path === "/") continue;
+    if (!path || path === "." || localPath.isRoot(path)) continue;
 
     if (destIsLocal) {
       const prefix = path.endsWith("/") ? path : `${path}/`;
@@ -53,7 +53,7 @@ export function planFinderDrop(paths: string[], destDir: string, destIsLocal: bo
 
     const sourceBase = localPath.dirname(path);
     const name = localPath.basename(path);
-    if (!name || name === "/") continue;
+    if (!name) continue;
     if (destIsLocal && sourceBase === destination) {
       skippedSameFolder.push(path);
       continue;
@@ -95,7 +95,7 @@ export function isBlockedPaneDrop(args: {
   if (sourceBase === destDir) return true;
   for (const name of args.names) {
     const srcPath = pathLib.normalize(pathLib.join(sourceBase, name));
-    const prefix = srcPath === "/" ? "/" : `${srcPath}/`;
+    const prefix = srcPath.endsWith("/") ? srcPath : `${srcPath}/`;
     if (destDir === srcPath || destDir.startsWith(prefix)) return true;
   }
   return false;

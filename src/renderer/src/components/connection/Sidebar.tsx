@@ -41,6 +41,7 @@ import {
   useAppState,
 } from "@/store/pane.store";
 import { favoriteContextMenu, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
+import { isWindows, platform } from "@shared/platform/platform.utils";
 import { openNewLocalPane, openSidebarLocation } from "@/store/local-pane.store";
 import { useRef, useState } from "react";
 import type { Bookmark } from "@shared/bookmark/bookmark.types";
@@ -52,7 +53,7 @@ import { SidebarFooter } from "./SidebarFooter";
 import type { VolumeInfo } from "@shared/fs/fs.types";
 import { cancelConnection } from "@/store/sftp.store";
 import { cn } from "@/lib/utils";
-import { displayParts } from "@shared/keybindings/keybinding.utils";
+import { formatKey } from "@shared/keybindings/keybinding.utils";
 import { useKeybindings } from "@/store/keybinding.store";
 
 const PROTOCOL_ICONS: Record<ConnectionProtocol, React.ComponentType<{ className?: string }>> = {
@@ -135,7 +136,7 @@ async function localContextMenu(options: {
   // Listed while a connection opens (greyed out, like the toolbar and File
   // item); omitted only when a second Local pane has no slot.
   if (options.showOpenLocal) items.push({ id: "open", label: "Open in New Pane", enabled: options.canOpenLocal });
-  if (options.volume && !options.volume.isRoot) {
+  if (options.volume && !options.volume.isRoot && !isWindows) {
     if (items.length > 0) items.push({ type: "separator" });
     items.push({ id: "eject", label: "Eject" });
   }
@@ -355,7 +356,7 @@ export function Sidebar(): React.JSX.Element {
   const bindings = useKeybindings();
   const connecting = app.connecting;
   const connectKey = bindings.effective["panels.connect"];
-  const connectHint = connectKey ? displayParts(connectKey).join("") : null;
+  const connectHint = connectKey ? formatKey(connectKey) : null;
   const layout = { panes: app.panes, active: app.active, connecting: app.connecting !== null };
   const highlight = sidebarHighlightPane(layout);
   const currentPath = highlight ? app.panes[highlight].cwd : "";
@@ -462,7 +463,7 @@ export function Sidebar(): React.JSX.Element {
             {app.volumes.map((v) => (
               <SidebarItem
                 key={v.path}
-                icon={v.isRoot ? HardDrive : Usb}
+                icon={v.isRoot || (isWindows && !v.removable) ? HardDrive : Usb}
                 label={v.name}
                 path={v.path}
                 currentPath={currentPath}
@@ -513,11 +514,11 @@ export function Sidebar(): React.JSX.Element {
               />
               <SidebarItem
                 icon={Film}
-                label="Movies"
+                label={platform.moviesFolder}
                 path={kf.movies}
                 currentPath={currentPath}
-                onOpen={() => openLocation(kf.movies, "Movies")}
-                onContextMenu={locationMenu(kf.movies, "Movies")}
+                onOpen={() => openLocation(kf.movies, platform.moviesFolder)}
+                onContextMenu={locationMenu(kf.movies, platform.moviesFolder)}
               />
               <SidebarItem
                 icon={Music}

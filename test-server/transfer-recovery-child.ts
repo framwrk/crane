@@ -2,7 +2,7 @@ import type { ConnectProfile, SessionStatusEvent } from "../src/shared/sftp/sftp
 import type { EndpointRef, TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
 import { type TransferEndpoint, makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { TransferRateLimiter, createThrottle } from "../src/main/services/transfer/transfer-rate-limiter";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import type { RecoverySessions } from "../src/main/services/transfer/transfer-recovery-endpoint";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
@@ -12,6 +12,7 @@ import { TransferRecoveryService } from "../src/main/services/transfer/transfer-
 import { assessRecoverability } from "../src/main/services/transfer/transfer-recovery-endpoint";
 import { createInterface } from "node:readline";
 import { initializeDatabase } from "../src/main/services/database-schema";
+import { openTestDatabase } from "./test-database";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -89,7 +90,7 @@ function emit(tag: string, body: unknown): void {
 }
 
 function openDb(): Database.Database {
-  const db = new Database(config.dbFile);
+  const db = openTestDatabase(config.dbFile);
   initializeDatabase(db);
   return db;
 }

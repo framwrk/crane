@@ -5,6 +5,7 @@ import { defineDialog, isModalOpen } from "./modal.store";
 import { isBlockedPaneDrop, planFinderDrop } from "@/lib/drop-paths.utils";
 import type { LocalDropIdentity } from "@shared/ipc/ipc-api.types";
 import { TERMINAL_TRANSFER_STATES } from "@shared/transfer/transfer.constants";
+import { platform } from "@shared/platform/platform.utils";
 import { useSyncExternalStore } from "react";
 
 interface TransferUiState {
@@ -235,7 +236,7 @@ export async function enqueueLocalPaths(toPane: PaneId, paths: string[], destDir
   if (skippedSelf.length > 0) pushToast("Can't copy a folder into itself");
   if (plan.groups.length === 0) {
     if (paths.length > 0 && skippedSelf.length === 0 && plan.skippedSameFolder.length === 0 && sameFolder.length === 0) {
-      pushToast("Only files and folders from Finder can be dropped here", "info");
+      pushToast(`Only files and folders from ${platform.fileManager} can be dropped here`, "info");
     }
     return;
   }

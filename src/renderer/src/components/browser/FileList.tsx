@@ -13,6 +13,7 @@ import {
 import { cancelRename, commitRename, openEntry, showBackgroundContextMenu, showRowContextMenu } from "@/store/ops.store";
 import { enqueueLocalPaths, enqueuePaneCopy } from "@/store/transfer.store";
 import { formatBytes, formatModified } from "@/lib/format.utils";
+import { hasPrimaryModifier, isWindows, platform } from "@shared/platform/platform.utils";
 import { isSizeable, useFolderSizes } from "@renderer/hooks/folder-size.hook";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Entry } from "@shared/fs/fs.types";
@@ -143,7 +144,7 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
       .map((file) => window.crane.transfer.pathForFile(file))
       .filter((path) => path.length > 0);
     if (paths.length === 0) {
-      pushToast("Only files and folders from Finder can be dropped here", "info");
+      pushToast(`Only files and folders from ${platform.fileManager} can be dropped here`, "info");
       return;
     }
     void enqueueLocalPaths(paneId, paths, destDir);
@@ -208,8 +209,8 @@ export function FileList({ paneId, pane, visible, isActive }: FileListProps): Re
     // Right-click opens the context menu against the existing selection, so it
     // must not replace that selection with the clicked row. Ctrl-click is the
     // same gesture on macOS and arrives as a left-button press.
-    if (e.button !== 0 || e.ctrlKey) return;
-    if (e.metaKey) {
+    if (e.button !== 0 || (!isWindows && e.ctrlKey)) return;
+    if (hasPrimaryModifier(e)) {
       pendingCollapse.current = null;
       toggleSelect(paneId, entry.name);
     } else if (e.shiftKey) {

@@ -4,16 +4,16 @@
  * those mocks for the rest of a `bun test` worker.
  */
 import { mkdtempSync, rmSync } from "node:fs";
-import Database from "better-sqlite3";
 import type { Preferences } from "../src/shared/prefs/prefs.types";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { mock } from "bun:test";
+import { openTestDatabase } from "./test-database";
 import { tmpdir } from "node:os";
 
 const dir = mkdtempSync(join(tmpdir(), "crane-prefs-"));
 const { initializeDatabase } = await import("../src/main/services/database-schema");
-const db = new Database(join(dir, "crane.db"));
+const db = openTestDatabase(join(dir, "crane.db"));
 
 function writeRow(key: string, value: string | null): void {
   db.prepare("INSERT OR REPLACE INTO preferences (key, value) VALUES (?, ?)").run(key, value);

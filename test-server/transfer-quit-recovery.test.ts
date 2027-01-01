@@ -3,7 +3,7 @@ import { type TransferEndpoint, makeEndpoint } from "../src/main/services/transf
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, promises as fs, mkdtempSync, rmSync } from "node:fs";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import type { JournalEndpoint } from "../src/shared/transfer/transfer-recovery.types";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
@@ -12,6 +12,7 @@ import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { TransferRecoveryService } from "../src/main/services/transfer/transfer-recovery-service";
 import { initializeDatabase } from "../src/main/services/database-schema";
 import { join } from "node:path";
+import { openTestDatabase } from "./test-database";
 import { tmpdir } from "node:os";
 
 /**
@@ -103,7 +104,7 @@ function gated(gates: Gates): TransferEndpoint {
 }
 
 function openDb(): Database.Database {
-  const db = new Database(dbFile);
+  const db = openTestDatabase(dbFile);
   initializeDatabase(db);
   return db;
 }

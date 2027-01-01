@@ -5,6 +5,7 @@ import { openEntry, showRowContextMenu } from "../src/renderer/src/store/ops.sto
 import type { ContextMenuItem } from "../src/shared/ipc/ipc.types";
 import { DEFAULT_PREFERENCES } from "../src/shared/prefs/prefs.constants";
 import { applyPreferences } from "../src/renderer/src/store/preferences.store";
+import { platform } from "../src/shared/platform/platform.utils";
 import { trashButtonLabel } from "../src/renderer/src/lib/toolbar.utils";
 
 const originalWindow = globalThis.window;
@@ -98,6 +99,6 @@ test("remote row context menu omits disabled Open for files and shows it for dir
 
 test("toolbar trash button label says Delete on remote panes and Move to Trash on local panes", () => {
   expect(trashButtonLabel(remoteBackend)).toBe("Delete");
-  expect(trashButtonLabel({ kind: "local" })).toBe("Move to Trash");
-  expect(trashButtonLabel({ kind: "none" })).toBe("Move to Trash");
+  expect(trashButtonLabel({ kind: "local" })).toBe(platform.moveToTrash);
+  expect(trashButtonLabel({ kind: "none" })).toBe(platform.moveToTrash);
 });

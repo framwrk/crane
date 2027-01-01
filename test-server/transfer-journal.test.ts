@@ -10,10 +10,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { notRecoverableMessage, recoveryBlockMessage } from "../src/shared/transfer/transfer-recovery.utils";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import { initializeDatabase } from "../src/main/services/database-schema";
 import { join } from "node:path";
+import { openTestDatabase } from "./test-database";
 import { tmpdir } from "node:os";
 
 const PASSWORD = "hunter2-very-secret";
@@ -36,7 +37,7 @@ const sessions: SessionProfiles = {
 };
 
 function openDb(): Database.Database {
-  const opened = new Database(dbFile);
+  const opened = openTestDatabase(dbFile);
   initializeDatabase(opened);
   return opened;
 }

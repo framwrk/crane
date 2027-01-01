@@ -19,6 +19,7 @@ import {
   submitRecoverySecret,
 } from "../src/renderer/src/store/transfer-recovery.store";
 import { isModalOpen } from "../src/renderer/src/store/modal.store";
+import { platform } from "../src/shared/platform/platform.utils";
 import { renderToStaticMarkup } from "react-dom/server";
 
 const JOB: InterruptedTransfer = {
@@ -142,7 +143,7 @@ test("the section shows endpoints, paths and unverified recorded progress with R
     />,
   );
   expect(markup).toContain("Interrupted transfers");
-  expect(markup).toContain("This Mac");
+  expect(markup).toContain(platform.computerLabel);
   expect(markup).toContain("SFTP crane@files.example.test:22");
   expect(markup).toContain("/Users/me/Projects/site");
   expect(markup).toContain("/srv/backup");

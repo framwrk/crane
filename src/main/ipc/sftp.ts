@@ -12,7 +12,9 @@ import type { SessionStatusEvent } from "@shared/sftp/sftp.types";
 import { broadcast } from "../utils/broadcast";
 import { getPreferences } from "../services/prefs-store";
 import { handle } from "./handle";
+import { homedir } from "os";
 import { ipcContract } from "@shared/ipc/ipc-contract";
+import { join } from "path";
 import { log } from "../services/logger";
 import { randomUUID } from "crypto";
 
@@ -132,7 +134,7 @@ export function registerSftpHandlers(): void {
     const result = await dialog.showOpenDialog(win, {
       title,
       properties: ["openFile", "showHiddenFiles"],
-      defaultPath: `${process.env.HOME}/.ssh`,
+      defaultPath: join(homedir(), ".ssh"),
     });
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
   });

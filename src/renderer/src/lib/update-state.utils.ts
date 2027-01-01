@@ -52,7 +52,7 @@ export function reduceUpdateState(state: UpdateUiState, event: UpdateEvent): Upd
       }
       return state;
     case "download-start":
-      return state.status === "available" && state.info.dmgUrl
+      return state.status === "available" && state.info.downloadUrl
         ? { status: "downloading", info: state.info, received: 0, total: 0 }
         : state;
     case "download-progress": {
@@ -183,7 +183,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
         tone: "active",
         label: state.error
           ? `Update failed: ${state.error}. Click to try again.`
-          : state.info.dmgUrl
+          : state.info.downloadUrl
             ? `Crane ${versionLabel(state.info)} is available. Click to download.`
             : `Crane ${versionLabel(state.info)} is available. Click to open the release page.`,
         ariaDisabled: false,

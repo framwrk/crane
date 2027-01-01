@@ -13,6 +13,7 @@ import { databasePath } from "../services/database";
 import { ipcContract } from "@shared/ipc/ipc-contract";
 import { isAbsolute } from "path";
 import { isAllowedExternalUrl } from "../utils/navigation-policy";
+import { isWindows } from "@shared/platform/platform.utils";
 import { logFilePath } from "../services/logger";
 import { popupContextMenu } from "../services/context-menu";
 import { registerAgentHandlers } from "./agent";
@@ -29,7 +30,7 @@ import { registerTransferRecoveryHandlers } from "./transfer-recovery";
 export function registerIpcHandlers(): void {
   handle(ipcContract.fs.list, localFs.listDir);
   handle(ipcContract.fs.homeDir, localFs.homeDir);
-  handle(ipcContract.fs.knownFolders, localFs.knownFolders);
+  handle(ipcContract.fs.knownFolders, () => localFs.knownFolders(isWindows ? (name) => app.getPath(name) : undefined));
   handle(ipcContract.fs.volumes, localFs.volumes);
   handle(ipcContract.fs.eject, localOps.ejectVolume);
   handle(ipcContract.fs.mkdirUnique, localOps.mkdirUnique);

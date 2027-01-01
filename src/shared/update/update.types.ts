@@ -14,19 +14,19 @@ export interface UpdateInfo {
   version: string;
   url: string;
   prerelease: boolean;
-  /** Browser download URL of the release's DMG; null when the release has none. */
-  dmgUrl: string | null;
+  /** Browser download URL of the release's file for this system; null when it has none. */
+  downloadUrl: string | null;
   /** Markdown release body, published from CHANGELOG.md; null when the release has none. */
   notes: string | null;
 }
 
-/** Progress of the in-app DMG download, pushed main → renderer. */
+/** Progress of the in-app update download, pushed main → renderer. */
 export interface UpdateDownloadState {
   status: "downloading" | "done" | "error";
   version: string;
   receivedBytes: number;
   totalBytes: number;
-  /** Set on done: where the DMG landed (~/Downloads). */
+  /** Set on done: where the file landed (Downloads). */
   path?: string;
   /** Set on error. */
   error?: string;

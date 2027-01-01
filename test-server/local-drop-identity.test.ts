@@ -16,7 +16,7 @@ test("matches a destination reached through a symlink", async () => {
   const sub = join(folder, "sub");
   mkdirSync(sub, { recursive: true });
   const alias = join(root, "dest-alias");
-  symlinkSync(sub, alias);
+  symlinkSync(sub, alias, "junction");
 
   const result = await localDropIdentity([folder], alias);
   expect(result.containers).toEqual([folder]);
@@ -34,7 +34,7 @@ test("matches the same folder reached through an alias", async () => {
   mkdirSync(real, { recursive: true });
   writeFileSync(join(real, "a.txt"), "a\n");
   const alias = join(root, "same-alias");
-  symlinkSync(real, alias);
+  symlinkSync(real, alias, "junction");
 
   const result = await localDropIdentity([join(real, "a.txt")], alias);
   expect(result.sameFolder).toEqual([join(real, "a.txt")]);

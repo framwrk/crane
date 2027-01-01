@@ -1,7 +1,18 @@
 import { basename, dirname, join, resolve } from "node:path";
+import { isWindows } from "@shared/platform/platform.utils";
 import { parseVersion } from "@shared/version/version.utils";
 
-/** Ceiling for a release disk image; a bigger response is treated as hostile. */
+/** What a release calls the file this system installs from, after the version. */
+function assetSuffix(windows: boolean): string {
+  return windows ? "-setup.exe" : ".dmg";
+}
+
+/** How messages refer to that file. */
+export function updateFileKind(windows: boolean): string {
+  return windows ? "installer" : "disk image";
+}
+
+/** Ceiling for a release download; a bigger response is treated as hostile. */
 export const MAX_UPDATE_BYTES = 300 * 1024 * 1024;
 
 /** How long the download may go without receiving a byte before it is aborted. */
@@ -24,8 +35,13 @@ export function canonicalUpdateVersion(input: unknown): string {
   return `${major}.${minor}.${patch}`;
 }
 
-export function updateAssetName(version: string): string {
-  return `crane-${version}.dmg`;
+export function updateAssetName(version: string, windows = isWindows): string {
+  return `crane-${version}${assetSuffix(windows)}`;
+}
+
+/** Whether a release file is the one this system installs from. */
+export function isUpdateAsset(name: string, windows = isWindows): boolean {
+  return name.endsWith(assetSuffix(windows));
 }
 
 /**
@@ -33,9 +49,9 @@ export function updateAssetName(version: string): string {
  * version has no path separators, and the final path is re-checked, so a
  * renderer-supplied version can never escape the directory.
  */
-export function updateDownloadPath(downloadsDir: string, version: string): string {
+export function updateDownloadPath(downloadsDir: string, version: string, windows = isWindows): string {
   const dir = resolve(downloadsDir);
-  const name = updateAssetName(canonicalUpdateVersion(version));
+  const name = updateAssetName(canonicalUpdateVersion(version), windows);
   const dest = join(dir, name);
   if (dirname(dest) !== dir || basename(dest) !== name) {
     throw new Error("This update has an invalid destination");

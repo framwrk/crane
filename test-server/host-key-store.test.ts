@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import { join } from "node:path";
+import { openTestDatabase } from "./test-database";
 import { tmpdir } from "node:os";
 
 const dir = mkdtempSync(join(tmpdir(), "crane-host-keys-"));
@@ -12,7 +13,7 @@ let initializeDatabase: typeof import("../src/main/services/database-schema").in
 let store: typeof import("../src/main/services/sftp/host-key-store");
 
 beforeAll(async () => {
-  db = new Database(databaseFile);
+  db = openTestDatabase(databaseFile);
   db.exec(`
     CREATE TABLE host_keys (
       host TEXT NOT NULL,

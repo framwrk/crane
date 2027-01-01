@@ -1,16 +1,18 @@
 import { AgentServices, registerAgentTools } from "../src/main/services/agent/agent-tools";
+import { AgentSocketServer, agentAddress } from "../src/main/services/agent/agent-socket";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import type { AgentAccessLevel } from "../src/shared/prefs/prefs.types";
 import { AgentHub } from "../src/main/services/agent/agent-hub";
 import { AgentPrompter } from "../src/main/services/agent/agent-prompter";
-import { AgentSocketServer } from "../src/main/services/agent/agent-socket";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Entry } from "../src/shared/fs/fs.types";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
+import { isWindows } from "../src/shared/platform/platform.utils";
 import { join } from "node:path";
+import { localPath } from "../src/shared/path/path.utils";
 import { tmpdir } from "node:os";
 
 const relay = join(import.meta.dir, "..", "resources", "agent", "crane-mcp.cjs");
@@ -209,7 +211,8 @@ async function waitFor(check: () => boolean): Promise<void> {
   expect(check()).toBe(true);
 }
 
-test("the socket is private to this user", () => {
+// On Windows the user's profile folder keeps it private.
+test.skipIf(isWindows)("the socket is private to this user", () => {
   expect(statSync(join(dir, "agent")).mode & 0o777).toBe(0o700);
   expect(statSync(socketPath).mode & 0o777).toBe(0o600);
 });
@@ -224,7 +227,23 @@ test("a second server on the same socket refuses to start", async () => {
   });
   await expect(other.start()).rejects.toThrow("Another copy of Crane");
   await other.stop();
-  expect(statSync(socketPath).isSocket()).toBe(true);
+  expect(statSync(socketPath).isSocket() || isWindows).toBe(true);
+  expect(server.listening).toBe(true);
+  expect(existsSync(socketPath)).toBe(true);
+});
+
+test.if(isWindows)("the file names a new random pipe each time, and one left by a crash is replaced", async () => {
+  const first = agentAddress(socketPath);
+  expect(first).toMatch(/^\\\\\.\\pipe\\crane-agent-[0-9a-f]{32}$/);
+  await server.stop();
+  writeFileSync(socketPath, first ?? "");
+  await server.start();
+  expect(agentAddress(socketPath)).not.toBe(first);
+
+  await server.stop();
+  writeFileSync(socketPath, "someone's notes");
+  await expect(server.start()).rejects.toThrow("isn't a socket");
+  expect(readFileSync(socketPath, "utf8")).toBe("someone's notes");
 });
 
 test("an agent connects through the relay, reads, and is refused changes in read-only", async () => {
@@ -292,7 +311,7 @@ test("with full access a download is queued with the agent's name and conflict c
           to: { kind: "local" },
           sourceBase: "/srv",
           names: ["readme.txt"],
-          destDir: dir,
+          destDir: localPath.fromNative(dir),
         },
         agent: { startedBy: "Claude Code", conflictPolicy: "replace" },
       },

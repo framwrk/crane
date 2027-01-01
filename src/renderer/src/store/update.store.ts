@@ -138,7 +138,7 @@ export async function checkForUpdates(): Promise<void> {
 export async function startDownload(): Promise<void> {
   if (previewing || state.status !== "available") return;
   const info = state.info;
-  if (!info.dmgUrl) {
+  if (!info.downloadUrl) {
     try {
       await window.crane.app.openExternal(info.url);
     } catch (err) {

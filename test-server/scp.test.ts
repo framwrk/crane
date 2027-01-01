@@ -18,6 +18,9 @@ import { tmpdir } from "node:os";
 
 const execFileAsync = promisify(execFile);
 
+/** For tests that run commands in /bin/sh, as an SCP server would. */
+const shellTest = test.skipIf(process.platform === "win32");
+
 const ODD_NAMES = ["a b", "new\nline", "é ünïcode", "it's", "$(touch pwned)", "`touch pwned`", "-dash", "!bang", ".hidden"];
 
 async function withScp(
@@ -67,7 +70,7 @@ function runQueue(
   });
 }
 
-test("shQuote survives a real POSIX shell for hostile values", async () => {
+shellTest("shQuote survives a real POSIX shell for hostile values", async () => {
   // One shell for every value: spawning a shell per value took over 5 s on busy CI runners.
   // printf reuses its format for each argument, so each quoted value must stay exactly one word.
   const values = [...ODD_NAMES, "", "'", "''", "a'b'c", "tab\there", "\\back", "😀"];
@@ -135,7 +138,7 @@ test("SFTP against a server without the subsystem points at SCP", async () => {
   }
 });
 
-test("lists odd names without running them, and reports symlink targets", async () => {
+shellTest("lists odd names without running them, and reports symlink targets", async () => {
   await withScp(async ({ manager, sessionId, root }) => {
     for (const name of ODD_NAMES) await fs.writeFile(join(root, name), name);
     await fs.mkdir(join(root, "sub dir"));
@@ -157,7 +160,7 @@ test("lists odd names without running them, and reports symlink targets", async 
   });
 });
 
-test("queue uploads stage, then mv into place with mode and mtime", async () => {
+shellTest("queue uploads stage, then mv into place with mode and mtime", async () => {
   await withScp(async ({ manager, sessionId, root }) => {
     const local = await fs.mkdtemp(join(tmpdir(), "crane-scp-local-"));
     try {
@@ -200,7 +203,7 @@ test("queue uploads stage, then mv into place with mode and mtime", async () => 
   });
 });
 
-test("queue downloads a file with an awkward name", async () => {
+shellTest("queue downloads a file with an awkward name", async () => {
   await withScp(async ({ manager, sessionId, root }) => {
     const local = await fs.mkdtemp(join(tmpdir(), "crane-scp-local-"));
     try {
@@ -225,7 +228,7 @@ test("queue downloads a file with an awkward name", async () => {
   });
 });
 
-test("endpoint: cancelled or short uploads never reach the final path; folders block replacement", async () => {
+shellTest("endpoint: cancelled or short uploads never reach the final path; folders block replacement", async () => {
   await withScp(async ({ manager, sessionId, root }) => {
     const endpoint = new ScpEndpoint(manager, sessionId);
     await fs.writeFile(join(root, "final"), "original");
@@ -263,7 +266,7 @@ test("endpoint: cancelled or short uploads never reach the final path; folders b
   });
 });
 
-test("exec channels stay within the session limit, and waiting can be cancelled", async () => {
+shellTest("exec channels stay within the session limit, and waiting can be cancelled", async () => {
   await withScp(async ({ manager, sessionId, root, maxOpen }) => {
     const service = new RemoteFiles(manager);
     await fs.writeFile(join(root, "f"), "x");

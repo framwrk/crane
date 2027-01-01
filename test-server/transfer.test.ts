@@ -7,6 +7,7 @@ import { TransferRateLimiter } from "../src/main/services/transfer/transfer-rate
 import type { TransferRequest } from "../src/shared/transfer/transfer.types";
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
+import { isWindows } from "../src/shared/platform/platform.utils";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { randomBytes } from "node:crypto";
 import { test } from "bun:test";
@@ -164,7 +165,7 @@ test(
       const files = Array.from({ length: 2100 }, (_, i) => [`file-${i}`, Buffer.alloc(i % 257, i % 256)] as const);
       for (let i = 0; i < files.length; i += 50)
         await Promise.all(files.slice(i, i + 50).map(([name, bytes]) => fs.writeFile(`${f.source}/tree/${name}`, bytes)));
-      await fs.symlink(f.source, `${f.source}/tree/loop`);
+      await fs.symlink(f.source, `${f.source}/tree/loop`, "junction");
       let scans = 0;
       const source = wrap(f.local, {
         statOrNull: async (p) => {
@@ -584,7 +585,7 @@ test("destination folder symlinks are not followed during recursive copies", asy
     await fs.mkdir(`${f.source}/tree`);
     await fs.writeFile(`${f.source}/tree/a`, "new");
     await fs.mkdir(`${f.root}/outside`);
-    await fs.symlink(`${f.root}/outside`, `${f.dest}/tree`);
+    await fs.symlink(`${f.root}/outside`, `${f.dest}/tree`, "junction");
     const result = await harness(f.local, f.local).run(f.source, f.dest, ["tree"]);
     assert.equal(result.state, "failed");
     assert.deepEqual(await fs.readdir(`${f.root}/outside`), []);
@@ -1453,7 +1454,7 @@ for (const size of [0, 27, CHUNK * 2 + 17]) {
       assert.equal(result.doneFiles, 1);
       assert(sawVerification && metaAfterRead);
       assert.deepEqual(await fs.readFile(`${f.dest}/file`), data);
-      assert.equal((await fs.stat(`${f.dest}/file`)).mode & 0o777, 0o400);
+      assert.equal((await fs.stat(`${f.dest}/file`)).mode & 0o777, isWindows ? 0o444 : 0o400);
     } finally {
       await f.cleanup();
     }
@@ -2128,7 +2129,8 @@ test("skipped symlinks are counted separately from skippedFiles on job and item 
   try {
     await fs.mkdir(`${f.source}/mix`, { recursive: true });
     await fs.writeFile(`${f.source}/mix/real.txt`, "hello");
-    await fs.symlink(`${f.source}/mix/real.txt`, `${f.source}/mix/link.txt`);
+    // Linking a file on Windows needs extra rights; linking a folder does not.
+    await fs.symlink(isWindows ? f.root : `${f.source}/mix/real.txt`, `${f.source}/mix/link.txt`, "junction");
     const h = harness(f.local, f.local, "replace");
     const result = await h.run(f.source, f.dest, ["mix"]);
     assert.equal(result.state, "completed", JSON.stringify(result.errors));

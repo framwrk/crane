@@ -1,6 +1,6 @@
 import type { ConnectionIdentity, ConnectionProtocol, SessionStatus } from "@shared/sftp/sftp.types";
 import type { DirListing, Entry, SizeTarget, SortDir, SortKey } from "@shared/fs/fs.types";
-import { localPath, remotePath } from "@shared/path/path.utils";
+import { type PathLib, localPath, remotePath } from "@shared/path/path.utils";
 import { pruneSelectionToVisible, visibleEntries } from "../lib/entry.utils";
 import { DEFAULT_PREFERENCES } from "@shared/prefs/prefs.constants";
 import type { Preferences } from "@shared/prefs/prefs.types";
@@ -34,8 +34,8 @@ export type PaneBackend =
       smbShare?: string;
     };
 
-/** Path semantics for a pane: POSIX either way, but kept distinct (§3.1). */
-export function pathLib(backend: PaneBackend): typeof localPath {
+/** Path semantics for a pane: POSIX on a server, this computer's own for a local pane (§3.1). */
+export function pathLib(backend: PaneBackend): PathLib {
   return backend.kind === "sftp" ? remotePath : localPath;
 }
 
@@ -350,8 +350,8 @@ export function createPaneBrowsing(host: PaneBrowsingHost): PaneBrowsing {
 
   function goUp(id: PaneId): void {
     const { backend, cwd } = pane(id);
-    if (!cwd || cwd === "/") return;
     const lib = pathLib(backend);
+    if (!cwd || lib.isRoot(cwd)) return;
     const parent = lib.dirname(cwd);
     const from = lib.basename(cwd);
     void navigate(id, parent).then(() => {

@@ -2,6 +2,7 @@ import {
   MAX_UPDATE_BYTES,
   UPDATE_DOWNLOAD_TIMEOUT_MS,
   canonicalUpdateVersion,
+  isUpdateAsset,
   normalizeSha256,
   parseChecksums,
   updateDownloadPath,
@@ -32,7 +33,7 @@ const info: UpdateInfo = {
   version,
   url: "https://github.com/framwrk/crane/releases/tag/v9.9.9",
   prerelease: false,
-  dmgUrl,
+  downloadUrl: dmgUrl,
   notes: null,
 };
 
@@ -87,6 +88,7 @@ let installUpdate: (version: unknown) => Promise<void>;
 mock.module("node:os", () => ({ homedir: () => home }));
 mock.module("electron", () => ({
   app: { getPath: () => home },
+  dialog: {},
   shell: {
     openPath: (path: string) => {
       openPathCalls.push(path);
@@ -102,7 +104,9 @@ mock.module("../src/main/utils/broadcast", () => ({
 beforeAll(async () => {
   mkdirSync(downloads, { recursive: true });
   const downloader = await import("../src/main/services/update-downloader");
-  ({ downloadUpdate, installUpdate } = downloader);
+  // The disk image on every system; update-install-windows-check.ts covers the installer.
+  downloadUpdate = (update) => downloader.downloadUpdate(update, false);
+  installUpdate = (input) => downloader.installUpdate(input, false);
   // What Crane does with it is covered by close-and-quit.test.ts.
   downloader.onInstallerOpen(() => {
     quitCalls += 1;
@@ -314,9 +318,9 @@ test("canonicalUpdateVersion accepts only MAJOR.MINOR.PATCH", () => {
 });
 
 test("a traversal version cannot produce a path outside Downloads", () => {
-  expect(() => updateDownloadPath(downloads, "../../../evil")).toThrow("invalid version");
-  expect(() => updateDownloadPath(downloads, `${version}/../../evil`)).toThrow("invalid version");
-  expect(updateDownloadPath(downloads, version)).toBe(dest);
+  expect(() => updateDownloadPath(downloads, "../../../evil", false)).toThrow("invalid version");
+  expect(() => updateDownloadPath(downloads, `${version}/../../evil`, false)).toThrow("invalid version");
+  expect(updateDownloadPath(downloads, version, false)).toBe(dest);
   expect(existsSync(join(home, "evil.dmg"))).toBe(false);
   expect(existsSync(join(downloads, "..", "evil.dmg"))).toBe(false);
 });
@@ -536,4 +540,21 @@ test("install opens the verified image once and holds the reservation until quit
   expect(quitCalls).toBe(0);
   jest.advanceTimersByTime(250);
   expect(quitCalls).toBe(1);
+});
+
+test("each system picks its own file out of a release", () => {
+  expect(isUpdateAsset(filename, false)).toBe(true);
+  expect(isUpdateAsset(filename, true)).toBe(false);
+  expect(isUpdateAsset(`crane-${version}-setup.exe`, true)).toBe(true);
+  expect(isUpdateAsset(`crane-${version}-setup.exe.blockmap`, true)).toBe(false);
+});
+
+test("Windows quits first, then starts the verified installer once, and says so if it can't", () => {
+  // Installing holds its reservation until Crane quits, so this needs its own process.
+  const result = Bun.spawnSync([process.execPath, join(import.meta.dir, "update-install-windows-check.ts")], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  expect(result.stderr.toString()).toBe("");
+  expect(result.exitCode).toBe(0);
 });

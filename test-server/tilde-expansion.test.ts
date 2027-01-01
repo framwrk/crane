@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { SessionManager } from "../src/main/services/sftp/session-manager";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { localPath } from "../src/shared/path/path.utils";
 import { resolveGoToPath } from "../src/renderer/src/lib/goto.utils";
 
 test("resolveGoToPath expands ~ and ~/... on local panes via getHome", async () => {
@@ -55,5 +56,5 @@ test("SessionManager expands leading ~ in private keyPath before reading the key
 
   expect(caught).not.toBeNull();
   expect(caught?.code).toBe("ENOENT");
-  expect(caught?.path).toBe(join(homedir(), missingRel));
+  expect(caught?.path).toBe(localPath.fromNative(join(homedir(), missingRel)));
 });

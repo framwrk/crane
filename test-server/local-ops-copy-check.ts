@@ -50,7 +50,7 @@ try {
 
   const stats = await stat(dest);
   assert.ok(Math.abs(stats.mtimeMs - mtime.getTime()) <= 1, `mtime changed: expected ${mtime.getTime()}, got ${stats.mtimeMs}`);
-  assert.equal(stats.mode & 0o777, 0o640, "mode changed");
+  if (process.platform !== "win32") assert.equal(stats.mode & 0o777, 0o640, "mode changed");
 } finally {
   fs.rename = realRename;
   await rm(root, { recursive: true, force: true });

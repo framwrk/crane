@@ -12,14 +12,18 @@ import { TransferJournal, TransferJournalError } from "../src/main/services/tran
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, promises as fs, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import type { RecoverySessions } from "../src/main/services/transfer/transfer-recovery-endpoint";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { initializeDatabase } from "../src/main/services/database-schema";
-import { join } from "node:path";
+import { localPath } from "../src/shared/path/path.utils";
+import { openTestDatabase } from "./test-database";
 import { tmpdir } from "node:os";
+
+// Paths in the form the app uses, so they compare equal to what it reports on any OS.
+const { join } = localPath;
 
 /**
  * Journaled queue transitions and restart recovery. A "crash" freezes the
@@ -178,8 +182,12 @@ function crashable(faults: Faults, db: Database.Database, points: Points = {}, c
   };
 }
 
+/** Closed after each test: Windows cannot delete a file that is open. */
+const openDbs: Database.Database[] = [];
+
 function openDb(): Database.Database {
-  const db = new Database(dbFile);
+  const db = openTestDatabase(dbFile);
+  openDbs.push(db);
   initializeDatabase(db);
   return db;
 }
@@ -347,6 +355,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  for (const db of openDbs.splice(0)) db.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -763,7 +772,7 @@ describe("review is read-only and checks the binding and paths", () => {
     const elsewhere = join(dir, "elsewhere");
     await fs.mkdir(elsewhere);
     await fs.rm(join(dest, "a/sub"), { recursive: true, force: true });
-    await fs.symlink(elsewhere, join(dest, "a/sub"));
+    await fs.symlink(elsewhere, join(dest, "a/sub"), "junction");
     const result = await reconcileRecoveredJob(
       after.deps,
       id,

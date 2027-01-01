@@ -12,6 +12,7 @@ import type { ContextMenuItem } from "@shared/ipc/ipc.types";
 import { endpointText } from "./bookmark.utils";
 import { formatBytes } from "./format.utils";
 import { paneHostLabel } from "./pane-host.utils";
+import { platform } from "@shared/platform/platform.utils";
 
 export const COMPARE_FOLDERS_LABEL = "Compare Folders…";
 
@@ -43,7 +44,7 @@ function paneProblem(id: PaneId, pane: PaneState): string | null {
 function sideFor(id: PaneId, state: AppState): ComparisonDialogSide {
   const pane = state.panes[id];
   const backend = pane.backend;
-  if (backend.kind !== "sftp") return { paneId: id, path: pane.cwd, ref: { kind: "local" }, name: "This Mac" };
+  if (backend.kind !== "sftp") return { paneId: id, path: pane.cwd, ref: { kind: "local" }, name: platform.computerLabel };
   const favorite = backend.favoriteId ? state.favorites.find((f) => f.id === backend.favoriteId) : undefined;
   return {
     paneId: id,

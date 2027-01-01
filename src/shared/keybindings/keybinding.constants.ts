@@ -1,12 +1,17 @@
 import type { CommandBindings, CommandGroup, KeybindingCommand, LockedKeybinding } from "./keybinding.types";
+import { isWindows, platform } from "../platform/platform.utils";
 
-/** Registry order is the file order and the claim order for conflicts. */
+/**
+ * Registry order is the file order and the claim order for conflicts. Inside
+ * Crane `cmd` is the main modifier: ⌘ on macOS and Ctrl on Windows.
+ */
 export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
   {
     id: "navigation.open",
     group: "Navigation",
     title: "Open",
     defaultKey: "cmd+down",
+    windowsKey: "enter",
     scope: "files",
   },
   {
@@ -14,6 +19,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Navigation",
     title: "Go to Parent Folder",
     defaultKey: "cmd+up",
+    windowsKey: "alt+up",
     scope: "files",
   },
   {
@@ -28,6 +34,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Navigation",
     title: "Go to Folder",
     defaultKey: "cmd+shift+g",
+    windowsKey: "cmd+l",
     scope: "files",
   },
   {
@@ -63,6 +70,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Files",
     title: "Rename",
     defaultKey: "enter",
+    windowsKey: "f2",
     scope: "files",
   },
   {
@@ -75,8 +83,9 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
   {
     id: "files.trash",
     group: "Files",
-    title: "Move to Trash / Delete",
+    title: `${platform.moveToTrash} / Delete`,
     defaultKey: "cmd+backspace",
+    windowsKey: "delete",
     scope: "files",
   },
   {
@@ -119,6 +128,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Panels",
     title: "Toggle Inspector",
     defaultKey: "cmd+i",
+    windowsKey: "alt+enter",
     scope: "files",
   },
   {
@@ -133,6 +143,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Panels",
     title: "Toggle Terminal",
     defaultKey: "ctrl+`",
+    windowsKey: "cmd+`",
     scope: "menu",
   },
   {
@@ -174,8 +185,14 @@ export const COMMAND_BY_ID = new Map(KEYBINDING_COMMANDS.map((command) => [comma
 
 export const COMMAND_TITLES = new Map(KEYBINDING_COMMANDS.map((command) => [command.id, command.title]));
 
-export function defaultBindings(): CommandBindings {
-  return Object.fromEntries(KEYBINDING_COMMANDS.map((command) => [command.id, command.defaultKey])) as CommandBindings;
+export function defaultKeyOf(command: KeybindingCommand, windows = isWindows): string {
+  return windows ? (command.windowsKey ?? command.defaultKey) : command.defaultKey;
+}
+
+export function defaultBindings(windows = isWindows): CommandBindings {
+  return Object.fromEntries(
+    KEYBINDING_COMMANDS.map((command) => [command.id, defaultKeyOf(command, windows)]),
+  ) as CommandBindings;
 }
 
 /** Keys the grammar can represent, without modifiers. */
@@ -206,7 +223,7 @@ export const SUPPORTED_KEYS = new Set([
   "`",
 ]);
 
-/** Special keys may be bare; every other key needs ⌘, ⌃, or ⌥. */
+/** Special keys may be bare; every other key needs a modifier besides Shift. */
 export const SPECIAL_KEYS = new Set([
   ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`),
   "enter",
@@ -245,6 +262,25 @@ export const RESERVED_KEYS = new Set([
   "cmd+alt+i",
 ]);
 
+/** Combinations Windows, a retained menu item, or text editing owns. */
+export const WINDOWS_RESERVED_KEYS = new Set([
+  "alt+f4",
+  "alt+tab",
+  "alt+shift+tab",
+  "alt+escape",
+  "alt+space",
+  "cmd+escape",
+  "cmd+shift+escape",
+  "cmd+alt+delete",
+  "f10",
+  "f11",
+  "cmd+m",
+  "cmd+x",
+  "cmd+y",
+  "cmd+shift+r",
+  "cmd+shift+i",
+]);
+
 export const MODIFIER_LABELS: Record<string, string> = {
   cmd: "⌘",
   ctrl: "⌃",
@@ -263,6 +299,17 @@ export const KEY_LABELS: Record<string, string> = {
   down: "↓",
   left: "←",
   right: "→",
+};
+
+/** Windows spells keys out where macOS uses symbols. */
+export const WINDOWS_LABELS: Record<string, string> = {
+  cmd: "Ctrl",
+  alt: "Alt",
+  shift: "Shift",
+  enter: "Enter",
+  tab: "Tab",
+  backspace: "Backspace",
+  delete: "Delete",
 };
 
 /** Physical `KeyboardEvent.code` to the canonical key token. */

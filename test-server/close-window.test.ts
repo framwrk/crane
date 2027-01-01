@@ -164,8 +164,11 @@ describe("closeWindowAccelerator", () => {
   });
 
   test("takes ⌘W when Disconnect is rebound or unbound", () => {
-    expect(closeWindowAccelerator({ ...defaultBindings(), "panels.closeRemotePane": "cmd+shift+w" }, false)).toBe("Cmd+W");
-    expect(closeWindowAccelerator({ ...defaultBindings(), "panels.closeRemotePane": null }, false)).toBe("Cmd+W");
+    expect(closeWindowAccelerator({ ...defaultBindings(), "panels.closeRemotePane": "cmd+shift+w" }, false, false)).toBe(
+      "Cmd+W",
+    );
+    expect(closeWindowAccelerator({ ...defaultBindings(), "panels.closeRemotePane": null }, false, false)).toBe("Cmd+W");
+    expect(closeWindowAccelerator({ ...defaultBindings(), "panels.closeRemotePane": null }, false, true)).toBe("Ctrl+W");
   });
 
   test("leaves ⌘W to another command that owns it", () => {

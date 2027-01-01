@@ -8,7 +8,7 @@ const info: UpdateInfo = {
   version: "0.12.0",
   url: "https://github.com/framwrk/crane/releases/tag/v0.12.0",
   prerelease: false,
-  dmgUrl: "https://github.com/framwrk/crane/releases/download/v0.12.0/crane-0.12.0.dmg",
+  downloadUrl: "https://github.com/framwrk/crane/releases/download/v0.12.0/crane-0.12.0.dmg",
   notes: null,
 };
 
@@ -211,7 +211,7 @@ test("a busy download result surfaces the message and returns to available", asy
 });
 
 test("a failed release-page open shows one error toast and stays available", async () => {
-  const noDmg = { ...info, dmgUrl: null };
+  const noDmg = { ...info, downloadUrl: null };
   availableCallback?.(noDmg);
   openExternalImpl = async () => {
     throw new Error("no browser available");

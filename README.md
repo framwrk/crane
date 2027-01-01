@@ -2,14 +2,14 @@
 
 # Crane
 
-**A free and open-source dual-pane file manager for macOS.**
+**A free and open-source dual-pane file manager for macOS and Windows.**
 
 Connect to servers over SFTP, SCP, FTP, explicit or implicit FTPS, SMB, or WebDAV, or to
-S3-compatible object storage, and move files between your Mac and remote locations.
+S3-compatible object storage, and move files between your computer and remote locations.
 
 [![Release](https://img.shields.io/github/v/release/framwrk/crane?sort=semver&label=release)](https://github.com/framwrk/crane/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%20arm64-black.svg)](FEATURES.md#known-limitations)
+[![Platform](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Windows%20x64-black.svg)](FEATURES.md#known-limitations)
 [![Built with Bun](https://img.shields.io/badge/built%20with-Bun-f472b6.svg)](https://bun.sh)
 
 [Download](#installing) · [Features](#features) · [Build from source](#building-from-source) · [Contributing](#contributing) · [License](#license)
@@ -69,8 +69,8 @@ remote hosts.
   to move files to the Trash, and ⌘⇧. for hidden files. Every shortcut is customizable in Settings →
   Keybindings. The full list, including the known limitations, is in [FEATURES.md](FEATURES.md).
 - **Favorites with encrypted secrets:** connections are saved in SQLite on your machine. Crane
-  encrypts passwords, key passphrases, and S3 credentials through macOS Keychain and stores no secrets
-  in the database. SSH agent favorites store neither a key nor a secret.
+  encrypts passwords, key passphrases, and S3 credentials through macOS Keychain, or Windows data
+  protection for your account, and stores no secrets in the database. SSH agent favorites store neither a key nor a secret.
 - **Compare Folders:** compare the folders in both panes (local, SFTP, SCP, FTP, or FTPS), review
   what is missing or changed, and copy the rows you pick in one direction. Comparing writes nothing,
   the copy never deletes, and files that changed after the scan are stopped rather than overwritten.
@@ -90,14 +90,14 @@ and [CHANGELOG.md](CHANGELOG.md) what each release changed.
 
 ## Installing
 
-### Download
+### macOS
 
 Requires macOS 13 or later on Apple silicon (arm64).
 
 Download the `.dmg` from the [Releases page](https://github.com/framwrk/crane/releases), open it,
 and drag **Crane** to your Applications folder.
 
-### First launch and Gatekeeper
+#### First launch and Gatekeeper
 
 **Crane is not code-signed or notarized.** macOS refuses to open the app on the first launch.
 
@@ -118,10 +118,22 @@ xattr -cr /Applications/Crane.app
 
 Then launch the app again.
 
+### Windows
+
+Requires Windows 10 or 11 on a 64-bit Intel or AMD processor (x64).
+
+Download `crane-VERSION-setup.exe` from the [Releases page](https://github.com/framwrk/crane/releases)
+and open it. It installs Crane for your account only and doesn't ask for administrator rights.
+
+**The installer is not code-signed.** If Windows shows _"Windows protected your PC"_, click
+**More info**, then **Run anyway**.
+
+Shortcuts use Ctrl where this documentation shows ⌘. Settings → Keybindings lists the Windows keys.
+
 ## Building from source
 
-Requires Node.js, [Bun](https://bun.sh), and the Xcode command line tools on macOS. CI uses Node.js 24
-and Bun 1.4.3. `npm`, `pnpm`, and `yarn` are untested.
+Requires Node.js, [Bun](https://bun.sh), and the Xcode command line tools on macOS or the Visual Studio
+2022 C++ build tools and Python on Windows. CI uses Node.js 24 and Bun 1.4.3. `npm`, `pnpm`, and `yarn` are untested.
 
 ```bash
 git clone https://github.com/framwrk/crane.git
@@ -129,10 +141,12 @@ cd crane
 bun install --frozen-lockfile
 bun run rebuild     # rebuild native modules against Electron's ABI
 bun run dev         # run in development
-bun run build:mac   # produce a .dmg and .zip in dist/
+bun run build:mac   # produce a .dmg in dist/ (on macOS)
+bun run build:win   # produce an installer in dist/ (on Windows)
 ```
 
-See [macOS packaging](docs/macos-packaging.md) for archive checks and the release workflow.
+See [macOS packaging](docs/macos-packaging.md) for archive checks and the release workflow, and
+[Windows packaging](docs/windows-packaging.md) for the installer.
 
 ### Checks
 

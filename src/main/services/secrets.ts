@@ -1,5 +1,6 @@
 import { app, safeStorage } from "electron";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { isWindows } from "@shared/platform/platform.utils";
 import { join } from "path";
 
 function secretsDir(): string {
@@ -17,7 +18,7 @@ function pathFor(favoriteId: string): string {
 
 export function storeSecret(favoriteId: string, secret: string): void {
   if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error("Keychain encryption is unavailable; secret was not saved");
+    throw new Error(`${isWindows ? "Windows" : "Keychain"} encryption is unavailable; secret was not saved`);
   }
   writeFileSync(pathFor(favoriteId), safeStorage.encryptString(secret), { mode: 0o600 });
 }

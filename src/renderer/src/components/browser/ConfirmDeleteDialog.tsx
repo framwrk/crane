@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { ModalDialog } from "@/components/feedback/ModalDialog";
 import { Trash2 } from "lucide-react";
 import { confirmedRemoteDelete } from "@/store/ops.store";
+import { platform } from "@shared/platform/platform.utils";
 
 /** Remote deletes are permanent — always confirmed (§4). */
 export function ConfirmDeleteDialog(): React.JSX.Element | null {
@@ -27,7 +28,9 @@ export function ConfirmDeleteDialog(): React.JSX.Element | null {
           </DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-3 text-sm">
-          <p className="text-muted-foreground">Remote items are deleted permanently — there is no Trash on the server.</p>
+          <p className="text-muted-foreground">
+            Remote items are deleted permanently — there is no {platform.trash} on the server.
+          </p>
           <div className="flex justify-end gap-2">
             <Button
               variant="outline"

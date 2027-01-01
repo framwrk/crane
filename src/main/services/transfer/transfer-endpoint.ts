@@ -9,6 +9,7 @@ import {
   statFtpOrNull,
 } from "../ftp/ftp-files";
 import { PassThrough, type Readable, Writable } from "stream";
+import { type PathLib, localPath, remotePath } from "@shared/path/path.utils";
 import {
   createPipelinedReadStream,
   createPipelinedWriteStream,
@@ -767,6 +768,11 @@ class FtpEndpoint implements TransferEndpoint {
   dispose(): void {
     // Each operation releases its own lease.
   }
+}
+
+/** Path rules of the side an endpoint reads or writes. */
+export function pathLibFor(ref: { kind: "local" | "sftp" }): PathLib {
+  return ref.kind === "local" ? localPath : remotePath;
 }
 
 export function makeEndpoint(

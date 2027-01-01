@@ -53,6 +53,8 @@ export interface LiveWork {
 
 export interface CloseAndQuitHost {
   work: LiveWork;
+  /** True on Windows, which has no Dock to reopen a window from: closing the window quits Crane. */
+  closeQuits: boolean;
   /** Create the window; the host reports it back through `windowOpened`. */
   openWindow(): void;
   /** Stop file watchers once a quit is under way. */
@@ -102,7 +104,14 @@ export class CloseAndQuit {
    * cannot answer; a dead renderer must never trap the window open.
    */
   windowClosing(event: HoldableEvent): void {
-    if (this.quitting || this.closeConfirmed || !this.window?.canAnswer()) return;
+    if (this.quitting) return;
+    if (this.host.closeQuits) {
+      event.preventDefault();
+      // Later, so the quit does not start inside the close it replaces.
+      this.host.soon(() => this.host.quit());
+      return;
+    }
+    if (this.closeConfirmed || !this.window?.canAnswer()) return;
     const counts = this.host.work.counts();
     if (!hasWork(counts)) return;
     event.preventDefault();

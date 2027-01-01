@@ -2,9 +2,11 @@ import type { Bookmark, BookmarkInput } from "../src/shared/bookmark/bookmark.ty
 import type { Favorite, FavoriteInput } from "../src/shared/favorite/favorite.types";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import type { DirListing } from "../src/shared/fs/fs.types";
 import { join } from "node:path";
+import { openTestDatabase } from "./test-database";
+import { platform } from "../src/shared/platform/platform.utils";
 import { tmpdir } from "node:os";
 
 let dir: string;
@@ -16,7 +18,7 @@ let bookmarks: typeof import("../src/main/services/bookmark-store.service");
 const secrets = new Map<string, string>();
 
 function openDb(): Database.Database {
-  const opened = new Database(dbFile);
+  const opened = openTestDatabase(dbFile);
   initializeDatabase(opened);
   return opened;
 }
@@ -75,7 +77,7 @@ function bookmarkRows(): number {
 
 describe("schema", () => {
   test("a fresh database gets the bookmark table next to favorites", () => {
-    const fresh = new Database(join(dir, "fresh.db"));
+    const fresh = openTestDatabase(join(dir, "fresh.db"));
     initializeDatabase(fresh);
     const tables = (fresh.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map(
       (t) => t.name,
@@ -86,7 +88,7 @@ describe("schema", () => {
   });
 
   test("an existing database keeps its favorites and initializing again is idempotent", () => {
-    const legacy = new Database(join(dir, "legacy.db"));
+    const legacy = openTestDatabase(join(dir, "legacy.db"));
     legacy.exec(`
       CREATE TABLE favorites (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, protocol TEXT NOT NULL DEFAULT 'sftp', host TEXT NOT NULL,
@@ -1047,7 +1049,9 @@ describe("bookmark navigation", () => {
     expect(nav.isBookmarkCurrent(remoteBookmark(alice, "/home/alice"))).toBe(true);
     expect(nav.isBookmarkCurrent(remoteBookmark(bob, "/home/alice"))).toBe(false);
     await seedRemote("left", bob, "bob-live", "/home/bob");
-    expect(nav.bookmarkOpenHint(localBookmark("/Users/crane"))).toBe("Disconnect a server to open folders on this Mac");
+    expect(nav.bookmarkOpenHint(localBookmark("/Users/crane"))).toBe(
+      `Disconnect a server to open folders on ${platform.computer}`,
+    );
   });
 });
 
@@ -1076,7 +1080,7 @@ describe("bookmark row helpers", () => {
 
   test("connection names prefer the favorite, then the saved endpoint, and never show secrets", () => {
     const fav = { id: "fav", name: "Files" } as Favorite;
-    expect(utils.bookmarkConnectionName({ ...base, location: "local" }, [])).toBe("This Mac");
+    expect(utils.bookmarkConnectionName({ ...base, location: "local" }, [])).toBe(platform.computerLabel);
     expect(utils.bookmarkConnectionName(base, [fav])).toBe("Files");
     expect(utils.bookmarkConnectionName(base, [])).toBe("SFTP alice@files.example.test:2222");
     expect(

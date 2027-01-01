@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
+import { readFileSync, statSync } from "node:fs";
 import type { Configuration } from "electron-builder";
 import { FileMatcher } from "app-builder-lib/out/fileMatcher";
 import { join } from "node:path";
-import { statSync } from "node:fs";
+import { updateAssetName } from "../src/main/services/update-download.utils";
 
 const root = join(import.meta.dir, "..");
 const config = Bun.YAML.parse(await Bun.file(join(root, "electron-builder.yml")).text()) as Configuration;
@@ -134,8 +135,31 @@ test("packaging includes runtime output and excludes project-only files", () => 
   }
 });
 
+test("Windows ships the Agent access relay and an installer the updater can find", () => {
+  expect(config.win?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp.cjs", to: "crane-mcp.cjs" });
+  const installer = config.nsis?.artifactName
+    ?.replace("${name}", "crane")
+    .replace("${version}", "1.2.3")
+    .replace("${ext}", "exe");
+  expect(installer).toBe(updateAssetName("1.2.3", true));
+});
+
+test("the Windows installer needs no administrator rights", () => {
+  expect(config.win?.target).toEqual([{ target: "nsis", arch: "x64" }]);
+  expect(config.nsis).toMatchObject({ oneClick: true, perMachine: false });
+});
+
+test("the Windows icon has every size Windows draws it at", () => {
+  const icon = readFileSync(join(root, "build/icon.ico"));
+  const count = icon.readUInt16LE(4);
+  // Each entry is 16 bytes and starts with the width, where 0 means 256.
+  const sizes = Array.from({ length: count }, (_, i) => icon.readUInt8(6 + 16 * i) || 256);
+  expect(sizes).toEqual([16, 20, 24, 32, 40, 48, 64, 128, 256]);
+});
+
 test("macOS bundle ships the Agent access command and its relay", () => {
   expect(config.mac?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp", to: "crane-mcp" });
   expect(config.mac?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp.cjs", to: "crane-mcp.cjs" });
-  expect(statSync(join(root, "resources/agent/crane-mcp")).mode & 0o111).toBe(0o111);
+  // Windows has no execute bit to check.
+  if (process.platform !== "win32") expect(statSync(join(root, "resources/agent/crane-mcp")).mode & 0o111).toBe(0o111);
 });

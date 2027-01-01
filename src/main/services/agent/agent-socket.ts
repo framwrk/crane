@@ -1,12 +1,30 @@
 import { type Server, type Socket, connect, createServer } from "net";
-import { chmodSync, lstatSync, mkdirSync, unlinkSync } from "fs";
+import { chmodSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import type { AgentHub } from "./agent-hub";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { dirname } from "path";
+import { isWindows } from "@shared/platform/platform.utils";
+import { randomBytes } from "crypto";
 
 /** macOS limits a Unix socket path to 104 bytes, the terminating NUL included. */
 export const MAX_SOCKET_PATH_BYTES = 103;
+const PIPE_PREFIX = "\\\\.\\pipe\\crane-agent-";
+
+/**
+ * Where to connect for the server behind `socketPath`. Windows has no socket
+ * files, so Crane listens on a named pipe and writes its name into a file at
+ * that path. Pipe names are visible to every user and anyone may claim a free
+ * one, so the name is random each time and only the file, inside this user's
+ * profile, says which pipe is Crane's. `resources/agent/crane-mcp.cjs` reads it
+ * the same way. Null when the file names no such pipe.
+ */
+export function agentAddress(socketPath: string): string | null {
+  if (!isWindows) return socketPath;
+  const pipe = readFileSync(socketPath, "utf8").trim();
+  return pipe.startsWith(PIPE_PREFIX) ? pipe : null;
+}
+
 /** More connections than this at once are refused. */
 export const MAX_AGENT_CONNECTIONS = 16;
 
@@ -54,8 +72,8 @@ function probe(path: string): Promise<boolean> {
 }
 
 /**
- * Serves MCP to agents over a Unix socket only this user can open. Each
- * connection is one agent with its own MCP server instance.
+ * Serves MCP to agents over a Unix socket only this user can open, or a named
+ * pipe on Windows. Each connection is one agent with its own MCP server instance.
  */
 export class AgentSocketServer {
   private server: Server | null = null;
@@ -71,7 +89,7 @@ export class AgentSocketServer {
   async start(): Promise<void> {
     if (this.server) return;
     const socketPath = this.options.socketPath();
-    if (Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
+    if (!isWindows && Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
       throw new Error(`The agent socket path is too long for macOS: ${socketPath}`);
     }
     const dir = dirname(socketPath);
@@ -90,19 +108,29 @@ export class AgentSocketServer {
       existing = null;
     }
     if (existing) {
-      if (!existing.isSocket()) throw new Error(`${socketPath} exists and isn't a socket.`);
-      if (await probe(socketPath)) throw new Error("Another copy of Crane is already serving agents.");
+      const address = existing.isSocket() || (isWindows && existing.isFile()) ? agentAddress(socketPath) : null;
+      if (!address) throw new Error(`${socketPath} exists and isn't a socket.`);
+      if (await probe(address)) throw new Error("Another copy of Crane is already serving agents.");
       unlinkSync(socketPath);
     }
 
+    const address = isWindows ? PIPE_PREFIX + randomBytes(16).toString("hex") : socketPath;
     const server = createServer((socket) => this.accept(socket));
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
-      server.listen(socketPath, () => {
+      server.listen(address, () => {
         server.off("error", reject);
         resolve();
       });
     });
+    if (isWindows) {
+      try {
+        writeFileSync(socketPath, address, { mode: 0o600 });
+      } catch (err) {
+        server.close();
+        throw err;
+      }
+    }
     // Only a socket this server bound is ever removed, never another Crane's.
     this.boundPath = socketPath;
     chmodSync(socketPath, 0o600);

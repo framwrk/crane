@@ -21,8 +21,8 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
 import { PART_SUFFIX } from "../src/shared/transfer/transfer.constants";
 import type { RecoveredEditsNotice } from "../src/shared/edit/edit.types";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
@@ -290,13 +290,36 @@ afterAll(() => {
 test("uploads saves made immediately as the external editor opens", async () => {
   const count = 50;
   onOpen = (localPath) => writeFileSync(localPath, "immediate edit");
+  // The usual upload timeout: 50 uploads at once can outlast the short one on a busy disk.
+  editSessions = relaunch({ saveDebounceMs: 250, pollIntervalMs: 20 });
 
-  for (let i = 0; i < count; i++) await editSessions.open(`s${i}`, REMOTE);
+  for (let i = 0; i < count; i++) {
+    // A file each: with one between them, a later open could download an earlier
+    // edit, and then saving the same text again would be no change to upload.
+    endpoint.files.set(`/notes-${i}.txt`, Buffer.from("original"));
+    await editSessions.open(`s${i}`, `/notes-${i}.txt`);
+  }
 
   await waitFor(() => events.length === count);
   expect(endpoint.uploads.map((data) => data.toString())).toEqual(Array<string>(count).fill("immediate edit"));
   expect(events).toHaveLength(count);
   expect(events.every((event) => event.kind === "uploaded")).toBe(true);
+});
+
+test.if(process.platform === "win32")("a remote name Windows cannot store opens inside its own folder", async () => {
+  for (const [name, local] of [
+    ["..\\..\\..\\evil.txt", ".._.._.._evil.txt"],
+    ["notes: draft?.txt", "notes_ draft_.txt"],
+  ]) {
+    const remote = `/srv/${name}`;
+    endpoint.files.set(remote, Buffer.from("original"));
+    onOpen = (path) => writeFileSync(path, `edited ${name}`);
+    const path = await editSessions.open(name, remote);
+    expect(basename(path)).toBe(local);
+    expect(dirname(dirname(path))).toBe(join(editedRoot(), "server.example"));
+    await waitFor(() => endpoint.files.get(remote)!.toString() === `edited ${name}`);
+  }
+  expect(readdirSync(userDataRoot).filter((name) => name.includes("evil"))).toEqual([]);
 });
 
 test("an unchanged file is not uploaded after opening", async () => {
@@ -541,23 +564,27 @@ test("a file that appears during cleanup restores the folder and keeps the entry
   expect(manifest().items[0]!.kept).toBe(true);
 });
 
-test("a document replaced at the final check restores the folder with the new bytes", async () => {
-  const localPath = await editSessions.open("s1", REMOTE);
-  const folder = dirname(localPath);
-  await editSessions.close(localPath);
-  const replacement = join(userDataRoot, "replacement.txt");
-  writeFileSync(replacement, "replaced bytes");
+// Windows refuses to replace the document while the check holds it open.
+test.skipIf(process.platform === "win32")(
+  "a document replaced at the final check restores the folder with the new bytes",
+  async () => {
+    const localPath = await editSessions.open("s1", REMOTE);
+    const folder = dirname(localPath);
+    await editSessions.close(localPath);
+    const replacement = join(userDataRoot, "replacement.txt");
+    writeFileSync(replacement, "replaced bytes");
 
-  const relaunched = relaunch({
-    afterQuarantineHash: (documentPath) => renameSync(replacement, documentPath),
-  });
-  const notice = await relaunched.recoveredNotice();
+    const relaunched = relaunch({
+      afterQuarantineHash: (documentPath) => renameSync(replacement, documentPath),
+    });
+    const notice = await relaunched.recoveredNotice();
 
-  expect(notice?.count).toBe(1);
-  expect(existsSync(folder)).toBe(true);
-  expect(readFileSync(localPath, "utf8")).toBe("replaced bytes");
-  expect(manifest().items[0]!.kept).toBe(true);
-});
+    expect(notice?.count).toBe(1);
+    expect(existsSync(folder)).toBe(true);
+    expect(readFileSync(localPath, "utf8")).toBe("replaced bytes");
+    expect(manifest().items[0]!.kept).toBe(true);
+  },
+);
 
 test("a document swapped before the final identity check restores the folder", async () => {
   const localPath = await editSessions.open("s1", REMOTE);
@@ -600,7 +627,7 @@ test("a symlinked Edit Cleanup root is left alone", async () => {
   const personal = join(outside, "Personal");
   mkdirSync(personal);
   writeFileSync(join(personal, "notes.txt"), "personal");
-  symlinkSync(outside, cleanupRoot());
+  symlinkSync(outside, cleanupRoot(), "junction");
 
   expect(await editSessions.recoveredNotice()).toBeNull();
   expect(readFileSync(leftover, "utf8")).toBe("outside");
@@ -1308,7 +1335,7 @@ test("a symlinked server directory outside the root is left alone", async () => 
   mkdirSync(outsideFolder, { recursive: true });
   writeFileSync(join(outsideFolder, "notes.txt"), "outside content");
   mkdirSync(editedRoot(), { recursive: true });
-  symlinkSync(outside, join(editedRoot(), "server.example"), "dir");
+  symlinkSync(outside, join(editedRoot(), "server.example"), "junction");
   writeManifest([
     {
       id: randomUUID(),

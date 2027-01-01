@@ -4,6 +4,7 @@ import {
   dismissToast,
   endConnection,
   getState,
+  goUp,
   initLiveRefresh,
   navigate,
   refresh,
@@ -82,6 +83,18 @@ function pendingListing(): {
   });
   return { resolve, reject };
 }
+
+test.if(process.platform === "win32")("go up from a Windows folder stops at the drive", async () => {
+  const { listings } = installWindow(async (path) => ({ path, entries: [], availBytes: null }));
+  setBackend("left", { kind: "local" });
+  await navigate("left", "C:/Users/crane");
+  for (let i = 0; i < 3; i++) {
+    goUp("left");
+    await wait(0);
+  }
+  expect(getState().panes.left.cwd).toBe("C:/");
+  expect(listings).toEqual(["C:/Users/crane", "C:/Users", "C:/"]);
+});
 
 test("disconnect discards a pending listing and clears loading", async () => {
   const pending = pendingListing();
