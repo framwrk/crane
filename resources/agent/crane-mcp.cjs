@@ -7,10 +7,15 @@ const os = require("os");
 const path = require("path");
 
 const isWindows = process.platform === "win32";
-const appData = isWindows
-  ? process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming")
-  : path.join(os.homedir(), "Library", "Application Support");
-const socketPath = process.env.CRANE_AGENT_SOCKET || path.join(appData, "Crane", "agent", "crane.sock");
+
+function appDataFolder() {
+  if (isWindows) return process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+  // XDG_CONFIG_HOME isn't read: an agent may not have it. When it moves Crane's data, Crane sets CRANE_AGENT_SOCKET.
+  if (process.platform === "linux") return path.join(os.homedir(), ".config");
+  return path.join(os.homedir(), "Library", "Application Support");
+}
+
+const socketPath = process.env.CRANE_AGENT_SOCKET || path.join(appDataFolder(), "Crane", "agent", "crane.sock");
 
 const NOT_RUNNING = "Crane isn't running, or Agent access is off. Open Crane and turn on Settings → Agent access.";
 

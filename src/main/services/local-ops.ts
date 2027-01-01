@@ -1,7 +1,7 @@
 import { basename, dirname, join } from "path";
+import { isLinux, isWindows } from "@shared/platform/platform.utils";
 import { execFile } from "node:child_process";
 import { promises as fs } from "fs";
-import { isWindows } from "@shared/platform/platform.utils";
 import { localPath } from "@shared/path/path.utils";
 import { rename } from "./local-rename";
 import { shell } from "electron";
@@ -79,9 +79,9 @@ export async function openWithDefault(p: string): Promise<void> {
   if (err) throw new Error(err);
 }
 
-function diskutil(...args: string[]): Promise<void> {
+function run(file: string, ...args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    execFile("/usr/sbin/diskutil", args, (error, _stdout, stderr) => {
+    execFile(file, args, (error, _stdout, stderr) => {
       if (error) reject(new Error(stderr.trim() || error.message));
       else resolve();
     });
@@ -91,7 +91,7 @@ function diskutil(...args: string[]): Promise<void> {
 /**
  * Eject a mounted volume. The renderer supplies the path, so it must match a
  * currently mounted, non-boot volume; "/" and arbitrary paths never reach
- * diskutil.
+ * the commands below.
  */
 export async function ejectVolume(mountPath: string): Promise<void> {
   const volume = isWindows ? undefined : (await volumes()).find((v) => v.path === mountPath);
@@ -102,13 +102,22 @@ export async function ejectVolume(mountPath: string): Promise<void> {
     err.code = "EINVAL";
     throw err;
   }
+  const [eject, unmount] = isLinux
+    ? [
+        ["gio", "mount", "--eject", mountPath],
+        ["umount", mountPath],
+      ]
+    : [
+        ["/usr/sbin/diskutil", "eject", mountPath],
+        ["/usr/sbin/diskutil", "unmount", mountPath],
+      ];
   try {
-    await diskutil("eject", mountPath);
+    await run(eject[0], ...eject.slice(1));
   } catch (err) {
     try {
       // Network shares and disk images have no ejectable device; unmounting is
-      // the Finder equivalent for them. Busy volumes fail both ways.
-      await diskutil("unmount", mountPath);
+      // the file manager's equivalent for them. Busy volumes fail both ways.
+      await run(unmount[0], ...unmount.slice(1));
     } catch {
       throw new Error(`Could not eject "${volume.name}": ${(err as Error).message}`);
     }

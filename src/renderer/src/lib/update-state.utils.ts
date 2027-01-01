@@ -113,6 +113,28 @@ export function versionLabel(info: Pick<UpdateInfo, "version" | "prerelease">): 
 }
 
 /**
+ * What applying the update does, for the texts about it. An AppImage replaces
+ * itself and opens again; every other file is an installer.
+ */
+export function updateApplyText(
+  info: Pick<UpdateInfo, "downloadUrl">,
+  activeTransfers = false,
+): { action: string; failed: string; busy: string } {
+  if (info.downloadUrl?.endsWith(".AppImage")) {
+    return {
+      action: activeTransfers ? "cancel active transfers and restart Crane" : "restart Crane",
+      failed: "Couldn't install the update",
+      busy: "Restarting Crane…",
+    };
+  }
+  return {
+    action: `${activeTransfers ? "cancel active transfers, " : ""}close Crane and open the installer`,
+    failed: "Couldn't open the installer",
+    busy: "Opening the installer…",
+  };
+}
+
+/**
  * Live-region text for a status transition, or null to keep the previous
  * text. A starting check clears the region so a repeated identical result is
  * announced again; a failed check is left to the toast's own role=status.
@@ -206,12 +228,8 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
         icon: "apply",
         tone: "ready",
         label: state.error
-          ? `Couldn't open the installer: ${state.error}. Click to try again.`
-          : `Crane ${versionLabel(state.info)} is ready. Click to ${
-              context.activeTransfers
-                ? "cancel active transfers, close Crane and open the installer."
-                : "close Crane and open the installer."
-            }`,
+          ? `${updateApplyText(state.info).failed}: ${state.error}. Click to try again.`
+          : `Crane ${versionLabel(state.info)} is ready. Click to ${updateApplyText(state.info, context.activeTransfers).action}.`,
         ariaDisabled: false,
         spinning: false,
         ring: null,
@@ -231,7 +249,7 @@ export function updateButtonView(state: UpdateUiState, context: { activeTransfer
       return {
         icon: "apply",
         tone: "installing",
-        label: "Opening the installer…",
+        label: updateApplyText(state.info).busy,
         ariaDisabled: true,
         spinning: false,
         ring: null,

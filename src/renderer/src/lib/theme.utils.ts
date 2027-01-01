@@ -8,6 +8,7 @@ import {
   normalizeAccent,
 } from "@shared/appearance/appearance.utils";
 import { getPreferences, loadPreferences, onPreferencesChange } from "@/store/preferences.store";
+import { isLinux } from "@shared/platform/platform.utils";
 
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 const FALLBACK_ACCENT = "#0A84FF";
@@ -25,7 +26,9 @@ function apply(): void {
 }
 
 function applyGlass(): void {
-  const { glassEnabled, glassStrength, glassColor } = getPreferences();
+  const { glassStrength, glassColor } = getPreferences();
+  // Linux has no native glass to show through the page.
+  const glassEnabled = getPreferences().glassEnabled && !isLinux;
   const theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
   const committedMaterial: GlassMaterial = glassColor > 0 ? "menu" : "sidebar";
   const mapping = glassMapping({

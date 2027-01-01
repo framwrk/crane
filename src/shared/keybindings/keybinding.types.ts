@@ -32,8 +32,8 @@ export interface KeybindingCommand {
   title: string;
   /** The one default shortcut; unbound commands use null overrides. */
   defaultKey: string;
-  /** The default on Windows, where it differs from the same key with Ctrl. */
-  windowsKey?: string;
+  /** The default on Windows and Linux, where it differs from the same key with Ctrl. */
+  pcKey?: string;
   scope: Exclude<CommandScope, "fixed">;
 }
 

@@ -53,6 +53,15 @@ win:
     # Agent access: the relay agents start with Crane's own binary.
     - from: resources/agent/crane-mcp.cjs
       to: crane-mcp.cjs
+linux:
+  # The updater looks for these exact names in a release.
+  artifactName: ${name}-${version}.${ext}
+  extraResources:
+    # Agent access: the stdio command agents run, and the relay it starts.
+    - from: resources/agent/crane-mcp
+      to: crane-mcp
+    - from: resources/agent/crane-mcp.cjs
+      to: crane-mcp.cjs
 nsis:
   # Installs for the current user without administrator rights, so an update
   # never stops at a Windows permission prompt.

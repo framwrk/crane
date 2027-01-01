@@ -41,7 +41,7 @@ import {
   useAppState,
 } from "@/store/pane.store";
 import { favoriteContextMenu, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
-import { isWindows, platform } from "@shared/platform/platform.utils";
+import { isMac, isWindows, platform } from "@shared/platform/platform.utils";
 import { openNewLocalPane, openSidebarLocation } from "@/store/local-pane.store";
 import { useRef, useState } from "react";
 import type { Bookmark } from "@shared/bookmark/bookmark.types";
@@ -136,7 +136,8 @@ async function localContextMenu(options: {
   // Listed while a connection opens (greyed out, like the toolbar and File
   // item); omitted only when a second Local pane has no slot.
   if (options.showOpenLocal) items.push({ id: "open", label: "Open in New Pane", enabled: options.canOpenLocal });
-  if (options.volume && !options.volume.isRoot && !isWindows) {
+  // A Mac ejects any volume. On Linux, drives the system mounts itself need an administrator.
+  if (options.volume && !options.volume.isRoot && (isMac || (options.volume.removable && !isWindows))) {
     if (items.length > 0) items.push({ type: "separator" });
     items.push({ id: "eject", label: "Eject" });
   }
@@ -463,7 +464,7 @@ export function Sidebar(): React.JSX.Element {
             {app.volumes.map((v) => (
               <SidebarItem
                 key={v.path}
-                icon={v.isRoot || (isWindows && !v.removable) ? HardDrive : Usb}
+                icon={v.isRoot || (!isMac && !v.removable) ? HardDrive : Usb}
                 label={v.name}
                 path={v.path}
                 currentPath={currentPath}

@@ -90,7 +90,7 @@ import { activateUpdateButton, useUpdateState } from "@/store/update.store";
 import { clearGlassDraft, setGlassDraft } from "@/lib/theme.utils";
 import { displayParts, eventToKey, findConflict, formatKey, validateKey } from "@shared/keybindings/keybinding.utils";
 import { findRelease, parseReleaseNotes } from "@shared/changelog/changelog.utils";
-import { hasPrimaryModifier, isWindows, platform } from "@shared/platform/platform.utils";
+import { hasPrimaryModifier, isLinux, isWindows, platform, usesPcKeys } from "@shared/platform/platform.utils";
 import { isKeybindingRecorderOpen, setKeybindingRecording, useKeybindings } from "@/store/keybinding.store";
 import { loadPreferences, savePreferences, useLoadedPreferences } from "@/store/preferences.store";
 import { removeFavorite, reorderFavorites, requestFavoriteConnection } from "@/store/favorite.store";
@@ -100,6 +100,7 @@ import {
   speedLimitFromDisplayValue,
   speedLimitStep,
 } from "@/lib/transfer-speed-limit.utils";
+import { updateApplyText, versionLabel } from "@/lib/update-state.utils";
 import { APPEARANCE_SETTINGS_KEYWORDS } from "@/lib/settings-search.constants";
 import type { AgentSetup } from "@shared/agent/agent.types";
 import type { AppInfo } from "@shared/app/app.types";
@@ -125,7 +126,6 @@ import { glassPlateFor } from "@/lib/glass-plates";
 import { matchesSettingsSearch } from "@/lib/settings-search.utils";
 import { restoreSettingsOpener } from "@/lib/settings-focus.utils";
 import { useAgentState } from "@/store/agent.store";
-import { versionLabel } from "@/lib/update-state.utils";
 
 type TabId =
   | "general"
@@ -920,7 +920,7 @@ function DensityPreview({ density }: { density: RowDensity }): React.JSX.Element
 }
 
 function PathPreview({ icons }: { icons: boolean }): React.JSX.Element {
-  const segments = [isWindows ? "Local Disk (C:)" : "Macintosh HD", "Users", "Shared", "Projects"];
+  const segments = [platform.systemDrive, ...(isLinux ? ["home", "shared"] : ["Users", "Shared"]), "Projects"];
   return (
     <div
       aria-hidden="true"
@@ -1358,7 +1358,7 @@ function GlassPreview({
           <div className="text-text-secondary mt-1.5 mb-0.5 px-1 text-[8px] font-semibold">Devices</div>
           <div className="flex h-4 items-center gap-1 rounded-[4px] px-1">
             <HardDrive className="size-[9px] shrink-0 text-[var(--text-secondary)]" />
-            <span className="truncate">{isWindows ? "Local Disk (C:)" : "Macintosh HD"}</span>
+            <span className="truncate">{platform.systemDrive}</span>
           </div>
           <div className="text-text-secondary mt-1.5 mb-0.5 px-1 text-[8px] font-semibold">Favorites</div>
           {["Staging — web-01", "Production site"].map((item, index) => (
@@ -1528,7 +1528,11 @@ function AppearancePanel({
         <Row
           label="Row density"
           labelId="pref-row-density-label"
-          description={`Compact matches ${platform.fileManager}’s ${isWindows ? "compact view" : "default density"}; comfortable adds breathing room to every row.`}
+          description={`${
+            isLinux
+              ? "Compact fits more rows"
+              : `Compact matches ${platform.fileManager}’s ${isWindows ? "compact view" : "default density"}`
+          }; comfortable adds breathing room to every row.`}
           separated
         >
           <Segmented
@@ -1562,91 +1566,94 @@ function AppearancePanel({
           />
         </Row>
       </Section>
-      <Section
-        title="Window"
-        footnote="Glass shows while Crane is the front window. Panes, dialogs and the transfer panel stay solid."
-      >
-        <Row
-          label="Liquid Glass"
-          description="Lets the desktop show through the sidebar and toolbar."
-          htmlFor="pref-liquid-glass"
+      {/* Linux has no native glass for these to change. */}
+      {!isLinux && (
+        <Section
+          title="Window"
+          footnote="Glass shows while Crane is the front window. Panes, dialogs and the transfer panel stay solid."
         >
-          <SettingsSwitch
-            id="pref-liquid-glass"
-            aria-describedby="pref-liquid-glass-desc"
-            checked={prefs.glassEnabled}
-            disabled={reducedTransparency}
-            onCheckedChange={(checked) => save({ glassEnabled: checked })}
-          />
-        </Row>
-        <GlassPreview
-          theme={theme}
-          material={material}
-          systemVersion={systemVersion}
-        />
-        <div className="px-3 pb-2">
-          <GlassSlider
-            label="Strength"
-            id="pref-liquid-glass-strength"
-            value={strength}
-            savedValue={prefs.glassStrength}
-            defaultValue={50}
-            ticks={[0, 25, 50, 75, 100]}
-            disabled={glassDisabled}
-            valueText={(value) => (value === 50 ? "Default" : value < 50 ? `More solid, ${value}%` : `More glass, ${value}%`)}
-            leftCap={
-              <GlassCapButton
-                side="left"
-                label="More solid"
-              />
-            }
-            rightCap={
-              <GlassCapButton
-                side="right"
-                label="More glass"
-              />
-            }
-            onInput={changeStrength}
-            onCommit={commitStrength}
-          />
-          <GlassSlider
-            label="Color"
-            id="pref-liquid-glass-color"
-            value={color}
-            savedValue={prefs.glassColor}
-            defaultValue={0}
-            ticks={[0, 50, 100]}
-            disabled={glassDisabled}
-            valueText={(value) => (value === 0 ? "Default" : `More color, ${value}%`)}
-            leftCap={
-              <ColorCapButton
-                side="left"
-                label="Less color"
-              />
-            }
-            rightCap={
-              <ColorCapButton
-                side="right"
-                label="More color"
-              />
-            }
-            onInput={changeColor}
-            onCommit={commitColor}
-          />
-        </div>
-        {reducedTransparency && (
-          <div className="mx-3 mb-3 flex items-start gap-2 rounded-[8px] bg-[var(--fill)] px-2.5 py-2 text-[12px] leading-4">
-            <Info
-              className="mt-0.5 size-3 shrink-0"
-              strokeWidth={1.75}
+          <Row
+            label="Liquid Glass"
+            description="Lets the desktop show through the sidebar and toolbar."
+            htmlFor="pref-liquid-glass"
+          >
+            <SettingsSwitch
+              id="pref-liquid-glass"
+              aria-describedby="pref-liquid-glass-desc"
+              checked={prefs.glassEnabled}
+              disabled={reducedTransparency}
+              onCheckedChange={(checked) => save({ glassEnabled: checked })}
             />
-            <p className="text-text-secondary">
-              <span className="text-text font-medium">Reduce transparency</span> is on in System Settings › Accessibility ›
-              Display, so Crane uses solid backgrounds.
-            </p>
+          </Row>
+          <GlassPreview
+            theme={theme}
+            material={material}
+            systemVersion={systemVersion}
+          />
+          <div className="px-3 pb-2">
+            <GlassSlider
+              label="Strength"
+              id="pref-liquid-glass-strength"
+              value={strength}
+              savedValue={prefs.glassStrength}
+              defaultValue={50}
+              ticks={[0, 25, 50, 75, 100]}
+              disabled={glassDisabled}
+              valueText={(value) => (value === 50 ? "Default" : value < 50 ? `More solid, ${value}%` : `More glass, ${value}%`)}
+              leftCap={
+                <GlassCapButton
+                  side="left"
+                  label="More solid"
+                />
+              }
+              rightCap={
+                <GlassCapButton
+                  side="right"
+                  label="More glass"
+                />
+              }
+              onInput={changeStrength}
+              onCommit={commitStrength}
+            />
+            <GlassSlider
+              label="Color"
+              id="pref-liquid-glass-color"
+              value={color}
+              savedValue={prefs.glassColor}
+              defaultValue={0}
+              ticks={[0, 50, 100]}
+              disabled={glassDisabled}
+              valueText={(value) => (value === 0 ? "Default" : `More color, ${value}%`)}
+              leftCap={
+                <ColorCapButton
+                  side="left"
+                  label="Less color"
+                />
+              }
+              rightCap={
+                <ColorCapButton
+                  side="right"
+                  label="More color"
+                />
+              }
+              onInput={changeColor}
+              onCommit={commitColor}
+            />
           </div>
-        )}
-      </Section>
+          {reducedTransparency && (
+            <div className="mx-3 mb-3 flex items-start gap-2 rounded-[8px] bg-[var(--fill)] px-2.5 py-2 text-[12px] leading-4">
+              <Info
+                className="mt-0.5 size-3 shrink-0"
+                strokeWidth={1.75}
+              />
+              <p className="text-text-secondary">
+                <span className="text-text font-medium">Reduce transparency</span> is on in System Settings › Accessibility ›
+                Display, so Crane uses solid backgrounds.
+              </p>
+            </div>
+          )}
+        </Section>
+      )}
       <Section title="Path bar">
         <Row
           label="Show folder icons in path"
@@ -3037,7 +3044,7 @@ function KeyChips({ keys }: { keys: string[] }): React.JSX.Element {
 
 function modifierPreview(event: KeyboardEvent): string | null {
   const parts: string[] = [];
-  if (isWindows) {
+  if (usesPcKeys) {
     if (event.ctrlKey) parts.push("Ctrl");
     if (event.altKey) parts.push("Alt");
     if (event.shiftKey) parts.push("Shift");
@@ -3882,11 +3889,11 @@ export function SettingsDialog(): React.JSX.Element {
                   : `Downloading ${formatBytes(update.received)}…`
                 : update.status === "ready"
                   ? updateError
-                    ? `Couldn’t open the installer: ${updateError}. Try again.`
-                    : `Crane ${versionLabel(update.info)} is downloaded. Click Install Update to open the installer and quit Crane.`
+                    ? `${updateApplyText(update.info).failed}: ${updateError}. Try again.`
+                    : `Crane ${versionLabel(update.info)} is downloaded. Click Install Update to ${updateApplyText(update.info).action}.`
                   : update.status === "countdown"
                     ? `Closing Crane in ${update.secondsLeft}s. Click Cancel to stop.`
-                    : "Opening the installer…";
+                    : updateApplyText(update.info).busy;
 
   const updateAction =
     update.status === "checking"

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { parseNobrowseVolumes } from "../src/main/services/local-fs";
+import { homeDir, knownFolders, parseNobrowseVolumes } from "../src/main/services/local-fs";
+import { localPath } from "../src/shared/path/path.utils";
+import { platform } from "../src/shared/platform/platform.utils";
 
 const MOUNT_OUTPUT = `/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)
 devfs on /dev (devfs, local, nobrowse)
@@ -23,5 +25,21 @@ describe("parseNobrowseVolumes", () => {
   test("treats an empty or unavailable mount table as hiding nothing", () => {
     expect(parseNobrowseVolumes("").size).toBe(0);
     expect(parseNobrowseVolumes("garbage without a mount point").size).toBe(0);
+  });
+});
+
+describe("knownFolders", () => {
+  test("uses the place the system gives, unless that is the home folder itself or nothing", () => {
+    const moved = localPath.join(homeDir(), "Dokumente");
+    const answers: Record<string, string> = { documents: moved, downloads: homeDir(), music: "" };
+    const folders = knownFolders((folder) => {
+      const answer = answers[folder];
+      if (answer === undefined) throw new Error("unknown folder");
+      return answer;
+    });
+    expect(folders.documents).toBe(moved);
+    expect(folders.downloads).toBe(localPath.join(homeDir(), "Downloads"));
+    expect(folders.music).toBe(localPath.join(homeDir(), "Music"));
+    expect(folders.movies).toBe(localPath.join(homeDir(), platform.moviesFolder));
   });
 });

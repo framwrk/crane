@@ -8,16 +8,16 @@ import {
   LOCKED_KEYS,
   MODIFIER_ALIASES,
   MODIFIER_LABELS,
+  PC_LABELS,
+  PC_RESERVED_KEYS,
   RESERVED_KEYS,
   SPECIAL_KEYS,
   SUPPORTED_KEYS,
-  WINDOWS_LABELS,
-  WINDOWS_RESERVED_KEYS,
   defaultBindings,
   defaultKeyOf,
 } from "./keybinding.constants";
 import type { CommandBindings, CommandId, KeyIssue, KeybindingIssue } from "./keybinding.types";
-import { isWindows } from "../platform/platform.utils";
+import { usesPcKeys } from "../platform/platform.utils";
 
 const MODIFIER_ORDER = ["cmd", "ctrl", "alt", "shift"] as const;
 /** Display order follows macOS menus; stored keys keep the canonical order above. */
@@ -35,9 +35,9 @@ function titleOf(id: CommandId): string {
 
 /**
  * Normalize aliases, modifier order, and case. Null when unparseable. Windows
- * has one main modifier, so `ctrl` reads as `cmd` there.
+ * and Linux have one main modifier, so `ctrl` reads as `cmd` there.
  */
-export function parseKey(input: string, windows = isWindows): string | null {
+export function parseKey(input: string, pcKeys = usesPcKeys): string | null {
   if (typeof input !== "string") return null;
   const tokens = input
     .trim()
@@ -49,7 +49,7 @@ export function parseKey(input: string, windows = isWindows): string | null {
   const modifiers = new Set<string>();
   for (const token of tokens.slice(0, -1)) {
     const alias = MODIFIER_ALIASES[token];
-    const modifier = windows && alias === "ctrl" ? "cmd" : alias;
+    const modifier = pcKeys && alias === "ctrl" ? "cmd" : alias;
     if (!modifier || modifiers.has(modifier)) return null;
     modifiers.add(modifier);
   }
@@ -61,13 +61,13 @@ export function parseKey(input: string, windows = isWindows): string | null {
   return [...MODIFIER_ORDER.filter((modifier) => modifiers.has(modifier)), key].join("+");
 }
 
-export function displayParts(key: string, windows = isWindows): string[] {
+export function displayParts(key: string, pcKeys = usesPcKeys): string[] {
   const parts = key.split("+");
   const base = parts[parts.length - 1];
   const modifiers = parts.slice(0, -1);
-  if (windows) {
+  if (pcKeys) {
     return [...MODIFIER_ORDER.filter((modifier) => modifiers.includes(modifier)), base].map(
-      (part) => WINDOWS_LABELS[part] ?? KEY_LABELS[part] ?? part.toUpperCase(),
+      (part) => PC_LABELS[part] ?? KEY_LABELS[part] ?? part.toUpperCase(),
     );
   }
   const ordered = [
@@ -77,13 +77,13 @@ export function displayParts(key: string, windows = isWindows): string[] {
   return [...ordered, base].map((part) => MODIFIER_LABELS[part] ?? KEY_LABELS[part] ?? part.toUpperCase());
 }
 
-export function formatKey(key: string, windows = isWindows): string {
-  return displayParts(key, windows).join(windows ? "+" : "");
+export function formatKey(key: string, pcKeys = usesPcKeys): string {
+  return displayParts(key, pcKeys).join(pcKeys ? "+" : "");
 }
 
 /** Why one key cannot be used, or null when it can. */
-export function validateKey(key: string, options: { allowEscape: boolean }, windows = isWindows): KeyIssue | null {
-  const canonical = parseKey(key, windows);
+export function validateKey(key: string, options: { allowEscape: boolean }, pcKeys = usesPcKeys): KeyIssue | null {
+  const canonical = parseKey(key, pcKeys);
   if (canonical === null) {
     return { code: "unsupported", message: "That key isn’t supported" };
   }
@@ -97,14 +97,14 @@ export function validateKey(key: string, options: { allowEscape: boolean }, wind
   if (LOCKED_KEYS.has(canonical)) {
     return { code: "locked", message: "This key is fixed by Crane" };
   }
-  if ((windows ? WINDOWS_RESERVED_KEYS : RESERVED_KEYS).has(canonical)) {
-    return { code: "reserved", message: `${formatKey(canonical, windows)} is reserved` };
+  if ((pcKeys ? PC_RESERVED_KEYS : RESERVED_KEYS).has(canonical)) {
+    return { code: "reserved", message: `${formatKey(canonical, pcKeys)} is reserved` };
   }
   if (
     !SPECIAL_KEYS.has(base) &&
     !modifiers.some((modifier) => modifier === "cmd" || modifier === "ctrl" || modifier === "alt")
   ) {
-    return { code: "needsModifier", message: windows ? "Add Ctrl or Alt to letter keys" : "Add ⌘, ⌃, or ⌥ to letter keys" };
+    return { code: "needsModifier", message: pcKeys ? "Add Ctrl or Alt to letter keys" : "Add ⌘, ⌃, or ⌥ to letter keys" };
   }
   return null;
 }
@@ -116,7 +116,7 @@ export function validateKey(key: string, options: { allowEscape: boolean }, wind
  */
 export function resolveBindings(
   overrides: unknown,
-  windows = isWindows,
+  pcKeys = usesPcKeys,
 ): {
   effective: CommandBindings;
   overrides: Partial<CommandBindings>;
@@ -147,12 +147,12 @@ export function resolveBindings(
       continue;
     }
 
-    const parsed = parseKey(value, windows);
+    const parsed = parseKey(value, pcKeys);
     if (parsed === null) {
       issues.push({ code: "invalidKey", command: command.id, message: `${value}: that key isn’t supported` });
       continue;
     }
-    const issue = validateKey(parsed, { allowEscape: true }, windows);
+    const issue = validateKey(parsed, { allowEscape: true }, pcKeys);
     if (issue !== null) {
       issues.push({ code: "invalidKey", command: command.id, key: parsed, message: `${value}: ${issue.message}` });
       continue;
@@ -160,7 +160,7 @@ export function resolveBindings(
     sanitized[command.id] = parsed;
   }
 
-  const effective = defaultBindings(windows);
+  const effective = defaultBindings(pcKeys);
   for (const command of KEYBINDING_COMMANDS) {
     if (Object.prototype.hasOwnProperty.call(sanitized, command.id)) {
       effective[command.id] = sanitized[command.id]!;
@@ -177,7 +177,7 @@ export function resolveBindings(
         code: "conflict",
         command: command.id,
         key,
-        message: `${windows ? formatKey(key, windows) : key} is already used by ${titleOf(owner)}`,
+        message: `${pcKeys ? formatKey(key, pcKeys) : key} is already used by ${titleOf(owner)}`,
       });
       effective[command.id] = null;
       continue;
@@ -205,25 +205,26 @@ export function findConflict(effective: CommandBindings, commandId: CommandId, k
 export function closeWindowAccelerator(
   effective: CommandBindings,
   recording: boolean,
-  windows = isWindows,
+  pcKeys = usesPcKeys,
 ): string | undefined {
   if (recording) return undefined;
-  return Object.values(effective).includes("cmd+w") ? undefined : toAccelerator("cmd+w", windows);
+  return Object.values(effective).includes("cmd+w") ? undefined : toAccelerator("cmd+w", pcKeys);
 }
 
 /**
  * Canonical key for a keyboard event, or null for modifiers/unsupported codes.
- * Combinations with the Windows key belong to Windows, so they are never ours.
+ * Combinations with the Windows (or Super) key belong to the system, so they are
+ * never ours.
  */
 export function eventToKey(
   event: { code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean },
-  windows = isWindows,
+  pcKeys = usesPcKeys,
 ): string | null {
   const key = CODE_KEYS[event.code];
-  if (!key || (windows && event.metaKey)) return null;
+  if (!key || (pcKeys && event.metaKey)) return null;
   const modifiers: string[] = [];
-  if (windows ? event.ctrlKey : event.metaKey) modifiers.push("cmd");
-  if (!windows && event.ctrlKey) modifiers.push("ctrl");
+  if (pcKeys ? event.ctrlKey : event.metaKey) modifiers.push("cmd");
+  if (!pcKeys && event.ctrlKey) modifiers.push("ctrl");
   if (event.altKey) modifiers.push("alt");
   if (event.shiftKey) modifiers.push("shift");
   return [...modifiers, key].join("+");
@@ -250,11 +251,11 @@ const ACCELERATOR_MODIFIERS: Record<string, string> = {
 };
 
 /** Electron accelerator string for a canonical key. */
-export function toAccelerator(key: string, windows = isWindows): string {
+export function toAccelerator(key: string, pcKeys = usesPcKeys): string {
   return key
     .split("+")
     .map((part) => {
-      if (windows && part === "cmd") return "Ctrl";
+      if (pcKeys && part === "cmd") return "Ctrl";
       if (ACCELERATOR_MODIFIERS[part]) return ACCELERATOR_MODIFIERS[part];
       if (ACCELERATOR_KEYS[part]) return ACCELERATOR_KEYS[part];
       if (part.length === 1) return part.toUpperCase();
@@ -265,15 +266,15 @@ export function toAccelerator(key: string, windows = isWindows): string {
 
 /**
  * The whole keybindings.json file: registry order, 2-space JSON, trailing
- * newline. People edit it by hand, so Windows keys are written as `ctrl`.
+ * newline. People edit it by hand, so Windows and Linux keys are written as `ctrl`.
  */
-export function serializeOverrides(overrides: Partial<CommandBindings>, windows = isWindows): string {
+export function serializeOverrides(overrides: Partial<CommandBindings>, pcKeys = usesPcKeys): string {
   const ordered: Partial<CommandBindings> = {};
   for (const command of KEYBINDING_COMMANDS) {
     const key = overrides[command.id];
     if (key === undefined) continue;
-    if (key === defaultKeyOf(command, windows)) continue;
-    ordered[command.id] = windows && key !== null ? key.replace(/^cmd\+/, "ctrl+") : key;
+    if (key === defaultKeyOf(command, pcKeys)) continue;
+    ordered[command.id] = pcKeys && key !== null ? key.replace(/^cmd\+/, "ctrl+") : key;
   }
   return `${JSON.stringify(ordered, null, 2)}\n`;
 }

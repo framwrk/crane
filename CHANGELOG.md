@@ -23,6 +23,12 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 - Windows: closing the window quits Crane, and opening Crane again brings its window forward instead of starting a second copy.
 - Windows: Agent access works.
 - Windows: updates download the Windows installer, and it starts once Crane has quit.
+- Linux: closing the window quits Crane, and opening Crane again brings its window forward instead of starting a second copy on the same data.
+- Linux: menus and shortcuts use Ctrl and the usual PC keys, such as F2 to rename and Delete to move to the Trash. In the terminal, Ctrl+Shift+C copies and Ctrl+Shift+V pastes, so Ctrl+C still stops the running command.
+- Linux: the sidebar shows File System, your Videos folder, and the drives you plug in, and finds folders with translated names. You can eject drives that you plug in.
+- Linux: updates look for the AppImage or the .deb, whichever you have, instead of the macOS disk image. An AppImage is replaced in place and opens again.
+- Linux: Agent access works, including from an AppImage.
+- Linux: the window no longer shows stray pixels where macOS draws glass. Settings leaves out the glass options there.
 
 ## [0.20.0] - 2026-12-31
 

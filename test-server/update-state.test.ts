@@ -228,6 +228,20 @@ describe("updateButtonView", () => {
     });
   });
 
+  test("an AppImage update restarts Crane and never mentions an installer", () => {
+    const appImage = {
+      ...info(),
+      downloadUrl: "https://github.com/framwrk/crane/releases/download/v0.12.0/crane-0.12.0.AppImage",
+    };
+    const label = (state: UpdateUiState, activeTransfers = false): string => updateButtonView(state, { activeTransfers }).label;
+    expect(label({ status: "ready", info: appImage })).toEndWith("is ready. Click to restart Crane.");
+    expect(label({ status: "ready", info: appImage }, true)).toEndWith("Click to cancel active transfers and restart Crane.");
+    expect(label({ status: "ready", info: appImage, error: "no space left" })).toStartWith(
+      "Couldn't install the update: no space",
+    );
+    expect(label({ status: "installing", info: appImage })).toBe("Restarting Crane…");
+  });
+
   test("prerelease versions are labelled beta in actionable states", () => {
     const beta = { ...info(), prerelease: true };
     expect(updateButtonView({ status: "available", info: beta }, context).label).toContain("Crane 0.12.0 (beta) is available");

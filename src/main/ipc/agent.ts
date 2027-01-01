@@ -2,13 +2,17 @@ import * as bookmarks from "../services/bookmark-store.service";
 import * as favorites from "../services/favorite-store.service";
 import type { AgentPromptAnswer, AgentSetup, AgentStatus, PaneReport } from "@shared/agent/agent.types";
 import { BrowserWindow, app } from "electron";
+import { agentSetupFor, appImageRelay } from "../services/agent/agent-setup";
+import { chmod, mkdtemp, rm, stat, writeFile } from "fs/promises";
+import { dirname, join } from "path";
 import { enqueueCopy, onTransferSettled, transferQueue } from "./transfer";
 import { folderSizes, onSessionStatus, remoteFiles, sessionManager } from "./sftp";
-import { mkdtemp, rm, stat, writeFile } from "fs/promises";
+import { homedir, tmpdir } from "os";
+import { isLinux, isWindows } from "@shared/platform/platform.utils";
 import { AgentHub } from "../services/agent/agent-hub";
 import { AgentPrompter } from "../services/agent/agent-prompter";
 import { AgentSocketServer } from "../services/agent/agent-socket";
-import { agentSetupFor } from "../services/agent/agent-setup";
+import { appImagePath } from "../services/linux-package";
 import { broadcast } from "../utils/broadcast";
 import { directoryComparisons } from "./comparison";
 import { favoriteMatchesProfile } from "@shared/favorite/favorite.utils";
@@ -16,12 +20,9 @@ import { favoriteProfile } from "./favorite";
 import { getPreferences } from "../services/prefs-store";
 import { handle } from "./handle";
 import { ipcContract } from "@shared/ipc/ipc-contract";
-import { isWindows } from "@shared/platform/platform.utils";
-import { join } from "path";
 import { localPath } from "@shared/path/path.utils";
 import { log } from "../services/logger";
 import { registerAgentTools } from "../services/agent/agent-tools";
-import { tmpdir } from "os";
 
 /** Where the socket lives: a folder only this user can open, inside Crane's data folder. */
 export function agentSocketPath(): string {
@@ -30,7 +31,12 @@ export function agentSocketPath(): string {
 
 /** Where the relay looks when CRANE_AGENT_SOCKET isn't set. */
 function defaultSocketPath(): string {
-  return join(app.getPath("appData"), "Crane", "agent", "crane.sock");
+  return join(isLinux ? join(homedir(), ".config") : app.getPath("appData"), "Crane", "agent", "crane.sock");
+}
+
+/** The command agents run when Crane is an AppImage, next to the socket. */
+function appImageRelayPath(): string {
+  return join(dirname(agentSocketPath()), "crane-mcp");
 }
 
 let changeQueued = false;
@@ -207,6 +213,10 @@ export async function syncAgentAccess(): Promise<void> {
       startError = undefined;
       sweepTimer ??= setInterval(() => agentHub.sweepIdle(), 60_000);
       sweepTimer.unref?.();
+      if (appImagePath()) {
+        await writeFile(appImageRelayPath(), appImageRelay(join(process.resourcesPath, "crane-mcp")));
+        await chmod(appImageRelayPath(), 0o700);
+      }
     } catch (err) {
       startError = err instanceof Error ? err.message : String(err);
       log("agent", `Agent access couldn't start: ${startError}`);
@@ -230,12 +240,12 @@ export function stopAgentAccess(): Promise<void> {
 export function agentSetup(): AgentSetup {
   const packaged = app.isPackaged;
   const relay = packaged ? process.resourcesPath : join(app.getAppPath(), "resources", "agent");
-  // The packaged Mac app ships a script that starts the relay; Windows agents
-  // can only start a program, so there and in development Crane runs it as Node.
+  // The packaged Mac and Linux apps ship a script that starts the relay; Windows
+  // agents can only start a program, so there and in development Crane runs it as Node.
   const wrapped = packaged && !isWindows;
   const socketPath = agentSocketPath();
   return agentSetupFor({
-    command: wrapped ? join(relay, "crane-mcp") : process.execPath,
+    command: wrapped ? (appImagePath() ? appImageRelayPath() : join(relay, "crane-mcp")) : process.execPath,
     args: wrapped ? [] : [join(relay, "crane-mcp.cjs")],
     env: {
       ...(wrapped ? {} : { ELECTRON_RUN_AS_NODE: "1" }),

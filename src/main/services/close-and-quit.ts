@@ -53,7 +53,7 @@ export interface LiveWork {
 
 export interface CloseAndQuitHost {
   work: LiveWork;
-  /** True on Windows, which has no Dock to reopen a window from: closing the window quits Crane. */
+  /** True except on macOS, where the Dock can reopen a window: closing the window quits Crane. */
   closeQuits: boolean;
   /** Create the window; the host reports it back through `windowOpened`. */
   openWindow(): void;

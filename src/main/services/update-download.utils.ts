@@ -1,15 +1,28 @@
 import { basename, dirname, join, resolve } from "node:path";
-import { isWindows } from "@shared/platform/platform.utils";
+import { isLinux, isWindows } from "@shared/platform/platform.utils";
+import { linuxPackage } from "./linux-package";
 import { parseVersion } from "@shared/version/version.utils";
 
-/** What a release calls the file this system installs from, after the version. */
-function assetSuffix(windows: boolean): string {
-  return windows ? "-setup.exe" : ".dmg";
+/** The files a release can replace Crane with: one per system, and two on Linux. */
+export type UpdatePackage = "dmg" | "exe" | "AppImage" | "deb";
+
+/** What a release calls each file after the version, and how messages refer to it. */
+const PACKAGES: Record<UpdatePackage, { suffix: string; kind: string }> = {
+  dmg: { suffix: ".dmg", kind: "disk image" },
+  exe: { suffix: "-setup.exe", kind: "installer" },
+  AppImage: { suffix: ".AppImage", kind: "AppImage" },
+  deb: { suffix: ".deb", kind: "package" },
+};
+
+/** The file this copy of Crane updates from, or null for a Linux copy no release file matches. */
+export function updatePackage(): UpdatePackage | null {
+  if (isLinux) return linuxPackage();
+  return isWindows ? "exe" : "dmg";
 }
 
 /** How messages refer to that file. */
-export function updateFileKind(windows: boolean): string {
-  return windows ? "installer" : "disk image";
+export function updateFileKind(pkg: UpdatePackage): string {
+  return PACKAGES[pkg].kind;
 }
 
 /** Ceiling for a release download; a bigger response is treated as hostile. */
@@ -35,13 +48,13 @@ export function canonicalUpdateVersion(input: unknown): string {
   return `${major}.${minor}.${patch}`;
 }
 
-export function updateAssetName(version: string, windows = isWindows): string {
-  return `crane-${version}${assetSuffix(windows)}`;
+export function updateAssetName(version: string, pkg: UpdatePackage): string {
+  return `crane-${version}${PACKAGES[pkg].suffix}`;
 }
 
-/** Whether a release file is the one this system installs from. */
-export function isUpdateAsset(name: string, windows = isWindows): boolean {
-  return name.endsWith(assetSuffix(windows));
+/** Whether a release file is the one this copy of Crane updates from. */
+export function isUpdateAsset(name: string, pkg = updatePackage()): boolean {
+  return pkg !== null && name.endsWith(PACKAGES[pkg].suffix);
 }
 
 /**
@@ -49,9 +62,9 @@ export function isUpdateAsset(name: string, windows = isWindows): boolean {
  * version has no path separators, and the final path is re-checked, so a
  * renderer-supplied version can never escape the directory.
  */
-export function updateDownloadPath(downloadsDir: string, version: string, windows = isWindows): string {
+export function updateDownloadPath(downloadsDir: string, version: string, pkg: UpdatePackage): string {
   const dir = resolve(downloadsDir);
-  const name = updateAssetName(canonicalUpdateVersion(version), windows);
+  const name = updateAssetName(canonicalUpdateVersion(version), pkg);
   const dest = join(dir, name);
   if (dirname(dest) !== dir || basename(dest) !== name) {
     throw new Error("This update has an invalid destination");

@@ -1,9 +1,10 @@
 import type { DirListing, Entry, KnownFolders, VolumeInfo } from "@shared/fs/fs.types";
 import { type Dirent, type Stats, promises as fs } from "fs";
+import { isLinux, isWindows, platform } from "@shared/platform/platform.utils";
 import { join, resolve } from "path";
 import { execFile } from "child_process";
 import { homedir } from "os";
-import { isWindows } from "@shared/platform/platform.utils";
+import { linuxVolumes } from "./linux-mounts";
 import { localPath } from "@shared/path/path.utils";
 import { mapLimit } from "../utils/concurrency";
 import { windowsDrives } from "./windows-drives";
@@ -136,26 +137,30 @@ export function homeDir(): string {
   return localPath.fromNative(homedir());
 }
 
-/** `locate` gives the real place of a folder that can be moved, as OneDrive does with Desktop and Documents. */
+/**
+ * `locate` gives the real place of a folder that can be moved, as OneDrive does
+ * with Desktop and Documents, or that has a translated name on Linux. Linux
+ * answers with the home folder itself when it has no setting for one.
+ */
 export function knownFolders(
   locate?: (folder: "desktop" | "documents" | "downloads" | "videos" | "music" | "pictures") => string,
 ): KnownFolders {
   const home = homeDir();
   const find = (folder: Parameters<NonNullable<typeof locate>>[0], name: string): string => {
-    let path = join(home, name);
     try {
-      path = locate?.(folder) || path;
+      const path = localPath.fromNative(locate?.(folder) || home);
+      if (path !== home) return path;
     } catch {
       // The system does not know this folder; it is usually in the home folder.
     }
-    return localPath.fromNative(path);
+    return localPath.fromNative(join(home, name));
   };
   return {
     home,
     desktop: find("desktop", "Desktop"),
     documents: find("documents", "Documents"),
     downloads: find("downloads", "Downloads"),
-    movies: find("videos", isWindows ? "Videos" : "Movies"),
+    movies: find("videos", platform.moviesFolder),
     music: find("music", "Music"),
     pictures: find("pictures", "Pictures"),
   };
@@ -163,6 +168,7 @@ export function knownFolders(
 
 export async function volumes(): Promise<VolumeInfo[]> {
   if (isWindows) return windowsDrives();
+  if (isLinux) return linuxVolumes();
   const out: VolumeInfo[] = [];
   let names: string[] = [];
   try {
@@ -191,7 +197,7 @@ export async function volumes(): Promise<VolumeInfo[]> {
     }
   }
   if (!out.some((v) => v.isRoot)) {
-    out.unshift({ name: "Macintosh HD", path: "/", isRoot: true });
+    out.unshift({ name: platform.systemDrive, path: "/", isRoot: true });
   }
   return out;
 }

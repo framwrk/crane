@@ -45,14 +45,14 @@ const start = ((...args: unknown[]) => {
 }) as unknown as typeof spawn;
 
 try {
-  const path = await downloadUpdate({ version, url: "", prerelease: false, downloadUrl, notes: null }, true);
+  const path = await downloadUpdate({ version, url: "", prerelease: false, downloadUrl, notes: null }, "exe");
   assert.equal(path, join(downloads, name));
   assert.deepEqual(readFileSync(path), installer);
   launchPendingInstaller(start);
   assert.deepEqual(started, [], "a download alone must not start the installer");
 
   const quit = new Promise<void>((resolve) => onInstallerOpen(resolve));
-  await installUpdate(version, true);
+  await installUpdate(version, "exe");
   await quit;
   assert.deepEqual(started, [], "the installer must wait until Crane has quit");
 

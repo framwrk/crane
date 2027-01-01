@@ -141,7 +141,16 @@ test("Windows ships the Agent access relay and an installer the updater can find
     ?.replace("${name}", "crane")
     .replace("${version}", "1.2.3")
     .replace("${ext}", "exe");
-  expect(installer).toBe(updateAssetName("1.2.3", true));
+  expect(installer).toBe(updateAssetName("1.2.3", "exe"));
+});
+
+test("Linux ships the Agent access command and its relay, and packages the updater can find", () => {
+  expect(config.linux?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp", to: "crane-mcp" });
+  expect(config.linux?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp.cjs", to: "crane-mcp.cjs" });
+  const named = config.linux?.artifactName?.replace("${name}", "crane").replace("${version}", "1.2.3");
+  for (const pkg of ["AppImage", "deb"] as const) {
+    expect(named?.replace("${ext}", pkg)).toBe(updateAssetName("1.2.3", pkg));
+  }
 });
 
 test("the Windows installer needs no administrator rights", () => {

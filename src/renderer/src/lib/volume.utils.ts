@@ -1,6 +1,6 @@
+import { isWindows, platform } from "@shared/platform/platform.utils";
 import type { VolumeInfo } from "@shared/fs/fs.types";
 import { createLocalPath } from "@shared/path/path.utils";
-import { isWindows } from "@shared/platform/platform.utils";
 
 /** Longest volume path that contains the directory; boot volume otherwise. */
 export function volumeNameFor(cwd: string, volumes: VolumeInfo[], windows = isWindows): string {
@@ -12,10 +12,10 @@ export function volumeNameFor(cwd: string, volumes: VolumeInfo[], windows = isWi
   const match = volumes
     .filter((v) => v.path === "/" || cwd === v.path || cwd.startsWith(`${v.path}/`))
     .sort((a, b) => b.path.length - a.path.length)[0];
-  return match?.name ?? "Macintosh HD";
+  return match?.name ?? platform.systemDrive;
 }
 
-/** The volume name for the first folder in the path to `cwd`: always "/" on macOS, the drive on Windows. */
+/** The volume name for the first folder in the path to `cwd`: always "/" on macOS and Linux, the drive on Windows. */
 export function rootNameFor(cwd: string, volumes: VolumeInfo[], windows = isWindows): string {
   return volumeNameFor(windows ? cwd : "/", volumes, windows);
 }

@@ -90,7 +90,7 @@ export class AgentSocketServer {
     if (this.server) return;
     const socketPath = this.options.socketPath();
     if (!isWindows && Buffer.byteLength(socketPath) > MAX_SOCKET_PATH_BYTES) {
-      throw new Error(`The agent socket path is too long for macOS: ${socketPath}`);
+      throw new Error(`The agent socket path is too long: ${socketPath}`);
     }
     const dir = dirname(socketPath);
     mkdirSync(dir, { recursive: true, mode: 0o700 });

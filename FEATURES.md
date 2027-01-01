@@ -5,8 +5,8 @@ What Crane can do, and how to do it.
 To copy a file, launch the app, press **⌘K** to connect to a server, click a file, and press **F5**
 to send it to the other pane. The rest of this document covers the details.
 
-Shortcuts here are the macOS ones. On Windows, use Ctrl instead of ⌘; Settings → Keybindings lists
-the keys that differ.
+Shortcuts here are the macOS ones. On Windows and Linux, use Ctrl instead of ⌘; Settings → Keybindings
+lists the keys that differ.
 
 - [The window](#the-window)
 - [Browsing](#browsing)
@@ -290,7 +290,8 @@ the files. The path row stays visible above the terminal.
 - The shell keeps running while the file browser is visible. Switching back and forth preserves
   the scrollback and any running program.
 - **⌘C**, **⌘V**, and **⌘A** work through the Edit menu; **⌘K** clears the terminal. Every other key,
-  including **Tab**, goes to the shell.
+  including **Tab**, goes to the shell. On Linux, **Ctrl+Shift+C** copies and **Ctrl+Shift+V** pastes,
+  because the shell uses Ctrl+C and Ctrl+V itself.
 - If the shell exits, the pane returns to the files and a toast reports it. Crane never reconnects
   the shell automatically; open a new one with the button or **⌃&#96;**.
 - While a pane shows its terminal it is not a copy source or destination. **F5**, **F6**,
@@ -491,8 +492,8 @@ the chosen label color, including a custom color picked in the Color picker.
 delete it. See [Settings](#settings).
 
 Favorites are stored in SQLite on your machine, alongside your settings. Crane encrypts passwords,
-key passphrases, and S3 credentials with Electron's `safeStorage`, through macOS Keychain or Windows data
-protection for your account; the
+key passphrases, and S3 credentials with Electron's `safeStorage`, through macOS Keychain, Windows data
+protection for your account, or your Linux desktop's keyring; the
 database stores only nonsecret settings such as the authentication method, endpoint, region, bucket,
 and whether a secret exists. SSH agent favorites store neither a key nor a secret and reconnect
 through whatever key is loaded in your agent.
@@ -866,6 +867,7 @@ slider. With Liquid Glass off, Crane uses opaque backgrounds and keeps the slide
 preview shows the same opaque surfaces rather than dimming. When macOS **Reduce Transparency** is on, the whole
 group is disabled and a note explains that Crane is using solid backgrounds. Glass shows only while
 Crane is the active window. Light glass uses a darker secondary text token so labels stay readable.
+Linux has no such material, so Crane always uses opaque backgrounds there and hides this group.
 
 **Show folder icons in path** (Off): under **Path bar**. Adds folder glyphs and › separators to
 each pane's path row, with a live preview. The setting is stored as `showFolderIconsInPath`.
@@ -933,8 +935,8 @@ A customized row shows a small dot and a reset button that restores that command
 Defaults…** sits at the bottom of the tab and restores every shortcut after an inline confirmation.
 Edits save immediately.
 
-**Open keybindings.json** opens the overrides file in `~/Library/Application Support/Crane/`,
-next to `crane.db`. The file is optional and stores overrides only, keyed by command id:
+**Open keybindings.json** opens the overrides file in `~/Library/Application Support/Crane/`
+(`~/.config/Crane/` on Linux), next to `crane.db`. The file is optional and stores overrides only, keyed by command id:
 
 ```json
 {
@@ -1034,6 +1036,10 @@ If a release has no disk image, the button opens the release page.
 On Windows the download is an installer, saved to your Downloads folder. At zero Crane quits first,
 then starts the installer, which replaces Crane and opens it again.
 
+On Linux the download matches how you got Crane. An AppImage replaces itself under the same file name,
+so launchers keep working, and opens again after Crane quits. A `.deb` opens in your software
+installer, and then Crane quits. Any other copy opens the release page.
+
 At the first launch after an update, a sheet shows up to three changes from the new version and
 notes how many more there are and how many versions were skipped. **Continue** or Escape dismisses
 it, and **See All Changes** opens Settings → What’s New. It appears once per version and never on
@@ -1047,8 +1053,8 @@ a fresh install or a downgrade.
 update checks, and requested update downloads and checksums. Favorites, preferences, and transfer
 history stay on your machine; files go to the destinations you choose.
 
-Logs go to `~/Library/Logs/Crane/crane.log`, rotating at 5 MB. Open them with **Help → Reveal Log
-in Finder**.
+Logs go to `~/Library/Logs/Crane/crane.log` (`~/.config/Crane/logs/crane.log` on Linux), rotating at
+5 MB. Open them with **Help → Reveal Log in Finder**.
 
 Crane does not log credentials, and it scrubs every line on the way to disk: it replaces inline
 URL passwords, `password:` and `token:` assignments, and private-key bodies with `***`. The log is
@@ -1139,5 +1145,7 @@ Deliberate omissions in the beta, not bugs. Planned work is tracked in [ROADMAP.
 - **Automatic updates**: they require code signing first.
 - **Intel Macs and Windows on Arm**: the beta ships arm64 for macOS and x64 for Windows only.
 - **Ejecting drives on Windows**: use File Explorer or the taskbar.
+- **Ejecting drives on Linux**: only drives you plug in, which the desktop mounts under `/media` or
+  `/run/media`. Others need an administrator.
 
 Each omission keeps the beta focused on the core loop: browse, select, transfer, verify.
