@@ -211,7 +211,8 @@ async function waitFor(check: () => boolean): Promise<void> {
   expect(check()).toBe(true);
 }
 
-test("the socket is private to this user", () => {
+// On Windows the user's profile folder keeps it private.
+test.skipIf(isWindows)("the socket is private to this user", () => {
   expect(statSync(join(dir, "agent")).mode & 0o777).toBe(0o700);
   expect(statSync(socketPath).mode & 0o777).toBe(0o600);
 });

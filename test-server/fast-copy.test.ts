@@ -12,6 +12,7 @@ import { WebDavEndpoint } from "../src/main/services/webdav/webdav-endpoint";
 import { copyObject } from "../src/main/services/s3/s3-ops";
 import { promises as fs } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
+import { isWindows } from "../src/shared/platform/platform.utils";
 import { join } from "node:path";
 import { locationFor } from "../src/main/services/s3/s3-path";
 import { spawn } from "node:child_process";
@@ -112,13 +113,13 @@ describe("Local APFS CoW copyFile", () => {
       const destFile = join(dest, "sample.bin");
       expect(await fs.readFile(destFile)).toEqual(payload);
       const st = await fs.stat(destFile);
-      expect(st.mode & 0o777).toBe(0o640);
+      expect(st.mode & 0o777).toBe(isWindows ? 0o666 : 0o640);
       expect(Math.floor(st.mtimeMs / 1000)).toBe(Math.floor(fixedMtime.getTime() / 1000));
       expect(await fs.readdir(dest)).toEqual(["sample.bin"]);
     });
   });
 
-  test("restricts staged file permissions to requested mode", async () => {
+  test.skipIf(isWindows)("restricts staged file permissions to requested mode", async () => {
     await withTempDirs(async ({ src, dest }) => {
       const srcFile = join(src, "open.txt");
       const partFile = join(dest, ".crane-stage.crane-part");
@@ -834,7 +835,8 @@ describe("WebDAV COPY fast copy", () => {
   }
 });
 
-describe("SCP server-side copyFile", () => {
+// The stand-in server runs its commands in /bin/sh.
+describe.skipIf(isWindows)("SCP server-side copyFile", () => {
   const HOST_KEY = generateKeyPairSync("rsa", {
     modulusLength: 2048,
     publicKeyEncoding: { type: "pkcs1", format: "pem" },

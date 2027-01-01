@@ -88,27 +88,7 @@ done
 asar_path="$app_path/Contents/Resources/app.asar"
 [ -f "$asar_path" ] || die "missing $asar_path"
 
-if [ -x "$root/node_modules/.bin/asar" ]; then
-  asar_list=$("$root/node_modules/.bin/asar" list "$asar_path")
-elif command -v asar >/dev/null 2>&1; then
-  asar_list=$(asar list "$asar_path")
-else
-  die "asar CLI is not available to inspect $asar_path"
-fi
-
-# Project files must stay out of the archive root. Only the root is checked:
-# production dependencies legitimately ship their own scripts/ and src/ folders.
-for forbidden in \
-  ".agents" \
-  "test-server" \
-  "scripts" \
-  "docs" \
-  "src" \
-  "docker-compose.yml"; do
-  if printf '%s\n' "$asar_list" | awk -v p="/$forbidden" '$0 == p || index($0, p "/") == 1 { found = 1 } END { exit !found }'; then
-    die "forbidden path '/$forbidden' found in $asar_path"
-  fi
-done
+bash "$root/scripts/verify-asar.sh" "$asar_path"
 
 if command -v shasum >/dev/null 2>&1; then
   checksum=$(shasum -a 256 "$dmg" | awk '{print $1}')

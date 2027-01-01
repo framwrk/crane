@@ -1,0 +1,2 @@
+# Unix line endings everywhere, also in a Windows checkout: Prettier and some tests expect them.
+* text=auto eol=lf

@@ -127,10 +127,11 @@ full-bleed square of the default appearance; Settings rounds it in CSS.
 
 - Push a `vMAJOR.MINOR.PATCH` tag only after its commit is on `main` and its version matches `package.json`.
 - [Release CI](../.github/workflows/release.yml) runs formatting, lint, typechecks, and offline tests, rebuilds native
-  modules, then builds and verifies the unsigned arm64 DMG package. It does not run the UI suite.
+  modules, then builds and verifies the unsigned arm64 DMG package. It does not run the UI suite. A second job
+  builds the Windows installer ([Windows packaging](windows-packaging.md)). Only when both pass does a third job
+  publish the release, with both files and one `checksums.txt`.
 - `bash scripts/verify-release.sh vX.Y.Z` verifies the DMG, locates `Crane.app` under `dist/`, checks the app
-  version, `Info.plist` usage descriptions, and `app.asar` contents, and writes `dist/checksums.txt`.
-  The release publishes the DMG and checksums. Versions below 1.0.0 are marked as GitHub prereleases.
+  version, `Info.plist` usage descriptions, and `app.asar` contents, and writes `dist/checksums.txt`. Versions below 1.0.0 are marked as GitHub prereleases.
 - Before tagging, rename `## [Unreleased]` in [`CHANGELOG.md`](../CHANGELOG.md) to `## [X.Y.Z] - YYYY-MM-DD`, add
   a fresh empty `Unreleased` section above it, and update the compare links at the bottom. Release CI runs
   `bash scripts/changelog-notes.sh X.Y.Z` early and fails if that section is missing or empty; its output becomes the

@@ -5,6 +5,9 @@ What Crane can do, and how to do it.
 To copy a file, launch the app, press **⌘K** to connect to a server, click a file, and press **F5**
 to send it to the other pane. The rest of this document covers the details.
 
+Shortcuts here are the macOS ones. On Windows, use Ctrl instead of ⌘; Settings → Keybindings lists
+the keys that differ.
+
 - [The window](#the-window)
 - [Browsing](#browsing)
 - [Selecting files](#selecting-files)
@@ -488,7 +491,8 @@ the chosen label color, including a custom color picked in the Color picker.
 delete it. See [Settings](#settings).
 
 Favorites are stored in SQLite on your machine, alongside your settings. Crane encrypts passwords,
-key passphrases, and S3 credentials through macOS Keychain with Electron's `safeStorage`; the
+key passphrases, and S3 credentials with Electron's `safeStorage`, through macOS Keychain or Windows data
+protection for your account; the
 database stores only nonsecret settings such as the authentication method, endpoint, region, bucket,
 and whether a secret exists. SSH agent favorites store neither a key nor a secret and reconnect
 through whatever key is loaded in your agent.
@@ -1027,6 +1031,9 @@ downloaded file is missing or changed, the button returns to Download so it can 
 If the image cannot be opened, Crane stays running with the ready state and an explanatory tooltip.
 If a release has no disk image, the button opens the release page.
 
+On Windows the download is an installer, saved to your Downloads folder. At zero Crane quits first,
+then starts the installer, which replaces Crane and opens it again.
+
 At the first launch after an update, a sheet shows up to three changes from the new version and
 notes how many more there are and how many versions were skipped. **Continue** or Escape dismisses
 it, and **See All Changes** opens Settings → What’s New. It appears once per version and never on
@@ -1130,6 +1137,7 @@ Deliberate omissions in the beta, not bugs. Planned work is tracked in [ROADMAP.
 - **Archive preview**
 - **Custom themes**: light and dark, following the system or pinned in Settings.
 - **Automatic updates**: they require code signing first.
-- **Intel Macs**: the beta ships arm64 only.
+- **Intel Macs and Windows on Arm**: the beta ships arm64 for macOS and x64 for Windows only.
+- **Ejecting drives on Windows**: use File Explorer or the taskbar.
 
 Each omission keeps the beta focused on the core loop: browse, select, transfer, verify.

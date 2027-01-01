@@ -1,7 +1,7 @@
 {
   "name": "crane",
   "version": "0.20.0",
-  "description": "A free and open-source macOS SFTP (with SSH terminal), FTP, FTPS, SMB, WebDAV, and S3 file manager",
+  "description": "A free and open-source SFTP (with SSH terminal), FTP, FTPS, SMB, WebDAV, and S3 file manager",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -53,7 +53,8 @@
     "build": "bun run typecheck && electron-vite build",
     "rebuild": "electron-rebuild --only better-sqlite3,node-pty",
     "build:unpack": "bun run build && electron-builder --dir",
-    "build:mac": "electron-vite build && electron-builder --mac --publish never"
+    "build:mac": "electron-vite build && electron-builder --mac --publish never",
+    "build:win": "electron-vite build && electron-builder --win --publish never"
   },
   "trustedDependencies": [
     "electron",

@@ -217,7 +217,7 @@ test("an unexpected resize failure takes the error path instead of escaping", as
   expect(h.exits).toHaveLength(1);
 });
 
-test("an unusable account shell falls back to plain zsh", () => {
+test.skipIf(isWindows)("an unusable account shell falls back to plain zsh", () => {
   expect(loginShell("/nonexistent-crane-shell")).toBe("/bin/zsh");
   // A usable account shell that is not zsh must be kept: on a machine whose
   // account shell IS zsh, the fallback assertions alone cannot catch a

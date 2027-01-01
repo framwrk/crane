@@ -47,6 +47,7 @@ _Nothing yet._
 
 ### App
 
-- **Code signing and automatic updates**: sign and notarize Crane so updates can install themselves.
+- **Code signing and automatic updates**: sign and notarize Crane on macOS, and sign it on Windows, so updates can install themselves.
 - **Intel Mac builds**: ship an x64 or universal build alongside arm64.
+- **Windows on Arm builds**: ship an arm64 build alongside x64.
 - **Custom themes**: themes beyond light and dark.

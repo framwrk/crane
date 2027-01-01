@@ -684,7 +684,7 @@ describe("real local folders", () => {
       await writeFile(join(src, "nested", "a.txt"), "abc");
       await writeFile(join(src, "locked", "inside.txt"), "x");
       await writeFile(join(src, `copy${PART_SUFFIX}`), "partial");
-      await symlink(join(src, "nested"), join(src, "to-nested"));
+      await symlink(join(src, "nested"), join(src, "to-nested"), "junction");
       await writeFile(join(dst, "extra.txt"), "keep");
       await chmod(join(src, "locked"), 0o000);
 
@@ -734,14 +734,14 @@ describe("real local folders", () => {
       expect(result["to-nested/a.txt"]).toBeUndefined();
       expect(result["extra.txt"]).toBe("destination-only");
       expect(summary.excludedStaging.source).toBe(1);
-      // Root can read anything, so only assert the unreadable case when it applies.
-      if (process.getuid?.() !== 0) expect(result["locked"]).toBe("unknown:permission-denied");
+      // Root can read anything, and Windows has no such modes, so only assert the unreadable case when it applies.
+      if (process.platform !== "win32" && process.getuid?.() !== 0) expect(result["locked"]).toBe("unknown:permission-denied");
 
       await chmod(join(src, "locked"), 0o755);
       expect(await snapshot()).toEqual(before);
 
       // A symlinked alias of the same folder is refused as the same folder.
-      await symlink(src, join(base, "alias"));
+      await symlink(src, join(base, "alias"), "junction");
       expect(
         await service.start({
           source: { ref: { kind: "local" }, path: src },

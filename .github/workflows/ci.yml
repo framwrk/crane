@@ -62,3 +62,40 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 7
+
+  windows:
+    name: Offline tests and installer on Windows
+    runs-on: windows-2022
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Offline regression tests
+        run: bun run test:offline
+
+      - name: Build the installer
+        run: bun run rebuild && bun run build:win
+
+      - name: Verify the installer
+        run: bash scripts/verify-windows-release.sh "v$(node -p 'require("./package.json").version')"
+
+      - name: Install, open, close and uninstall Crane
+        shell: pwsh
+        run: scripts/smoke-windows-installer.ps1 (Get-Item dist/crane-*-setup.exe).FullName

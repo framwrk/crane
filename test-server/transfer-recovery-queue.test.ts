@@ -771,7 +771,7 @@ describe("review is read-only and checks the binding and paths", () => {
     const elsewhere = join(dir, "elsewhere");
     await fs.mkdir(elsewhere);
     await fs.rm(join(dest, "a/sub"), { recursive: true, force: true });
-    await fs.symlink(elsewhere, join(dest, "a/sub"));
+    await fs.symlink(elsewhere, join(dest, "a/sub"), "junction");
     const result = await reconcileRecoveredJob(
       after.deps,
       id,

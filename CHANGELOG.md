@@ -9,6 +9,10 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 ## [Unreleased]
 
+### Added
+
+- Crane for Windows 10 and 11 (x64), with an installer that needs no administrator rights.
+
 ### Fixed
 
 - Windows: copying files on your computer, Compare Folders, and going up a folder now work with Windows paths.

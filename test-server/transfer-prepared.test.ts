@@ -277,7 +277,7 @@ test("a destination folder swapped for a link is refused instead of followed", a
     expect(h.rows.get("box")?.classification).toBe("matched-directory");
     await fs.rm(join(s.dst, "box"), { recursive: true });
     await fs.mkdir(elsewhere);
-    await fs.symlink(elsewhere, join(s.dst, "box"));
+    await fs.symlink(elsewhere, join(s.dst, "box"), "junction");
     const snapshot = await h.done(jobOf(await h.execute(h.ids("box/f.txt"))));
     expect(snapshot.state).toBe("failed");
     expect(snapshot.errors[0]?.message).toMatch(/destination folder box has changed/);

@@ -14,6 +14,7 @@ import { SmbConnection } from "../src/main/services/smb/smb-client";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { promises as fs } from "node:fs";
+import { isWindows } from "../src/shared/platform/platform.utils";
 import { join } from "node:path";
 import { locationFor } from "../src/main/services/s3/s3-path";
 import { permissionsNote } from "../src/shared/sftp/sftp.utils";
@@ -47,6 +48,8 @@ interface Subject {
   /** Folders exist only as prefixes, so a missing one lists as empty and needs no parent. */
   prefixFolders?: boolean;
   links?: "resolved" | "unresolved";
+  /** A folder can't be made unreadable there. */
+  cannotLock?: boolean;
   /** The server refuses a protocol that otherwise allows changing permissions. */
   serverRefusesChmod?: boolean;
 }
@@ -64,7 +67,7 @@ async function connect(profile: ConnectProfile): Promise<{ sessions: SessionMana
   return { sessions, sessionId };
 }
 
-/** A server over a temp folder on this Mac. */
+/** A server over a temp folder on this computer. */
 async function overDisk(
   protocol: ConnectionProtocol,
   serve: (home: string) => Promise<{ port: number; close(): Promise<void> }>,
@@ -193,12 +196,21 @@ async function docker(protocol: "sftp" | "scp" | "ftp" | "ftps", port: number): 
   };
 }
 
+const scp: Subject = {
+  name: "SCP",
+  protocol: "scp",
+  links: "resolved",
+  start: () => overDisk("scp", (home) => startSshServer(home)),
+};
+
+// Windows has no /bin/sh for the SCP stand-in, and its disks have no folder modes or unprivileged file links.
 const subjects: Subject[] = [
-  { name: "SCP", protocol: "scp", links: "resolved", start: () => overDisk("scp", (home) => startSshServer(home)) },
+  ...(isWindows ? [] : [scp]),
   {
     name: "FTP",
     protocol: "ftp",
-    links: "unresolved",
+    links: isWindows ? undefined : "unresolved",
+    cannotLock: isWindows,
     serverRefusesChmod: true,
     start: () => overDisk("ftp", (home) => startFtpServer(home)),
   },
@@ -398,16 +410,19 @@ for (const subject of subjects) {
     });
 
     // Prefixes have no permissions of their own to take away.
-    test.skipIf(!!subject.prefixFolders)("an unreadable folder is an error, but adds nothing to a larger total", async () => {
-      const dir = await folder();
-      await server.write(`${dir}/seen`, "1234");
-      await files.mkdir(id, `${dir}/locked`);
-      await server.write(`${dir}/locked/unseen`, "12345678");
-      await server.lock!(`${dir}/locked`);
-      expect(await code(files.list(id, `${dir}/locked`))).toBe("EACCES");
-      expect(await code(files.folderSize(id, `${dir}/locked`))).toBe("EACCES");
-      expect(await files.folderSize(id, dir)).toBe(4);
-    });
+    test.skipIf(!!subject.prefixFolders || !!subject.cannotLock)(
+      "an unreadable folder is an error, but adds nothing to a larger total",
+      async () => {
+        const dir = await folder();
+        await server.write(`${dir}/seen`, "1234");
+        await files.mkdir(id, `${dir}/locked`);
+        await server.write(`${dir}/locked/unseen`, "12345678");
+        await server.lock!(`${dir}/locked`);
+        expect(await code(files.list(id, `${dir}/locked`))).toBe("EACCES");
+        expect(await code(files.folderSize(id, `${dir}/locked`))).toBe("EACCES");
+        expect(await files.folderSize(id, dir)).toBe(4);
+      },
+    );
 
     test("transfers see the same files and folders as browsing", async () => {
       const dir = await folder();
@@ -439,7 +454,7 @@ for (const subject of subjects) {
       else expect(await code(endpoint.listEntries(`${dir}/missing`))).toBe("ENOENT");
     });
 
-    test.skipIf(!!subject.prefixFolders)("transfers fail on an unreadable folder", async () => {
+    test.skipIf(!!subject.prefixFolders || !!subject.cannotLock)("transfers fail on an unreadable folder", async () => {
       const dir = await folder();
       await files.mkdir(id, `${dir}/locked`);
       await server.write(`${dir}/locked/unseen`, "12345678");
@@ -498,7 +513,7 @@ for (const subject of subjects) {
   });
 }
 
-describe("an unreadable folder over FTP", () => {
+describe.skipIf(isWindows)("an unreadable folder over FTP", () => {
   /** `site/` with a page and a folder the server can't read, beside an empty local folder. */
   async function withSite(
     fn: (site: { sessions: SessionManager; sessionId: string; dest: string; commands: string[] }) => Promise<void>,
