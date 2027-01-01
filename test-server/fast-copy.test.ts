@@ -3,6 +3,7 @@ import { type IncomingMessage, type Server, type ServerResponse, createServer } 
 import { type QueueJournal, TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import type { TransferJobSnapshot, TransferRequest } from "../src/shared/transfer/transfer.types";
 import { describe, expect, spyOn, test } from "bun:test";
+import { promises as fs, constants as fsConstants } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
 import { S3Endpoint } from "../src/main/services/s3/s3-endpoint";
@@ -10,7 +11,6 @@ import { SessionManager } from "../src/main/services/sftp/session-manager";
 import { Server as SshServer } from "ssh2";
 import { WebDavEndpoint } from "../src/main/services/webdav/webdav-endpoint";
 import { copyObject } from "../src/main/services/s3/s3-ops";
-import { promises as fs } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { isWindows } from "../src/shared/platform/platform.utils";
 import { join } from "node:path";
@@ -35,6 +35,22 @@ async function withTempDirs(fn: (dirs: { root: string; src: string; dest: string
     await fs.rm(root, { recursive: true, force: true });
   }
 }
+
+/** Whether the temporary folder's disk can clone files. APFS can, and so can Btrfs, but not ext4. */
+const canClone = await (async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), "crane-fast-copy-"));
+  try {
+    await fs.writeFile(join(dir, "a"), "a");
+    await fs.copyFile(join(dir, "a"), join(dir, "b"), fsConstants.COPYFILE_FICLONE_FORCE);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+})();
+// Only Linux skips: elsewhere a disk that stops cloning should fail these tests.
+const skipClone = !canClone && process.platform === "linux";
 
 function runQueue(
   endpointFactory: (sessions: SessionManager, ref: TransferRequest["from"]) => TransferEndpoint,
@@ -66,7 +82,7 @@ function runQueue(
 }
 
 describe("Local APFS CoW copyFile", () => {
-  test("local-to-local copy uses copyFile without streaming and preserves content and metadata", async () => {
+  test.skipIf(skipClone)("local-to-local copy uses copyFile without streaming and preserves content and metadata", async () => {
     await withTempDirs(async ({ src, dest }) => {
       const payload = Buffer.alloc(128 * 1024, 42);
       const srcFile = join(src, "sample.bin");
@@ -119,7 +135,7 @@ describe("Local APFS CoW copyFile", () => {
     });
   });
 
-  test.skipIf(isWindows)("restricts staged file permissions to requested mode", async () => {
+  test.skipIf(isWindows || skipClone)("restricts staged file permissions to requested mode", async () => {
     await withTempDirs(async ({ src, dest }) => {
       const srcFile = join(src, "open.txt");
       const partFile = join(dest, ".crane-stage.crane-part");
@@ -227,7 +243,7 @@ describe("Local APFS CoW copyFile", () => {
     });
   });
 
-  test("SHA-256 verification checks cloned staging file and rejects corruption before replace", async () => {
+  test.skipIf(skipClone)("SHA-256 verification checks cloned staging file and rejects corruption before replace", async () => {
     await withTempDirs(async ({ src, dest }) => {
       await fs.writeFile(join(src, "verified.bin"), Buffer.from("good-content"));
       await fs.writeFile(join(dest, "verified.bin"), Buffer.from("existing-dest"));

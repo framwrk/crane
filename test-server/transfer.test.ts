@@ -668,7 +668,7 @@ test(
       const result = await h.run(f.source, f.dest, ["a", "b"]);
       assert.equal(result.state, "completed", JSON.stringify(result.errors));
       assert.equal(result.doneFiles, 2);
-      assert.deepEqual(await fs.readdir(f.dest), ["a", "b"]);
+      assert.deepEqual((await fs.readdir(f.dest)).sort(), ["a", "b"]);
     } finally {
       await f.cleanup();
     }
@@ -998,7 +998,7 @@ test(
       assert.equal(retried.doneFiles, 2);
       assert.equal(retried.doneBytes, first.length + CHUNK * 2);
       assert.equal(firstReads, 1, "the retry must not read a file it already completed");
-      assert.deepEqual(await fs.readdir(f.dest), ["a", "b"], "retry must not duplicate completed files");
+      assert.deepEqual((await fs.readdir(f.dest)).sort(), ["a", "b"], "retry must not duplicate completed files");
       assert(!(await fs.readdir(f.dest)).some((name) => name.endsWith(".crane-part")));
     } finally {
       await f.cleanup();

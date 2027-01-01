@@ -112,6 +112,9 @@ beforeEach(() => {
   spot = "left-terminal";
   setSettingsOpen(false);
   installDocument();
+  // Test files can share one process, and an earlier one may leave a pane on a server.
+  setBackend("left", { kind: "local" });
+  setBackend("right", { kind: "local" });
   setPaneTerminal("left", { view: "terminal", terminalId: "t-left" });
   setPaneTerminal("right", { view: "files", terminalId: null });
 });
