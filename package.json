@@ -11,6 +11,7 @@
     "url": "https://github.com/framwrk/crane/issues"
   },
   "main": "./out/main/index.js",
+  "desktopName": "crane.desktop",
   "author": "framwrk",
   "homepage": "https://github.com/framwrk/crane",
   "packageManager": "bun@1.4.3",
@@ -54,7 +55,8 @@
     "rebuild": "electron-rebuild --only better-sqlite3,node-pty",
     "build:unpack": "bun run build && electron-builder --dir",
     "build:mac": "electron-vite build && electron-builder --mac --publish never",
-    "build:win": "electron-vite build && electron-builder --win --publish never"
+    "build:win": "electron-vite build && electron-builder --win --publish never",
+    "build:linux": "electron-vite build && electron-builder --linux --publish never"
   },
   "trustedDependencies": [
     "electron",

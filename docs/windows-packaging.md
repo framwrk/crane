@@ -58,4 +58,5 @@ UI suites run on macOS only.
 ## Icon
 
 `build/icon.ico` holds 16, 20, 24, 32, 40, 48, 64, 128, and 256 px versions of
-`src/renderer/src/assets/crane-icon.png` with rounded corners. Replace both together.
+`src/renderer/src/assets/crane-icon.png` with rounded corners. Replace both together, along with the
+[Linux icons](linux-packaging.md#icon).

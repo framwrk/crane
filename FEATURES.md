@@ -1143,7 +1143,8 @@ Deliberate omissions in the beta, not bugs. Planned work is tracked in [ROADMAP.
 - **Archive preview**
 - **Custom themes**: light and dark, following the system or pinned in Settings.
 - **Automatic updates**: they require code signing first.
-- **Intel Macs and Windows on Arm**: the beta ships arm64 for macOS and x64 for Windows only.
+- **Intel Macs, and Windows and Linux on Arm**: the beta ships arm64 for macOS, and x64 for Windows and
+  Linux only.
 - **Ejecting drives on Windows**: use File Explorer or the taskbar.
 - **Ejecting drives on Linux**: only drives you plug in, which the desktop mounts under `/media` or
   `/run/media`. Others need an administrator.

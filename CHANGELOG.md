@@ -12,6 +12,7 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 ### Added
 
 - Crane for Windows 10 and 11 (x64), with an installer that needs no administrator rights.
+- Crane for Linux (x64), as an AppImage and as a `.deb` for Ubuntu and Debian.
 
 ### Fixed
 

@@ -160,10 +160,63 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Runs only once both builds passed, so a release never lacks a platform.
+  linux:
+    name: Build for Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout the pushed tag
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Offline regression tests
+        run: bun run test:offline
+
+      - name: Rebuild native dependencies
+        run: bun run rebuild
+
+      - name: Build the packages
+        run: bun run build:linux
+
+      - name: Verify the release
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: bash scripts/verify-linux-release.sh "$RELEASE_TAG"
+
+      - name: Install, open, close and remove Crane
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes fuse3 xvfb
+          xvfb-run --auto-servernum bun scripts/smoke-linux.ts dist/crane-*.deb
+          xvfb-run --auto-servernum bun scripts/smoke-linux.ts dist/crane-*.AppImage
+
+      - name: Keep the build for publishing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: crane-linux
+          path: |
+            dist/crane-*.AppImage
+            dist/crane-*.deb
+            dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs only once every build passed, so a release never lacks a platform.
   publish:
     name: Publish the release
-    needs: [macos, windows]
+    needs: [macos, windows, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -188,14 +241,17 @@ jobs:
           bash scripts/changelog-notes.sh "$version" > "$RUNNER_TEMP/release-notes.md"
 
           mkdir release
-          cat builds/crane-macos/checksums.txt builds/crane-windows/checksums.txt > release/checksums.txt
-          mv "builds/crane-macos/crane-${version}.dmg" "builds/crane-windows/crane-${version}-setup.exe" release/
+          cat builds/crane-{macos,windows,linux}/checksums.txt > release/checksums.txt
+          mv "builds/crane-macos/crane-${version}.dmg" "builds/crane-windows/crane-${version}-setup.exe" \
+            "builds/crane-linux/crane-${version}.AppImage" "builds/crane-linux/crane-${version}.deb" release/
           (cd release && sha256sum --check --strict checksums.txt)
 
           args=(
             release create "$RELEASE_TAG"
             "release/crane-${version}.dmg"
             "release/crane-${version}-setup.exe"
+            "release/crane-${version}.AppImage"
+            "release/crane-${version}.deb"
             "release/checksums.txt"
             --verify-tag
             --title "Crane - $RELEASE_TAG"

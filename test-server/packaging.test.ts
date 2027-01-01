@@ -153,6 +153,29 @@ test("Linux ships the Agent access command and its relay, and packages the updat
   }
 });
 
+test("Linux builds the packages a release publishes, with a menu entry its windows belong to", async () => {
+  expect(config.linux?.target).toEqual([
+    { target: "AppImage", arch: "x64" },
+    { target: "deb", arch: "x64" },
+  ]);
+  // Without a contact address no .deb is built.
+  expect(config.linux?.maintainer).toMatch(/^.+ <.+@.+>$/);
+  // The older AppImage runtime needs libfuse2, which current distributions leave out.
+  expect(config.toolsets?.appimage).toBe("1.0.3");
+  const pkg = (await Bun.file(join(root, "package.json")).json()) as { desktopName: string };
+  expect(pkg.desktopName).toBe("crane.desktop");
+  expect(config.linux?.syncDesktopName).toBe(true);
+});
+
+test("the Linux icon has every size desktops look for", () => {
+  expect(config.linux?.icon).toBe("build/icons");
+  for (const size of [16, 24, 32, 48, 64, 128, 256, 512]) {
+    // A PNG stores its width and height right after the first chunk's name.
+    const icon = readFileSync(join(root, `build/icons/${size}x${size}.png`));
+    expect([icon.readUInt32BE(16), icon.readUInt32BE(20)]).toEqual([size, size]);
+  }
+});
+
 test("the Windows installer needs no administrator rights", () => {
   expect(config.win?.target).toEqual([{ target: "nsis", arch: "x64" }]);
   expect(config.nsis).toMatchObject({ oneClick: true, perMachine: false });

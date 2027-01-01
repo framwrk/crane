@@ -54,14 +54,30 @@ win:
     - from: resources/agent/crane-mcp.cjs
       to: crane-mcp.cjs
 linux:
+  # x64 only: no Arm build of the native modules has been tested.
+  target:
+    - target: AppImage
+      arch: x64
+    - target: deb
+      arch: x64
   # The updater looks for these exact names in a release.
   artifactName: ${name}-${version}.${ext}
+  # Desktops look for the sizes in this folder. From icon.icns only the 1024 px one would ship.
+  icon: build/icons
+  category: Network;FileTransfer
+  # Every .deb has to name a contact.
+  maintainer: framwrk <framwrk@users.noreply.github.com>
+  # Names the menu entry after package.json's desktopName, which windows carry too.
+  syncDesktopName: true
   extraResources:
     # Agent access: the stdio command agents run, and the relay it starts.
     - from: resources/agent/crane-mcp
       to: crane-mcp
     - from: resources/agent/crane-mcp.cjs
       to: crane-mcp.cjs
+toolsets:
+  # This version's AppImage starts without libfuse2, which Ubuntu no longer installs.
+  appimage: "1.0.3"
 nsis:
   # Installs for the current user without administrator rights, so an update
   # never stops at a Windows permission prompt.

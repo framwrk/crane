@@ -6,7 +6,7 @@
 
 web
 
-Crane is an Electron desktop application for macOS and Windows. Its interface should feel at home on macOS even though its renderer uses web technologies.
+Crane is an Electron desktop application for macOS, Windows, and Linux. Its interface should feel at home on macOS even though its renderer uses web technologies.
 
 ## Users
 
@@ -35,7 +35,7 @@ The workspace starts with local Mac files on the left and a remote server on the
 - FTPS validates server certificates by default; users may explicitly relax verification for a trusted private or test server. S3 HTTPS verification is always on.
 - It provides dual-pane browsing, local and remote file operations, saved connections, transfers with conflict handling, previews, permissions inspection, and external editing of remote files.
 - Transfers are enumerated, staged, checked for size and source changes, then renamed into place. Replacement is atomic locally and on SFTP servers supporting POSIX rename; other servers determine rename behavior. S3 replacements upload to a staging key and copy server-side to the final key, so an existing object survives a failed replacement, but S3 folder renames are not atomic. Optional SHA-256 verification rereads the full source and staged destination before replacement; it is off by default and adds disk/network traffic.
-- Crane ships for Apple silicon on macOS 13 or later and for x64 on Windows 10 or later, using Electron, React, and TypeScript.
+- Crane ships for Apple silicon on macOS 13 or later and for x64 on Windows 10 or later and on Linux, using Electron, React, and TypeScript.
 - Current beta omissions and release-specific limitations are documented in [FEATURES.md](FEATURES.md); they are not permanent product commitments.
 
 ## Brand Commitments

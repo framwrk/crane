@@ -2,14 +2,14 @@
 
 # Crane
 
-**A free and open-source dual-pane file manager for macOS and Windows.**
+**A free and open-source dual-pane file manager for macOS, Windows, and Linux.**
 
 Connect to servers over SFTP, SCP, FTP, explicit or implicit FTPS, SMB, or WebDAV, or to
 S3-compatible object storage, and move files between your computer and remote locations.
 
 [![Release](https://img.shields.io/github/v/release/framwrk/crane?sort=semver&label=release)](https://github.com/framwrk/crane/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Windows%20x64-black.svg)](FEATURES.md#known-limitations)
+[![Platform](https://img.shields.io/badge/platform-macOS%20arm64%20%7C%20Windows%20x64%20%7C%20Linux%20x64-black.svg)](FEATURES.md#known-limitations)
 [![Built with Bun](https://img.shields.io/badge/built%20with-Bun-f472b6.svg)](https://bun.sh)
 
 [Download](#installing) · [Features](#features) · [Build from source](#building-from-source) · [Contributing](#contributing) · [License](#license)
@@ -130,10 +130,36 @@ and open it. It installs Crane for your account only and doesn't ask for adminis
 
 Shortcuts use Ctrl where this documentation shows ⌘. Settings → Keybindings lists the Windows keys.
 
+### Linux
+
+Requires a 64-bit Intel or AMD processor (x64) and a distribution as recent as Ubuntu 22.04 or
+Debian 12. Download one of these from the [Releases page](https://github.com/framwrk/crane/releases):
+
+- **`crane-VERSION.deb`** for Ubuntu, Debian, and distributions based on them. It adds Crane to your
+  applications menu:
+
+  ```bash
+  sudo apt install ./crane-VERSION.deb
+  ```
+
+- **`crane-VERSION.AppImage`** for other distributions. It runs without being installed:
+
+  ```bash
+  chmod +x crane-VERSION.AppImage
+  ./crane-VERSION.AppImage
+  ```
+
+Prefer the `.deb` where it works: on Ubuntu 24.04 and later the AppImage has to run without
+Chromium's sandbox, which the `.deb` keeps.
+
+Crane saves passwords only when your desktop has a keyring, such as GNOME Keyring or KWallet.
+
+Shortcuts use Ctrl where this documentation shows ⌘. Settings → Keybindings lists the Linux keys.
+
 ## Building from source
 
-Requires Node.js, [Bun](https://bun.sh), and the Xcode command line tools on macOS or the Visual Studio
-2022 C++ build tools and Python on Windows. CI uses Node.js 24 and Bun 1.4.3. `npm`, `pnpm`, and `yarn` are untested.
+Requires Node.js, [Bun](https://bun.sh), and a C++ toolchain: the Xcode command line tools on macOS, the
+Visual Studio 2022 C++ build tools and Python on Windows, or `g++`, `make`, and Python on Linux. CI uses Node.js 24 and Bun 1.4.3. `npm`, `pnpm`, and `yarn` are untested.
 
 ```bash
 git clone https://github.com/framwrk/crane.git
@@ -143,10 +169,12 @@ bun run rebuild     # rebuild native modules against Electron's ABI
 bun run dev         # run in development
 bun run build:mac   # produce a .dmg in dist/ (on macOS)
 bun run build:win   # produce an installer in dist/ (on Windows)
+bun run build:linux # produce an AppImage and a .deb in dist/ (on Linux)
 ```
 
-See [macOS packaging](docs/macos-packaging.md) for archive checks and the release workflow, and
-[Windows packaging](docs/windows-packaging.md) for the installer.
+See [macOS packaging](docs/macos-packaging.md) for archive checks and the release workflow,
+[Windows packaging](docs/windows-packaging.md) for the installer, and
+[Linux packaging](docs/linux-packaging.md) for the AppImage and the `.deb`.
 
 ### Checks
 

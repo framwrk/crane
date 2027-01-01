@@ -60,7 +60,7 @@ describe("Q27: Consistent release artifacts and verification script", () => {
     expect(targetNames).toEqual(["dmg"]);
   });
 
-  test("release.yml verifies both builds, then publishes them with their checksums", async () => {
+  test("release.yml verifies every build, then publishes them with their checksums", async () => {
     interface Job {
       needs?: string[];
       permissions?: Record<string, string>;
@@ -72,10 +72,17 @@ describe("Q27: Consistent release artifacts and verification script", () => {
     const commands = (job: string): string => release.jobs[job].steps.map((step) => step.run ?? "").join("\n");
     expect(commands("macos")).toContain("bash scripts/verify-release.sh");
     expect(commands("windows")).toContain("bash scripts/verify-windows-release.sh");
-    for (const job of ["macos", "windows"]) expect(commands(job)).toContain("bun run test:offline");
+    expect(commands("linux")).toContain("bash scripts/verify-linux-release.sh");
+    for (const job of ["macos", "windows", "linux"]) expect(commands(job)).toContain("bun run test:offline");
 
-    expect(release.jobs.publish.needs).toEqual(["macos", "windows"]);
-    for (const file of ["release/crane-${version}.dmg", "release/crane-${version}-setup.exe", "release/checksums.txt"]) {
+    expect(release.jobs.publish.needs).toEqual(["macos", "windows", "linux"]);
+    for (const file of [
+      "release/crane-${version}.dmg",
+      "release/crane-${version}-setup.exe",
+      "release/crane-${version}.AppImage",
+      "release/crane-${version}.deb",
+      "release/checksums.txt",
+    ]) {
       expect(commands("publish")).toContain(`"${file}"`);
     }
     expect(commands("publish")).toContain("sha256sum --check");
@@ -83,7 +90,7 @@ describe("Q27: Consistent release artifacts and verification script", () => {
     // Only the job that publishes may write to the repository.
     expect(release.permissions).toEqual({ contents: "read" });
     expect(release.jobs.publish.permissions).toEqual({ contents: "write" });
-    expect(release.jobs.macos.permissions ?? release.jobs.windows.permissions).toBeUndefined();
+    for (const job of ["macos", "windows", "linux"]) expect(release.jobs[job].permissions).toBeUndefined();
   });
 
   test("verify-release.sh locates Crane.app dynamically and checks version, Info.plist usage descriptions, and the asar", async () => {
@@ -104,8 +111,10 @@ describe("Q27: Consistent release artifacts and verification script", () => {
     expect(script).toContain('scripts/verify-asar.sh" "$asar_path"');
   });
 
-  test("verify-asar.sh refuses project files, and both release checks run it", async () => {
-    expect(await readText("scripts/verify-windows-release.sh")).toContain("scripts/verify-asar.sh");
+  test("verify-asar.sh refuses project files, and every release check runs it", async () => {
+    for (const platform of ["windows", "linux"]) {
+      expect(await readText(`scripts/verify-${platform}-release.sh`)).toContain("scripts/verify-asar.sh");
+    }
     const script = await readText("scripts/verify-asar.sh");
     for (const forbidden of [".agents", "test-server", "scripts", "docs", "src", "docker-compose.yml"]) {
       expect(script).toContain(`"${forbidden}"`);
