@@ -1,8 +1,9 @@
 import type { DirListing, Entry, KnownFolders, VolumeInfo } from "@shared/fs/fs.types";
 import { type Dirent, type Stats, promises as fs } from "fs";
+import { join, resolve } from "path";
 import { execFile } from "child_process";
 import { homedir } from "os";
-import { join } from "path";
+import { localPath } from "@shared/path/path.utils";
 import { mapLimit } from "../utils/concurrency";
 
 const STAT_CONCURRENCY = 64;
@@ -52,10 +53,19 @@ function entryFromStats(name: string, path: string, dirent: Dirent, stats: Stats
   };
 }
 
-export async function listDir(dirPath: string): Promise<DirListing> {
+/**
+ * The form of a local path the app uses everywhere. On Windows that also pins
+ * a path without a drive, such as `/`, to the drive it means right now.
+ */
+function appPath(p: string): string {
+  return process.platform === "win32" ? localPath.fromNative(resolve(p)) : p;
+}
+
+export async function listDir(path: string): Promise<DirListing> {
+  const dirPath = appPath(path);
   const dirents = await fs.readdir(dirPath, { withFileTypes: true });
   const entries = await mapLimit(dirents, STAT_CONCURRENCY, async (d) => {
-    const full = join(dirPath, d.name);
+    const full = localPath.fromNative(join(dirPath, d.name));
     let stats: Stats | null = null;
     try {
       stats = await fs.stat(full);
@@ -80,7 +90,8 @@ export async function listDir(dirPath: string): Promise<DirListing> {
   return { path: dirPath, entries, availBytes };
 }
 
-export async function statEntry(p: string): Promise<Entry> {
+export async function statEntry(path: string): Promise<Entry> {
+  const p = appPath(path);
   const lstats = await fs.lstat(p);
   const isLink = lstats.isSymbolicLink();
   let stats: Stats = lstats;
@@ -93,7 +104,7 @@ export async function statEntry(p: string): Promise<Entry> {
       targetKind = "unknown";
     }
   }
-  const name = p === "/" ? "/" : p.slice(p.lastIndexOf("/") + 1);
+  const name = localPath.isRoot(p) ? p : p.slice(p.lastIndexOf("/") + 1);
   return {
     name,
     path: p,
@@ -120,19 +131,20 @@ export async function readBytes(p: string, maxBytes: number): Promise<Buffer> {
 }
 
 export function homeDir(): string {
-  return homedir();
+  return localPath.fromNative(homedir());
 }
 
 export function knownFolders(): KnownFolders {
-  const home = homedir();
+  const home = homeDir();
+  const inHome = (name: string): string => localPath.fromNative(join(home, name));
   return {
     home,
-    desktop: join(home, "Desktop"),
-    documents: join(home, "Documents"),
-    downloads: join(home, "Downloads"),
-    movies: join(home, "Movies"),
-    music: join(home, "Music"),
-    pictures: join(home, "Pictures"),
+    desktop: inHome("Desktop"),
+    documents: inHome("Documents"),
+    downloads: inHome("Downloads"),
+    movies: inHome("Movies"),
+    music: inHome("Music"),
+    pictures: inHome("Pictures"),
   };
 }
 

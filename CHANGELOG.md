@@ -9,6 +9,11 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows: copying files on your computer, Compare Folders, and going up a folder now work with Windows paths.
+- Windows: a file name on a server can no longer place a file outside the folder you copy to. Names Windows can’t store are skipped and listed when the transfer ends, and the rest of the files still copy.
+
 ## [0.20.0] - 2026-12-31
 
 ### Added

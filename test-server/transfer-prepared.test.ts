@@ -10,10 +10,13 @@ import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types"
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { expect } from "bun:test";
 import { promises as fs } from "node:fs";
-import { join } from "node:path";
+import { localPath } from "../src/shared/path/path.utils";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { test } from "bun:test";
 import { tmpdir } from "node:os";
+
+// Paths in the form the app uses, so they compare equal to what it reports on any OS.
+const { join } = localPath;
 
 const CHUNK = 8 * 1024 * 1024;
 const sessions = { status: () => "connected", transferConcurrency: () => 3 } as unknown as SessionManager;
@@ -40,7 +43,7 @@ async function setup(tree: {
   dst?: Record<string, string | Buffer | null>;
 }): Promise<Setup> {
   // Real path, since the comparison resolves roots through symlinks such as /var.
-  const root = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "crane-prepared-")));
+  const root = localPath.fromNative(await fs.realpath(await fs.mkdtemp(join(tmpdir(), "crane-prepared-"))));
   const src = join(root, "src");
   const dst = join(root, "dst");
   const write = async (base: string, files: Record<string, string | Buffer | null>): Promise<void> => {
@@ -65,7 +68,7 @@ async function setup(tree: {
 }
 
 async function listTree(base: string): Promise<string[]> {
-  return (await fs.readdir(base, { recursive: true })).map(String).sort();
+  return (await fs.readdir(base, { recursive: true })).map((p) => localPath.fromNative(String(p))).sort();
 }
 
 interface Harness {

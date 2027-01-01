@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import type { RecoverableProtocol } from "../src/shared/transfer/transfer-recovery.types";
 import { createHash } from "node:crypto";
+import { localPath } from "../src/shared/path/path.utils";
 import { tmpdir } from "node:os";
 
 /**
@@ -79,7 +80,7 @@ function localPlace(path: string): Place {
       const walk = async (at: string): Promise<void> => {
         for (const entry of await fs.readdir(at, { withFileTypes: true })) {
           const full = join(at, entry.name);
-          const rel = relative(path, full);
+          const rel = localPath.fromNative(relative(path, full));
           if (entry.isDirectory()) {
             dirs.push(rel);
             await walk(full);
@@ -333,7 +334,7 @@ async function runScenario(scenario: Scenario): Promise<void> {
       // The killed copy left its own partial files behind, each one recorded.
       const stale = partsIn(await dest.contents()).filter((path) => !UNRELATED.includes(path));
       expect(stale.length).toBeGreaterThanOrEqual(1);
-      const recorded = recordedStaging(dbFile).map((path) => relative(dest.path, path));
+      const recorded = recordedStaging(dbFile).map((path) => localPath.fromNative(relative(dest.path, path)));
       for (const path of stale) expect(recorded).toContain(path);
       // A recorded path may have no file: the record is saved before the file
       // is created, and kept until after a committed file is renamed. Recovery

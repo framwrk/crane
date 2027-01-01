@@ -366,6 +366,30 @@ describe("classification with a write-refusing endpoint", () => {
   });
 });
 
+describe("names this computer cannot store", () => {
+  const WINDOWS = process.platform === "win32";
+
+  test("are blocked when copying to this computer only", async () => {
+    const tree = (): FakeEndpoint => new FakeEndpoint("/src", dir({ "..\\evil": file(1), "a:b": file(1), ok: file(1) }));
+    const local = { ref: { kind: "local" as const }, path: "/dst" };
+    const server = { ref: { kind: "sftp" as const, sessionId: "x" }, path: "/dst" };
+    const scan = async (destination: typeof local | typeof server): Promise<Record<string, string>> => {
+      const service = new DirectoryComparisons(async (_side, role) =>
+        role === "source" ? side(tree(), "/src") : side(new FakeEndpoint("/dst", dir()), "/dst", { identity: "other" }),
+      );
+      const source = { ref: { kind: "sftp" as const, sessionId: "s" }, path: "/src" };
+      const { comparisonId } = started(await service.start({ source, destination }));
+      await settle(service, comparisonId);
+      return classes(rows(service, comparisonId));
+    };
+    const copyable = { "..\\evil": "source-only", "a:b": "source-only", ok: "source-only" };
+    expect(await scan(server)).toEqual(copyable);
+    expect(await scan(local)).toEqual(
+      WINDOWS ? { ...copyable, "..\\evil": "unknown:invalid-name", "a:b": "unknown:invalid-name" } : copyable,
+    );
+  });
+});
+
 describe("unreadable and changing trees", () => {
   test("permission, not-found, and network failures stay distinct and never read as absent", async () => {
     const src = new FakeEndpoint(

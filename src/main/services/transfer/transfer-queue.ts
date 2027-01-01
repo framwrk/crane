@@ -14,7 +14,7 @@ import type {
   TransferVerificationProgress,
 } from "@shared/transfer/transfer.types";
 import { CopyRefusedError, FileCopy, SMALL_FILE_THRESHOLD, isChannelError, isStagingName } from "./file-copy";
-import { type EndpointStat, type TransferEndpoint, joinPath, makeEndpoint } from "./transfer-endpoint";
+import { type EndpointStat, type TransferEndpoint, joinPath, makeEndpoint, pathLibFor } from "./transfer-endpoint";
 import type { JournalEndpoint, TransferNotRecoverableReason } from "@shared/transfer/transfer-recovery.types";
 import {
   type JournalFileUpdate,
@@ -357,6 +357,24 @@ function validRelPath(relPath: string): boolean {
   return relPath.split("/").every((seg) => SAFE_SEGMENT.test(seg) && seg !== "." && seg !== "..");
 }
 
+/** Why one of the names in relPath cannot be written by the copy's destination; null when all can. */
+function destinationProblem(to: EndpointRef, relPath: string): string | null {
+  const lib = pathLibFor(to);
+  for (const name of relPath.split("/")) {
+    const problem = lib.nameProblem(name);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+/** Refuse a fixed copy list with a name its destination cannot hold, before anything is queued. */
+function checkDestinationNames(to: EndpointRef, relPaths: readonly string[]): void {
+  for (const relPath of relPaths) {
+    const problem = destinationProblem(to, relPath);
+    if (problem) throw new Error(`${relPath}: ${problem}`);
+  }
+}
+
 function topSegment(relPath: string): string {
   const slash = relPath.indexOf("/");
   return slash === -1 ? relPath : relPath.slice(0, slash);
@@ -693,6 +711,8 @@ export class TransferQueue {
     if (options.journal && !this.journal) throw new Error("Transfer recovery is not available");
     const job = new Job(`t${++this.seq}`, {
       ...request,
+      sourceBase: pathLibFor(request.from).fromNative(request.sourceBase),
+      destDir: pathLibFor(request.to).fromNative(request.destDir),
       verification: request.verification ?? this.getOptions().verification ?? "metadata",
     });
     if (options.journal) job.journalEndpoints = { ...options.journal };
@@ -717,6 +737,7 @@ export class TransferQueue {
     if (copy.files.length === 0 && !copy.dirs.some((dir) => dir.create)) throw new Error("Nothing was selected to copy.");
     const paths = [...copy.dirs.map((d) => d.relPath), ...copy.files.map((f) => f.relPath)];
     if (!paths.every(validRelPath)) throw new Error("The copy list has an invalid path.");
+    checkDestinationNames(copy.to, paths);
     if (new Set(copy.files.map((f) => f.relPath)).size !== copy.files.length) throw new Error("The copy list repeats a file.");
     const names = [
       ...new Set([
@@ -759,6 +780,7 @@ export class TransferQueue {
     if (!this.journal) throw new Error("Transfer recovery is not available");
     const paths = [...copy.dirs, ...copy.files.map((file) => file.relPath)];
     if (!paths.every(validRelPath)) throw new Error("The recovered copy list has an invalid path.");
+    checkDestinationNames(copy.to, [...paths, ...copy.files.map((file) => baseName(file.finalPath))]);
     if (new Set(copy.files.map((file) => file.relPath)).size !== copy.files.length) {
       throw new Error("The recovered copy list repeats a file.");
     }
@@ -1181,13 +1203,13 @@ export class TransferQueue {
   }
 
   private async enumerate(job: Job): Promise<void> {
-    const { sourceBase, names } = job.request;
+    const { from, to, sourceBase, names } = job.request;
+    const sourceLib = pathLibFor(from);
     const uniqueNames = [...new Set(names)];
     const topItems: { item: PlanItem; name: string }[] = [];
     for (const name of uniqueNames) {
       if (job.canceled) return;
-      if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0"))
-        throw new Error("Invalid source name");
+      if (!sourceLib.isChildName(name)) throw new Error("Invalid source name");
       const item = this.makeItem(name);
       job.items.push(item);
       topItems.push({ item, name });
@@ -1199,6 +1221,14 @@ export class TransferQueue {
       if (stat.isSymlink) {
         job.skippedSymlinks++;
         item.skippedSymlinks++;
+        return;
+      }
+      // A server may hold names this computer cannot, and some of them would be
+      // read as a path out of the destination folder. A folder's contents go with it.
+      const problem = destinationProblem(to, baseName(relPath));
+      if (problem) {
+        job.errors.push({ relPath, message: problem });
+        item.errors.push(problem);
         return;
       }
       if (stat.isDir) {
@@ -1265,7 +1295,7 @@ export class TransferQueue {
           const children = await this.operation(job, () => job.from.listEntries(abs));
           if (job.canceled || next.item.canceled) continue;
           for (const child of children) {
-            if (!child.name || child.name === "." || child.name === ".." || child.name.includes("/")) {
+            if (!sourceLib.isChildName(child.name)) {
               throw new Error(`Invalid directory entry: ${child.name}`);
             }
             recordEntry(next.item, `${next.relPath}/${child.name}`, child.stat);

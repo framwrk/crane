@@ -11,6 +11,7 @@ import type { Favorite } from "../src/shared/favorite/favorite.types";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
 import { join } from "node:path";
+import { localPath } from "../src/shared/path/path.utils";
 import { tmpdir } from "node:os";
 
 const relay = join(import.meta.dir, "..", "resources", "agent", "crane-mcp.cjs");
@@ -292,7 +293,7 @@ test("with full access a download is queued with the agent's name and conflict c
           to: { kind: "local" },
           sourceBase: "/srv",
           names: ["readme.txt"],
-          destDir: dir,
+          destDir: localPath.fromNative(dir),
         },
         agent: { startedBy: "Claude Code", conflictPolicy: "replace" },
       },

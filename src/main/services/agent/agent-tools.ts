@@ -11,6 +11,7 @@ import type {
 import type { ConflictAction, EndpointRef, TransferJobSnapshot, TransferRequest } from "@shared/transfer/transfer.types";
 import type { DirListing, Entry } from "@shared/fs/fs.types";
 import type { Favorite, FavoriteInput, FavoriteSecret } from "@shared/favorite/favorite.types";
+import { type PathLib, localPath as localLib, remotePath as remoteLib } from "@shared/path/path.utils";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { PaneReport } from "@shared/agent/agent.types";
@@ -101,18 +102,18 @@ function remotePath(value: string, what = "path"): string {
 }
 
 function localPath(value: string, what: string): string {
-  if (!value.startsWith("/")) throw new AgentError(`${what} must be an absolute path on this Mac.`);
-  return posix.normalize(value);
+  if (!localLib.isAbsolute(value)) throw new AgentError(`${what} must be an absolute path on this Mac.`);
+  return localLib.normalize(value);
 }
 
 /** Every item must sit in one folder, which becomes the transfer's source base. */
-function commonParent(paths: string[], what: string): { base: string; names: string[] } {
+function commonParent(paths: string[], what: string, lib: PathLib = remoteLib): { base: string; names: string[] } {
   if (paths.length === 0) throw new AgentError(`Give at least one ${what}.`);
-  const base = posix.dirname(paths[0]);
+  const base = lib.dirname(paths[0]);
   const names = paths.map((p) => {
-    if (posix.dirname(p) !== base) throw new AgentError(`Every ${what} must be in the same folder.`);
-    const name = posix.basename(p);
-    if (!name || name === "/" || name === "." || name === "..") throw new AgentError(`Can't transfer ${p}.`);
+    if (lib.dirname(p) !== base) throw new AgentError(`Every ${what} must be in the same folder.`);
+    const name = lib.basename(p);
+    if (!name || lib.isRoot(p) || name === "." || name === "..") throw new AgentError(`Can't transfer ${p}.`);
     return name;
   });
   if (new Set(names).size !== names.length) throw new AgentError(`A ${what} is listed twice.`);
@@ -684,10 +685,11 @@ export function registerAgentTools(server: McpServer, agentId: string, services:
       const { base, names } = commonParent(
         localPaths.map((p) => localPath(p, "Each local path")),
         "local path",
+        localLib,
       );
       for (const name of names) {
-        if (!(await services.local.stat(posix.join(base, name))))
-          throw new AgentError(`${posix.join(base, name)} doesn't exist.`);
+        if (!(await services.local.stat(localLib.join(base, name))))
+          throw new AgentError(`${localLib.join(base, name)} doesn't exist.`);
       }
       const dest = remotePath(remoteFolder, "remoteFolder");
       await hub.authorize(agentId, {

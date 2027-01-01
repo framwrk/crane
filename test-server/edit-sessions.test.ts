@@ -21,8 +21,8 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, join } from "node:path";
 import { PART_SUFFIX } from "../src/shared/transfer/transfer.constants";
 import type { RecoveredEditsNotice } from "../src/shared/edit/edit.types";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
@@ -297,6 +297,22 @@ test("uploads saves made immediately as the external editor opens", async () => 
   expect(endpoint.uploads.map((data) => data.toString())).toEqual(Array<string>(count).fill("immediate edit"));
   expect(events).toHaveLength(count);
   expect(events.every((event) => event.kind === "uploaded")).toBe(true);
+});
+
+test.if(process.platform === "win32")("a remote name Windows cannot store opens inside its own folder", async () => {
+  for (const [name, local] of [
+    ["..\\..\\..\\evil.txt", ".._.._.._evil.txt"],
+    ["notes: draft?.txt", "notes_ draft_.txt"],
+  ]) {
+    const remote = `/srv/${name}`;
+    endpoint.files.set(remote, Buffer.from("original"));
+    onOpen = (path) => writeFileSync(path, `edited ${name}`);
+    const path = await editSessions.open(name, remote);
+    expect(basename(path)).toBe(local);
+    expect(dirname(dirname(path))).toBe(join(editedRoot(), "server.example"));
+    await waitFor(() => endpoint.files.get(remote)!.toString() === `edited ${name}`);
+  }
+  expect(readdirSync(userDataRoot).filter((name) => name.includes("evil"))).toEqual([]);
 });
 
 test("an unchanged file is not uploaded after opening", async () => {

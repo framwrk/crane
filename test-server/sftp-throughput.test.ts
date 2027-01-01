@@ -16,10 +16,13 @@ import { SessionManager } from "../src/main/services/sftp/session-manager";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { promises as fs } from "node:fs";
-import { join } from "node:path";
+import { localPath } from "../src/shared/path/path.utils";
 import { pipeline } from "node:stream/promises";
 import { tmpdir } from "node:os";
 import { transferRateLimiter } from "../src/main/services/transfer/transfer-rate-limiter";
+
+// Paths in the form the app uses, so they compare equal to what it reports on any OS.
+const { join } = localPath;
 
 const { STATUS_CODE } = utils.sftp;
 

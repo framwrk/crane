@@ -16,6 +16,7 @@ import { getPreferences } from "../services/prefs-store";
 import { handle } from "./handle";
 import { ipcContract } from "@shared/ipc/ipc-contract";
 import { join } from "path";
+import { localPath } from "@shared/path/path.utils";
 import { log } from "../services/logger";
 import { registerAgentTools } from "../services/agent/agent-tools";
 import { tmpdir } from "os";
@@ -172,6 +173,8 @@ const socketServer = new AgentSocketServer({
           }
         },
         stage: async (name, content) => {
+          const problem = localPath.nameProblem(name);
+          if (problem) throw new Error(`${name}: ${problem}`);
           const dir = await mkdtemp(join(tmpdir(), "crane-agent-"));
           await writeFile(join(dir, name), content, { encoding: "utf8", mode: 0o600 });
           return dir;

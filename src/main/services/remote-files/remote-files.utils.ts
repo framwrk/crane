@@ -1,7 +1,8 @@
 import type { Entry } from "@shared/fs/fs.types";
 
+/** Also joins local paths, whose Windows roots (`C:/`) end in a slash like `/` does. */
 export function joinRemote(dir: string, name: string): string {
-  return dir === "/" ? `/${name}` : `${dir}/${name}`;
+  return dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`;
 }
 
 export function remoteError(code: string, message: string): NodeJS.ErrnoException {

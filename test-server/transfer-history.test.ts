@@ -11,9 +11,12 @@ import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types"
 import { TransferJournal } from "../src/main/services/transfer/transfer-journal";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { TransferRecoveryService } from "../src/main/services/transfer/transfer-recovery-service";
-import { join } from "node:path";
+import { localPath } from "../src/shared/path/path.utils";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { tmpdir } from "node:os";
+
+// Paths in the form the app uses, so they compare equal to what it reports on any OS.
+const { join } = localPath;
 
 const dir = mkdtempSync(join(tmpdir(), "crane-transfer-history-"));
 const databaseFile = join(dir, "crane.db");

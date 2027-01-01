@@ -2,7 +2,7 @@ import { expandHome, localPath, remotePath } from "@shared/path/path.utils";
 
 /**
  * Resolve a typed folder path for navigation. Expands a leading `~` or `~/`
- * on local panes via `getHome`; remote panes normalize without local expansion.
+ * (also `~\` on Windows) on local panes via `getHome`; remote panes normalize without local expansion.
  */
 export async function resolveGoToPath(
   target: string,
@@ -11,7 +11,7 @@ export async function resolveGoToPath(
 ): Promise<string> {
   const trimmed = target.trim();
   if (backendKind === "local") {
-    const expanded = trimmed === "~" || trimmed.startsWith("~/") ? expandHome(trimmed, await getHome()) : trimmed;
+    const expanded = /^~(?:[/\\]|$)/.test(trimmed) ? expandHome(trimmed, await getHome()) : trimmed;
     return localPath.normalize(expanded);
   }
   return remotePath.normalize(trimmed);

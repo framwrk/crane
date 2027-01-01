@@ -2506,8 +2506,8 @@ function AdvancedPanel({
                 title={dbPath}
                 className="text-text-secondary flex max-w-[220px] min-w-0 font-mono text-[11px] select-text"
               >
-                <span className="truncate">{dbPath.slice(0, dbPath.lastIndexOf("/") + 1)}</span>
-                <span className="shrink-0">{dbPath.slice(dbPath.lastIndexOf("/") + 1)}</span>
+                <span className="truncate">{dbPath.slice(0, dbPath.search(/[^/\\]*$/))}</span>
+                <span className="shrink-0">{dbPath.slice(dbPath.search(/[^/\\]*$/))}</span>
               </span>
             ) : (
               <span className="text-text-secondary font-mono text-[11px]">{dbPathFailed ? "Unavailable" : "…"}</span>

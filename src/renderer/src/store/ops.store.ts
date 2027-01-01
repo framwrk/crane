@@ -4,6 +4,7 @@ import {
   isUsable,
   navigate,
   otherPane,
+  pathLib,
   pushToast,
   refresh,
   selectNames,
@@ -11,13 +12,13 @@ import {
   setRenaming,
 } from "./pane.store";
 import { isDirLike, visibleEntries } from "@/lib/entry.utils";
+import { localPath, remotePath } from "@shared/path/path.utils";
 import type { ContextMenuItem } from "@shared/ipc/ipc.types";
 import type { EndpointRef } from "@shared/transfer/transfer.types";
 import type { Entry } from "@shared/fs/fs.types";
 import { compareFoldersMenuItem } from "../lib/comparison-review.utils";
 import { enqueuePaneCopy } from "./transfer.store";
 import { getPreferences } from "./preferences.store";
-import { localPath } from "@shared/path/path.utils";
 import { requestBookmarkPane } from "./bookmark.store";
 import { requestComparePane } from "./comparison.store";
 
@@ -88,9 +89,15 @@ export async function commitRename(id: PaneId, oldName: string, newName: string)
     return;
   }
   const pane = getState().panes[id];
+  const lib = pathLib(pane.backend);
+  const problem = lib.nameProblem(trimmed);
+  if (problem) {
+    pushToast(problem);
+    return;
+  }
   const cwd = pane.cwd;
-  const from = localPath.join(cwd, oldName);
-  const to = localPath.join(cwd, trimmed);
+  const from = lib.join(cwd, oldName);
+  const to = lib.join(cwd, trimmed);
   try {
     if (pane.backend.kind === "sftp") {
       await window.crane.sftp.rename(pane.backend.sessionId, from, to);
@@ -149,7 +156,7 @@ export async function trashSelection(id: PaneId): Promise<void> {
 export async function confirmedRemoteDelete(id: PaneId, names: string[]): Promise<void> {
   const pane = getState().panes[id];
   if (pane.backend.kind !== "sftp") return;
-  const paths = names.map((n) => localPath.join(pane.cwd, n));
+  const paths = names.map((n) => remotePath.join(pane.cwd, n));
   try {
     await window.crane.sftp.remove(pane.backend.sessionId, paths);
   } catch (err) {

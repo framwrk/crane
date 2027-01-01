@@ -13,6 +13,7 @@ import {
   TRANSFER_JOURNAL_VERSION,
 } from "@shared/transfer/transfer-recovery.types";
 import { type FavoriteDirectory, endpointBlock, isRecoverableProtocol, securityPolicyFor } from "./transfer-recovery-endpoint";
+import { localPath, remotePath } from "@shared/path/path.utils";
 import type Database from "better-sqlite3";
 import type { Favorite } from "@shared/favorite/favorite.types";
 import { randomUUID } from "crypto";
@@ -159,8 +160,10 @@ function isTimestamp(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+/** Either side may be local, so a path may be absolute by the server's rules or this computer's. */
 function isAbsolutePath(value: unknown): value is string {
-  return typeof value === "string" && value.startsWith("/") && value.length <= MAX_PATH && !value.includes("\0");
+  if (typeof value !== "string" || !(remotePath.isAbsolute(value) || localPath.isAbsolute(value))) return false;
+  return value.length <= MAX_PATH && !value.includes("\0");
 }
 
 function isSafeName(value: unknown): value is string {

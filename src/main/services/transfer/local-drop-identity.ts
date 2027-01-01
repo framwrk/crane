@@ -48,7 +48,7 @@ export async function localDropIdentity(paths: string[], destDir: string): Promi
   const containers: string[] = [];
   for (const raw of paths) {
     const path = localPath.normalize(raw);
-    if (!path || path === "." || path === "/") continue;
+    if (!path || path === "." || localPath.isRoot(path)) continue;
     if (same(await identity(dirname(path)), destination)) {
       sameFolder.push(raw);
       continue;

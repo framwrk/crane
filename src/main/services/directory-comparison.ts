@@ -14,7 +14,7 @@ import type {
   ComparisonUnknownReason,
 } from "@shared/comparison/comparison.types";
 import type { ConnectionProtocol, SessionStatusEvent } from "@shared/sftp/sftp.types";
-import { type EndpointStat, type TransferEndpoint, joinPath, makeEndpoint } from "./transfer/transfer-endpoint";
+import { type EndpointStat, type TransferEndpoint, joinPath, makeEndpoint, pathLibFor } from "./transfer/transfer-endpoint";
 import {
   compareFiles,
   comparisonUnsupportedReason,
@@ -116,7 +116,8 @@ type Listing =
 interface Pair {
   source?: EndpointStat;
   destination?: EndpointStat;
-  invalid?: boolean;
+  /** Why this name cannot be copied, when it cannot. */
+  invalid?: string;
 }
 
 interface ScanSide {
@@ -331,6 +332,7 @@ export class DirectoryComparisons {
   /** Classify the children of `rel` from both listings and descend into folders. */
   private async merge(comparison: Comparison, rel: string, sourceList: Listing, destList: Listing): Promise<void> {
     const pairs = new Map<string, Pair>();
+    const destNameProblem = pathLibFor(comparison.request.destination.ref).nameProblem;
     for (const [role, listing] of [
       ["source", sourceList],
       ["destination", destList],
@@ -345,7 +347,8 @@ export class DirectoryComparisons {
         }
         const pair = pairs.get(name) ?? {};
         pair[role] = stat;
-        if (!isValidEntryName(name)) pair.invalid = true;
+        const problem = isValidEntryName(name) ? destNameProblem(name) : "This name cannot be copied safely.";
+        if (problem) pair.invalid = problem;
         pairs.set(name, pair);
       }
     }
@@ -382,7 +385,7 @@ export class DirectoryComparisons {
         this.emit(comparison, { relPath, classification: "unknown", source, destination, reason, message });
 
       if (pair.invalid) {
-        unknown("invalid-name", "This name cannot be copied safely.");
+        unknown("invalid-name", pair.invalid);
         continue;
       }
       if ((byFold.get(foldKey(name))?.length ?? 0) > 1) {
@@ -675,7 +678,8 @@ export function sessionSideResolver(
   realpath: (path: string) => Promise<string> = (path) => fs.realpath(path),
 ): ComparisonSideResolver {
   return async (side, role) => {
-    const root = normalizeComparisonRoot(side.path);
+    const lib = pathLibFor(side.ref);
+    const root = normalizeComparisonRoot(side.path, lib);
     if (!root) {
       return { ok: false, reason: "invalid-path", message: `The ${role} folder path is not valid.`, side: role };
     }
@@ -684,7 +688,7 @@ export function sessionSideResolver(
       // symlinked pane folder scannable without following links below it.
       let canonical = root;
       try {
-        canonical = normalizeComparisonRoot(await realpath(root)) ?? root;
+        canonical = normalizeComparisonRoot(await realpath(root), lib) ?? root;
       } catch {
         // The root stat that follows reports a missing folder.
       }

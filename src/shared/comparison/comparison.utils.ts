@@ -1,4 +1,5 @@
 import type { ComparisonClassification, ComparisonObservation, ComparisonUnknownReason } from "./comparison.types";
+import { type PathLib, remotePath } from "../path/path.utils";
 import type { ConnectionProtocol } from "../sftp/sftp.types";
 import { PART_SUFFIX } from "../transfer/transfer.constants";
 
@@ -24,15 +25,10 @@ export function comparisonUnsupportedReason(protocol: ConnectionProtocol): strin
  * An absolute root with "." and duplicate or trailing slashes removed. Null for
  * a relative path, a "..", or a control character: those are refused, not resolved.
  */
-export function normalizeComparisonRoot(path: string): string | null {
-  if (!path.startsWith("/") || /[\0\r\n]/.test(path)) return null;
-  const segs: string[] = [];
-  for (const seg of path.split("/")) {
-    if (seg === "" || seg === ".") continue;
-    if (seg === "..") return null;
-    segs.push(seg);
-  }
-  return `/${segs.join("/")}`;
+export function normalizeComparisonRoot(path: string, lib: PathLib = remotePath): string | null {
+  if (!lib.isAbsolute(path) || /[\0\r\n]/.test(path)) return null;
+  if (lib.parts(path).includes("..")) return null;
+  return lib.normalize(path);
 }
 
 /** Key under which two names or paths may be indistinguishable on some destination. */

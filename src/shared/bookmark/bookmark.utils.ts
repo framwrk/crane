@@ -1,3 +1,5 @@
+import { type PathLib, remotePath } from "../path/path.utils";
+
 /** Longest label accepted for a bookmark. */
 export const BOOKMARK_LABEL_MAX = 255;
 
@@ -18,12 +20,11 @@ function hasControlChars(value: string): boolean {
  * remote symlink can make lexical resolution land somewhere else. Repeated and
  * trailing slashes are dropped; case and spelling are kept as given.
  */
-export function normalizeBookmarkPath(path: unknown): string | null {
-  if (typeof path !== "string" || !path.startsWith("/") || path.length > BOOKMARK_PATH_MAX) return null;
+export function normalizeBookmarkPath(path: unknown, lib: PathLib = remotePath): string | null {
+  if (typeof path !== "string" || !lib.isAbsolute(path) || path.length > BOOKMARK_PATH_MAX) return null;
   if (hasControlChars(path)) return null;
-  const parts = path.split("/").filter((part) => part !== "");
-  if (parts.some((part) => part === "." || part === "..")) return null;
-  return parts.length === 0 ? "/" : `/${parts.join("/")}`;
+  if (lib.parts(path).some((part) => part === "." || part === "..")) return null;
+  return lib.normalize(path);
 }
 
 /** The trimmed label, or null when it is empty, too long, or has control characters. */

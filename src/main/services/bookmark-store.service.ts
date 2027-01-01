@@ -1,6 +1,7 @@
 import type { Bookmark, BookmarkAddResult, BookmarkLocation, BookmarkStatus } from "@shared/bookmark/bookmark.types";
 import { connectionIdentityFromFavorite, favoriteMatchesProfile } from "@shared/favorite/favorite.utils";
 import { getFavorite, listFavorites } from "./favorite-store.service";
+import { localPath, remotePath } from "@shared/path/path.utils";
 import { normalizeBookmarkLabel, normalizeBookmarkPath } from "@shared/bookmark/bookmark.utils";
 import type { ConnectionIdentity } from "@shared/sftp/sftp.types";
 import type { Favorite } from "@shared/favorite/favorite.types";
@@ -50,7 +51,7 @@ function parseInput(input: unknown): ParsedInput {
   if (input === null || typeof input !== "object") throw fail("EINVAL", "Invalid bookmark");
   const raw = input as Record<string, unknown>;
   const label = parseLabel(raw.label);
-  const path = normalizeBookmarkPath(raw.path);
+  const path = normalizeBookmarkPath(raw.path, raw.location === "local" ? localPath : remotePath);
   if (path === null) throw fail("EINVAL", "Bookmark path must be absolute, without . or .. segments");
   if (raw.location === "local") {
     if (raw.favoriteId !== undefined) throw fail("EINVAL", "Local bookmarks do not belong to a favorite");

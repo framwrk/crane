@@ -562,7 +562,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                       setActive(paneId);
                       setGoToOpen(true);
                     }
-                    if (choice === "copy") void navigator.clipboard.writeText(pane.cwd);
+                    if (choice === "copy") void navigator.clipboard.writeText(pathLib(pane.backend).toNative(pane.cwd));
                     if (choice === "close") closeLocalPane(paneId);
                   })();
                 }}
@@ -634,7 +634,7 @@ export function Pane({ paneId }: { paneId: PaneId }): React.JSX.Element {
                     setActive(paneId);
                     setGoToOpen(true);
                   }
-                  if (choice === "copy") void navigator.clipboard.writeText(pane.cwd);
+                  if (choice === "copy") void navigator.clipboard.writeText(pathLib(pane.backend).toNative(pane.cwd));
                   if (choice === "close") void disconnectPane(paneId);
                 })();
               }}
