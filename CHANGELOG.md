@@ -15,6 +15,8 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 ### Fixed
 
+- SCP: a folder you may open but not read now shows a permission error. It used to look empty, and a copy of it arrived empty.
+- SCP: servers such as Debian and Ubuntu now say “permission denied” for a folder you can’t open, and Compare Folders lists it that way, instead of a general error.
 - Windows: copying files on your computer, Compare Folders, and going up a folder now work with Windows paths.
 - Windows: a file name on a server can no longer place a file outside the folder you copy to. Names Windows can’t store are skipped and listed when the transfer ends, and the rest of the files still copy.
 - Windows: the terminal opens PowerShell. Ctrl+C copies selected text or stops the running command, and Ctrl+V pastes.

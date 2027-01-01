@@ -65,7 +65,7 @@ Endpoints differ from browsing in three ways:
   target. Servers may also answer a listing of a missing or unreadable folder with an empty one, so
   when a listing comes back empty Crane tries to enter the folder and then leaves it, two extra round
   trips. It never stays in a folder, because some servers hang up when the current one is deleted. A
-  folder that can be entered but not read still lists as empty, as it does over SCP. Changing
+  folder that can be entered but not read still lists as empty. Changing
   permissions uses `SITE CHMOD`, which some servers don't have; that reports `ENOTSUP`. Error codes
   come from the wording of the server's reply, so an unfamiliar wording keeps its numeric code.
 
