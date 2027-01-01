@@ -12,13 +12,14 @@ import { TransferJournal, TransferJournalError } from "../src/main/services/tran
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, promises as fs, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import type { Favorite } from "../src/shared/favorite/favorite.types";
 import type { RecoverySessions } from "../src/main/services/transfer/transfer-recovery-endpoint";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import { initializeDatabase } from "../src/main/services/database-schema";
 import { localPath } from "../src/shared/path/path.utils";
+import { openTestDatabase } from "./test-database";
 import { tmpdir } from "node:os";
 
 // Paths in the form the app uses, so they compare equal to what it reports on any OS.
@@ -185,7 +186,7 @@ function crashable(faults: Faults, db: Database.Database, points: Points = {}, c
 const openDbs: Database.Database[] = [];
 
 function openDb(): Database.Database {
-  const db = new Database(dbFile);
+  const db = openTestDatabase(dbFile);
   openDbs.push(db);
   initializeDatabase(db);
   return db;

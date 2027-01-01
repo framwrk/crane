@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import type { JournalEndpoint } from "../src/shared/transfer/transfer-recovery.types";
 import { Readable } from "node:stream";
 import type { SessionManager } from "../src/main/services/sftp/session-manager";
@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { initializeDatabase } from "../src/main/services/database-schema";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
+import { openTestDatabase } from "./test-database";
 import { test } from "bun:test";
 import { tmpdir } from "node:os";
 
@@ -268,7 +269,7 @@ const LOCAL: JournalEndpoint = { kind: "local" };
 
 /** A transfer journal in the fixture's own database file. */
 function openJournal(f: Fixture): { db: Database.Database; journal: TransferJournal } {
-  const db = new Database(`${f.root}/crane.db`);
+  const db = openTestDatabase(`${f.root}/crane.db`);
   initializeDatabase(db);
   return { db, journal: new TransferJournal(db, { listFavorites: () => [] }) };
 }
