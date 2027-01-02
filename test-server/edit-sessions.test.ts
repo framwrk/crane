@@ -147,6 +147,8 @@ mock.module("electron", () => ({
   app: {
     getPath: (name: string) => (name === "userData" ? userDataRoot : tempRoot),
   },
+  // Bun keeps the export names of the first stand-in in a process, and update-download.test.ts needs this one.
+  dialog: {},
   shell: {
     openPath: async (localPath: string) => {
       if (localPath.startsWith(userDataRoot)) onOpen?.(localPath);
