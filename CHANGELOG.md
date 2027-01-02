@@ -9,6 +9,8 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 ## [Unreleased]
 
+## [0.21.0] - 2027-01-01
+
 ### Added
 
 - Crane for Windows 10 and 11 (x64), with an installer that needs no administrator rights.
@@ -448,7 +450,8 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 
 - First release: a macOS file manager for SFTP connections.
 
-[Unreleased]: https://github.com/framwrk/crane/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/framwrk/crane/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/framwrk/crane/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/framwrk/crane/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/framwrk/crane/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/framwrk/crane/compare/v0.17.1...v0.18.0
