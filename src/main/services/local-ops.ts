@@ -2,6 +2,7 @@ import { basename, dirname, join } from "path";
 import { isLinux, isWindows } from "@shared/platform/platform.utils";
 import { execFile } from "node:child_process";
 import { promises as fs } from "fs";
+import { linuxEjectCommand } from "./linux-eject";
 import { localPath } from "@shared/path/path.utils";
 import { rename } from "./local-rename";
 import { shell } from "electron";
@@ -103,10 +104,7 @@ export async function ejectVolume(mountPath: string): Promise<void> {
     throw err;
   }
   const [eject, unmount] = isLinux
-    ? [
-        ["gio", "mount", "--eject", mountPath],
-        ["umount", mountPath],
-      ]
+    ? [await linuxEjectCommand(mountPath), ["umount", mountPath]]
     : [
         ["/usr/sbin/diskutil", "eject", mountPath],
         ["/usr/sbin/diskutil", "unmount", mountPath],
@@ -119,7 +117,8 @@ export async function ejectVolume(mountPath: string): Promise<void> {
       // the file manager's equivalent for them. Busy volumes fail both ways.
       await run(unmount[0], ...unmount.slice(1));
     } catch {
-      throw new Error(`Could not eject "${volume.name}": ${(err as Error).message}`);
+      const reason = (err as Error).message.replace(/^gio: \S+: /, "");
+      throw new Error(`Could not eject "${volume.name}": ${reason}`);
     }
   }
 }

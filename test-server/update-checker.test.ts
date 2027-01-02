@@ -16,6 +16,8 @@ mock.module("electron", () => ({
     quit: () => {},
     getPath: () => join(tmpdir(), "crane-update-checker"),
   },
+  // Bun keeps the export names of the first stand-in in a process, and update-download.test.ts needs this one.
+  dialog: {},
   shell: { openPath: async () => "" },
 }));
 mock.module("../src/main/services/logger", () => ({ log: () => {} }));

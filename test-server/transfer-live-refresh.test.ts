@@ -71,8 +71,8 @@ test("a completed item re-lists the matching pane once, not another session", as
       folderSize: { invalidate: async () => {} },
     },
   };
+  const pane = await import("../src/renderer/src/store/pane.store");
   try {
-    const pane = await import("../src/renderer/src/store/pane.store");
     const transfer = await import("../src/renderer/src/store/transfer.store");
     pane.setBackend("right", {
       kind: "sftp",
@@ -95,6 +95,8 @@ test("a completed item re-lists the matching pane once, not another session", as
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect(listings).toEqual(["s1:/dest"]);
   } finally {
+    // The store is shared by every file in this bun process.
+    pane.setBackend("right", { kind: "none" });
     if (previousWindow === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = previousWindow;
   }
