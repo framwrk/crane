@@ -1,11 +1,10 @@
 import { execFile } from "node:child_process";
-import { fileURLToPath } from "node:url";
 
 /** The path in "Mount(0): NAME -> file:///media/NAME", or nothing for other lines and for shares. */
 function mountedAt(line: string): string | undefined {
   const url = line.trimStart().startsWith("Mount(") ? line.split(" -> ").at(-1) : undefined;
   try {
-    return url?.startsWith("file:") ? fileURLToPath(url) : undefined;
+    return url?.startsWith("file:") ? decodeURIComponent(new URL(url).pathname) : undefined;
   } catch {
     return undefined;
   }
