@@ -7,6 +7,7 @@ import {
   broadcastWindowFocus,
   refreshAccentColor,
   watchAccentColor,
+  windowBackground,
 } from "./services/appearance";
 import { closeWindowAccelerator, toAccelerator } from "@shared/keybindings/keybinding.utils";
 import { editSessions, sessionManager } from "./ipc/sftp";
@@ -23,6 +24,7 @@ import {
 import { handleEnvelope, handleSend } from "./ipc/handle";
 import { installCrashHandlers, log, logFilePath } from "./services/logger";
 import { isAllowedExternalUrl, isAllowedNavigation } from "./utils/navigation-policy";
+import { isMac, isWindows, platform } from "@shared/platform/platform.utils";
 import { launchPendingInstaller, onInstallerOpen } from "./services/update-downloader";
 import { rememberAvailableUpdate, replayAvailableUpdate } from "./services/update-replay";
 import { restoreWindowState, trackWindowState } from "./services/window-state";
@@ -35,7 +37,6 @@ import { getPreferences } from "./services/prefs-store";
 import { initWhatsNew } from "./services/whats-new-state";
 import { ipcContract } from "@shared/ipc/ipc-contract";
 import { is } from "@electron-toolkit/utils";
-import { isWindows } from "@shared/platform/platform.utils";
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { registerIpcHandlers } from "./ipc/register";
@@ -51,9 +52,9 @@ const testIsolation = process.env["CRANE_TEST_ISOLATION"] === "1";
 app.setName(testIsolation ? "Crane Test" : "Crane");
 if (testIsolation) app.setAppLogsPath(join(app.getPath("userData"), "logs"));
 
-// macOS opens an app once by itself. On Windows a second copy would share the
+// macOS opens an app once by itself. Elsewhere a second copy would share the
 // first one's data, so it hands over to the first and exits.
-const isOnlyCopy = !isWindows || !app.isPackaged || app.requestSingleInstanceLock();
+const isOnlyCopy = isMac || !app.isPackaged || app.requestSingleInstanceLock();
 if (!isOnlyCopy) app.exit(0);
 
 function guardWindowNavigation(win: BrowserWindow, entryFile: string): void {
@@ -95,7 +96,7 @@ const closeAndQuit = new CloseAndQuit({
     closeTerminals: () => closeAllTerminals(),
     disconnectAll: () => sessionManager.disconnectAll(),
   },
-  closeQuits: isWindows,
+  closeQuits: !isMac,
   openWindow: () => createWindow(),
   stopWatching: () => {
     stopWatchingKeybindings();
@@ -151,7 +152,7 @@ function createWindow(): void {
     trafficLightPosition: { x: 20, y: 20 },
     vibrancy: "sidebar",
     visualEffectState: "followWindow",
-    backgroundColor: "#00000000",
+    backgroundColor: windowBackground(),
     webPreferences: {
       preload: join(__dirname, "../preload/index.js"),
       sandbox: true,
@@ -289,25 +290,19 @@ function buildMenu(): void {
     },
   ];
 
-  // Windows has no app menu: Settings and Exit go in File, About in Help.
-  const windowsFileItems: Electron.MenuItemConstructorOptions[] = [
+  // Only macOS has an app menu: elsewhere Settings and Exit go in File, About in Help.
+  const pcFileItems: Electron.MenuItemConstructorOptions[] = [
     { type: "separator" },
     settingsItem,
     { type: "separator" },
-    { role: "quit", label: "Exit" },
+    { role: "quit", label: isWindows ? "Exit" : "Quit" },
   ];
 
   const template: Electron.MenuItemConstructorOptions[] = [
-    ...(isWindows ? [] : appMenu),
+    ...(isMac ? appMenu : []),
     {
       label: "File",
-      submenu: [
-        openLocalPaneItem,
-        { type: "separator" },
-        toggleTerminalItem,
-        closeItem,
-        ...(isWindows ? windowsFileItems : []),
-      ],
+      submenu: [openLocalPaneItem, { type: "separator" }, toggleTerminalItem, closeItem, ...(isMac ? [] : pcFileItems)],
     },
     { role: "editMenu" },
     {
@@ -318,7 +313,7 @@ function buildMenu(): void {
       label: "Window",
       submenu: [
         { role: "minimize" },
-        ...(isWindows ? [] : [{ role: "zoom" } satisfies Electron.MenuItemConstructorOptions]),
+        ...(isMac ? [{ role: "zoom" } satisfies Electron.MenuItemConstructorOptions] : []),
         { type: "separator" },
         {
           label: "Close Window",
@@ -341,14 +336,14 @@ function buildMenu(): void {
       role: "help",
       submenu: [
         {
-          label: isWindows ? "Show Log in File Explorer" : "Reveal Log in Finder",
+          label: platform.revealLog,
           click: () => shell.showItemInFolder(logFilePath()),
         },
         {
           label: "Report an Issue…",
           click: () => void shell.openExternal("https://github.com/framwrk/crane/issues"),
         },
-        ...(isWindows ? ([{ type: "separator" }, { role: "about" }] satisfies Electron.MenuItemConstructorOptions[]) : []),
+        ...(isMac ? [] : ([{ type: "separator" }, { role: "about" }] satisfies Electron.MenuItemConstructorOptions[])),
       ],
     },
   ];
@@ -424,7 +419,7 @@ app.whenReady().then(() => {
 
 // On macOS Crane stays in the dock after its last window closes, and `activate`
 // reopens one. Subscribing at all is what makes that happen: with no listener,
-// Electron quits the app by default. On Windows closing the window already quits.
+// Electron quits the app by default. Elsewhere closing the window already quits.
 app.on("window-all-closed", () => {});
 
 app.on("before-quit", (event) => closeAndQuit.quitRequested(event));

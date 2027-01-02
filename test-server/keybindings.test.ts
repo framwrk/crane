@@ -1,7 +1,7 @@
 import {
   KEYBINDING_COMMANDS,
+  PC_RESERVED_KEYS,
   RESERVED_KEYS,
-  WINDOWS_RESERVED_KEYS,
   defaultBindings,
 } from "../src/shared/keybindings/keybinding.constants";
 import { describe, expect, test } from "bun:test";
@@ -236,7 +236,7 @@ describe("panels.openLocalPane", () => {
   });
 });
 
-describe("on Windows", () => {
+describe("on Windows and Linux", () => {
   const press = (code: string, held: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey", boolean>>): string | null =>
     eventToKey({ code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...held }, true);
 
@@ -270,7 +270,7 @@ describe("on Windows", () => {
   });
 
   test("keys Windows owns are refused, and ones only macOS owns are not", () => {
-    for (const key of WINDOWS_RESERVED_KEYS) {
+    for (const key of PC_RESERVED_KEYS) {
       expect(parseKey(key, true)).toBe(key);
       expect(validateKey(key, { allowEscape: true }, true)?.code).toBe("reserved");
     }

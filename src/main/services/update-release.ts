@@ -7,6 +7,7 @@
  * `checksums.txt` asset that `scripts/verify-release.sh` publishes.
  */
 import {
+  type UpdatePackage,
   canonicalUpdateVersion,
   normalizeSha256,
   parseChecksums,
@@ -49,9 +50,9 @@ async function fetchText(url: string, accept?: string): Promise<string> {
   return res.text();
 }
 
-export async function resolveUpdateRelease(versionInput: unknown, windows: boolean): Promise<UpdateRelease> {
+export async function resolveUpdateRelease(versionInput: unknown, pkg: UpdatePackage): Promise<UpdateRelease> {
   const version = canonicalUpdateVersion(versionInput);
-  const filename = updateAssetName(version, windows);
+  const filename = updateAssetName(version, pkg);
 
   const body = await fetchText(`https://api.github.com/repos/${REPO}/releases/tags/v${version}`, "application/vnd.github+json");
   const release = JSON.parse(body) as GithubRelease;
@@ -69,9 +70,9 @@ export async function resolveUpdateRelease(versionInput: unknown, windows: boole
   if (digest) return { version, downloadUrl, checksum: digest };
 
   const checksums = release.assets?.find((candidate) => candidate.name === CHECKSUMS_ASSET);
-  if (!checksums) throw new Error(`The release publishes no checksum for its ${updateFileKind(windows)}`);
+  if (!checksums) throw new Error(`The release publishes no checksum for its ${updateFileKind(pkg)}`);
   const text = await fetchText(validateAssetUrl(checksums.browser_download_url));
   const checksum = parseChecksums(text, filename);
-  if (!checksum) throw new Error(`The release checksum does not cover its ${updateFileKind(windows)}`);
+  if (!checksum) throw new Error(`The release checksum does not cover its ${updateFileKind(pkg)}`);
   return { version, downloadUrl, checksum };
 }

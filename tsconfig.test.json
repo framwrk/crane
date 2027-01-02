@@ -6,6 +6,7 @@
     "test-server/bun-ambient.d.ts",
     "test-server/**/*.ts",
     "test-server/**/*.tsx",
+    "scripts/**/*.ts",
     "src/**/*.test.ts"
   ],
   "exclude": ["test-server/ui/**"],

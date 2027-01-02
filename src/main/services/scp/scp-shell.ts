@@ -6,7 +6,14 @@ import { kindFromMode } from "../../utils/file-mode";
 export type StatDialect = "gnu" | "bsd";
 
 /** Exit codes the scripts below use to report errno-like failures. */
-const EXIT_CODES: Record<number, string> = { 44: "ENOENT", 45: "ENOTDIR", 46: "EEXIST", 47: "EISDIR", 48: "EINVAL" };
+const EXIT_CODES: Record<number, string> = {
+  44: "ENOENT",
+  45: "ENOTDIR",
+  46: "EEXIST",
+  47: "EISDIR",
+  48: "EINVAL",
+  49: "EACCES",
+};
 
 export const READY_MARKER = "CRANE-READY\n";
 
@@ -63,16 +70,21 @@ export function parseProbe(output: Buffer): ProbeResult {
  * entry (kind d/f/u is the followed target: dir, other, dangling), an empty
  * record, one `stat` line per entry in the same order, a NUL, then one line
  * for the target of each link that has one.
+ *
+ * The script finds out itself when a folder can't be opened: dash, the `sh` of
+ * Debian and Ubuntu, doesn't say why `cd` failed, and no shell reports a folder
+ * that can be entered but not read; the names just don't expand.
  */
 export function listScript(dir: string, dialect: StatDialect): string {
   const q = quotePath(dir);
   return [
     `${EXISTS(q)} || exit 44`,
     `[ -d ${q} ] || exit 45`,
-    `cd -- ${q} || exit 1`,
+    `cd -- ${q} || { [ -x ${q} ] || exit 49; exit 1; }`,
     "set -- * .[!.]* ..?*",
     "n=0 links=0",
     `for f do if [ -e "$f" ] || [ -L "$f" ]; then n=$((n + 1)); if [ -d "$f" ]; then k=d; elif [ -e "$f" ]; then k=f; else k=u; fi; if [ -L "$f" ] && [ "$k" != u ]; then links=1; fi; printf '%s%s\\0' "$k" "$f"; fi; done`,
+    '[ "$n" -gt 0 ] || [ -r . ] || exit 49',
     "printf '\\0'",
     `[ "$n" -eq 0 ] || for f do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\\0' "$f"; fi; done | xargs -0 ${statFormat(dialect)}`,
     "printf '\\0'",
@@ -295,6 +307,7 @@ export function exitError(code: number | null, stderr: string, fallback: string)
   if (errno === "EEXIST") return scpError(errno, `${fallback}: already exists`);
   if (errno === "EISDIR") return scpError(errno, `${fallback}: a folder is in the way`);
   if (errno === "EINVAL") return scpError(errno, `${fallback}: not a regular file`);
+  if (errno === "EACCES") return scpError(errno, `${fallback}: permission denied`);
   if (/permission denied/i.test(detail ?? "")) return scpError("EACCES", `${fallback}: ${detail}`);
   if (/no such file or directory/i.test(detail ?? "")) return scpError("ENOENT", `${fallback}: ${detail}`);
   return scpError(code === null ? "ECONNABORTED" : "EIO", detail ? `${fallback}: ${detail}` : fallback);

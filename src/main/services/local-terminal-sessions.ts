@@ -1,8 +1,9 @@
 import type { TerminalDataEvent, TerminalExitEvent } from "@shared/terminal/terminal.types";
 import { accessSync, constants, existsSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
-import { isWindows } from "@shared/platform/platform.utils";
+import { isMac, isWindows } from "@shared/platform/platform.utils";
 import { localPath } from "@shared/path/path.utils";
+import { systemEnv } from "./linux-package";
 import { win32 } from "node:path";
 
 export interface TerminalSessionsHooks {
@@ -38,12 +39,12 @@ interface LocalTerminal {
 }
 
 /**
- * The user's login shell, or plain zsh when the account's shell is missing or
- * not executable: that spawn would exit 1 and only toast "Terminal session
+ * The user's login shell, or the one every Mac or Linux system has when the
+ * account's shell is missing or not executable: that spawn would exit 1 and only toast "Terminal session
  * ended". Tests may pass an account shell explicitly.
  */
 export function loginShell(accountShell?: string | null): string {
-  const fallback = "/bin/zsh";
+  const fallback = isMac ? "/bin/zsh" : "/bin/sh";
   let shell: string;
   try {
     shell = accountShell || userInfo().shell || fallback;
@@ -196,10 +197,10 @@ export class LocalTerminalSessions {
   }
 }
 
-/** The app's environment, minus Electron's own keys, ready for a shell. */
+/** The app's environment, minus Electron's and AppImage's own keys, ready for a shell. */
 function shellEnv(): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(process.env)) {
+  for (const [key, value] of Object.entries(systemEnv())) {
     if (key.startsWith("ELECTRON_")) continue;
     if (value !== undefined) env[key] = value;
   }

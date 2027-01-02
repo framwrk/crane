@@ -2,23 +2,39 @@ import { BrowserWindow, nativeTheme, systemPreferences } from "electron";
 import { type GlassMaterial, glassMapping } from "@shared/appearance/glass.utils";
 import type { Preferences } from "@shared/prefs/prefs.types";
 import { ipcContract } from "@shared/ipc/ipc-contract";
+import { isLinux } from "@shared/platform/platform.utils";
 import { sendEvent } from "../utils/broadcast";
 
 const FALLBACK_ACCENT = "0A84FFFF";
 const ACCENT_NOTIFICATION = "AppleColorPreferencesChangedNotification";
 
-/** Electron returns RRGGBBAA; fall back to the system blue if unavailable. */
+/** Electron returns RRGGBBAA, or nothing on a Linux desktop without one; fall back to the system blue. */
 export function getAccentColor(): string {
   try {
-    return systemPreferences.getAccentColor();
+    return systemPreferences.getAccentColor() || FALLBACK_ACCENT;
   } catch {
     return FALLBACK_ACCENT;
   }
 }
 
+/** The same as --window in main.css, for each theme. */
+const OPAQUE_BACKGROUND = { dark: "#0b0c0e", light: "#ececef" };
+
+/**
+ * See-through, so the native glass shows behind the page. Linux draws nothing
+ * there, and leftover video memory would show instead, so its window is opaque.
+ * Only for a new window: changing the color of an open one on Linux also fills
+ * the clear margin that holds its shadow.
+ */
+export function windowBackground(): string {
+  if (!isLinux) return "#00000000";
+  return nativeTheme.shouldUseDarkColors ? OPAQUE_BACKGROUND.dark : OPAQUE_BACKGROUND.light;
+}
+
 export function applyNativeTheme(appearance: Preferences["appearance"]): void {
   nativeTheme.themeSource = appearance;
 }
+
 const windowMaterials = new WeakMap<BrowserWindow, GlassMaterial>();
 
 /**

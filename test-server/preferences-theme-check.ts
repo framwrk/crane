@@ -5,6 +5,7 @@
  */
 import type { Preferences } from "../src/shared/prefs/prefs.types";
 import assert from "node:assert/strict";
+import { isLinux } from "../src/shared/platform/platform.utils";
 
 const classes = new Set<string>();
 const attributes = new Set<string>();
@@ -60,7 +61,7 @@ const { initTheme } = await import("../src/renderer/src/lib/theme.utils");
 // The first paint follows the system, before main has answered.
 initTheme();
 assert.equal(classes.has("dark"), true);
-assert.equal(root.dataset.glass, "on");
+assert.equal(root.dataset.glass, isLinux ? "off" : "on");
 assert.equal(themeApplies, 1);
 
 // Callers during a load share it, and each sees its failure.

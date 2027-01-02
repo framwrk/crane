@@ -5,6 +5,7 @@ import {
   checkHoldMs,
   initialUpdateState,
   reduceUpdateState,
+  updateApplyText,
 } from "@/lib/update-state.utils";
 import { pushToast } from "./pane.store";
 import { useSyncExternalStore } from "react";
@@ -75,8 +76,9 @@ function downloadFailed(version: string, error: string, code?: string): void {
 
 function installFailed(error: string, code?: string): void {
   const downloadRequired = code === UPDATE_ERROR_CODES.downloadRequired;
+  const failed = state.status === "installing" && !downloadRequired ? updateApplyText(state.info).failed : "Update failed";
   apply({ type: "install-error", error, downloadRequired });
-  pushToast(downloadRequired ? `Update failed: ${error}` : `Couldn't open the installer: ${error}`, "error");
+  pushToast(`${failed}: ${error}`, "error");
 }
 
 export function initUpdateEvents(): void {

@@ -24,8 +24,9 @@ Crane runs one probe: it detects the `stat` form with the same `printf | xargs -
 the listings use, checks for `scp`, and reads the home directory. A server that fails the probe is
 refused with a message that names the missing command. Accounts limited to `scp` by a forced
 command, `scponly`, or `rssh` cannot run the shell commands Crane needs, so they are not
-supported. Browsing a folder needs execute (search) permission on it, because the listing runs
-`cd` into it.
+supported. Browsing a folder needs both read and execute (search) permission on it, because the
+listing runs `cd` into it and then reads its names. Without either one it reports "permission
+denied". The script checks this itself, because `dash` doesn't say why `cd` failed.
 
 ## Setup fields
 
@@ -50,7 +51,7 @@ export function shQuote(value: string): string {
 
 Each script prints a marker line before doing any work, and Crane ignores anything printed
 before it, such as output from a noisy `~/.bashrc`. Scripts report missing paths, non-folders,
-existing destinations, and folders in the way with distinct exit codes. Crane maps those to the
+existing destinations, folders in the way, and folders without permission with distinct exit codes. Crane maps those to the
 same errors the other protocols raise.
 
 The session allows at most **Concurrency + 1** exec channels at once, the same budget as the SFTP

@@ -3,8 +3,10 @@
  * its SHA-256. Downloading never opens the file or quits; `installUpdate` does
  * that with the already-verified file. On macOS it opens the disk image and then
  * quits, so the user reaches the drag-to-Applications window only after the
- * explicit apply step. On Windows it quits first: the installer force-closes a
- * Crane that is still running, which would cut its cleanup short.
+ * explicit apply step; a Linux .deb opens in the software installer the same
+ * way. On Windows it quits first: the installer force-closes a Crane that is
+ * still running, which would cut its cleanup short. An AppImage replaces its own
+ * file, then quits and starts again.
  *
  * The renderer is not trusted: it supplies a version only, and main derives the
  * release, the destination, and the expected SHA-256 itself.
@@ -12,9 +14,11 @@
 import {
   MAX_UPDATE_BYTES,
   UPDATE_DOWNLOAD_TIMEOUT_MS,
+  type UpdatePackage,
   canonicalUpdateVersion,
   updateDownloadPath,
   updateFileKind,
+  updatePackage,
 } from "./update-download.utils";
 import { Readable, Transform } from "node:stream";
 import {
@@ -24,8 +28,9 @@ import {
   type UpdateInfo,
 } from "@shared/update/update.types";
 import { type UpdateRelease, resolveUpdateRelease } from "./update-release";
-import { access, rename, rm } from "node:fs/promises";
+import { access, chmod, copyFile, rename, rm } from "node:fs/promises";
 import { app, dialog, shell } from "electron";
+import { appImagePath, systemEnv } from "./linux-package";
 import { createReadStream, createWriteStream } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ReadableStream as NodeWebReadableStream } from "node:stream/web";
@@ -33,7 +38,6 @@ import { broadcast } from "../utils/broadcast";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { ipcContract } from "@shared/ipc/ipc-contract";
-import { isWindows } from "@shared/platform/platform.utils";
 import { log } from "./logger";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
@@ -51,8 +55,8 @@ const installerOpenListeners = new Set<() => void>();
 /** The last download that passed verification and can be opened by install. */
 let verified: { version: string; path: string; checksum: string } | null = null;
 
-/** The verified Windows installer to start once Crane has finished quitting. */
-let pendingInstaller: string | null = null;
+/** What to start once Crane has finished quitting: the verified Windows installer, or the updated AppImage. */
+let pendingLaunch: { path: string; pkg: "exe" | "AppImage" } | null = null;
 
 /** Called once Crane has to quit to be replaced. */
 export function onInstallerOpen(listener: () => void): () => void {
@@ -75,7 +79,8 @@ function emit(state: UpdateDownloadState): void {
  * but does not open it. The same version joins the in-flight download; a
  * different version is rejected while it runs.
  */
-export function downloadUpdate(info: UpdateInfo, windows = isWindows): Promise<string> {
+export function downloadUpdate(info: UpdateInfo, pkg = updatePackage()): Promise<string> {
+  if (!pkg) return Promise.reject(new Error("This copy of Crane can't update itself. Get the update from the release page."));
   let version: string;
   try {
     version = canonicalUpdateVersion(info?.version);
@@ -94,7 +99,7 @@ export function downloadUpdate(info: UpdateInfo, windows = isWindows): Promise<s
       ),
     );
   }
-  const promise = run(info, windows).finally(() => {
+  const promise = run(info, pkg).finally(() => {
     active = null;
   });
   active = { version, promise };
@@ -102,13 +107,15 @@ export function downloadUpdate(info: UpdateInfo, windows = isWindows): Promise<s
 }
 
 /**
- * Mount the disk image in Finder and report it so Crane quits, but only once
- * the open request succeeds. `shell.openPath` resolves with an error string instead of
- * rejecting, so an empty string is the only success. A request that fails,
- * rejects, or never settles leaves Crane running: quitting there would strand
- * the user without a window to retry from, so the failure is surfaced instead.
+ * Open the disk image in Finder, or the .deb in the software installer, and
+ * report it so Crane quits, but only once the open request succeeds.
+ * `shell.openPath` resolves with an error string instead of rejecting, so an
+ * empty string is the only success. A request that fails, rejects, or never
+ * settles leaves Crane running: quitting there would strand the user without a
+ * window to retry from, so the failure is surfaced instead.
  */
-async function openDiskImage(dest: string): Promise<void> {
+async function openPackage(dest: string, pkg: UpdatePackage): Promise<void> {
+  const kind = updateFileKind(pkg);
   const opening = shell.openPath(dest).then(
     (failure) => ({ failure }),
     (err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }),
@@ -126,12 +133,33 @@ async function openDiskImage(dest: string): Promise<void> {
   }
 
   if (result === "timeout") {
-    throw new Error("The disk image took too long to open — Crane is still running.");
+    throw new Error(`The ${kind} took too long to open — Crane is still running.`);
   }
-  if ("error" in result) throw new Error(`Could not open the disk image: ${result.error}`);
-  if (result.failure) throw new Error(`Could not open the disk image: ${result.failure}`);
+  if ("error" in result) throw new Error(`Could not open the ${kind}: ${result.error}`);
+  if (result.failure) throw new Error(`Could not open the ${kind}: ${result.failure}`);
 
   quitForInstaller();
+}
+
+/**
+ * Put the verified AppImage in the place of the one Crane runs from, keeping its
+ * name so launchers and agents still find it. The running copy keeps its old
+ * file open, and the rename means a failure leaves a working AppImage.
+ */
+async function replaceAppImage(record: { path: string; checksum: string }): Promise<string> {
+  const current = appImagePath();
+  if (!current) throw new Error("Crane isn't running from an AppImage");
+  const next = `${current}.update`;
+  try {
+    await copyFile(record.path, next);
+    if ((await sha256File(next)) !== record.checksum) throw new Error("the copy doesn't match the download");
+    await chmod(next, 0o755);
+    await rename(next, current);
+  } catch (err) {
+    await rm(next, { force: true }).catch(() => {});
+    throw new Error(`Could not replace ${current}: ${(err as Error).message}`);
+  }
+  return current;
 }
 
 function quitForInstaller(): void {
@@ -140,20 +168,35 @@ function quitForInstaller(): void {
   }, QUIT_DELAY_MS);
 }
 
+/** Waits up to 30 seconds for the process in $1 to end, then starts the program in $2. */
+const START_AFTER_EXIT = 'n=0; while kill -0 "$1" 2>/dev/null && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; exec "$2"';
+
 /**
- * Start the Windows installer, if an update is waiting for it. Runs as Crane's
- * last step, so failing leaves no window to retry from: say where the file is.
+ * Start the Windows installer or the updated AppImage, if an update is waiting.
+ * Runs as Crane's last step, so failing leaves no window to retry from: say
+ * where the file is.
  */
 export function launchPendingInstaller(start: typeof spawn = spawn): void {
-  const installer = pendingInstaller;
-  pendingInstaller = null;
-  if (!installer) return;
+  const launch = pendingLaunch;
+  pendingLaunch = null;
+  if (!launch) return;
+  const { path, pkg } = launch;
   const failed = (reason: string): void => {
-    log("update failed", `installer didn't start: ${reason}`);
-    dialog.showErrorBox("The update didn’t start", `Open the installer yourself to finish updating Crane:\n${installer}`);
+    log("update failed", `${updateFileKind(pkg)} didn't start: ${reason}`);
+    if (pkg === "AppImage") dialog.showErrorBox("Crane didn’t restart", `Crane is updated. Open it yourself:\n${path}`);
+    else dialog.showErrorBox("The update didn’t start", `Open the installer yourself to finish updating Crane:\n${path}`);
   };
   try {
-    const child = start(installer, ["--updated"], { cwd: dirname(installer), detached: true, stdio: "ignore" });
+    // A new Crane that starts while this one is still closing would hand over to it and exit.
+    const child =
+      pkg === "AppImage"
+        ? start("/bin/sh", ["-c", START_AFTER_EXIT, "sh", String(process.pid), path], {
+            cwd: homedir(),
+            detached: true,
+            stdio: "ignore",
+            env: systemEnv(),
+          })
+        : start(path, ["--updated"], { cwd: dirname(path), detached: true, stdio: "ignore" });
     child.on("error", () => {});
     // Without a process id the start already failed, and its error event may come after Crane exits.
     if (child.pid === undefined) failed("no process was created");
@@ -240,16 +283,16 @@ async function downloadVerified(
   }
 }
 
-async function run(info: UpdateInfo, windows: boolean): Promise<string> {
+async function run(info: UpdateInfo, pkg: UpdatePackage): Promise<string> {
   let version = "";
   let part: string | null = null;
 
   try {
     version = canonicalUpdateVersion(info?.version);
-    const dest = updateDownloadPath(windows ? app.getPath("downloads") : join(homedir(), "Downloads"), version, windows);
+    const dest = updateDownloadPath(pkg === "dmg" ? join(homedir(), "Downloads") : app.getPath("downloads"), version, pkg);
     part = `${dest}.part`;
 
-    const release = await resolveUpdateRelease(version, windows);
+    const release = await resolveUpdateRelease(version, pkg);
 
     if (await exists(dest)) {
       let existingChecksum: string;
@@ -263,7 +306,7 @@ async function run(info: UpdateInfo, windows: boolean): Promise<string> {
         emit({ status: "done", version, receivedBytes: 0, totalBytes: 0, path: dest });
         return dest;
       }
-      log("update download", `existing ${updateFileKind(windows)} failed verification; downloading again`);
+      log("update download", `existing ${updateFileKind(pkg)} failed verification; downloading again`);
     }
 
     emit({ status: "downloading", version, receivedBytes: 0, totalBytes: 0 });
@@ -292,8 +335,9 @@ async function run(info: UpdateInfo, windows: boolean): Promise<string> {
  * verified record. The file is re-hashed here so tampering between download and
  * apply cannot reach the system.
  */
-export async function installUpdate(versionInput: unknown, windows = isWindows): Promise<void> {
+export async function installUpdate(versionInput: unknown, pkg = updatePackage()): Promise<void> {
   const version = canonicalUpdateVersion(versionInput);
+  if (!pkg) throw new Error("This copy of Crane can't update itself");
   if (active) throw updateError(UPDATE_ERROR_CODES.busy, "An update download is still running");
   if (installing) throw updateError(UPDATE_ERROR_CODES.busy, "The installer is already opening");
 
@@ -328,11 +372,14 @@ export async function installUpdate(versionInput: unknown, windows = isWindows):
     }
     // Accepted gap: openPath takes a path, so a same-user process could swap the
     // file between this hash and the open; such a process can already write here.
-    if (windows) {
-      pendingInstaller = record.path;
+    if (pkg === "exe") {
+      pendingLaunch = { path: record.path, pkg };
+      quitForInstaller();
+    } else if (pkg === "AppImage") {
+      pendingLaunch = { path: await replaceAppImage(record), pkg };
       quitForInstaller();
     } else {
-      await openDiskImage(record.path);
+      await openPackage(record.path, pkg);
     }
     // Keep the reservation through the quit grace period. On failure, release.
     handedOff = true;

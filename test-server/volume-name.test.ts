@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { rootNameFor, volumeNameFor } from "../src/renderer/src/lib/volume.utils";
 import type { VolumeInfo } from "../src/shared/fs/fs.types";
+import { platform } from "../src/shared/platform/platform.utils";
 
 const volumes: VolumeInfo[] = [
   { name: "Macintosh HD", path: "/", isRoot: true },
@@ -23,7 +24,7 @@ describe("volumeNameFor", () => {
   });
 
   test("falls back when no volumes are loaded", () => {
-    expect(volumeNameFor("/Volumes/Backup/folder", [], false)).toBe("Macintosh HD");
+    expect(volumeNameFor("/Volumes/Backup/folder", [], false)).toBe(platform.systemDrive);
   });
 });
 

@@ -1,11 +1,11 @@
 import "@xterm/xterm/css/xterm.css";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import { consumeTerminalHandoff, parkTerminal, takeParkedTerminal } from "@/lib/terminal-handoff.utils";
+import { isLinux, isMac, isWindows } from "@shared/platform/platform.utils";
 import { openTerminal, registerTerminalSink, unregisterTerminalSink } from "@/store/terminal.store";
 import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
-import { isWindows } from "@shared/platform/platform.utils";
 
 /**
  * Terminal ids whose shell main already has. React StrictMode re-runs mount
@@ -21,12 +21,14 @@ interface ParkedTerminal {
 }
 
 /**
- * Ctrl belongs to the shell on Windows, so only copy and paste are taken, as in
- * Windows Terminal: Ctrl+C copies while text is selected and interrupts
- * otherwise. Returning false leaves a key to the browser, which pastes.
+ * Ctrl belongs to the shell on Windows and Linux, so only copy and paste are
+ * taken, as in each system's own terminal. On Windows, Ctrl+C copies while text
+ * is selected and interrupts otherwise. On Linux both need Shift. Returning
+ * false leaves a key to the browser, which pastes.
  */
-function handleWindowsKey(event: KeyboardEvent, term: Terminal): boolean {
+function handlePcKey(event: KeyboardEvent, term: Terminal): boolean {
   if (event.type !== "keydown" || !event.ctrlKey || event.altKey || event.metaKey) return true;
+  if (isLinux && !event.shiftKey) return true;
   if (event.code === "KeyV") return false;
   if (event.code !== "KeyC" || (!event.shiftKey && !term.hasSelection())) return true;
   event.preventDefault();
@@ -138,7 +140,7 @@ export function TerminalView({
       // clears the screen, the macOS Terminal convention; Shift+⌘K belongs to
       // Open New Local Pane, so it must reach the menu instead of clearing.
       term.attachCustomKeyEventHandler((event) => {
-        if (isWindows) return handleWindowsKey(event, term);
+        if (!isMac) return handlePcKey(event, term);
         if (
           event.type === "keydown" &&
           event.metaKey &&

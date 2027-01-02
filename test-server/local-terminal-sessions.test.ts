@@ -8,8 +8,8 @@ import {
 import type { TerminalDataEvent, TerminalExitEvent } from "../src/shared/terminal/terminal.types";
 import { expect, test } from "bun:test";
 import { homedir, tmpdir } from "node:os";
+import { isMac, isWindows } from "../src/shared/platform/platform.utils";
 import { mkdtempSync, rmSync } from "node:fs";
-import { isWindows } from "../src/shared/platform/platform.utils";
 import { join } from "node:path";
 
 class FakePty implements PtyProcess {
@@ -217,13 +217,12 @@ test("an unexpected resize failure takes the error path instead of escaping", as
   expect(h.exits).toHaveLength(1);
 });
 
-test.skipIf(isWindows)("an unusable account shell falls back to plain zsh", () => {
-  expect(loginShell("/nonexistent-crane-shell")).toBe("/bin/zsh");
-  // A usable account shell that is not zsh must be kept: on a machine whose
-  // account shell IS zsh, the fallback assertions alone cannot catch a
-  // loginShell that ignores its argument.
-  expect(loginShell("/bin/sh")).toBe("/bin/sh");
-  expect(loginShell("/bin/zsh")).toBe("/bin/zsh");
+test.skipIf(isWindows)("an unusable account shell falls back to one the system always has", () => {
+  expect(loginShell("/nonexistent-crane-shell")).toBe(isMac ? "/bin/zsh" : "/bin/sh");
+  // A usable account shell that is not the fallback must be kept: on a machine
+  // whose account shell IS the fallback, the assertion above alone cannot catch
+  // a loginShell that ignores its argument.
+  for (const shell of ["/bin/sh", "/bin/bash"]) expect(loginShell(shell)).toBe(shell);
   expect(loginShell("")).toBe(loginShell());
 });
 

@@ -1,9 +1,9 @@
 import type { CommandBindings, CommandGroup, KeybindingCommand, LockedKeybinding } from "./keybinding.types";
-import { isWindows, platform } from "../platform/platform.utils";
+import { platform, usesPcKeys } from "../platform/platform.utils";
 
 /**
  * Registry order is the file order and the claim order for conflicts. Inside
- * Crane `cmd` is the main modifier: ⌘ on macOS and Ctrl on Windows.
+ * Crane `cmd` is the main modifier: ⌘ on macOS and Ctrl on Windows and Linux.
  */
 export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
   {
@@ -11,7 +11,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Navigation",
     title: "Open",
     defaultKey: "cmd+down",
-    windowsKey: "enter",
+    pcKey: "enter",
     scope: "files",
   },
   {
@@ -19,7 +19,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Navigation",
     title: "Go to Parent Folder",
     defaultKey: "cmd+up",
-    windowsKey: "alt+up",
+    pcKey: "alt+up",
     scope: "files",
   },
   {
@@ -34,7 +34,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Navigation",
     title: "Go to Folder",
     defaultKey: "cmd+shift+g",
-    windowsKey: "cmd+l",
+    pcKey: "cmd+l",
     scope: "files",
   },
   {
@@ -70,7 +70,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Files",
     title: "Rename",
     defaultKey: "enter",
-    windowsKey: "f2",
+    pcKey: "f2",
     scope: "files",
   },
   {
@@ -85,7 +85,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Files",
     title: `${platform.moveToTrash} / Delete`,
     defaultKey: "cmd+backspace",
-    windowsKey: "delete",
+    pcKey: "delete",
     scope: "files",
   },
   {
@@ -128,7 +128,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Panels",
     title: "Toggle Inspector",
     defaultKey: "cmd+i",
-    windowsKey: "alt+enter",
+    pcKey: "alt+enter",
     scope: "files",
   },
   {
@@ -143,7 +143,7 @@ export const KEYBINDING_COMMANDS: readonly KeybindingCommand[] = [
     group: "Panels",
     title: "Toggle Terminal",
     defaultKey: "ctrl+`",
-    windowsKey: "cmd+`",
+    pcKey: "cmd+`",
     scope: "menu",
   },
   {
@@ -185,13 +185,13 @@ export const COMMAND_BY_ID = new Map(KEYBINDING_COMMANDS.map((command) => [comma
 
 export const COMMAND_TITLES = new Map(KEYBINDING_COMMANDS.map((command) => [command.id, command.title]));
 
-export function defaultKeyOf(command: KeybindingCommand, windows = isWindows): string {
-  return windows ? (command.windowsKey ?? command.defaultKey) : command.defaultKey;
+export function defaultKeyOf(command: KeybindingCommand, pcKeys = usesPcKeys): string {
+  return pcKeys ? (command.pcKey ?? command.defaultKey) : command.defaultKey;
 }
 
-export function defaultBindings(windows = isWindows): CommandBindings {
+export function defaultBindings(pcKeys = usesPcKeys): CommandBindings {
   return Object.fromEntries(
-    KEYBINDING_COMMANDS.map((command) => [command.id, defaultKeyOf(command, windows)]),
+    KEYBINDING_COMMANDS.map((command) => [command.id, defaultKeyOf(command, pcKeys)]),
   ) as CommandBindings;
 }
 
@@ -262,8 +262,8 @@ export const RESERVED_KEYS = new Set([
   "cmd+alt+i",
 ]);
 
-/** Combinations Windows, a retained menu item, or text editing owns. */
-export const WINDOWS_RESERVED_KEYS = new Set([
+/** Combinations Windows, a Linux desktop, a retained menu item, or text editing owns. */
+export const PC_RESERVED_KEYS = new Set([
   "alt+f4",
   "alt+tab",
   "alt+shift+tab",
@@ -301,8 +301,8 @@ export const KEY_LABELS: Record<string, string> = {
   right: "→",
 };
 
-/** Windows spells keys out where macOS uses symbols. */
-export const WINDOWS_LABELS: Record<string, string> = {
+/** Windows and Linux spell keys out where macOS uses symbols. */
+export const PC_LABELS: Record<string, string> = {
   cmd: "Ctrl",
   alt: "Alt",
   shift: "Shift",

@@ -12,9 +12,12 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 ### Added
 
 - Crane for Windows 10 and 11 (x64), with an installer that needs no administrator rights.
+- Crane for Linux (x64), as an AppImage and as a `.deb` for Ubuntu and Debian.
 
 ### Fixed
 
+- SCP: a folder you may open but not read now shows a permission error. It used to look empty, and a copy of it arrived empty.
+- SCP: servers such as Debian and Ubuntu now say “permission denied” for a folder you can’t open, and Compare Folders lists it that way, instead of a general error.
 - Windows: copying files on your computer, Compare Folders, and going up a folder now work with Windows paths.
 - Windows: a file name on a server can no longer place a file outside the folder you copy to. Names Windows can’t store are skipped and listed when the transfer ends, and the rest of the files still copy.
 - Windows: the terminal opens PowerShell. Ctrl+C copies selected text or stops the running command, and Ctrl+V pastes.
@@ -23,6 +26,12 @@ section for the tagged version as the GitHub Release notes. Planned features liv
 - Windows: closing the window quits Crane, and opening Crane again brings its window forward instead of starting a second copy.
 - Windows: Agent access works.
 - Windows: updates download the Windows installer, and it starts once Crane has quit.
+- Linux: closing the window quits Crane, and opening Crane again brings its window forward instead of starting a second copy on the same data.
+- Linux: menus and shortcuts use Ctrl and the usual PC keys, such as F2 to rename and Delete to move to the Trash. In the terminal, Ctrl+Shift+C copies and Ctrl+Shift+V pastes, so Ctrl+C still stops the running command.
+- Linux: the sidebar shows File System, your Videos folder, and the drives you plug in, and finds folders with translated names. You can eject drives that you plug in.
+- Linux: updates look for the AppImage or the .deb, whichever you have, instead of the macOS disk image. An AppImage is replaced in place and opens again.
+- Linux: Agent access works, including from an AppImage.
+- Linux: the window no longer shows stray pixels where macOS draws glass. Settings leaves out the glass options there.
 
 ## [0.20.0] - 2026-12-31
 

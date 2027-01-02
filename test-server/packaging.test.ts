@@ -141,7 +141,39 @@ test("Windows ships the Agent access relay and an installer the updater can find
     ?.replace("${name}", "crane")
     .replace("${version}", "1.2.3")
     .replace("${ext}", "exe");
-  expect(installer).toBe(updateAssetName("1.2.3", true));
+  expect(installer).toBe(updateAssetName("1.2.3", "exe"));
+});
+
+test("Linux ships the Agent access command and its relay, and packages the updater can find", () => {
+  expect(config.linux?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp", to: "crane-mcp" });
+  expect(config.linux?.extraResources).toContainEqual({ from: "resources/agent/crane-mcp.cjs", to: "crane-mcp.cjs" });
+  const named = config.linux?.artifactName?.replace("${name}", "crane").replace("${version}", "1.2.3");
+  for (const pkg of ["AppImage", "deb"] as const) {
+    expect(named?.replace("${ext}", pkg)).toBe(updateAssetName("1.2.3", pkg));
+  }
+});
+
+test("Linux builds the packages a release publishes, with a menu entry its windows belong to", async () => {
+  expect(config.linux?.target).toEqual([
+    { target: "AppImage", arch: "x64" },
+    { target: "deb", arch: "x64" },
+  ]);
+  // Without a contact address no .deb is built.
+  expect(config.linux?.maintainer).toMatch(/^.+ <.+@.+>$/);
+  // The older AppImage runtime needs libfuse2, which current distributions leave out.
+  expect(config.toolsets?.appimage).toBe("1.0.3");
+  const pkg = (await Bun.file(join(root, "package.json")).json()) as { desktopName: string };
+  expect(pkg.desktopName).toBe("crane.desktop");
+  expect(config.linux?.syncDesktopName).toBe(true);
+});
+
+test("the Linux icon has every size desktops look for", () => {
+  expect(config.linux?.icon).toBe("build/icons");
+  for (const size of [16, 24, 32, 48, 64, 128, 256, 512]) {
+    // A PNG stores its width and height right after the first chunk's name.
+    const icon = readFileSync(join(root, `build/icons/${size}x${size}.png`));
+    expect([icon.readUInt32BE(16), icon.readUInt32BE(20)]).toEqual([size, size]);
+  }
 });
 
 test("the Windows installer needs no administrator rights", () => {

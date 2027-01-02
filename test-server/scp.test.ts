@@ -1,4 +1,6 @@
-import { parseListing, parseProbe, parseStat, shQuote } from "../src/main/services/scp/scp-shell";
+import { execFile, spawnSync } from "node:child_process";
+import { existsSync, promises as fs } from "node:fs";
+import { exitError, listScript, parseListing, parseProbe, parseStat, shQuote } from "../src/main/services/scp/scp-shell";
 import type { ConnectProfile } from "../src/shared/sftp/sftp.types";
 import { RemoteFiles } from "../src/main/services/remote-files/remote-files";
 import { ScpEndpoint } from "../src/main/services/scp/scp-endpoint";
@@ -6,8 +8,6 @@ import { SessionManager } from "../src/main/services/sftp/session-manager";
 import type { TransferJobSnapshot } from "../src/shared/transfer/transfer.types";
 import { TransferQueue } from "../src/main/services/transfer/transfer-queue";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import { makeEndpoint } from "../src/main/services/transfer/transfer-endpoint";
 import { promisify } from "node:util";
@@ -77,6 +77,55 @@ shellTest("shQuote survives a real POSIX shell for hostile values", async () => 
   const { stdout } = await execFileAsync("/bin/sh", ["-c", `printf '%s\\0' ${values.map(shQuote).join(" ")}`]);
   assert.deepEqual(stdout.split("\0").slice(0, -1), values);
   assert.throws(() => shQuote("nul\0byte"), /NUL/);
+});
+
+// dash doesn't say why cd failed, so each shell a server may have as sh gets a turn.
+const SHELLS = [["/bin/sh"], ["/bin/dash"], ["/bin/bash"], ["/bin/busybox", "sh"]];
+for (const [shell, ...args] of SHELLS.filter(([path]) => existsSync(path))) {
+  shellTest(`a folder without permission is refused, not shown as empty, in ${[shell, ...args].join(" ")}`, async () => {
+    const root = await fs.mkdtemp(join(tmpdir(), "crane-scp-list-"));
+    const code = (dir: string): string => {
+      const { status, stderr } = spawnSync(shell, [...args, "-s"], { input: listScript(dir, "gnu"), encoding: "utf8" });
+      return status === 0 ? "listed" : (exitError(status, stderr, "Could not list the folder").code ?? "");
+    };
+    try {
+      for (const [name, mode] of Object.entries({ open: 0o755, locked: 0o000, readOnly: 0o444, enterOnly: 0o311 })) {
+        await fs.mkdir(join(root, name));
+        if (name !== "open") await fs.writeFile(join(root, name, "unseen"), "x");
+        await fs.chmod(join(root, name), mode);
+      }
+      assert.equal(code(join(root, "open")), "listed");
+      for (const name of ["locked", "readOnly", "enterOnly"]) assert.equal(code(join(root, name)), "EACCES", name);
+      assert.equal(code(join(root, "missing")), "ENOENT");
+    } finally {
+      for (const name of await fs.readdir(root)) await fs.chmod(join(root, name), 0o755);
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
+shellTest("copying a folder that can be entered but not read fails instead of arriving empty", async () => {
+  await withScp(async ({ manager, sessionId, root }) => {
+    const dest = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "crane-scp-dest-")));
+    const folder = join(root, "private");
+    await fs.mkdir(folder);
+    await fs.writeFile(join(folder, "secret.txt"), "hidden");
+    await fs.chmod(folder, 0o311);
+    try {
+      const job = await runQueue(manager, {
+        from: { kind: "sftp", sessionId },
+        to: { kind: "local" },
+        sourceBase: root,
+        destDir: dest,
+        names: ["private"],
+      });
+      assert.equal(job.state, "failed");
+      assert.match(job.errors.map((error) => error.message).join(), /permission denied/i);
+    } finally {
+      await fs.chmod(folder, 0o755);
+      await fs.rm(dest, { recursive: true, force: true });
+    }
+  });
 });
 
 test("parses GNU/BusyBox listings with newline names and a vanished entry", () => {

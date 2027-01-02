@@ -12,8 +12,8 @@ The terms used here (agent, agent session, handover, access level) are defined i
 
 Crane runs an MCP server in its main process, and only while Crane is open and Agent access is on.
 It listens on a Unix socket at `~/Library/Application Support/Crane/agent/crane.sock`. The folder
-is mode `0700` and the socket is mode `0600`, so only your macOS user can reach it. Crane opens no
-network port.
+is mode `0700` and the socket is mode `0600`, so only your own user account can reach it. Crane opens
+no network port. On Linux the socket is at `~/.config/Crane/agent/crane.sock`, with the same modes.
 
 Windows has no socket files, so there Crane listens on a named pipe with a new random name each
 time. It writes that name to `%APPDATA%\Crane\agent\crane.sock`, inside your user profile, and the
@@ -30,6 +30,13 @@ and exits with status 1.
 
 On Windows, agents start `Crane.exe` itself with `ELECTRON_RUN_AS_NODE=1` and the path of
 `resources\crane-mcp.cjs`, because they can't start a script directly.
+
+On Linux, a Crane installed from a `.deb` has the same `crane-mcp` script, in
+`/opt/Crane/resources`. An AppImage has no fixed place for it: its files are mounted in a new folder
+each time Crane opens. So each time Agent access starts, Crane writes a small script to
+`~/.config/Crane/agent/crane-mcp` that leads to the copy that is open, and agents start that one. The
+script first checks that the process it was written for is still Crane, because after Crane closes
+another program could put a file at the same place.
 
 **Settings → Agent Access** shows setup lines to copy: a `claude mcp add` command for Claude Code,
 JSON for Claude Desktop's `claude_desktop_config.json`, and a plain command for T3 Code and other
